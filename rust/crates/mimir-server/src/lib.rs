@@ -26,6 +26,7 @@ pub mod models;
 pub mod outbound;
 pub mod password;
 pub mod proxies;
+pub mod quality;
 pub mod scorings;
 pub mod secret;
 pub mod seen;
@@ -36,6 +37,7 @@ pub mod totp;
 pub mod ui;
 pub mod uploads;
 pub mod upstream;
+pub mod usage;
 pub mod visits;
 pub mod webhooks;
 

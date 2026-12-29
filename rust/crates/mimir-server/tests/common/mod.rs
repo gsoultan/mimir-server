@@ -25,6 +25,7 @@ pub use std::thread::JoinHandle;
 pub use std::time::Duration;
 
 pub use chrono::{DateTime, Utc};
+pub use kakarot::grpcx;
 pub use kinetio_http::client::Client;
 pub use kinetio_http::grpc::Routes;
 pub use kinetio_http::{serve_on, Config, Shutdown, StatusCode};
@@ -40,6 +41,7 @@ pub use mimir_server::health;
 pub use mimir_server::limits;
 pub use mimir_server::models::{self, Models};
 pub use mimir_server::proxies::Proxies;
+pub use mimir_server::quality;
 pub use mimir_server::scorings::{self, service::Scorings};
 pub use mimir_server::secret::SecretBox;
 pub use mimir_server::seen::Changes;
@@ -48,12 +50,15 @@ pub use mimir_server::solutions::{self, service::Solutions};
 pub use mimir_server::templates::{self, service::Templates};
 pub use mimir_server::ui::Ui;
 pub use mimir_server::uploads;
+pub use mimir_server::usage;
 pub use mimir_server::visits::{self, service::Visits};
 pub use mimir_server::webhooks::{self, service::Webhooks};
 pub use mimir_server::{password, totp};
 pub use mimir_store as tables;
 pub use stormbreaker::driver::postgres::PgDb;
 pub use stormbreaker::{Crud, Model};
+
+kakarot::grpc_service!(pub PredictService = "mimir.v1.PredictService");
 
 /// The key the server under test seals authenticator keys with.
 pub const KEY: [u8; 32] = [5; 32];
@@ -91,6 +96,14 @@ pub fn noticed() {
 pub fn test_data() -> std::path::PathBuf {
     std::env::temp_dir().join("mimir-rs-data")
 }
+
+/// The meter the servers under test count with, so a test can count too.
+pub static METER: std::sync::LazyLock<Arc<usage::Meter>> =
+    std::sync::LazyLock::new(usage::Meter::new);
+
+/// The answers the servers under test keep, likewise.
+pub static ANSWERS: std::sync::LazyLock<Arc<quality::answers::Answers>> =
+    std::sync::LazyLock::new(quality::answers::Answers::new);
 
 /// The Rust server with nothing behind it: only what it serves answers.
 pub fn server(url: String) -> Running {
@@ -175,9 +188,20 @@ pub fn server(url: String) -> Running {
             );
             trained.add_dataset_calls(&sets);
             let model_calls = trained.service(&guard);
+            quality::service::add_reviews(&model_calls, trained.clone(), ANSWERS.clone());
+            let predict = grpcx::Service::<PredictService>::new(&[]);
+            predict.intercept(guard.interceptor());
+            quality::service::add_feedback(&predict, trained.clone(), ANSWERS.clone());
             let training = trained.training_service(&guard);
+            let recorder = accounts.recorder();
             let accounts = accounts.services(&guard);
             let signin = config.services(&guard, &accounts);
+            usage::service::add_calls(
+                &accounts.settings,
+                db.clone(),
+                METER.clone(),
+                recorder.clone(),
+            );
             let mut served = accounts.paths();
             served.extend(settings::signin::paths(&signin));
             served.extend(webhooks::service::paths(&hooks));
@@ -191,6 +215,7 @@ pub fn server(url: String) -> Running {
             served.extend(models::service::paths(&model_calls));
             served.extend(models::jobs::paths(&training));
             served.extend(visits::service::paths(&plans));
+            served.extend(["/mimir.v1.PredictService/SendFeedback".to_owned()]);
             // As main.rs builds them: each set reads messages up to Go's limit.
             let small = Routes::new()
                 .max_message_size(limits::SMALL)
@@ -205,6 +230,7 @@ pub fn server(url: String) -> Running {
                 .add_service(saved)
                 .add_service(signin)
                 .add_service(training)
+                .add_service(predict)
                 .fallback(health::router(db, None));
             let large = Routes::new()
                 .max_message_size(limits::LARGE)
@@ -467,4 +493,71 @@ pub fn run_on(team: &str, dataset: &str, status: i32) -> tables::TrainingJob {
         forecast_id: String::new(),
         learn_all: false,
     }
+}
+
+/// A model a run taught, answering with version `version`.
+pub fn model(team: &str, name: &str, job: &str, version: &str) -> tables::MlModel {
+    tables::MlModel {
+        id: id(),
+        name: name.into(),
+        description: String::new(),
+        architecture: "table-forest".into(),
+        size_bytes: 11,
+        sha256: "ab".repeat(32),
+        create_time: at("2026-03-01T00:00:00Z"),
+        update_time: at("2026-03-02T00:00:00Z"),
+        input_shape: vec![1],
+        labels: vec!["no".into(), "yes".into()],
+        features: vec!["age".into()],
+        job_id: job.into(),
+        accuracy: 0.9,
+        team_id: Some(team.into()),
+        worker_id: String::new(),
+        columns: serde_json::json!([{"name":"age","kind":"number","fill":40.5,"max":60,"reads":"usual"}]),
+        instructions: String::new(),
+        temperature: 0.7,
+        max_tokens: 256,
+        on_device: false,
+        version_id: version.into(),
+        base_model_id: String::new(),
+        trial_version_id: String::new(),
+        trial_share: 0,
+        trial_shadow: false,
+        trial_start: None,
+        new_version_share: 0,
+        renew_every_seconds: 0,
+        renew_use: 0,
+        renew_warned_for: None,
+        cutoff_label: String::new(),
+        cutoff_percent: 0,
+        review_below: 0,
+        retrain_on_alert: false,
+    }
+}
+
+/// A fresh team.
+pub fn team(db: &PgDb, name: &str) -> tables::Team {
+    let mut t = tables::Team {
+        id: id(),
+        name: format!("{name} {}", id()),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    t.insert(db).unwrap();
+    t
+}
+
+pub fn json(body: &str) -> serde_json::Value {
+    serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {body}"))
+}
+
+/// The audit log's action, target and detail for a team, oldest first.
+pub fn audits(db: &PgDb, team: &str) -> Vec<(String, String, String)> {
+    let mut rows = tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(team.to_owned())))
+        .all(db)
+        .unwrap();
+    rows.sort_by(|a, b| a.time.cmp(&b.time).then(a.id.cmp(&b.id)));
+    rows.into_iter()
+        .map(|e| (e.action, e.target, e.detail))
+        .collect()
 }

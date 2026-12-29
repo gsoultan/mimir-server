@@ -59,7 +59,7 @@ const MAX_DESCRIPTION: usize = 500;
 const MAX_DEVICE_BYTES: i64 = 50 << 20;
 
 // Go's `qualityMinFeedback`, `qualityDrop` and `qualityWeek`.
-pub(super) const QUALITY_MIN_FEEDBACK: i64 = 20;
+pub(crate) const QUALITY_MIN_FEEDBACK: i64 = 20;
 const QUALITY_DROP: f64 = 0.10;
 const QUALITY_WEEK_DAYS: i64 = 7;
 
@@ -72,7 +72,7 @@ impl Models {
         Models { db, data, record }
     }
 
-    pub(super) async fn db(&self) -> Result<AsyncPgDb> {
+    pub(crate) async fn db(&self) -> Result<AsyncPgDb> {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
@@ -125,7 +125,7 @@ impl Models {
 
     /// Go's `get`: one of the caller's team's models that the caller may
     /// reach; any other reads as missing, so the ids don't leak.
-    pub(super) async fn get(
+    pub(crate) async fn get(
         &self,
         db: &AsyncPgDb,
         p: &Principal,
@@ -964,14 +964,14 @@ fn go_zero_time() -> DateTime<Utc> {
 
 /// Go's `tally`: a stretch of days' answers.
 #[derive(Default)]
-struct Week {
-    answers: i64,
-    feedback: i64,
-    correct: i64,
+pub(crate) struct Week {
+    pub(crate) answers: i64,
+    pub(crate) feedback: i64,
+    pub(crate) correct: i64,
 }
 
 impl Week {
-    fn accuracy(&self) -> f64 {
+    pub(crate) fn accuracy(&self) -> f64 {
         if self.feedback == 0 {
             return 0.0;
         }
@@ -980,7 +980,7 @@ impl Week {
 
     /// Go's `dropped`: enough feedback says the model does clearly worse
     /// than when it was trained.
-    fn dropped(&self, trained: f64) -> bool {
+    pub(crate) fn dropped(&self, trained: f64) -> bool {
         trained > 0.0
             && self.feedback >= QUALITY_MIN_FEEDBACK
             && self.accuracy() + 1e-9 < trained - QUALITY_DROP
@@ -988,7 +988,7 @@ impl Week {
 }
 
 /// Go's `week`: the last seven days', today's included.
-fn week(days: &[tables::AnswerDay], now: DateTime<Utc>) -> Week {
+pub(crate) fn week(days: &[tables::AnswerDay], now: DateTime<Utc>) -> Week {
     let from =
         store::day(now - chrono::Duration::days(QUALITY_WEEK_DAYS) + chrono::Duration::days(1));
     let mut t = Week::default();
@@ -1273,7 +1273,7 @@ pub(super) fn random_row(
     (header.unwrap_or_default(), row)
 }
 
-pub(super) fn not_found(id: &str) -> Error {
+pub(crate) fn not_found(id: &str) -> Error {
     Error::new(
         Code::NOT_FOUND,
         format!("No model with id {}.", go_quote(id)),
@@ -1291,11 +1291,11 @@ fn case_not_found(what: &str) -> Error {
     Error::new(Code::NOT_FOUND, format!("No such {what} on this model."))
 }
 
-pub(super) fn invalid(msg: &str) -> Error {
+pub(crate) fn invalid(msg: &str) -> Error {
     Error::new(Code::INVALID, msg)
 }
 
-pub(super) fn precondition(msg: &str) -> Error {
+pub(crate) fn precondition(msg: &str) -> Error {
     Error::new(auth::failed_precondition(), msg)
 }
 
@@ -1313,7 +1313,7 @@ pub fn partly() -> Vec<String> {
     vec![format!("/{}/GetModelExample", ModelService::NAME)]
 }
 
-pub(super) fn endpoint<Req, Resp, F>(s: &Rc<Models>, f: F) -> Endpoint<Req, Resp>
+pub(crate) fn endpoint<Req, Resp, F>(s: &Rc<Models>, f: F) -> Endpoint<Req, Resp>
 where
     Req: 'static,
     Resp: 'static,
@@ -1324,7 +1324,7 @@ where
     Endpoint::new(async move |ctx: Ctx, req: Req| f(&s, ctx, req).await)
 }
 
-pub(super) fn caller(ctx: &Ctx) -> Result<&Principal> {
+pub(crate) fn caller(ctx: &Ctx) -> Result<&Principal> {
     auth::principal(ctx).ok_or_else(|| Error::new(Code::UNAUTHORIZED, "Sign in to continue."))
 }
 
