@@ -157,6 +157,11 @@ impl Datasets {
         self.dataset_dir().join(format!("{id}.csv"))
     }
 
+    /// Go's `archivePath`: the ZIP of photos or sounds.
+    pub(super) fn archive_path(&self, id: &str) -> PathBuf {
+        self.dataset_dir().join(format!("{id}.zip"))
+    }
+
     /// Go's `ReadRawDataset`: a table's rows before its fixes, when it has
     /// fixes and they are kept, else its file.
     async fn read_raw(&self, d: &tables::Dataset) -> std::io::Result<Vec<u8>> {

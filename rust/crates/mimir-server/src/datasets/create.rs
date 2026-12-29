@@ -5,10 +5,9 @@
 // at the root of this repository.
 
 //! `CreateDataset`, `CheckDataset` and `RefreshDataset`, as internal/api's
-//! training.go and templates.go answer them, for uploaded tables and the
-//! built-in digits. Archives (photos, sounds, boxes, photo tables),
-//! writing for a language model, a template's example data, and rows
-//! from a database or storage are passed to the Go server.
+//! training.go and templates.go answer them: uploads, a template's
+//! example data, rows read from a database, a web API or storage, and the
+//! built-in digits.
 
 use std::collections::HashMap;
 use std::os::unix::fs::DirBuilderExt;
@@ -17,11 +16,13 @@ use chrono::{DateTime, Duration, DurationRound, Utc};
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
+use mimir_training::archive::MAX_ARCHIVE_BYTES;
 use serde_json::json;
 use stormbreaker::aio::AsyncCrud;
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
+use super::archives;
 use super::archs;
 use super::check::describe_table;
 use super::fixes::{columns, describe, write_file_atomic};
@@ -38,7 +39,7 @@ use crate::auth::{self, failed_precondition, internal, Principal};
 use crate::files;
 use crate::front::pass_to_go;
 use crate::storage;
-use crate::templates::{self, Template, TEAM_CATEGORY};
+use crate::templates::{self, example, Template, TEAM_CATEGORY};
 use crate::text::go_quote;
 use crate::webhooks::store::DEFAULT_TEAM;
 
@@ -161,13 +162,10 @@ impl Datasets {
                 "The built-in handwritten digits are ready as they are.",
             ));
         }
-        if matches!(
-            d.kind,
-            archs::PHOTOS | archs::PHOTO_TABLE | archs::SOUNDS | archs::BOXES
-        ) {
+        if d.kind == archs::BOXES {
             return Err(pass_to_go(
                 &ctx,
-                "Photos, sounds and photo tables are checked by the Go server, which reads their archives.",
+                "Boxes around things in photos are read by the Go server.",
             ));
         }
         let Some(b) = self.read(&d.id).await else {
@@ -195,11 +193,15 @@ impl Datasets {
         // gives no check, and applying it keeps an empty description.
         let mut nd = Described::default();
         let mut check = None;
-        if d.kind == archs::TABLE {
-            let matched = req.r#match;
+        if d.kind != archs::TEXT {
+            let (kind, matched) = (d.kind, req.r#match);
             let (t, c) = files::work(b.len(), move || {
-                describe_table(&b, &target, tpl.as_ref(), &matched, &known)
-                    .map(|(t, c)| (t.describe(), c))
+                if kind == archs::TABLE {
+                    describe_table(&b, &target, tpl.as_ref(), &matched, &known)
+                        .map(|(t, c)| (t.describe(), c))
+                } else {
+                    archives::describe(kind, &b, &target, tpl.as_ref(), &matched, &known)
+                }
             })
             .await
             .map_err(invalid)?;
@@ -245,8 +247,8 @@ impl Datasets {
         })
     }
 
-    /// Go's `CreateDataset` for a table, uploaded or read from a database,
-    /// a web API or storage, and the built-in digits.
+    /// Go's `CreateDataset`: an upload, a template's example data, rows
+    /// read from a database, a web API or storage, or the built-in digits.
     pub(super) async fn create_dataset(
         &self,
         ctx: Ctx,
@@ -269,15 +271,25 @@ impl Datasets {
         let mut d = blank(kind);
         let mut dsn = String::new();
         let mut from_query = false;
-        let mut csv = std::mem::take(&mut req.csv);
+        let mut file = match kind {
+            archs::TABLE => std::mem::take(&mut req.csv),
+            _ if archs::archive(kind) => std::mem::take(&mut req.archive),
+            archs::TEXT => std::mem::take(&mut req.text),
+            _ => Vec::new(),
+        };
         if req.example {
-            if tpl.is_none() {
+            let Some(tpl) = tpl.clone() else {
                 return Err(invalid("Pick a template to use its example data."));
+            };
+            if !example::made_here(&tpl) {
+                return Err(pass_to_go(
+                    &ctx,
+                    "A template's example data is made by the Go server on this kind of machine.",
+                ));
             }
-            return Err(pass_to_go(
-                &ctx,
-                "A template's example data is made by the Go server.",
-            ));
+            kind = template_kind(&tpl);
+            d.kind = kind;
+            file = files::aside(move || example::example(&tpl).data).await;
         } else if conn.is_some() || !query.is_empty() {
             if !p.can(auth::DATABASE_QUERY) {
                 return Err(Error::new(
@@ -294,7 +306,7 @@ impl Datasets {
                 ..By::default()
             };
             let read = self.fetch_to_learn(&ctx, &conn, &query, by, None).await?;
-            csv = read.csv;
+            file = read.csv;
             from_query = !query.is_empty();
             if from_query {
                 d.sample = sample_json(&read.report);
@@ -316,7 +328,7 @@ impl Datasets {
             let path = req.path.trim();
             match kind {
                 archs::TABLE => {
-                    csv = from
+                    file = from
                         .table(path, MAX_TABLE_BYTES)
                         .await
                         .map_err(|why| bad_bucket(&why))?;
@@ -325,7 +337,12 @@ impl Datasets {
                     (d.source_query, d.connection_id) = (path.to_owned(), id);
                     dsn = from.conn().json();
                 }
-                archs::PHOTOS | archs::PHOTO_TABLE | archs::SOUNDS | archs::BOXES => {}
+                _ if archs::archive(kind) => {
+                    file = from
+                        .archive(path, MAX_ARCHIVE_BYTES)
+                        .await
+                        .map_err(|why| bad_bucket(&why))?;
+                }
                 _ => {
                     return Err(invalid(
                         "Choose a table (CSV), photos or sounds to read from storage.",
@@ -336,18 +353,18 @@ impl Datasets {
         let mut check = None;
         let file = match kind {
             archs::TABLE => {
-                if csv.is_empty() {
+                if file.is_empty() {
                     return Err(invalid(
                         "The file is empty. Upload a CSV with a header row.",
                     ));
                 }
-                if csv.len() > MAX_TABLE_BYTES {
+                if file.len() > MAX_TABLE_BYTES {
                     return Err(invalid(
                         "That file is too big. Tables up to 64 MB work here.",
                     ));
                 }
-                let (nd, c, csv) = files::work(csv.len(), move || {
-                    let t = tidy::read(&csv, from_query, &[]);
+                let (nd, c, csv) = files::work(file.len(), move || {
+                    let t = tidy::read(&file, from_query, &[]);
                     let known = t.known();
                     describe_table(
                         &t.csv,
@@ -364,10 +381,20 @@ impl Datasets {
                 check = Some(c);
                 Some(csv)
             }
-            archs::PHOTOS | archs::PHOTO_TABLE | archs::SOUNDS | archs::BOXES => {
+            archs::PHOTOS | archs::PHOTO_TABLE | archs::SOUNDS => {
+                let (nd, c, zip) = files::work(file.len(), move || {
+                    archives::read(kind, file, req.target.trim(), tpl.as_ref())
+                })
+                .await
+                .map_err(invalid)?;
+                describe(&mut d, &nd);
+                check = Some(c);
+                Some(zip)
+            }
+            archs::BOXES => {
                 return Err(pass_to_go(
                     &ctx,
-                    "Photos, sounds and photo tables are read by the Go server.",
+                    "Boxes around things in photos are read by the Go server.",
                 ));
             }
             archs::TEXT => {
@@ -419,7 +446,11 @@ impl Datasets {
         if d.team_id.as_deref().is_none_or(str::is_empty) {
             d.team_id = Some(DEFAULT_TEAM.to_owned());
         }
-        let path = self.table_path(&d.id);
+        let path = if archs::archive(d.kind) {
+            self.archive_path(&d.id)
+        } else {
+            self.table_path(&d.id)
+        };
         if let Some(file) = file {
             d.size_bytes = i64::try_from(file.len()).unwrap_or(i64::MAX);
             let (dir, path) = (self.dataset_dir(), path.clone());

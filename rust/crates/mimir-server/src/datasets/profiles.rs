@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 
+use super::archives;
 use super::archs;
 use super::profile::{self, Options};
 use super::reads::{profile_decide, sample_proto};
@@ -20,9 +21,8 @@ use super::sample::By;
 use super::service::{caller, Datasets};
 use super::table::MAX_TABLE_BYTES;
 use super::tidy;
-use crate::auth::{self, failed_precondition};
+use crate::auth::{self, failed_precondition, internal};
 use crate::files;
-use crate::front::pass_to_go;
 
 fn now() -> i64 {
     SystemTime::now()
@@ -32,8 +32,7 @@ fn now() -> i64 {
 
 impl Datasets {
     /// Go's `ProfileDataset`: a table dataset described. Photos, sounds
-    /// and text have no table, so their profile is empty. A photo table's
-    /// archive is read by the Go server.
+    /// and text have no table, so their profile is empty.
     pub(super) async fn profile_dataset(
         &self,
         ctx: Ctx,
@@ -43,12 +42,8 @@ impl Datasets {
         let db = self.db().await?;
         let d = self.owned(&db, p, &req.id).await?;
         let mut res = pb::ProfileDatasetResponse::default();
-        match d.kind {
-            archs::TABLE => {}
-            archs::PHOTO_TABLE => {
-                return Err(pass_to_go(&ctx, "A photo table isn't profiled here yet."));
-            }
-            _ => return Ok(res),
+        if !matches!(d.kind, archs::TABLE | archs::PHOTO_TABLE) {
+            return Ok(res);
         }
         let Some(b) = self.read(&d.id).await else {
             return Err(Error::new(
@@ -56,24 +51,25 @@ impl Datasets {
                 format!("The rows of {} are missing from the server.", d.name),
             ));
         };
-        let answer = d.target;
         let profiled = files::work(b.len(), move || {
+            let b = if d.kind == archs::PHOTO_TABLE {
+                archives::table(&b).map_err(|e| internal("read dataset", e))?
+            } else {
+                b
+            };
             let o = Options {
-                answer: &answer,
+                answer: &d.target,
                 now: now(),
                 read: &[],
             };
-            profile::of(&b, &o)
-        });
-        match profiled.await {
-            Ok(pr) => res.profile = Some(pr),
-            Err(e) => {
-                return Err(Error::new(
+            profile::of(&b, &o).map_err(|e| {
+                Error::new(
                     failed_precondition(),
                     format!("The rows of {} couldn't be read: {e}", d.name),
-                ))
-            }
-        }
+                )
+            })
+        });
+        res.profile = Some(profiled.await?);
         Ok(res)
     }
 

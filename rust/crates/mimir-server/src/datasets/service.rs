@@ -21,6 +21,7 @@ use mimir_store as tables;
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
+use super::archives;
 use super::archs::{self, Shape, Trait};
 use super::fixes;
 use super::sources;
@@ -31,7 +32,6 @@ use crate::connections::service::Connections;
 use crate::csv;
 use crate::db::Database;
 use crate::files;
-use crate::front::pass_to_go;
 use crate::secret::SecretBox;
 
 kakarot::grpc_service!(pub DatasetService = "mimir.v1.DatasetService");
@@ -215,8 +215,7 @@ impl Datasets {
     }
 
     /// Go's `GetDataset`, with its first rows, and for a dataset from a
-    /// history or an order forecast what it was made from. A photo table
-    /// goes to the Go server, which reads its archive.
+    /// history or an order forecast what it was made from.
     async fn get_dataset(
         &self,
         ctx: Ctx,
@@ -227,9 +226,6 @@ impl Datasets {
         let d = self.owned(&db, p, &req.id).await?;
         let usage = store::uses(&db, p.team(), Some(&d.id)).await?;
         let origin = store::origin(&d, &usage);
-        if d.kind == archs::PHOTO_TABLE {
-            return Err(pass_to_go(&ctx, "A photo table isn't served here yet."));
-        }
         let customs = store::customs(&db).await?;
         let mut dataset = self.proto(d.clone(), &customs);
         dataset.origin = origin.to_owned();
@@ -258,17 +254,18 @@ impl Datasets {
         } else if origin == ORIGIN_FORECAST {
             sources::made_from_queries(&db, p, &mut res, &usage.uses).await?;
         }
-        if d.kind == archs::TABLE {
-            if let Some(rows) = self.first_rows(&d.id, 5).await {
-                res.sample = rows.into_iter().map(|values| pb::Row { values }).collect();
-            }
-        }
+        let rows = match d.kind {
+            archs::TABLE => self.first_rows(&d.id, 5).await,
+            archs::PHOTO_TABLE => self.first_photo_rows(&d.id, 5).await,
+            _ => None,
+        };
+        let rows = rows.unwrap_or_default().into_iter();
+        res.sample = rows.map(|values| pb::Row { values }).collect();
         Ok(res)
     }
 
     /// Go's `ListDatasetRows`: a page of a table's rows, or of those a
     /// finding picks, or the start of a text. Photos and sounds have none.
-    /// A photo table's rows are paged by the Go server.
     async fn list_dataset_rows(
         &self,
         ctx: Ctx,
@@ -286,13 +283,7 @@ impl Datasets {
         let limit = usize::try_from(limit).unwrap_or(50);
         let mut res = pb::ListDatasetRowsResponse::default();
         match d.kind {
-            archs::TABLE | archs::TEXT => {}
-            archs::PHOTO_TABLE => {
-                return Err(pass_to_go(
-                    &ctx,
-                    "A photo table's rows aren't served here yet.",
-                ));
-            }
+            archs::TABLE | archs::PHOTO_TABLE | archs::TEXT => {}
             _ => return Ok(res), // photos and sounds have no rows to show
         }
         let Some(b) = self.read(&d.id).await else {
@@ -308,9 +299,17 @@ impl Datasets {
             return Ok(res);
         }
         let picked = req.r#match.filter(|m| !m.finding.is_empty());
-        let (header, rows, total) = files::work(b.len(), move || match &picked {
-            Some(m) => fixes::matched_rows(&b, m, offset, limit),
-            None => Ok(page(&b, offset, limit)),
+        let photos = d.kind == archs::PHOTO_TABLE;
+        let (header, rows, total) = files::work(b.len(), move || {
+            let b = if photos {
+                archives::table(&b).map_err(|e| internal("read dataset", e))?
+            } else {
+                b
+            };
+            match &picked {
+                Some(m) => fixes::matched_rows(&b, m, offset, limit),
+                None => Ok(page(&b, offset, limit)),
+            }
         })
         .await?;
         res.columns = header;
@@ -449,6 +448,16 @@ impl Datasets {
         }
         let b = self.read(id).await?;
         Some(files::work(b.len(), move || sample(&b, n)).await)
+    }
+
+    /// [`Datasets::first_rows`] of a photo table, whose table is in its
+    /// ZIP; None for one that can't be read.
+    async fn first_photo_rows(&self, id: &str, n: usize) -> Option<Vec<Vec<String>>> {
+        let zip = self.read(id).await?;
+        files::work(zip.len(), move || {
+            archives::table(&zip).ok().map(|b| sample(&b, n))
+        })
+        .await
     }
 }
 
@@ -674,10 +683,7 @@ pub fn paths(svc: &grpcx::Service<DatasetService>) -> Vec<String> {
 /// [`crate::front::Front::partly`]).
 pub fn partly() -> Vec<String> {
     [
-        "GetDataset",
-        "ListDatasetRows",
         "TestQuery",
-        "ProfileDataset",
         "ProfileData",
         "CreateDataset",
         "CheckDataset",
