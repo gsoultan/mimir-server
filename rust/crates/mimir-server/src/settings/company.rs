@@ -18,6 +18,7 @@ use crate::auth::internal;
 use crate::connections::{conns, fetch, own, source, store as saved};
 use crate::csv;
 use crate::db::Database;
+use crate::log;
 use crate::secret::SecretBox;
 
 /// How long the query may take.
@@ -126,7 +127,7 @@ pub async fn now(db: &Database, secrets: Option<&SecretBox>) -> Vec<DayOff> {
             Unread::Why(why) | Unread::NotHere(why) => why,
             Unread::Failed(e) => e.message,
         };
-        eprintln!("company days off: can't read them: {why}");
+        log::warn("company days off: can't read them", &[("why", why.into())]);
         Vec::new()
     })
 }
