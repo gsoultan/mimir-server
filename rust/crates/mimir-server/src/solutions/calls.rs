@@ -34,7 +34,7 @@ use super::store::{self, Solution};
 use crate::accounts::service::{actor, clean_name};
 use crate::accounts::store::new_id;
 use crate::asking::Stopping;
-use crate::auth::{failed_precondition, internal, rate_limited, Principal};
+use crate::auth::{failed_precondition, rate_limited, Principal};
 use crate::background::Queue;
 use crate::benchmarks::store::now;
 use crate::files;
@@ -54,14 +54,14 @@ const LONGEST_ABOUT: usize = 80;
 const NOTHING: &str = "Add a question, or a step that puts the columns together.";
 
 /// The solution calls beside a runner.
-pub(crate) struct Solved {
-    solutions: Solutions,
+pub struct Solved {
+    pub(crate) solutions: Solutions,
     queue: Queue,
 }
 
 impl Solutions {
     /// These calls, for the runner that `queue` wakes.
-    pub(crate) fn beside(&self, queue: Queue) -> Rc<Solved> {
+    pub fn beside(&self, queue: Queue) -> Rc<Solved> {
         Rc::new(Solved {
             solutions: self.clone(),
             queue,
@@ -94,7 +94,9 @@ fn fields(name: &str, about: &str) -> Result<(String, String)> {
     let name = clean_name("solution", name)?;
     let about = about.trim();
     if about.chars().count() > LONGEST_ABOUT {
-        return Err(invalid(format!("Say what each row is in under {LONGEST_ABOUT} letters, such as \"a machine\".")));
+        return Err(invalid(format!(
+            "Say what each row is in under {LONGEST_ABOUT} letters, such as \"a machine\"."
+        )));
     }
     Ok((name, about.to_owned()))
 }
@@ -365,9 +367,7 @@ impl Solved {
         let run = queue::start(db, &s.data, &sol.row.id, upload, &actor(p))
             .await
             .map_err(|e| refused(e, "It's already waiting to run."))?;
-        s.record
-            .audit(p, "solution.run", &sol.row.name, what)
-            .await;
+        s.record.audit(p, "solution.run", &sol.row.name, what).await;
         self.queue.kick();
         Ok(run)
     }

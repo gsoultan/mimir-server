@@ -4,7 +4,6 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-
 //! Solutions kept and changed, and the queue of their runs, as
 //! internal/store's solutions.go keeps it: a run's status says whether it
 //! waits, runs or ended.
@@ -13,9 +12,7 @@ use chrono::{DateTime, Utc};
 use kakarot::Result;
 use mimir_store as tables;
 use serde_json::{json, Value};
-use stormbreaker::aio::{
-    AsyncCrud as _, AsyncDatabase as _, AsyncExecutor, AsyncTransaction as _,
-};
+use stormbreaker::aio::{AsyncCrud as _, AsyncDatabase as _, AsyncExecutor, AsyncTransaction as _};
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 use stormbreaker::shard::{Reaches, Unsharded};
@@ -26,9 +23,7 @@ use crate::auth::internal;
 use crate::benchmarks::store::now;
 use crate::datasets::fixes::write_file_atomic;
 use crate::files;
-use crate::scorings::models::{
-    JOB_CANCELLED, JOB_FAILED, JOB_QUEUED, JOB_RUNNING, JOB_SUCCEEDED,
-};
+use crate::scorings::models::{JOB_CANCELLED, JOB_FAILED, JOB_QUEUED, JOB_RUNNING, JOB_SUCCEEDED};
 
 use tables::Solution as Kept;
 use tables::SolutionRun as Row;

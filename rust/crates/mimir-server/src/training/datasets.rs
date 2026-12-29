@@ -29,7 +29,8 @@ use crate::datasets::reads::ReadFailed;
 use crate::datasets::schema::Column;
 use crate::datasets::{blank, cleanup, store};
 use crate::files;
-use crate::models::store::{link_or_copy, now};
+use crate::models::store::now;
+use crate::models::weights::link_or_copy;
 use crate::storage;
 use crate::text::go_quote;
 

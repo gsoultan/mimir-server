@@ -8,15 +8,17 @@
 //! CSV, JSON, Excel or PDF files, as internal/api/solutionsbuilt.go does, and the
 //! standard one under /api/v2, as internal/api/solutionapi.go does.
 
+use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use chrono::{SecondsFormat, SubsecRound};
-use kakarot::{Code, Error, Result};
+use kakarot::{Code, Ctx, Error, Result};
 use kinetio_http::protobuf::Message as _;
 use kinetio_http::stream::BodyReader;
 use kinetio_http::{Request, StatusCode};
+use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
@@ -25,24 +27,32 @@ use super::fields::{self, Field, Saved};
 use super::reply::{file_name, json_value, Body, Make, Reply};
 use super::report::{About, Report};
 use crate::auth::{failed_precondition, internal, Principal};
+use crate::connections::json::{self, Json};
 use crate::csv::Record;
-use crate::files;
 use crate::rows::Rows;
 use crate::scorings::models::JOB_SUCCEEDED;
 use crate::settings::gojson::{quote, Obj};
 use crate::settings::store as settings;
+use crate::solutions::calls::Solved;
 use crate::solutions::cond::eq_fold;
 use crate::solutions::lookup::cell;
+use crate::solutions::plan::COL_PROBLEM;
 use crate::solutions::service::{no_run, run_proto, Solutions};
 use crate::solutions::shape::shape_name;
+use crate::solutions::sources::MAX_CSV_BYTES;
 use crate::solutions::steps;
 use crate::solutions::store::{self, Solution};
+use crate::uploads::patience;
+use crate::{files, multipart};
 
 /// The largest body read here: a solution's fields. What is past it is
 /// left, as Go's `io.LimitReader` leaves it.
 const MAX_BODY: usize = 1 << 20;
 
-/// How long that body may take to arrive.
+/// The largest body of rows to answer read here.
+const MAX_ROWS_BODY: usize = 8 << 20;
+
+/// How long those bodies may take to arrive.
 const BODY_WAIT: Duration = Duration::from_secs(60);
 
 fn removed() -> Error {
@@ -495,7 +505,7 @@ pub async fn fields(
     let sol = s.owned(&db, p, id).await?;
     let run = latest(&db, &sol).await?;
     if let Some(body) = set {
-        let set = Saved::sent(&read_body(body).await)?;
+        let set = Saved::sent(&read_body(body, MAX_BODY).await)?;
         settings::set(
             &db,
             s.secrets.as_ref(),
@@ -512,12 +522,165 @@ pub async fn fields(
     Ok(Reply::json(StatusCode::OK, o.end()))
 }
 
-/// The start of a call's body, up to [`MAX_BODY`]; what came of it when it
-/// stops short, which then fails to read as JSON.
-async fn read_body(mut body: BodyReader) -> Vec<u8> {
+/// Go's `SolutionRunsHandler`: a whole list to run the solution on, as the
+/// body or as a form's field "file".
+pub async fn runs(
+    s: &Solved,
+    ctx: &Ctx,
+    req: &Request<'_>,
+    body: BodyReader,
+    p: &Principal,
+    id: &str,
+) -> Result<Reply> {
+    let db = s.solutions.db().await?;
+    let sol = s.solutions.owned(&db, p, id).await?;
+    let mut sent = whole(req, body).await.ok_or_else(|| {
+        Error::new(
+            Code::INVALID,
+            format!(
+                "That file is too big. Lists up to {} MB work here.",
+                MAX_CSV_BYTES >> 20
+            ),
+        )
+    })?;
+    let kind = req.header("content-type").unwrap_or("");
+    if kind.starts_with("multipart/") {
+        let Some(at) = multipart::file(kind, &sent, "file") else {
+            return Err(Error::new(
+                Code::INVALID,
+                "Send the list in a form field called file.",
+            ));
+        };
+        sent.truncate(at.end);
+        sent.drain(..at.start);
+    }
+    let rows = s.sent_list(ctx, p, &sol, sent).await?;
+    let run = s.begin(&db, p, &sol, Some(rows)).await?;
+    Ok(Reply::new(
+        StatusCode::ACCEPTED,
+        "application/json",
+        Body::Whole(run_proto(&run).encode_json_to_vec()),
+    ))
+}
+
+/// A list's whole body; none when it is too big or stops short.
+async fn whole(req: &Request<'_>, mut body: BodyReader) -> Option<Vec<u8>> {
+    // The largest list, and what a form puts around one.
+    let most = MAX_CSV_BYTES + (1 << 20);
+    let said = req.header("content-length");
+    let said = said.and_then(|v| v.trim().parse::<usize>().ok());
+    if said.is_some_and(|n| n > most) {
+        return None;
+    }
     let mut out = Vec::new();
     let read = async {
-        while out.len() < MAX_BODY {
+        loop {
+            match body.read(&mut out).await {
+                Ok(0) => return true,
+                Ok(_) if out.len() <= most => {}
+                _ => return false,
+            }
+        }
+    };
+    let limit = u64::try_from(said.unwrap_or(most)).unwrap_or(u64::MAX);
+    let read = kinetio::time::timeout(patience(limit), read).await;
+    matches!(read, Ok(true)).then_some(out)
+}
+
+/// Go's `SolutionAnswersV2Handler`: rows answered straight away, nothing
+/// kept.
+pub async fn answers(s: &Solved, body: BodyReader, p: &Principal, id: &str) -> Result<Reply> {
+    let db = s.solutions.db().await?;
+    let sol = s.solutions.owned(&db, p, id).await?;
+    let sent = rows_sent(&read_body(body, MAX_ROWS_BODY).await).ok_or_else(|| {
+        Error::new(
+            Code::INVALID,
+            "Send the rows as JSON: {\"rows\": [{\"customer_id\": \"...\"}]}.",
+        )
+    })?;
+    let out = s.answer_rows(&db, &sol, sent).await?;
+    let columns = out.columns.iter().filter(|c| *c != COL_PROBLEM);
+    let header: Vec<String> = columns.cloned().collect();
+    let cells = |a: &pb::SolutionAnswer| -> Vec<String> {
+        let cell = |c: &String| a.values.get(c).cloned().unwrap_or_default();
+        header.iter().map(cell).collect()
+    };
+    let rows: Vec<Vec<String>> = out.answers.iter().map(cells).collect();
+    let saved = saved(&s.solutions, &db, &sol).await?;
+    let all = fields::build(sol.steps(), &header, &rows, &saved, &out.main);
+    let mut data = String::from("[");
+    for (i, (row, a)) in rows.iter().zip(&out.answers).enumerate() {
+        if i > 0 {
+            data.push(',');
+        }
+        fields::row_json(&all, row, &mut data);
+        // What went wrong comes last.
+        data.pop();
+        if !data.ends_with('{') {
+            data.push(',');
+        }
+        let problem = match a.problem.as_str() {
+            "" => "null".to_owned(),
+            why => quote(why),
+        };
+        data.push_str(&format!("\"problem\":{problem}}}"));
+    }
+    data.push(']');
+    let count = i64::try_from(rows.len()).unwrap_or(i64::MAX);
+    let meta = Obj::new().int("rows", count).str("solutionId", &sol.row.id);
+    let o = Obj::new()
+        .raw("data", &data)
+        .raw("fields", &fields::fields_json(&all))
+        .raw("meta", &meta.end());
+    Ok(Reply::json(StatusCode::OK, o.end()))
+}
+
+/// The rows of `{"rows": [{"column": value}]}`, each value as a cell; none
+/// when it isn't that.
+fn rows_sent(body: &[u8]) -> Option<Vec<HashMap<String, String>>> {
+    let sent = match json::decode(body).ok()? {
+        Json::Object(sent) => sent,
+        Json::Null => return Some(Vec::new()),
+        _ => return None,
+    };
+    // Go takes a field's name in any case.
+    let rows = sent
+        .into_iter()
+        .rfind(|(name, _)| name.eq_ignore_ascii_case("rows"));
+    let rows = match rows {
+        None | Some((_, Json::Null)) => return Some(Vec::new()),
+        Some((_, Json::List(rows))) => rows,
+        Some(_) => return None,
+    };
+    rows.into_iter()
+        .map(|row| match row {
+            Json::Null => Some(HashMap::new()),
+            Json::Object(row) => Some(row.into_iter().map(|(k, v)| (k, cell_of(v))).collect()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A JSON value as a cell: a number as written, true or false, null as
+/// empty. Go's `cellOf`.
+fn cell_of(v: Json) -> String {
+    match v {
+        Json::Null => String::new(),
+        Json::Text(s) | Json::Number(s) => s,
+        v => {
+            let mut out = String::new();
+            v.write(&mut out);
+            out
+        }
+    }
+}
+
+/// The start of a call's body, up to `most`; what came of it when it stops
+/// short, which then fails to read as JSON.
+async fn read_body(mut body: BodyReader, most: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let read = async {
+        while out.len() < most {
             match body.read(&mut out).await {
                 Ok(n) if n > 0 => {}
                 _ => break,
@@ -526,6 +689,34 @@ async fn read_body(mut body: BodyReader) -> Vec<u8> {
     };
     // Slower than this reads as cut short.
     let _ = kinetio::time::timeout(BODY_WAIT, read).await;
-    out.truncate(MAX_BODY);
+    out.truncate(most);
     out
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_come_as_go_reads_them() {
+        let sent = br#"{"Rows":[{"id":"a","n":1.50,"yes":true,"no":null,"l":[1,"x"]},null]} left"#;
+        let rows = rows_sent(sent).unwrap();
+        let cell = |k: &str| rows[0][k].as_str();
+        assert_eq!((cell("id"), cell("n"), cell("yes")), ("a", "1.50", "true"));
+        assert_eq!((cell("no"), cell("l")), ("", "[1,\"x\"]"));
+        assert_eq!((rows.len(), rows[1].len()), (2, 0));
+        for none in ["{}", "null", r#"{"rows":null}"#] {
+            assert_eq!(rows_sent(none.as_bytes()), Some(Vec::new()), "{none}");
+        }
+        for bad in [
+            "",
+            "[]",
+            r#"{"rows":{}}"#,
+            r#"{"rows":[1]}"#,
+            r#"{"rows":["#,
+        ] {
+            assert_eq!(rows_sent(bad.as_bytes()), None, "{bad}");
+        }
+    }
 }

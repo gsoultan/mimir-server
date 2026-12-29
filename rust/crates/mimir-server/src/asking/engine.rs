@@ -19,6 +19,7 @@ use mimir_cluster::{Pool, Question};
 use mimir_runtime::{Answer, Cache, Cancel, Reply};
 
 use super::model::Ready;
+use super::pullers::Pullers;
 use crate::files;
 
 /// Go's `DefaultModelCacheBytes`: how many bytes of models stay loaded.
@@ -71,6 +72,7 @@ struct Inner {
     /// The loads going on, by model and weights: whoever needs one waits
     /// for it without a thread of its own.
     loading: Mutex<HashMap<(String, String), Vec<oneshot::Sender<()>>>>,
+    pullers: Pullers,
 }
 
 /// The models of this server, shared by all its cores.
@@ -157,6 +159,7 @@ impl Engine {
             cache: Cache::new(o.cache_bytes),
             pool: o.pool,
             loading: Mutex::default(),
+            pullers: Pullers::default(),
         }))
     }
 
@@ -172,6 +175,11 @@ impl Engine {
     /// Whether this process runs models itself.
     pub fn local(&self) -> bool {
         self.0.local
+    }
+
+    /// The models that pull details out of text, read so far.
+    pub(super) fn pullers(&self) -> &Pullers {
+        &self.0.pullers
     }
 
     /// The data folder.
@@ -384,6 +392,7 @@ impl Engine {
     /// Lets go of a model whose weights changed or that was deleted.
     pub fn forget(&self, key: &str) {
         self.0.cache.forget(key);
+        self.0.pullers.forget(key);
         if let Some(pool) = &self.0.pool {
             pool.forget(key, "");
         }

@@ -10,19 +10,24 @@
 //!
 //! Served: `UpdateAlerts`, `SendTestAlert`, `UpdateRetention`, `GetCompanyDaysOff`,
 //! `UpdateCompanyDaysOff`, `GetSetupState`, `CheckDatabase` and, once the
-//! server has its owner, `Setup`. The rest of `SettingsService` stays
-//! with the Go server, which keeps what it reads in its memory or reads
-//! what the query builder can't say; docs/rust-port.md says call by call.
+//! server has its owner, `Setup`; on a server that stands alone also the
+//! update calls ([`super::updates`]) and `GetAbout` ([`super::about`]). The
+//! rest of `SettingsService` stays with the Go server, which keeps what it
+//! reads in its memory or reads what the query builder can't say;
+//! docs/rust-port.md says call by call.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
+use super::about::{self, WorkerVersions};
 use super::company::{self, Unread};
 use super::daysoff::{self, DayOff};
+use super::updates::{self, Upkeep};
 use super::{
     store, CompanyDaysOff, Email, Retention, Telegram, DAYS_OFF_NONE, DAYS_OFF_QUERY,
     DAYS_OFF_UPLOAD, DEFAULT_RETENTION, KEY_COMPANY_DAYS_OFF, KEY_EMAIL, KEY_RETENTION,
@@ -51,7 +56,7 @@ const TEST_ALERT: std::time::Duration = std::time::Duration::from_secs(20);
 #[derive(Clone)]
 pub struct Settings {
     pub(super) db: Database,
-    pub(super) record: Recorder,
+    pub(crate) record: Recorder,
     pub(super) secrets: Option<SecretBox>,
     /// The saved connections, for the company's days off read by a query.
     conns: Connections,
@@ -59,8 +64,12 @@ pub struct Settings {
     first: Option<(Accounts, Opening)>,
     /// The sign-in providers, as this core knows them.
     pub(crate) sso: Client,
+    /// The server's own updates, on one that stands alone.
+    pub(super) upkeep: Option<Arc<Upkeep>>,
+    /// The connected workers' versions, for `GetAbout`.
+    workers: Option<WorkerVersions>,
     /// Sends the test alerts, as real ones are sent.
-    notifier: Notifier,
+    pub(super) notifier: Notifier,
 }
 
 impl Settings {
@@ -81,6 +90,22 @@ impl Settings {
             first: None,
             sso: Client::new(),
             notifier,
+            upkeep: None,
+            workers: None,
+        }
+    }
+
+    /// The same calls and those of a server that looks after itself: its
+    /// updates and what it is built on.
+    pub fn upkeep(self, upkeep: Option<Arc<Upkeep>>) -> Settings {
+        Settings { upkeep, ..self }
+    }
+
+    /// Who knows the connected workers' versions.
+    pub fn worker_versions(self, workers: WorkerVersions) -> Settings {
+        Settings {
+            workers: Some(workers),
+            ..self
         }
     }
 
@@ -121,6 +146,10 @@ impl Settings {
             "UpdateCompanyDaysOff",
             endpoint(&s, Settings::update_company_days_off),
         );
+        if let Some(upkeep) = &self.upkeep {
+            updates::serve(&s, upkeep, settings);
+            about::serve(&s, self.workers.clone(), settings);
+        }
         super::signin::service(&s, guard)
     }
 
@@ -251,7 +280,7 @@ impl Settings {
         }
     }
 
-    async fn load_retention(&self, db: &AsyncPgDb) -> Result<Retention> {
+    pub(crate) async fn load_retention(&self, db: &AsyncPgDb) -> Result<Retention> {
         let raw = store::get(db, None, KEY_RETENTION).await?;
         if raw.is_empty() {
             return Ok(DEFAULT_RETENTION);
@@ -481,7 +510,7 @@ pub(super) fn on_off(b: bool) -> &'static str {
     }
 }
 
-fn email_proto(e: &Email) -> pb::EmailAlerts {
+pub(crate) fn email_proto(e: &Email) -> pb::EmailAlerts {
     pb::EmailAlerts {
         enabled: e.enabled,
         host: e.host.clone(),
@@ -494,7 +523,7 @@ fn email_proto(e: &Email) -> pb::EmailAlerts {
     }
 }
 
-fn telegram_proto(t: &Telegram) -> pb::TelegramAlerts {
+pub(crate) fn telegram_proto(t: &Telegram) -> pb::TelegramAlerts {
     pb::TelegramAlerts {
         enabled: t.enabled,
         bot_token: String::new(),

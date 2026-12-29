@@ -280,12 +280,19 @@ fn a_link_from_elsewhere_has_to_be_encrypted() {
     let https = ("x-forwarded-proto", "https");
     assert_eq!(link(console.addr, &token, &[heard, https]).0, "1");
     drop(console);
-    let options = Options {
+    let leave = Options {
         allow_plain: true,
         ..Options::default()
     };
-    let console = Console::start(&url, options, "127.0.0.1");
-    assert_eq!(link(console.addr, &token, &[heard]).0, "1");
+    let own = Options {
+        tls: true,
+        ..Options::default()
+    };
+    for options in [leave, own] {
+        let console = Console::start(&url, options, "127.0.0.1");
+        assert_eq!(link(console.addr, &token, &[heard]).0, "1");
+    }
+    let console = Console::start(&url, Options::default(), "");
     answered(
         console.addr,
         &p.owner,
@@ -649,4 +656,120 @@ fn a_database_is_read_by_the_worker_beside_it() {
     drop(console);
     own.batch_execute("DROP DATABASE IF EXISTS mimir_workers_outside WITH (FORCE)")
         .unwrap();
+}
+
+/// The rows a dataset keeps, as the server stored them.
+fn stored(console: &Console, id: &str) -> Vec<u8> {
+    let kept = console.data.join("datasets").join(format!("{id}.csv"));
+    std::fs::read(&kept).unwrap_or_else(|e| panic!("{}: {e}", kept.display()))
+}
+
+#[test]
+fn a_dataset_is_read_through_workers_even_when_one_drops() {
+    let Some(url) = database() else { return };
+    let _one_at_a_time = serial();
+    let outside = with_database(&url, "mimir_workers_big");
+    let mut own = dbio_postgres::Conn::connect(&url).unwrap();
+    let gone = "DROP DATABASE IF EXISTS mimir_workers_big WITH (FORCE)";
+    own.batch_execute(gone).unwrap();
+    own.batch_execute("CREATE DATABASE mimir_workers_big")
+        .unwrap();
+    dbio_postgres::Conn::connect(&outside)
+        .unwrap()
+        .batch_execute(
+            "CREATE TABLE visits(id int, note text, bought text);
+             INSERT INTO visits SELECT g, 'visit, number ' || g, CASE WHEN g % 3 = 0 THEN 'yes' ELSE 'no' END
+               FROM generate_series(1, 30000) g;",
+        )
+        .unwrap();
+    let p = People::new(&url);
+    let console = Console::start(&url, Options::default(), "");
+    let a = console.addr;
+    let crew = Arc::new(Crew::default());
+    let mut there = ["Left", "Right"].map(|name| {
+        let (id, token) = register(a, &p.owner, &format!("{name} {}", p.suffix));
+        let machine = Machine::start(&console.url(), &token, &crew);
+        until("the worker to join", || console.is_online(&id));
+        let on = format!(r#"{{"id":"{id}","readData":true}}"#);
+        answered(a, &p.owner, "WorkerService/SetWorkerReadData", &on);
+        (id, Some(machine))
+    });
+    let connect = |name: &str, via: &[&str]| {
+        let body = serde_json::json!({
+            "name": name,
+            "kind": "postgres",
+            "settings": { "raw": true, "via": via },
+            "secret": outside,
+        });
+        let made = answered(
+            a,
+            &p.owner,
+            "ConnectionService/CreateConnection",
+            &body.to_string(),
+        );
+        made["connection"]["id"].as_str().unwrap().to_owned()
+    };
+    let through = connect("Through", &[&there[0].0, &there[1].0]);
+    let straight = connect("Straight", &[]);
+    let create = |connection: &str, query: &str| {
+        let body = serde_json::json!({
+            "name": "Visits",
+            "kind": "DATASET_KIND_TABLE",
+            "target": "bought",
+            "connection": { "connectionId": connection },
+            "query": query,
+        });
+        let made = answered(
+            a,
+            &p.owner,
+            "DatasetService/CreateDataset",
+            &body.to_string(),
+        );
+        assert_eq!(made["dataset"]["rows"], "30000", "{made}");
+        made["dataset"]["id"].as_str().unwrap().to_owned()
+    };
+    let plain = "select id, note, bought from visits";
+    let want = stored(&console, &create(&straight, plain));
+    assert!(stored(&console, &create(&through, plain)) == want);
+
+    // The first worker leaves after it sent some rows: the second starts
+    // over, and no row is there twice.
+    let slow = format!("{plain} where id not between 9000 and 9150 or pg_sleep(0.01) is not null");
+    let id = std::thread::scope(|threads| {
+        let made = threads.spawn(|| create(&through, &slow));
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(!made.is_finished());
+        drop(there[0].1.take());
+        made.join().unwrap()
+    });
+    assert!(!console.is_online(&there[0].0) && console.is_online(&there[1].0));
+    assert!(stored(&console, &id) == want);
+
+    // Read again on demand, and looked at before it is kept.
+    answered(a, &p.owner, "DatasetService/RefreshDataset", &by_id(&id));
+    let body = serde_json::json!({
+        "connection": { "connectionId": through },
+        "query": plain,
+        "answer": "bought",
+    });
+    let look = |method: &str| answered(a, &p.owner, method, &body.to_string());
+    let shown = look("DatasetService/ProfileData");
+    assert_eq!(shown["profile"]["rows"], "30000", "{shown}");
+    let (status, body) = ask(
+        a,
+        &p.owner,
+        "DatasetService/CreateDataset",
+        &serde_json::json!({
+            "name": "Nothing",
+            "kind": "DATASET_KIND_TABLE",
+            "connection": { "connectionId": through },
+            "query": "select * from nope",
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(body["message"].as_str().unwrap().contains("relation"));
+    drop(there);
+    drop(console);
+    own.batch_execute(gone).unwrap();
 }

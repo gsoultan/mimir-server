@@ -14,8 +14,8 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use kakarot::Error;
 use crate::text::go_quote;
+use kakarot::Error;
 use mimir_runtime::Cancel;
 use mimir_store::SolutionRun;
 use stormbreaker::driver::postgres::AsyncPgDb;
@@ -569,7 +569,10 @@ async fn place(data: &str, run: &SolutionRun) -> io::Result<()> {
 
 /// Removes what an unfinished run wrote.
 async fn remove_parts(data: &str, run: &SolutionRun) {
-    let parts: Vec<PathBuf> = store::made(data, run).iter().map(|p| store::part(p)).collect();
+    let parts: Vec<PathBuf> = store::made(data, run)
+        .iter()
+        .map(|p| store::part(p))
+        .collect();
     files::aside(move || {
         for at in parts {
             let _ = std::fs::remove_file(at);
@@ -616,7 +619,11 @@ mod tests {
     #[test]
     fn ids_are_written_with_where_they_are() {
         let at = std::env::temp_dir().join(format!("mimir-keys-{}", std::process::id()));
-        let ids = [("a".to_owned(), 5), ("a".to_owned(), 9), ("b\"".to_owned(), 7)];
+        let ids = [
+            ("a".to_owned(), 5),
+            ("a".to_owned(), 9),
+            ("b\"".to_owned(), 7),
+        ];
         assert_eq!(write_keys(&at, &ids).unwrap(), 2);
         let text = std::fs::read_to_string(&at).unwrap();
         assert_eq!(text, "5\t\"a\"\n9\t\"a\"\n7\t\"b\\\"\"\n");

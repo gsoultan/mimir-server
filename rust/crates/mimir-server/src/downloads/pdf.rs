@@ -307,7 +307,7 @@ impl File {
         let size = self.starts.len();
         let mut xref = format!("xref\n0 {size}\n0000000000 65535 f \n");
         for start in self.starts.iter().skip(CATALOG) {
-            let _ = write!(xref, "{start:010} 00000 n \n");
+            let _ = writeln!(xref, "{start:010} 00000 n ");
         }
         let _ = write!(
             xref,

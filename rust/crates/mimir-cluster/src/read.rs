@@ -9,6 +9,7 @@
 //! server asks one of them, over its link, to run each read and send the
 //! rows back.
 
+use std::future::Future;
 use std::time::Duration;
 
 use kinetio::time::timeout;
@@ -49,13 +50,21 @@ pub struct Source<'a> {
     pub dsn: &'a str,
 }
 
-/// Takes the rows a worker reads.
+/// Takes the rows a worker reads, as they come.
 pub trait Rows {
     /// The columns, before any row. Called again when another worker
     /// starts the read over: what came before no longer counts.
     fn begin(&mut self, columns: Vec<String>) -> Result<(), Error>;
-    /// One row, whose cells may be taken out; `false` stops the read.
-    fn add(&mut self, row: &mut [String]) -> bool;
+
+    /// The most rows wanted at once; none stops the read.
+    fn room(&self) -> usize {
+        usize::MAX
+    }
+
+    /// Takes rows, each as wide as the columns. No more are read ahead
+    /// than a few replies while this works, so it may take its time; but
+    /// the worker's link waits with it, and [`READ_LIMIT`] goes on.
+    fn add(&mut self, rows: Vec<Vec<String>>) -> impl Future<Output = ()>;
 }
 
 /// How far a read came.
@@ -81,8 +90,8 @@ impl Pool {
         let task = read_task(source, "rows", query, &[]);
         let mut found = String::new();
         let mut width = 0;
-        self.read_through(source, task, |reply, first| {
-            take_rows(reply, first, &mut width, rows, &mut found)
+        self.read_through(source, task, async |reply, first| {
+            take_rows(reply, first, &mut width, rows, &mut found).await
         })
         .await?;
         Ok(found)
@@ -98,7 +107,8 @@ impl Pool {
         arg: &[u8],
     ) -> Result<Vec<u8>, Error> {
         let mut out = Vec::new();
-        self.read_through(source, read_task(source, op, query, arg), |reply, _| {
+        let task = read_task(source, op, query, arg);
+        self.read_through(source, task, async |reply, _| {
             if !reply.done {
                 return Err(Error::BadReply("the worker answered in parts".to_owned()));
             }
@@ -117,7 +127,7 @@ impl Pool {
         &self,
         source: &Source<'_>,
         task: pb::ReadTask,
-        mut take: impl FnMut(pb::ReadReply, bool) -> Taken,
+        mut take: impl AsyncFnMut(pb::ReadReply, bool) -> Taken,
     ) -> Result<(), Error> {
         if !OPS.contains(&task.op.as_str()) {
             return Err(Error::BadQuery(format!("a worker can't {:?}", task.op)));
@@ -141,7 +151,7 @@ impl Pool {
         &self,
         mut slot: Slot,
         mut task: pb::ReadTask,
-        take: &mut impl FnMut(pb::ReadReply, bool) -> Taken,
+        take: &mut impl AsyncFnMut(pb::ReadReply, bool) -> Taken,
     ) -> Result<Attempt, Error> {
         task.task_id = slot.id();
         let limit = self.0.options.read_limit;
@@ -163,7 +173,7 @@ impl Pool {
                         Error::Failed(reply.error)
                     });
                 }
-                if take(reply, std::mem::take(&mut first))? {
+                if take(reply, std::mem::take(&mut first)).await? {
                     return Ok(());
                 }
                 if last {
@@ -191,8 +201,8 @@ fn read_task(source: &Source<'_>, op: &str, query: &str, arg: &[u8]) -> pb::Read
 }
 
 /// Hands on the rows of one reply; whether that is all.
-fn take_rows(
-    mut reply: pb::ReadReply,
+async fn take_rows(
+    reply: pb::ReadReply,
     first: bool,
     width: &mut usize,
     rows: &mut impl Rows,
@@ -205,19 +215,28 @@ fn take_rows(
             ));
         }
         *width = reply.columns.len();
-        rows.begin(std::mem::take(&mut reply.columns))?;
+        rows.begin(reply.columns)?;
     }
-    if !reply.cells.len().is_multiple_of((*width).max(1)) {
+    let wide = (*width).max(1);
+    if !reply.cells.len().is_multiple_of(wide) {
         return Err(Error::BadReply(format!(
             "the worker sent {} cells for rows of {width}",
             reply.cells.len()
         )));
     }
-    for row in reply.cells.chunks_exact_mut((*width).max(1)) {
-        if !rows.add(row) {
+    let mut left = reply.cells.len() / wide;
+    let mut cells = reply.cells.into_iter();
+    while left > 0 {
+        let many = rows.room().min(left);
+        if many == 0 {
             return Ok(true);
         }
+        let row = |_| cells.by_ref().take(wide).collect();
+        rows.add((0..many).map(row).collect()).await;
+        left -= many;
     }
-    *found = reply.found;
-    Ok(reply.done)
+    if reply.done {
+        *found = reply.found;
+    }
+    Ok(reply.done || rows.room() == 0)
 }

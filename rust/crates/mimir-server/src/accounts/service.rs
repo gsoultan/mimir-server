@@ -101,7 +101,11 @@ impl Recorder {
             Err(e) => Err(internal("log database", e)),
         };
         if let Err(e) = done {
-            eprintln!("mimir-server-rs: audit {action} failed: {e:?}");
+            let fields = [
+                ("action", action.into()),
+                ("error", format!("{e:?}").into()),
+            ];
+            crate::log::error("audit failed", &fields);
         }
     }
 
@@ -1225,7 +1229,7 @@ impl Accounts {
     }
 }
 
-fn two_factor_policy(n: i32) -> pb::TwoFactorPolicy {
+pub(crate) fn two_factor_policy(n: i32) -> pb::TwoFactorPolicy {
     match n {
         1 => pb::TwoFactorPolicy::Optional,
         2 => pb::TwoFactorPolicy::Admins,

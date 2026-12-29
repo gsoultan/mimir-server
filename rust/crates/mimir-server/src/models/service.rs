@@ -29,10 +29,10 @@ use super::store::{self, CaseWrite, VersionDelete};
 use crate::accounts::service::{actor, clean_name, timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal};
 use crate::csv;
+use crate::datasets::archives::rows_in;
 use crate::datasets::archs::{PHOTO_TABLE, TABLE};
 use crate::db::Database;
 use crate::files;
-use crate::front::pass_to_go;
 use crate::text::go_quote;
 
 kakarot::grpc_service!(pub ModelService = "mimir.v1.ModelService");
@@ -417,8 +417,7 @@ impl Models {
     }
 
     /// Go's `GetModelExample`: one row of the examples the model learned
-    /// from, by the columns it asks for. A photo table's is read by the Go
-    /// server, which opens its archive.
+    /// from, by the columns it asks for.
     async fn get_model_example(
         &self,
         ctx: Ctx,
@@ -434,12 +433,7 @@ impl Models {
         let Ok(b) = files::dataset(&self.data, &d.id).await else {
             return Ok(res);
         };
-        if d.kind == PHOTO_TABLE {
-            return Err(pass_to_go(
-                &ctx,
-                "A photo table's examples aren't read here yet.",
-            ));
-        }
+        let b = rows_in(d.kind, b).await?;
         let target = d.target.clone();
         let (header, row) =
             files::work(b.len(), move || random_row(&b, &target, &mut Pick::new())).await;
@@ -561,7 +555,13 @@ impl Models {
     }
 
     /// Go's `trialChanged`: the audit log and a `model.updated` event.
-    async fn trial_changed(&self, db: &AsyncPgDb, p: &Principal, m: &tables::MlModel, how: &str) {
+    pub(crate) async fn trial_changed(
+        &self,
+        db: &AsyncPgDb,
+        p: &Principal,
+        m: &tables::MlModel,
+        how: &str,
+    ) {
         self.record.audit(p, "model.trial", &m.name, how).await;
         let mut ev = event::model_event(m, p);
         if proto::trial_on(m) {
@@ -741,7 +741,7 @@ impl Models {
 
     /// Go's `caseModel`: a model that known answers and test questions
     /// suit, and its type.
-    async fn case_model(
+    pub(crate) async fn case_model(
         &self,
         db: &AsyncPgDb,
         p: &Principal,
@@ -779,19 +779,7 @@ impl Models {
         let (m, _) = self.case_model(&db, p, &req.model_id).await?;
         let ks = store::known_answers(&db, &m.id).await?;
         Ok(pb::ListKnownAnswersResponse {
-            known_answers: ks
-                .iter()
-                .map(|k| pb::KnownAnswer {
-                    id: k.id.clone(),
-                    r#match: fields_of(&k.match_),
-                    label: k.label.clone(),
-                    value: k.value,
-                    note: k.note.clone(),
-                    hits: k.hits,
-                    last_hit_time: k.last_hit_time.map(timestamp),
-                    create_time: Some(timestamp(k.create_time)),
-                })
-                .collect(),
+            known_answers: ks.iter().map(known_proto).collect(),
         })
     }
 
@@ -826,7 +814,7 @@ impl Models {
         let who = actor(p);
         let saved = store::save_test_question(
             &db,
-            store::NewQuestion {
+            store::NewCase {
                 id: &q.id,
                 model_id: &m.id,
                 fields: &fields,
@@ -1099,7 +1087,7 @@ fn equal_fold(a: &str, b: &str) -> bool {
 
 /// Go's `caseFields`: the fields of a case by the model's own column
 /// names, each trimmed, the empty ones left out.
-fn case_fields(
+pub(crate) fn case_fields(
     m: &tables::MlModel,
     fields: &HashMap<String, String>,
     what: &str,
@@ -1146,7 +1134,12 @@ pub(super) fn join_labels(labels: &[String]) -> String {
 }
 
 /// Go's `caseAnswer`: the answer of a case as the model gives it.
-fn case_answer(m: &tables::MlModel, a: &Arch, label: &str, value: f64) -> Result<(String, f64)> {
+pub(crate) fn case_answer(
+    m: &tables::MlModel,
+    a: &Arch,
+    label: &str,
+    value: f64,
+) -> Result<(String, f64)> {
     if a.answers == archs::NUMBER {
         if !value.is_finite() {
             return Err(invalid("Send the answer as a number."));
@@ -1165,7 +1158,7 @@ fn case_answer(m: &tables::MlModel, a: &Arch, label: &str, value: f64) -> Result
 }
 
 /// Go's `cleanNote`.
-fn clean_note(note: &str) -> Result<String> {
+pub(crate) fn clean_note(note: &str) -> Result<String> {
     let note = note.trim();
     if note.chars().count() > MAX_CASE_NOTE {
         return Err(invalid(&format!(
@@ -1176,7 +1169,12 @@ fn clean_note(note: &str) -> Result<String> {
 }
 
 /// Go's `describeCase`, for the audit log.
-fn describe_case(fields: &BTreeMap<String, String>, label: &str, value: f64, a: &Arch) -> String {
+pub(crate) fn describe_case(
+    fields: &BTreeMap<String, String>,
+    label: &str,
+    value: f64,
+    a: &Arch,
+) -> String {
     let parts: Vec<String> = fields.iter().map(|(k, v)| format!("{k} = {v}")).collect();
     let answer = if a.answers == archs::NUMBER {
         sprint_float(value)
@@ -1187,7 +1185,7 @@ fn describe_case(fields: &BTreeMap<String, String>, label: &str, value: f64, a: 
 }
 
 /// Go's `fieldsOf`: a case's fields, none when they don't read as text.
-fn fields_of(v: &serde_json::Value) -> HashMap<String, String> {
+pub(crate) fn fields_of(v: &serde_json::Value) -> HashMap<String, String> {
     let Some(o) = v.as_object() else {
         return HashMap::new();
     };
@@ -1197,6 +1195,20 @@ fn fields_of(v: &serde_json::Value) -> HashMap<String, String> {
     o.iter()
         .map(|(k, x)| (k.clone(), x.as_str().unwrap_or("").to_owned()))
         .collect()
+}
+
+/// Go's `knownToProto`.
+pub(crate) fn known_proto(k: &tables::KnownAnswer) -> pb::KnownAnswer {
+    pb::KnownAnswer {
+        id: k.id.clone(),
+        r#match: fields_of(&k.match_),
+        label: k.label.clone(),
+        value: k.value,
+        note: k.note.clone(),
+        hits: k.hits,
+        last_hit_time: k.last_hit_time.map(timestamp),
+        create_time: Some(timestamp(k.create_time)),
+    }
 }
 
 /// Go's `testToProto`.
@@ -1280,14 +1292,14 @@ pub(crate) fn not_found(id: &str) -> Error {
     )
 }
 
-fn version_not_found(id: &str) -> Error {
+pub(super) fn version_not_found(id: &str) -> Error {
     Error::new(
         Code::NOT_FOUND,
         format!("No version with id {}.", go_quote(id)),
     )
 }
 
-fn case_not_found(what: &str) -> Error {
+pub(crate) fn case_not_found(what: &str) -> Error {
     Error::new(Code::NOT_FOUND, format!("No such {what} on this model."))
 }
 
@@ -1305,12 +1317,6 @@ pub fn paths(svc: &grpcx::Service<ModelService>) -> Vec<String> {
         .into_iter()
         .map(|m| format!("/{}/{m}", ModelService::NAME))
         .collect()
-}
-
-/// The methods served here for some requests only (see
-/// [`crate::front::Front::partly`]).
-pub fn partly() -> Vec<String> {
-    vec![format!("/{}/GetModelExample", ModelService::NAME)]
 }
 
 pub(crate) fn endpoint<Req, Resp, F>(s: &Rc<Models>, f: F) -> Endpoint<Req, Resp>

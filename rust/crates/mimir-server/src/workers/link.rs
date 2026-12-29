@@ -94,8 +94,9 @@ impl Workers {
             .await?
             .ok_or_else(|| refused("That worker token isn't valid. It may have been deleted."))?;
         let addr = address(req.peer());
-        let security = link_security(&req, &self.proxies);
-        if security == "plain" && !self.shared().options().allow_plain {
+        let options = self.shared().options();
+        let security = link_security(&req, &self.proxies, options.tls);
+        if security == "plain" && !options.allow_plain {
             let what = format!(
                 "tried to connect without encryption from {}",
                 host_of(&addr)
@@ -112,6 +113,7 @@ impl Workers {
             },
             addr: addr.clone(),
             security: security.to_owned(),
+            // A request doesn't say which version its connection speaks.
             tls_version: String::new(),
         };
         let visit = Visit {

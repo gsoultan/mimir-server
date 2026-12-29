@@ -8,21 +8,23 @@
 //! joins a server with a token and does its work until it is stopped, or
 //! has been idle for as long as it may.
 //!
-//! What answers and teaches is handed in; reading databases on this
-//! machine's network is [`Databases`].
+//! [`Builtin`] answers and teaches; reading databases on this machine's
+//! network is [`Databases`].
 
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
-use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use kinetio::signal::{Signal, Signals};
+use kinetio_http::Shutdown;
 use mimir_cluster::worker::{self, Answers, Config, Crew, Key, Tasks, Teaches, KEY_ENV};
 use mimir_cluster::{Guard, Stop, Why};
 
+use super::builtin::Builtin;
 use super::reads::Databases;
+use crate::config::Config as Flags;
+use crate::{log, stop};
 
 /// What the flags say of a worker.
 #[derive(Debug, Clone, Default)]
@@ -35,7 +37,7 @@ pub struct Start {
     pub tasks: String,
     /// How many tasks run at once, 0 for one for each CPU: `-capacity`.
     pub capacity: usize,
-    /// How many GPUs one training run uses together, 0 for none.
+    /// How many devices one training run uses together; 1 without GPUs.
     pub gpus: i32,
     /// Allows a server without encryption on another machine: `-insecure`.
     pub insecure: bool,
@@ -46,14 +48,32 @@ pub struct Start {
     /// How many MiB of models to keep, no limit at 0 or less:
     /// `-model-cache-mb`.
     pub cache_mb: i64,
-    /// How many bytes of memory to keep within, 0 for what is found:
-    /// `-memory-limit`.
-    pub memory: i64,
+    /// The memory to keep within: `-memory-limit`.
+    pub memory: Guard,
     /// Shown on the worker's page.
     pub version: String,
 }
 
 impl Start {
+    /// What the program's flags say. No GPU is looked for: ferrostat runs
+    /// on the processor here, so `-gpus` has nothing to choose from.
+    pub fn of(flags: &Flags) -> Start {
+        let w = &flags.worker;
+        Start {
+            server: w.server.clone(),
+            token: w.token.clone(),
+            tasks: w.tasks.clone(),
+            capacity: usize::try_from(w.capacity).unwrap_or(0),
+            gpus: 1,
+            insecure: w.insecure,
+            exit_when_idle: Some(w.exit_when_idle).filter(|d| !d.is_zero()),
+            data: PathBuf::from(&flags.data),
+            cache_mb: flags.model_cache_mb,
+            memory: Guard::new(flags.memory_limit),
+            version: crate::VERSION.to_owned(),
+        }
+    }
+
     /// The worker's settings. An error is a mistake in the flags.
     fn config(self, key: Option<&str>) -> Result<Config, String> {
         if self.server.is_empty() || self.token.is_empty() {
@@ -76,7 +96,7 @@ impl Start {
             key,
             insecure: self.insecure,
             cache_bytes: u64::try_from(self.cache_mb).unwrap_or(0) << 20,
-            memory: Guard::new(self.memory),
+            memory: self.memory,
             exit_when_idle: self.exit_when_idle,
             ..Config::default()
         })
@@ -91,12 +111,14 @@ pub async fn work(
     stop: &Stop,
 ) -> Result<Why, String> {
     let config = start.config(std::env::var(KEY_ENV).ok().as_deref())?;
-    eprintln!(
-        "worker: starting server={} data={} tasks={} version={}",
-        config.server,
-        config.data.display(),
-        config.tasks,
-        config.version
+    log::info(
+        "worker: starting",
+        &[
+            ("server", config.server.as_str().into()),
+            ("data", config.data.display().to_string().into()),
+            ("tasks", config.tasks.to_string().into()),
+            ("version", config.version.as_str().into()),
+        ],
     );
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -111,44 +133,25 @@ pub async fn work(
     worker::run(config, crew, stop).await
 }
 
-/// Runs this process as a worker until it is told to stop. `stops` are the
-/// signals that do, already blocked for every thread.
-pub fn run(
-    start: Start,
-    answers: Option<Arc<dyn Answers>>,
-    teaches: Option<Arc<dyn Teaches>>,
-    stops: &'static [Signal],
-) -> ExitCode {
-    let done = kinetio::block_on(async {
+/// Runs this process as a worker until it is told to stop: the `worker`
+/// role. The signals that stop it are blocked for every thread already.
+pub fn run(flags: &Flags) -> Result<(), String> {
+    let start = Start::of(flags);
+    let builtin = Arc::new(Builtin::new(&start.data, start.memory.clone()));
+    kinetio::block_on(async {
         let stop = Stop::new();
-        drop(kinetio::spawn(stop_on_signal(stop.clone(), stops)));
-        work(start, answers, teaches, &stop).await
-    });
-    match done {
-        Ok(_) => ExitCode::SUCCESS,
-        Err(why) => {
-            eprintln!("mimir-server-rs: {why}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
-/// Stops the worker on a signal, letting the runs on it go back to the
-/// server; a second one ends the process at once.
-async fn stop_on_signal(stop: Stop, stops: &'static [Signal]) {
-    let mut signals = match Signals::new(stops) {
-        Ok(signals) => signals,
-        Err(err) => {
-            eprintln!("mimir-server-rs: signals: {err}");
-            return;
-        }
-    };
-    if signals.recv().await.is_ok() {
-        stop.stop(Why::Asked);
-    }
-    if signals.recv().await.is_ok() {
-        std::process::exit(1);
-    }
+        let told = stop.clone();
+        // The runs here go back to the server; a second signal ends the
+        // process at once.
+        drop(kinetio::spawn(stop::on_signal(
+            Shutdown::new(),
+            move || {
+                told.stop(Why::Asked);
+            },
+        )));
+        work(start, Some(builtin.clone()), Some(builtin), &stop).await
+    })
+    .map(drop)
 }
 
 #[cfg(test)]
