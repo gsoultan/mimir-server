@@ -24,6 +24,7 @@ mimir-store.workspace = true
 mimir-data.workspace = true
 mimir-arch.workspace = true
 mimir-runtime.workspace = true
+looma = "0.4"
 mimir-training.workspace = true
 mimir-cluster.workspace = true
 mimir-visits.workspace = true

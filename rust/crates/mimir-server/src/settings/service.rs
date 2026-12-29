@@ -56,7 +56,7 @@ const TEST_ALERT: std::time::Duration = std::time::Duration::from_secs(20);
 #[derive(Clone)]
 pub struct Settings {
     pub(super) db: Database,
-    pub(super) record: Recorder,
+    pub(crate) record: Recorder,
     pub(super) secrets: Option<SecretBox>,
     /// The saved connections, for the company's days off read by a query.
     conns: Connections,
@@ -256,7 +256,7 @@ impl Settings {
         }
     }
 
-    async fn load_retention(&self, db: &AsyncPgDb) -> Result<Retention> {
+    pub(crate) async fn load_retention(&self, db: &AsyncPgDb) -> Result<Retention> {
         let raw = store::get(db, None, KEY_RETENTION).await?;
         if raw.is_empty() {
             return Ok(DEFAULT_RETENTION);
@@ -553,7 +553,7 @@ pub(super) fn on_off(b: bool) -> &'static str {
     }
 }
 
-fn email_proto(e: &Email) -> pb::EmailAlerts {
+pub(crate) fn email_proto(e: &Email) -> pb::EmailAlerts {
     pb::EmailAlerts {
         enabled: e.enabled,
         host: e.host.clone(),
@@ -566,7 +566,7 @@ fn email_proto(e: &Email) -> pb::EmailAlerts {
     }
 }
 
-fn telegram_proto(t: &Telegram) -> pb::TelegramAlerts {
+pub(crate) fn telegram_proto(t: &Telegram) -> pb::TelegramAlerts {
     pb::TelegramAlerts {
         enabled: t.enabled,
         bot_token: String::new(),

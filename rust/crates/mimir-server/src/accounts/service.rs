@@ -1225,7 +1225,7 @@ impl Accounts {
     }
 }
 
-fn two_factor_policy(n: i32) -> pb::TwoFactorPolicy {
+pub(crate) fn two_factor_policy(n: i32) -> pb::TwoFactorPolicy {
     match n {
         1 => pb::TwoFactorPolicy::Optional,
         2 => pb::TwoFactorPolicy::Admins,
