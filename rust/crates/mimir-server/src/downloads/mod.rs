@@ -281,9 +281,10 @@ impl<L: Service> Service for Before<L> {
         let Some((page, id, of)) = page(&req) else {
             return self.rest.call_stream(req, body, response).await;
         };
-        let reply = self
-            .downloads
-            .answer(&req, body, (page, &id, &of))
+        // Boxed: these are large, and every other call would make room for
+        // them.
+        let answer = Box::pin(self.downloads.answer(&req, body, (page, &id, &of)));
+        let reply = answer
             .await
             .unwrap_or_else(|e| reply::refuse(&e, page.shape()));
         reply.send(&req, response, "download").await;

@@ -265,7 +265,7 @@ impl Meter {
             }
             s.changes
         };
-        let l = load(db).await?;
+        let l = Box::pin(load(db)).await?;
         let mut s = self.state();
         if s.changes == changes {
             s.limits = Some(l);
@@ -294,7 +294,9 @@ impl Meter {
             (month, loaded)
         };
         if !loaded && l.per_month > 0 {
-            let n = store::user_usage(db, &month, &p.user.id)
+            // Boxed: this is once a month for a person, and every question
+            // makes room for what it awaits.
+            let n = Box::pin(store::user_usage(db, &month, &p.user.id))
                 .await
                 .map_err(Denied::Failed)?;
             let mut s = self.state();

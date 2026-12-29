@@ -56,7 +56,8 @@ impl GrpcService for WorkerCalls {
 
     async fn call(&self, method: &str, call: Call<'_>) -> Result<(), Status> {
         if method == "Link" {
-            self.workers.link(call).await
+            // Boxed: it is large, and every other call would make room for it.
+            Box::pin(self.workers.link(call)).await
         } else {
             self.calls.call(method, call).await
         }

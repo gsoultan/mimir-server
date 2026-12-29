@@ -50,7 +50,10 @@ impl Database {
         }
         let target = Target::parse(url)?;
         let cores = mimir_os::serve::cores();
-        let db = AsyncPgDb::connect_with(&target.url, target.per_core(cores))
+        // Boxed: this is once for each core and large, and every call that
+        // asks the database would make room for it.
+        let options = target.per_core(cores);
+        let db = Box::pin(AsyncPgDb::connect_with(&target.url, options))
             .await
             .map_err(|e| e.to_string())?;
         // Another call on this core may have connected meanwhile; keep the

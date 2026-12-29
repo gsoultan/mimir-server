@@ -192,7 +192,7 @@ impl<L: Service> Service for Before<L> {
 
     async fn call_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
         if is_program(&req) {
-            self.answer(&req, response).await;
+            Box::pin(self.answer(&req, response)).await;
         } else {
             self.rest.call_stream(req, body, response).await;
         }

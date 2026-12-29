@@ -52,7 +52,9 @@ impl<T> Remembered<T> {
                 return Ok(e.what.clone());
             }
         }
-        let what = Rc::new(read().await?);
+        // Boxed: this is rare and large, and every question makes room for
+        // what it awaits.
+        let what = Rc::new(Box::pin(read()).await?);
         let mut things = self.things.borrow_mut();
         if things.len() >= MOST {
             things.clear();

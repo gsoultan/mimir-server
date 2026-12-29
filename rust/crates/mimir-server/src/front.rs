@@ -249,7 +249,7 @@ impl<L: Service> Service for Front<L> {
                 self.harden(&req, response)
             }
             Route::Ui => {
-                let response = self.ui.serve(&req).await;
+                let response = Box::pin(self.ui.serve(&req)).await;
                 self.harden(&req, response)
             }
             // Pages are always streamed.
@@ -283,7 +283,9 @@ impl<L: Service> Service for Front<L> {
             _ => None,
         };
         match route {
-            Route::Page => self.page(&req, response).await,
+            // Boxed, as is all that is rare and large here: a call makes room
+            // for the largest of what it may do, and is moved whole.
+            Route::Page => Box::pin(self.page(&req, response)).await,
             Route::Local => self.local_stream(req, body, response).await,
             _ => response.respond(StatusCode::NOT_FOUND, HeaderList::new()),
         }

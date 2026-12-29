@@ -82,6 +82,17 @@ impl Shelf {
         &self.engine
     }
 
+    /// The model with this id as the database has it.
+    async fn read(&self, db: &AsyncPgDb, id: &str) -> Result<Option<Rc<Shelved>>> {
+        let Some(row) = store::model(db, id).await? else {
+            return Ok(None);
+        };
+        let ready = kind(db, &row.architecture)
+            .await?
+            .map(|k| Rc::new(Ready::live(self.engine.data(), &row, &k)));
+        Ok(Some(Rc::new(Shelved { row, ready })))
+    }
+
     /// The model with this id, from a moment ago or read now; `None` when
     /// there is none. The caller checks whose it is.
     pub async fn get(&self, db: &AsyncPgDb, id: &str) -> Result<Option<Rc<Shelved>>> {
@@ -91,13 +102,11 @@ impl Shelf {
                 return Ok(Some(e.model.clone()));
             }
         }
-        let Some(row) = store::model(db, id).await? else {
+        // Boxed: this is rare and large, and every question makes room for
+        // what it awaits.
+        let Some(model) = Box::pin(self.read(db, id)).await? else {
             return Ok(None);
         };
-        let ready = kind(db, &row.architecture)
-            .await?
-            .map(|k| Rc::new(Ready::live(self.engine.data(), &row, &k)));
-        let model = Rc::new(Shelved { row, ready });
         let mut models = self.models.borrow_mut();
         if models.len() >= MOST {
             models.clear();

@@ -16,12 +16,17 @@
 //! The runners are threads of the cache's, one per processor, which all
 //! models share: a model takes a turn of one batch and goes to the back of
 //! the line. They start when there is work and end after ten idle seconds.
+//!
+//! A small model answers in less time than it takes to wake a runner and be
+//! woken by it. So once a model has shown to be that quick, whoever awaits
+//! an answer runs the batch itself, after letting the other tasks of its
+//! thread put their questions in it too.
 
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
@@ -87,6 +92,13 @@ const MOST_QUEUED: usize = 256 << 20;
 /// How long a runner without work stays.
 const IDLE: Duration = Duration::from_secs(10);
 
+/// The longest a batch may take on the thread of whoever asked, which
+/// answers nobody else meanwhile.
+const QUICK: Duration = Duration::from_micros(500);
+
+/// How many runs in a row have to be quick before that is counted on.
+const SHOWN: u32 = 8;
+
 /// Something that answers rows of numbers.
 pub(crate) trait Rows: Send + Sync {
     /// What runs it, for metrics: "interpreter" or "mimir".
@@ -135,6 +147,17 @@ impl Shared {
     }
 }
 
+/// Who is to run a question that was queued.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Run {
+    /// Another runner, which has to be found.
+    Runner,
+    /// Whoever awaits the answer.
+    Here,
+    /// The runners that are already at it.
+    Going,
+}
+
 /// Queues the questions to one loaded model and runs them in batches.
 pub(crate) struct Batcher {
     rows: Box<dyn Rows>,
@@ -145,8 +168,47 @@ pub(crate) struct Batcher {
 #[derive(Default)]
 struct Queue {
     waiting: VecDeque<Question>,
+    /// How many of them only a runner answers: nobody was asked to run them
+    /// while awaiting them.
+    for_runners: usize,
     /// Runners at this model's questions, or about to be.
     running: usize,
+    pace: Pace,
+}
+
+/// How long a model's answers have taken of late.
+#[derive(Clone, Copy, Default)]
+struct Pace {
+    /// One row's share of its batch.
+    row: Duration,
+    /// In how many runs in a row a row was quick.
+    quick: u32,
+}
+
+impl Pace {
+    fn ran(&mut self, rows: usize, took: Duration) {
+        let row = took / u32::try_from(rows.max(1)).unwrap_or(u32::MAX);
+        self.row = if self.quick == 0 {
+            row
+        } else {
+            (self.row * 3 + row) / 4
+        };
+        self.quick = if row > QUICK {
+            0
+        } else {
+            self.quick.saturating_add(1)
+        };
+    }
+
+    /// How many rows are answered quickly together; 0 when even one isn't,
+    /// or that isn't known yet.
+    fn quick_rows(self) -> usize {
+        if self.quick < SHOWN {
+            return 0;
+        }
+        let row = self.row.as_nanos().max(1);
+        usize::try_from(QUICK.as_nanos() / row).unwrap_or(usize::MAX)
+    }
 }
 
 /// One input waiting for its answer.
@@ -155,6 +217,8 @@ struct Question {
     queued: Instant,
     cancel: Cancel,
     slot: Arc<Slot>,
+    /// Whoever awaits it runs it.
+    here: bool,
 }
 
 impl Question {
@@ -204,12 +268,26 @@ pub struct Reply {
     slot: Arc<Slot>,
     cancel: Cancel,
     hook: Option<Hook>,
+    /// The quick model that whoever awaits this runs, if no one else has
+    /// by then.
+    here: Option<Arc<Batcher>>,
+    /// Whether the other tasks of this thread have had a turn to ask too.
+    waited: bool,
 }
 
 impl Reply {
     /// Blocks until the answer is there.
-    pub fn wait(self) -> Result<Vec<f32>> {
+    pub fn wait(mut self) -> Result<Vec<f32>> {
+        while let Some(b) = self.here.take() {
+            if !self.answered() && b.turn_here() {
+                self.here = Some(b);
+            }
+        }
         self.slot.wait(&self.cancel, |w| w.answer.take())?
+    }
+
+    fn answered(&self) -> bool {
+        self.slot.lock().answer.is_some()
     }
 }
 
@@ -227,9 +305,22 @@ impl Future for Reply {
             };
             self.hook = Some(self.cancel.on_cancel(Arc::new(wake)));
         }
+        if let Some(b) = self.here.take() {
+            let mine = std::mem::replace(&mut self.waited, true);
+            if !mine || (!self.answered() && b.turn_here() && !self.answered()) {
+                self.here = Some(b);
+            }
+        }
         let mut w = self.slot.lock();
         if let Some(a) = w.answer.take() {
             return Poll::Ready(a);
+        }
+        if self.here.is_some() {
+            // Once more, after the other tasks of this thread.
+            drop(w);
+            self.cancel.check()?;
+            cx.waker().wake_by_ref();
+            return Poll::Pending;
         }
         match &w.waker {
             Some(old) if old.will_wake(cx.waker()) => {}
@@ -237,10 +328,8 @@ impl Future for Reply {
         }
         drop(w);
         // After leaving the waker, so a word given meanwhile isn't missed.
-        match self.cancel.check() {
-            Err(e) => Poll::Ready(Err(e)),
-            Ok(()) => Poll::Pending,
-        }
+        self.cancel.check()?;
+        Poll::Pending
     }
 }
 
@@ -250,6 +339,10 @@ impl Drop for Reply {
         w.gone = true;
         if let Some(a) = w.askers.take() {
             a.leave();
+        }
+        drop(w);
+        if let Some(b) = self.here.take() {
+            b.tidy();
         }
     }
 }
@@ -266,9 +359,12 @@ impl Batcher {
     /// Queues x and returns where its answer will be. The model stays in
     /// memory for as long as a question to it waits or runs.
     pub fn ask(self: &Arc<Self>, x: Vec<f32>, cancel: &Cancel) -> Result<Reply> {
-        let (reply, start) = self.enqueue(x, cancel)?;
-        if start {
-            self.shared.runners.add(Arc::clone(self));
+        let quick = self.shared.batching().wait.is_zero();
+        let (mut reply, run) = self.enqueue(x, cancel, quick)?;
+        match run {
+            Run::Runner => self.shared.runners.add(Arc::clone(self)),
+            Run::Here => reply.here = Some(Arc::clone(self)),
+            Run::Going => {}
         }
         Ok(reply)
     }
@@ -276,16 +372,16 @@ impl Batcher {
     /// Answers x, on this thread when the model has a runner to spare.
     pub fn answer(self: &Arc<Self>, x: Vec<f32>, cancel: &Cancel) -> Result<Vec<f32>> {
         cancel.check()?;
-        let (reply, start) = self.enqueue(x, cancel)?;
-        if start && self.turn() {
+        let (reply, run) = self.enqueue(x, cancel, false)?;
+        if run == Run::Runner && self.turn() {
             self.shared.runners.add(Arc::clone(self));
         }
         reply.wait()
     }
 
-    /// Queues x, and says whether it takes another runner, which the
-    /// caller has to provide.
-    fn enqueue(&self, x: Vec<f32>, cancel: &Cancel) -> Result<(Reply, bool)> {
+    /// Queues x, and says who is to run it, which the caller has to see to.
+    /// With `here`, that may be whoever awaits it.
+    fn enqueue(&self, x: Vec<f32>, cancel: &Cancel, here: bool) -> Result<(Reply, Run)> {
         let bytes = size(&x);
         let waiting = self.shared.queued.fetch_add(bytes, Ordering::Relaxed);
         if waiting > MOST_QUEUED {
@@ -294,21 +390,84 @@ impl Batcher {
         }
         let slot = Arc::new(Slot::default());
         let mut q = lock(&self.queue);
+        let here = here && q.pace.quick_rows() > 0;
+        q.for_runners += usize::from(!here);
         q.waiting.push_back(Question {
             x,
             queued: Instant::now(),
             cancel: cancel.clone(),
             slot: Arc::clone(&slot),
+            here,
         });
-        let start = q.running < self.shared.runners.most();
-        q.running += usize::from(start);
+        let run = if here {
+            Run::Here
+        } else if q.running < *MOST {
+            q.running += 1;
+            Run::Runner
+        } else {
+            Run::Going
+        };
         drop(q);
         let reply = Reply {
             slot,
             cancel: cancel.clone(),
             hook: None,
+            here: None,
+            waited: false,
         };
-        Ok((reply, start))
+        Ok((reply, run))
+    }
+
+    /// Runs one batch on the thread of whoever asked, no larger than is
+    /// quick, and says whether there was one.
+    fn turn_here(self: &Arc<Self>) -> bool {
+        let mut q = lock(&self.queue);
+        let quick = q.pace.quick_rows();
+        if quick == 0 && !q.waiting.is_empty() {
+            // The model has turned slow meanwhile, and no runner knows of
+            // these questions yet.
+            q.waiting.iter_mut().for_each(|one| one.here = false);
+            q.for_runners = q.waiting.len();
+            let start = q.running < *MOST;
+            q.running += usize::from(start);
+            drop(q);
+            if start {
+                self.shared.runners.add(Arc::clone(self));
+            }
+            return false;
+        }
+        drop(q);
+        let most = self.most(self.shared.batching()).min(quick);
+        let mut batch = Vec::new();
+        self.pop(&mut batch, most);
+        if batch.is_empty() {
+            return false;
+        }
+        self.run(batch);
+        true
+    }
+
+    /// Lets go of the questions nobody waits for any more.
+    fn tidy(&self) {
+        let mut queue = lock(&self.queue);
+        let q = &mut *queue;
+        q.waiting.retain(|one| {
+            let left = one.left();
+            if left {
+                q.for_runners = q.for_runners.saturating_sub(usize::from(!one.here));
+                let queued = &self.shared.queued;
+                queued.fetch_sub(size(&one.x), Ordering::Relaxed);
+            }
+            !left
+        });
+    }
+
+    /// The most questions that go in one batch.
+    fn most(&self, how: Batching) -> usize {
+        match self.rows.most() {
+            0 => how.max.max(1),
+            n => how.max.clamp(1, n),
+        }
     }
 
     /// Runs one batch, and says whether there is more for this runner to
@@ -319,7 +478,7 @@ impl Batcher {
             self.run(batch);
         }
         let mut q = lock(&self.queue);
-        if !q.waiting.is_empty() {
+        if q.for_runners > 0 {
             return true;
         }
         q.running = q.running.saturating_sub(1);
@@ -331,10 +490,7 @@ impl Batcher {
     /// [`Batching::wait`] says.
     fn take(&self) -> Vec<Question> {
         let how = self.shared.batching();
-        let most = match self.rows.most() {
-            0 => how.max.max(1),
-            n => how.max.clamp(1, n),
-        };
+        let most = self.most(how);
         let mut batch = Vec::new();
         self.pop(&mut batch, most);
         if !how.wait.is_zero() && !batch.is_empty() && batch.len() < most {
@@ -352,6 +508,7 @@ impl Batcher {
             let Some(next) = q.waiting.pop_front() else {
                 return;
             };
+            q.for_runners = q.for_runners.saturating_sub(usize::from(!next.here));
             self.shared
                 .queued
                 .fetch_sub(size(&next.x), Ordering::Relaxed);
@@ -367,13 +524,15 @@ impl Batcher {
     fn run(&self, batch: Vec<Question>) {
         let start = Instant::now();
         let got = self.answers(&batch);
+        let took = start.elapsed();
+        lock(&self.queue).pace.ran(batch.len(), took);
         if let Some(o) = self.shared.observer() {
             let waited: Vec<Duration> = batch
                 .iter()
                 .map(|q| start.saturating_duration_since(q.queued))
                 .collect();
             let engine = self.rows.engine();
-            o.observe_batch(engine, batch.len(), &waited, start.elapsed(), got.is_err());
+            o.observe_batch(engine, batch.len(), &waited, took, got.is_err());
         }
         match got {
             Err(_) if batch.len() > 1 => batch.into_iter().for_each(|q| self.run(vec![q])),
@@ -447,6 +606,12 @@ fn give(slot: &Slot, a: Result<Vec<f32>>) {
     }
 }
 
+/// The most threads that run batches: one per processor. It is found once,
+/// because Linux answers it from files, which costs more than a small
+/// model's answer.
+static MOST: LazyLock<usize> =
+    LazyLock::new(|| std::thread::available_parallelism().map_or(1, usize::from));
+
 /// The threads that run batches, started as they are needed.
 #[derive(Default)]
 struct Runners(Arc<Watched<Work>>);
@@ -460,14 +625,9 @@ struct Work {
 }
 
 impl Runners {
-    /// The most threads there are: one per processor.
-    fn most(&self) -> usize {
-        std::thread::available_parallelism().map_or(1, usize::from)
-    }
-
     /// Has a thread give b a turn.
     fn add(&self, b: Arc<Batcher>) {
-        let most = self.most();
+        let most = *MOST;
         let mut w = self.0.lock();
         w.models.push_back(b);
         if w.models.len() <= w.idle || w.threads >= most {
@@ -672,6 +832,126 @@ mod tests {
             });
             assert_eq!(block_on(r), Err(Error::Cancelled));
         });
+    }
+
+    /// Counts how often it is woken.
+    #[derive(Default)]
+    struct Woken(AtomicUsize);
+
+    impl std::task::Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Polls r once.
+    fn poll(r: &mut Reply, woken: &Arc<Woken>) -> Poll<Result<Vec<f32>>> {
+        let waker = Arc::clone(woken).into();
+        Pin::new(r).poll(&mut Context::from_waker(&waker))
+    }
+
+    /// A model that has shown to be quick, with the threads and the sizes
+    /// of its runs.
+    #[allow(clippy::type_complexity)]
+    fn quick() -> (Arc<Batcher>, Arc<Mutex<Vec<(thread::ThreadId, usize)>>>) {
+        let runs = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&runs);
+        let b = batcher(Batching::default(), move |x, n, _| {
+            lock(&seen).push((thread::current().id(), n));
+            if x.contains(&99.0) {
+                thread::sleep(QUICK * 4);
+            }
+            Ok(())
+        });
+        while lock(&b.queue).pace.quick_rows() < 4 {
+            b.answer(vec![1.0], &Cancel::new()).unwrap();
+        }
+        lock(&runs).clear();
+        (b, runs)
+    }
+
+    #[test]
+    fn a_quick_model_is_run_by_who_awaits_it() {
+        let (b, runs) = quick();
+        let cancel = Cancel::new();
+        let mut asked: Vec<_> = (0..3)
+            .map(|i| b.ask(vec![i as f32], &cancel).unwrap())
+            .collect();
+        let woken = Arc::default();
+        // Each lets the others ask first, and has itself polled again.
+        for (i, r) in asked.iter_mut().enumerate() {
+            assert!(poll(r, &woken).is_pending());
+            assert_eq!(woken.0.load(Ordering::Relaxed), i + 1);
+        }
+        assert!(lock(&runs).is_empty());
+        for (i, r) in asked.iter_mut().enumerate() {
+            assert_eq!(poll(r, &woken), Poll::Ready(Ok(vec![i as f32])));
+        }
+        // The first ran them all, here.
+        assert_eq!(*lock(&runs), [(thread::current().id(), 3)]);
+        // And one that blocks does as well.
+        let r = b.ask(vec![5.0], &cancel).unwrap();
+        assert_eq!(r.wait(), Ok(vec![5.0]));
+        assert_eq!(lock(&runs).last(), Some(&(thread::current().id(), 1)));
+        assert_eq!(b.shared.queued.load(Ordering::Relaxed), 0);
+        assert_eq!(lock(&b.queue).running, 0);
+    }
+
+    /// A runner that has done what only it could do leaves the rest to those
+    /// who await them, however many keep coming.
+    #[test]
+    fn a_runner_leaves_quick_questions_to_who_awaits_them() {
+        let (b, runs) = quick();
+        let cancel = Cancel::new();
+        let (first, run) = b.enqueue(vec![1.0], &cancel, false).unwrap();
+        assert_eq!(run, Run::Runner);
+        let most = Batching::default().max;
+        let asked: Vec<_> = (0..most)
+            .map(|i| b.ask(vec![i as f32], &cancel).unwrap())
+            .collect();
+        // The first batch takes it and all but one of the others.
+        assert!(!b.turn());
+        assert_eq!(first.wait(), Ok(vec![1.0]));
+        assert_eq!(lock(&b.queue).waiting.len(), 1);
+        for (i, r) in asked.into_iter().enumerate() {
+            assert_eq!(r.wait(), Ok(vec![i as f32]));
+        }
+        assert_eq!(lock(&runs).len(), 2);
+        assert_eq!(lock(&b.queue).running, 0);
+    }
+
+    #[test]
+    fn a_question_given_up_leaves_no_trace() {
+        let (b, runs) = quick();
+        let gone = b.ask(vec![1.0], &Cancel::new()).unwrap();
+        assert_eq!(lock(&b.queue).waiting.len(), 1);
+        drop(gone);
+        assert_eq!(lock(&b.queue).waiting.len(), 0);
+        assert_eq!(b.shared.queued.load(Ordering::Relaxed), 0);
+        let cancel = Cancel::new();
+        let mut r = b.ask(vec![1.0], &cancel).unwrap();
+        cancel.cancel();
+        assert_eq!(
+            poll(&mut r, &Arc::default()),
+            Poll::Ready(Err(Error::Cancelled))
+        );
+        assert!(lock(&runs).is_empty());
+    }
+
+    #[test]
+    fn a_model_that_turns_slow_goes_to_a_runner() {
+        let (b, runs) = quick();
+        let (cancel, woken) = (Cancel::new(), Arc::default());
+        let mut slow = b.ask(vec![99.0], &cancel).unwrap();
+        assert!(poll(&mut slow, &woken).is_pending());
+        assert_eq!(poll(&mut slow, &woken), Poll::Ready(Ok(vec![99.0])));
+        assert_eq!(lock(&b.queue).pace.quick_rows(), 0);
+        // Those who were to run it themselves leave it to a runner.
+        let (mut left, _) = b.enqueue(vec![2.0], &cancel, true).unwrap();
+        lock(&b.queue).running = 0;
+        left.here = Some(Arc::clone(&b));
+        assert_eq!(left.wait(), Ok(vec![2.0]));
+        assert_ne!(lock(&runs).last().unwrap().0, thread::current().id());
     }
 
     #[test]

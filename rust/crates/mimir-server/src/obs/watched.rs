@@ -214,7 +214,7 @@ fn route(path: &str) -> &'static str {
 impl<S: Service> Service for Watched<S> {
     async fn call(&self, req: Request<'_>) -> Response {
         let Some(seen) = self.see(&req) else {
-            return self.inner.call(req).await;
+            return Box::pin(self.inner.call(req)).await;
         };
         let answer = seen.working(pin!(self.inner.call(req))).await;
         let answer = answer.unwrap_or_else(|| BROKE.answer(seen.speaks));
@@ -228,7 +228,7 @@ impl<S: Service> Service for Watched<S> {
 
     async fn call_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
         let Some(seen) = self.see(&req) else {
-            return self.inner.call_stream(req, body, response).await;
+            return Box::pin(self.inner.call_stream(req, body, response)).await;
         };
         // The handler writes to an exchange of ours, so that the status it
         // answers with is seen on its way to the caller.

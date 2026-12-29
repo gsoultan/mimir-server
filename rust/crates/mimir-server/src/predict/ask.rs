@@ -246,7 +246,7 @@ impl Asks {
             return Err(invalid(&how));
         }
         if m.kind.answers == output::DETAILS {
-            return self.pull_details(&ctx, &db, p, m, req.fields).await;
+            return Box::pin(self.pull_details(&ctx, &db, p, m, req.fields)).await;
         }
         let top_k = top_k(m, req.top_k)?;
         let start = Instant::now();
@@ -321,7 +321,7 @@ impl Asks {
                     duration(timeout)
                 ),
             )),
-            Err(f) => Err(self.refusal(db, m, f).await),
+            Err(f) => Err(Box::pin(self.refusal(db, m, f)).await),
         }
     }
 

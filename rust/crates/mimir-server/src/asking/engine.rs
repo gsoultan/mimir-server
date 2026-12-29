@@ -217,7 +217,9 @@ impl Engine {
         until: Instant,
     ) -> Result<Answer, Fault> {
         if let Some(pool) = self.away(m) {
-            if let Some(a) = self.there(pool, m, &input, until).await? {
+            // Boxed: it is large, and every question answered here would make
+            // room for it.
+            if let Some(a) = Box::pin(self.there(pool, m, &input, until)).await? {
                 return Ok(a);
             }
         }
@@ -275,7 +277,7 @@ impl Engine {
             let asked = self.0.cache.ask(cancel, &m.key, &m.weights, &m.spec, input);
             match asked {
                 Some(reply) => return Ok(Asked::Waiting(reply?)),
-                None => self.load(m, cancel).await?,
+                None => Box::pin(self.load(m, cancel)).await?,
             }
         }
         let (engine, m, input, cancel) = (self.clone(), m.clone(), input.to_vec(), cancel.clone());
