@@ -165,3 +165,33 @@ fn text_topics() {
     assert!((mine - go).abs() < 1e-9, "{mine}, Go's {go}");
     assert!(t.off() < 1e-3);
 }
+
+#[test]
+fn map_rows() {
+    let Some(t) = teach("map-rows") else { return };
+    t.same_names();
+    let (mine, go) = (t.learned.accuracy, t.go_figure("accuracy"));
+    println!(
+        "map-rows: shows {mine}, Go's {go}; from Go's answers {}",
+        t.off()
+    );
+    assert!((mine - go).abs() < 1e-5, "{mine}, Go's {go}");
+    assert!(t.off() < 1e-3);
+    // The picture is Go's too, but for the run's own time and size.
+    let (mine, go) = (&t.learned.report, &t.go.report);
+    for key in ["kind", "examples", "on_training", "across", "up", "tag"] {
+        assert_eq!(mine[key], go[key], "{key}");
+    }
+    let (mine, go) = (
+        mine["spots"].as_array().unwrap(),
+        go["spots"].as_array().unwrap(),
+    );
+    assert_eq!(mine.len(), go.len());
+    for (a, b) in mine.iter().zip(go) {
+        assert_eq!(a["tag"], b["tag"]);
+        for side in ["x", "y"] {
+            let off = a[side].as_f64().unwrap() - b[side].as_f64().unwrap();
+            assert!(off.abs() < 1e-3, "{a}, Go's {b}");
+        }
+    }
+}

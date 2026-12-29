@@ -12,6 +12,7 @@ mod daysoff;
 pub mod fitted;
 pub mod forecast;
 pub mod groups;
+pub mod maprows;
 pub mod nearby;
 pub mod network;
 pub mod recommend;
@@ -44,6 +45,7 @@ pub fn learner(name: &str) -> Option<&'static Learner> {
         "unusual-days" => &unusual::UNUSUAL_DAYS,
         "goes-together" => &together::TOGETHER,
         "text-topics" => &topics::TOPICS,
+        "map-rows" => &maprows::MAP_ROWS,
         "recommend" => &recommend::RECOMMENDER,
         "recommend-nearby" => &nearby::NEARBY,
         _ => return None,
