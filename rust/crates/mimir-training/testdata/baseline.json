@@ -1,0 +1,216 @@
+[
+ {
+  "csv": "﻿plan, bill,paper,note,kept\nbasic, ,yes,,a\ngold, 17.50,No,a note,b\nplus, 6.25,maybe,,a\n, 23.75,,a note,b\nbasic, 12.50,1,,a\ngold, 1.25,yes,a note,\nplus, 18.75,No,,a\n, 7.50,maybe,a note,b\nbasic, 25.00,,,a\ngold, n/a,1,a note,b\nplus, 2.50,yes,,a\n, 20.00,No,a note,\nbasic, 8.75,maybe,,a\ngold, 26.25,,a note,b\nplus, 15.00,1,,a\n, 3.75,yes,a note,b\nbasic, 21.25,No,,a\ngold, 10.00,maybe,a note,\nplus,  ,,,a\n, 16.25,1,a note,b\nbasic, 5.00,yes,,a\ngold, 22.50,No,a note,b\nplus, 11.25,maybe,,a\n, 0.00,,a note,\nbasic, 17.50,1,,a\ngold, 6.25,yes,a note,b\nplus, 23.75,No,,a\n, ,maybe,a note,b\nbasic, 1.25,,,a\ngold, 18.75,1,a note,\nplus, 7.50,yes,,a\n, 25.00,No,a note,b\nbasic, 13.75,maybe,,a\ngold, 2.50,,a note,b\nplus, 20.00,1,,a\n, 8.75,yes,a note,\nbasic, n/a,No,,a\ngold, 15.00,maybe,a note,b\nplus, 3.75,,,a\n, 21.25,1,a note,b\nbasic, 10.00,yes,,a\ngold, 27.50,No,a note,\nplus, 16.25,maybe,,a\n, 5.00,,a note,b\nbasic, 22.50,1,,a\ngold,  ,yes,a note,b\nplus, 0.00,No,,a\n, 17.50,maybe,a note,\nbasic, 6.25,,,a\ngold, 23.75,1,a note,b\nplus, 12.50,yes,,a\n, 1.25,No,a note,b\nbasic, 18.75,maybe,,a\ngold, 7.50,,a note,\nplus, ,1,,a\n, 13.75,yes,a note,b\nbasic, 2.50,No,,a\ngold, 20.00,maybe,a note,b\nplus, 8.75,,,a\n, 26.25,1,a note,\n",
+  "target": "",
+  "columns": [
+   {
+    "name": "bill",
+    "kind": "number",
+    "reads": "usual"
+   },
+   {
+    "name": "plan",
+    "kind": "category",
+    "values": [
+     "basic",
+     "gold"
+    ]
+   },
+   {
+    "name": "paper",
+    "kind": "yesno"
+   },
+   {
+    "name": "note",
+    "kind": "text"
+   },
+   {
+    "name": "gone",
+    "kind": "number"
+   },
+   {
+    "name": "photo",
+    "kind": "photo"
+   }
+  ],
+  "baseline": [
+   {
+    "name": "bill",
+    "kind": "number",
+    "shares": [
+     0.1,
+     0.12,
+     0.08,
+     0.1,
+     0.06,
+     0.1,
+     0.08,
+     0.08,
+     0.08,
+     0.1,
+     0.06,
+     0.04
+    ],
+    "rows": 50,
+    "edges": [
+     2.5,
+     5,
+     7.5,
+     10,
+     13.75,
+     16.25,
+     18.75,
+     21.25,
+     23.75
+    ],
+    "low": 2.5,
+    "high": 23.75,
+    "reads": "usual"
+   },
+   {
+    "name": "plan",
+    "kind": "category",
+    "shares": [
+     0.2,
+     0.3,
+     0.2,
+     0.3
+    ],
+    "rows": 50,
+    "values": [
+     "basic",
+     "gold"
+    ]
+   },
+   {
+    "name": "paper",
+    "kind": "yesno",
+    "shares": [
+     0.2,
+     0.4,
+     0.2,
+     0.2
+    ],
+    "rows": 50
+   },
+   {
+    "name": "note",
+    "kind": "text",
+    "shares": [
+     0.6,
+     0.4
+    ],
+    "rows": 50
+   },
+   {
+    "name": "gone",
+    "kind": "number",
+    "shares": [
+     1,
+     0,
+     0
+    ],
+    "rows": 50
+   }
+  ]
+ },
+ {
+  "csv": "﻿plan, bill,paper,note,kept\nbasic, ,yes,,a\ngold, 17.50,No,a note,b\nplus, 6.25,maybe,,a\n, 23.75,,a note,b\nbasic, 12.50,1,,a\ngold, 1.25,yes,a note,\nplus, 18.75,No,,a\n, 7.50,maybe,a note,b\nbasic, 25.00,,,a\ngold, n/a,1,a note,b\nplus, 2.50,yes,,a\n, 20.00,No,a note,\nbasic, 8.75,maybe,,a\ngold, 26.25,,a note,b\nplus, 15.00,1,,a\n, 3.75,yes,a note,b\nbasic, 21.25,No,,a\ngold, 10.00,maybe,a note,\nplus,  ,,,a\n, 16.25,1,a note,b\nbasic, 5.00,yes,,a\ngold, 22.50,No,a note,b\nplus, 11.25,maybe,,a\n, 0.00,,a note,\nbasic, 17.50,1,,a\ngold, 6.25,yes,a note,b\nplus, 23.75,No,,a\n, ,maybe,a note,b\nbasic, 1.25,,,a\ngold, 18.75,1,a note,\nplus, 7.50,yes,,a\n, 25.00,No,a note,b\nbasic, 13.75,maybe,,a\ngold, 2.50,,a note,b\nplus, 20.00,1,,a\n, 8.75,yes,a note,\nbasic, n/a,No,,a\ngold, 15.00,maybe,a note,b\nplus, 3.75,,,a\n, 21.25,1,a note,b\nbasic, 10.00,yes,,a\ngold, 27.50,No,a note,\nplus, 16.25,maybe,,a\n, 5.00,,a note,b\nbasic, 22.50,1,,a\ngold,  ,yes,a note,b\nplus, 0.00,No,,a\n, 17.50,maybe,a note,\nbasic, 6.25,,,a\ngold, 23.75,1,a note,b\nplus, 12.50,yes,,a\n, 1.25,No,a note,b\nbasic, 18.75,maybe,,a\ngold, 7.50,,a note,\nplus, ,1,,a\n, 13.75,yes,a note,b\nbasic, 2.50,No,,a\ngold, 20.00,maybe,a note,b\nplus, 8.75,,,a\n, 26.25,1,a note,\n",
+  "target": "plan",
+  "columns": [
+   {
+    "name": "paper",
+    "kind": "yesno"
+   },
+   {
+    "name": "note",
+    "kind": "text"
+   },
+   {
+    "name": "gone",
+    "kind": "number"
+   },
+   {
+    "name": "photo",
+    "kind": "photo"
+   }
+  ],
+  "baseline": [
+   {
+    "name": "paper",
+    "kind": "yesno",
+    "shares": [
+     0.2,
+     0.4,
+     0.2,
+     0.2
+    ],
+    "rows": 45
+   },
+   {
+    "name": "note",
+    "kind": "text",
+    "shares": [
+     0.6666666666666666,
+     0.3333333333333333
+    ],
+    "rows": 45
+   },
+   {
+    "name": "gone",
+    "kind": "number",
+    "shares": [
+     1,
+     0,
+     0
+    ],
+    "rows": 45
+   }
+  ]
+ },
+ {
+  "csv": "",
+  "rows": 30000,
+  "target": "y",
+  "columns": [
+   {
+    "name": "n",
+    "kind": "number"
+   }
+  ],
+  "baseline": [
+   {
+    "name": "n",
+    "kind": "number",
+    "shares": [
+     0,
+     0.1001,
+     0.09995,
+     0.10005,
+     0.10005,
+     0.0999,
+     0.1,
+     0.10005,
+     0.0999,
+     0.1,
+     0.1,
+     0
+    ],
+    "rows": 30000,
+    "edges": [
+     982,
+     1992,
+     2975,
+     3956,
+     4955,
+     5964,
+     6965,
+     7971,
+     8996
+    ],
+    "low": 982,
+    "high": 8996
+   }
+  ]
+ }
+]

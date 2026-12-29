@@ -1,0 +1,19 @@
+[package]
+name = "mimir-docs"
+description = "Reads the text out of documents, cuts it into passages and finds the nearest ones"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+# What Word files and most PDFs are packed with.
+flate2 = "1"
+# PDFs that open without a password but are still encrypted.
+aes = "0.8"
+md-5 = "0.11"
+sha2.workspace = true
+
+[lints]
+workspace = true

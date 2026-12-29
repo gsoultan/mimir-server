@@ -81,6 +81,11 @@ impl RowsOut {
         }
     }
 
+    /// Whether nobody waits for more rows.
+    pub fn unwanted(&self) -> bool {
+        self.out.is_closed()
+    }
+
     async fn send(&self, reply: pb::ReadReply) -> bool {
         let body = Some(Say::ReadReply(reply));
         self.out.send(pb::LinkRequest { body }).await.is_ok()

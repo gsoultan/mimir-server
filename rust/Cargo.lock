@@ -948,26 +948,92 @@ dependencies = [
 ]
 
 [[package]]
+name = "mimir-device"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "mimir-arch",
+ "mimir-data",
+ "serde_json",
+]
+
+[[package]]
+name = "mimir-docs"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "flate2",
+ "md-5",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "mimir-load"
+version = "0.1.0"
+dependencies = [
+ "ferrostat",
+ "kinetio",
+ "kinetio-http",
+ "mimir-api",
+ "mimir-arch",
+ "mimir-data",
+ "rustix",
+ "serde_json",
+]
+
+[[package]]
+name = "mimir-one"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "flate2",
+ "kinetio",
+ "kinetio-http",
+ "mimir-device",
+ "serde_json",
+]
+
+[[package]]
+name = "mimir-runtime"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "ferrostat",
+ "flate2",
+ "mim",
+ "mimir-arch",
+ "mimir-data",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mimir-server"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "argon2",
+ "aws-lc-rs",
  "base64",
  "chrono",
  "dbio-mysql",
  "dbio-postgres",
+ "flate2",
  "getrandom 0.3.4",
  "hmac 0.12.1",
  "kakarot",
  "kinetio",
  "kinetio-http",
  "kinetio-http-service",
+ "kinetio-http-tls",
  "mimir-api",
+ "mimir-arch",
  "mimir-cluster",
  "mimir-data",
+ "mimir-runtime",
  "mimir-store",
  "regex",
+ "rustls",
  "serde",
  "serde_json",
  "sha1 0.10.7",
@@ -983,6 +1049,26 @@ dependencies = [
  "chrono",
  "serde_json",
  "stormbreaker",
+]
+
+[[package]]
+name = "mimir-training"
+version = "0.1.0"
+dependencies = [
+ "ferrostat",
+ "flate2",
+ "mimir-arch",
+ "mimir-data",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mimir-wasm"
+version = "0.1.0"
+dependencies = [
+ "mimir-device",
+ "serde_json",
 ]
 
 [[package]]

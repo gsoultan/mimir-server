@@ -49,9 +49,9 @@ const MAX_LIST_ROWS: usize = 1_000_000;
 #[derive(Clone)]
 pub struct Solutions {
     pub(super) db: Database,
-    pub(super) secrets: Option<SecretBox>,
+    pub(crate) secrets: Option<SecretBox>,
     /// The Go server's data directory: solutions/ is in it.
-    pub(super) data: String,
+    pub(crate) data: String,
     pub(super) record: Recorder,
 }
 
@@ -59,7 +59,7 @@ fn no_solution() -> Error {
     Error::new(Code::NOT_FOUND, "No such solution.")
 }
 
-fn no_run() -> Error {
+pub(crate) fn no_run() -> Error {
     Error::new(Code::NOT_FOUND, "No such run.")
 }
 
@@ -108,7 +108,7 @@ impl Solutions {
         }
     }
 
-    pub(super) async fn db(&self) -> Result<AsyncPgDb> {
+    pub(crate) async fn db(&self) -> Result<AsyncPgDb> {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
@@ -132,7 +132,7 @@ impl Solutions {
 
     /// Go's `getSolution`: one the caller's team owns; others read as
     /// missing.
-    pub(super) async fn owned(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<Solution> {
+    pub(crate) async fn owned(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<Solution> {
         if !valid_id(id) {
             return Err(no_solution());
         }
@@ -213,19 +213,32 @@ impl Solutions {
         req: pb::GetSolutionRunRequest,
     ) -> Result<pb::GetSolutionRunResponse> {
         let p = caller(&ctx)?;
-        if !valid_id(&req.id) {
-            return Err(no_run());
-        }
         let db = self.db().await?;
-        let Some(run) = store::run(&db, &req.id).await? else {
-            return Err(no_run());
-        };
-        self.owned(&db, p, &run.solution_id)
-            .await
-            .map_err(|_| no_run())?;
+        let (_, run) = self.owned_run(&db, p, &req.id).await?;
         Ok(pb::GetSolutionRunResponse {
             run: Some(run_proto(&run)),
         })
+    }
+
+    /// Go's `getRun`: a run and its solution, when the caller's team owns
+    /// it.
+    pub(crate) async fn owned_run(
+        &self,
+        db: &AsyncPgDb,
+        p: &Principal,
+        id: &str,
+    ) -> Result<(Solution, tables::SolutionRun)> {
+        if !valid_id(id) {
+            return Err(no_run());
+        }
+        let Some(run) = store::run(db, id).await? else {
+            return Err(no_run());
+        };
+        let sol = self
+            .owned(db, p, &run.solution_id)
+            .await
+            .map_err(|_| no_run())?;
+        Ok((sol, run))
     }
 
     /// Go's `DeleteSolution`.
@@ -262,48 +275,41 @@ impl Solutions {
         let p = caller(&ctx)?;
         let db = self.db().await?;
         let sol = self.owned(&db, p, &req.id).await?;
-        if req.keys.is_empty() {
+        self.lookup_keys(&db, &sol, req.keys)
+            .await
+            .map(|(_, res)| res)
+    }
+
+    /// Go's `lookupKeys`: `keys` in the solution's newest result, and the
+    /// run it is of.
+    pub(crate) async fn lookup_keys(
+        &self,
+        db: &AsyncPgDb,
+        sol: &Solution,
+        keys: Vec<String>,
+    ) -> Result<(tables::SolutionRun, pb::LookupSolutionResponse)> {
+        if keys.is_empty() {
             return Err(invalid("Give at least one id."));
         }
-        if req.keys.len() > MAX_LOOKUP_KEYS {
+        if keys.len() > MAX_LOOKUP_KEYS {
             return Err(invalid(format!(
                 "Look up to {MAX_LOOKUP_KEYS} ids at once."
             )));
         }
-        let Some(run) = store::latest_result(&db, &sol.row.id).await? else {
+        let Some(run) = store::latest_result(db, &sol.row.id).await? else {
             return Err(Error::new(
                 auth::failed_precondition(),
                 "This solution has no results yet.",
             ));
         };
         let picked = steps::s(&sol.steps()["result"], "key");
-        let mut index = Index::open(&self.data, &run, &picked).map_err(lookup_failed)?;
-        let mut res = pb::LookupSolutionResponse {
-            columns: run.columns.clone(),
-            run: Some(run_proto(&run)),
-            ..pb::LookupSolutionResponse::default()
-        };
-        for k in &req.keys {
-            let k = k.trim();
-            let rows = index.rows(k).map_err(lookup_failed)?;
-            if rows.is_empty() {
-                res.missing.push(k.to_owned());
-                continue;
-            }
-            let mut found = pb::SolutionLookup {
-                key: k.to_owned(),
-                ..pb::SolutionLookup::default()
-            };
-            for row in rows {
-                let mut fields = HashMap::new();
-                for (i, c) in run.columns.iter().enumerate() {
-                    fields.insert(c.clone(), lookup::cell(&row, i));
-                }
-                found.rows.push(pb::SolutionInput { fields });
-            }
-            res.found.push(found);
-        }
-        Ok(res)
+        // The files can be large, so they are read off the serving core.
+        let data = self.data.clone();
+        crate::files::aside(move || {
+            let res = find_keys(&data, &run, &picked, &keys).map_err(lookup_failed)?;
+            Ok((run, res))
+        })
+        .await
     }
 
     /// Go's `ListSolutionPins`.
@@ -737,6 +743,42 @@ fn pins_proto(pins: &[Pin]) -> Vec<pb::SolutionPin> {
             r#ref: p.r#ref.clone(),
         })
         .collect()
+}
+
+/// The rows of `run`'s result for each of `keys`.
+fn find_keys(
+    data: &str,
+    run: &tables::SolutionRun,
+    picked: &str,
+    keys: &[String],
+) -> std::io::Result<pb::LookupSolutionResponse> {
+    let mut index = Index::open(data, run, picked)?;
+    let mut res = pb::LookupSolutionResponse {
+        columns: run.columns.clone(),
+        run: Some(run_proto(run)),
+        ..pb::LookupSolutionResponse::default()
+    };
+    for k in keys {
+        let k = k.trim();
+        let rows = index.rows(k)?;
+        if rows.is_empty() {
+            res.missing.push(k.to_owned());
+            continue;
+        }
+        let mut found = pb::SolutionLookup {
+            key: k.to_owned(),
+            ..pb::SolutionLookup::default()
+        };
+        for row in rows {
+            let mut fields = HashMap::new();
+            for (i, c) in run.columns.iter().enumerate() {
+                fields.insert(c.clone(), lookup::cell(&row, i));
+            }
+            found.rows.push(pb::SolutionInput { fields });
+        }
+        res.found.push(found);
+    }
+    Ok(res)
 }
 
 /// A lookup's failure: a missing file is a result without ids.

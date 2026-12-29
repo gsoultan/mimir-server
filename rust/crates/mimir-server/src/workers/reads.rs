@@ -48,8 +48,19 @@ impl Sink for RowsOut {
         RowsOut::begin(self, columns);
     }
 
-    async fn row(&mut self, cells: &mut Vec<String>) -> bool {
-        self.add(cells).await
+    fn room(&self) -> usize {
+        if self.unwanted() {
+            return 0;
+        }
+        fetch::BATCH_ROWS
+    }
+
+    async fn add(&mut self, rows: Vec<Vec<String>>) {
+        for mut row in rows {
+            if !RowsOut::add(self, &mut row).await {
+                return;
+            }
+        }
     }
 }
 

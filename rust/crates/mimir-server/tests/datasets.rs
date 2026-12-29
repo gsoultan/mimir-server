@@ -562,7 +562,7 @@ fn tables_are_profiled_as_go_profiles_them() {
     );
     let (status, body) = data(json!({ "query": "select 1" }));
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.contains("sampled by the Go server"), "{body}");
+    assert!(body.contains("Pick the database to read from."), "{body}");
 
     clean_up(&db, &home);
 }
@@ -677,8 +677,10 @@ fn tables_are_created_checked_and_refreshed_as_go_does() {
         (json!({ "name": "x", "example": true }), "Pick a template to use its example data."),
         (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "csv": b64("a,b\n1,2\n") }), "at least 10 rows with an answer are needed to learn anything"),
         (json!({ "name": "x", "example": true, "templateId": "best-carrier" }), "example data is made by the Go server"),
-        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "query": "select 1" }), "fetched by the Go server"),
-        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "connection": {} }), "fetched by the Go server"),
+        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "query": "select 1" }), "choose postgres, mysql or sqlite"),
+        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "connection": {} }), "choose postgres, mysql or sqlite"),
+        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "query": "select 1", "connection": {"driver": "sqlite", "dsn": "/srv/x.db"} }), "isn't served here yet"),
+        (json!({ "name": "x", "query": "select 1" }), "A query gives a table; choose the table kind."),
         (json!({ "name": "x", "kind": "DATASET_KIND_PHOTOS", "archive": b64("PK") }), "read by the Go server"),
         (json!({ "name": "x", "kind": "DATASET_KIND_TEXT", "text": b64("hello") }), "read by the Go server"),
     ] {
@@ -768,7 +770,12 @@ fn tables_are_created_checked_and_refreshed_as_go_does() {
     queried.insert(&db).unwrap();
     let (status, body) = refresh(&queried.id);
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.contains("fetched again by the Go server"), "{body}");
+    assert!(
+        body.contains(
+            "The query didn't give usable rows: dbsource: bad query: the connection is empty"
+        ),
+        "{body}"
+    );
     let (status, _) = refresh(&id());
     assert_eq!(status, StatusCode::NOT_FOUND);
 

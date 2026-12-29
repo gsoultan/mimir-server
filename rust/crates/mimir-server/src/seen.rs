@@ -210,6 +210,18 @@ impl Changes {
         })
     }
 
+    /// How many calls that change things have ended: what else is
+    /// remembered goes by it.
+    pub fn count(&self) -> u64 {
+        self.ended.load(Ordering::SeqCst)
+    }
+
+    /// Says something was changed outside a call, as a finished training
+    /// run changes its model.
+    pub fn bump(&self) {
+        self.ended.fetch_add(1, Ordering::SeqCst);
+    }
+
     /// The state callers can be remembered under, `None` while access
     /// changes.
     fn state(&self) -> Option<u64> {

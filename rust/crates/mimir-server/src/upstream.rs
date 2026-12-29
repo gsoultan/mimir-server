@@ -227,10 +227,9 @@ impl Upstream {
         if !forwarded_for.is_empty() {
             let _ = headers.insert("x-forwarded-for", forwarded_for);
         }
-        // This server takes plain HTTP only; HTTPS is a trusted proxy's word.
         let _ = headers.insert(
             "x-forwarded-proto",
-            forwarded_proto.unwrap_or_else(|| "http".to_owned()),
+            forwarded_proto.unwrap_or_else(|| self.proxies.scheme().to_owned()),
         );
         headers
     }

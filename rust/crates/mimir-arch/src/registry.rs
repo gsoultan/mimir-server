@@ -61,6 +61,8 @@ pub mod target {
     pub const NONE: &str = "none";
     /// The item someone picked.
     pub const ITEM: &str = "item";
+    /// What was done, one of the labels.
+    pub const ACTION: &str = "action";
     /// A value measured over time.
     pub const VALUE: &str = "value";
 }
