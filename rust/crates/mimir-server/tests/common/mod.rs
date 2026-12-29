@@ -25,41 +25,19 @@ pub use std::thread::JoinHandle;
 pub use std::time::Duration;
 
 pub use chrono::{DateTime, Utc};
-pub use kakarot::grpcx;
 pub use kinetio_http::client::Client;
-pub use kinetio_http::grpc::Routes;
+pub use kinetio_http::grpc::Health;
 pub use kinetio_http::{serve_on, Config, Shutdown, StatusCode};
-pub use mimir_server::accounts::service::Accounts;
-pub use mimir_server::auth::{agent_hash, device, hash_token, Guard};
-pub use mimir_server::benchmarks::{self, service::Benchmarks};
-pub use mimir_server::connections::{self, service::Connections};
-pub use mimir_server::datasets::{self, service::Datasets};
+pub use mimir_server::app::{self, Core, Shared};
+pub use mimir_server::auth::{agent_hash, device, hash_token};
 pub use mimir_server::db::Database;
-pub use mimir_server::documents::{self, service::Documents};
-pub use mimir_server::downloads::{self, Downloads};
-pub use mimir_server::front::Front;
-pub use mimir_server::health;
-pub use mimir_server::limits;
-pub use mimir_server::models::{self, Models};
-pub use mimir_server::proxies::Proxies;
-pub use mimir_server::quality;
-pub use mimir_server::scorings::{self, service::Scorings};
 pub use mimir_server::secret::SecretBox;
-pub use mimir_server::seen::Changes;
-pub use mimir_server::settings::{self, service::Settings};
-pub use mimir_server::solutions::{self, service::Solutions};
-pub use mimir_server::templates::{self, service::Templates};
-pub use mimir_server::ui::Ui;
-pub use mimir_server::uploads;
-pub use mimir_server::usage;
-pub use mimir_server::visits::{self, service::Visits};
-pub use mimir_server::webhooks::{self, service::Webhooks};
-pub use mimir_server::{password, totp};
+pub use mimir_server::{
+    connections, downloads, password, quality, scorings, solutions, totp, usage, visits,
+};
 pub use mimir_store as tables;
 pub use stormbreaker::driver::postgres::PgDb;
 pub use stormbreaker::{Crud, Model};
-
-kakarot::grpc_service!(pub PredictService = "mimir.v1.PredictService");
 
 /// The key the server under test seals authenticator keys with.
 pub const KEY: [u8; 32] = [5; 32];
@@ -122,148 +100,15 @@ pub fn server(url: String) -> Running {
         kinetio::Runtime::new().unwrap().block_on(async move {
             let listener = kinetio::net::TcpListener::bind("127.0.0.1:0").unwrap();
             tx.send(listener.local_addr().unwrap()).unwrap();
-            let db = Database::new(Some(url));
-            let proxies = Rc::new(Proxies::parse("").unwrap());
-            let changes = Arc::new(Changes::default());
-            let guard = Guard::new(db.clone(), proxies.clone(), changes.clone());
-            let accounts = Accounts::new(db.clone(), db.clone(), Some(SecretBox::new(&KEY)));
-            let hooks = Webhooks::new(
-                db.clone(),
-                accounts.recorder(),
-                Some(SecretBox::new(&KEY)),
-                false,
-            )
-            .service(&guard);
-            let templates = Templates::new(db.clone(), accounts.recorder()).service(&guard);
-            let saved = Connections::new(
-                db.clone(),
-                accounts.recorder(),
-                Some(SecretBox::new(&KEY)),
-                test_data().display().to_string(),
-            )
-            .service(&guard);
-            let sets = Datasets::new(
-                db.clone(),
-                Some(SecretBox::new(&KEY)),
-                test_data().display().to_string(),
-                accounts.recorder(),
-            )
-            .service(&guard);
-            let docs = Documents::new(
-                db.clone(),
-                accounts.recorder(),
-                test_data().display().to_string(),
-                true,
-            )
-            .service(&guard);
-            let config = Settings::new(
-                db.clone(),
-                accounts.recorder(),
-                Some(SecretBox::new(&KEY)),
-                test_data().display().to_string(),
-            );
-            let benches = Benchmarks::new(
-                db.clone(),
-                test_data().display().to_string(),
-                accounts.recorder(),
-            )
-            .service(&guard);
-            let scored = Scorings::new(
-                db.clone(),
-                Some(SecretBox::new(&KEY)),
-                test_data().display().to_string(),
-                accounts.recorder(),
-            );
-            let scores = scored.service(&guard);
-            let planned = Visits::new(
-                db.clone(),
-                Some(SecretBox::new(&KEY)),
-                test_data().display().to_string(),
-                accounts.recorder(),
-            );
-            let plans = planned.service(&guard);
-            let solved = Solutions::new(
-                db.clone(),
-                Some(SecretBox::new(&KEY)),
-                test_data().display().to_string(),
-                accounts.recorder(),
-            );
-            let sols = solved.service(&guard);
-            let trained = Models::new(
-                db.clone(),
-                test_data().display().to_string(),
-                accounts.recorder(),
-            );
-            trained.add_dataset_calls(&sets);
-            let model_calls = trained.service(&guard);
-            quality::service::add_reviews(&model_calls, trained.clone(), ANSWERS.clone());
-            let predict = grpcx::Service::<PredictService>::new(&[]);
-            predict.intercept(guard.interceptor());
-            quality::service::add_feedback(&predict, trained.clone(), ANSWERS.clone());
-            let training = trained.training_service(&guard);
-            let recorder = accounts.recorder();
-            let accounts = accounts.services(&guard);
-            let signin = config.services(&guard, &accounts);
-            usage::service::add_calls(
-                &accounts.settings,
-                db.clone(),
-                METER.clone(),
-                recorder.clone(),
-            );
-            let mut served = accounts.paths();
-            served.extend(settings::signin::paths(&signin));
-            served.extend(webhooks::service::paths(&hooks));
-            served.extend(templates::service::paths(&templates));
-            served.extend(connections::service::paths(&saved));
-            served.extend(datasets::service::paths(&sets));
-            served.extend(documents::service::paths(&docs));
-            served.extend(benchmarks::service::paths(&benches));
-            served.extend(scorings::service::paths(&scores));
-            served.extend(solutions::service::paths(&sols));
-            served.extend(models::service::paths(&model_calls));
-            served.extend(models::jobs::paths(&training));
-            served.extend(visits::service::paths(&plans));
-            served.extend(["/mimir.v1.PredictService/SendFeedback".to_owned()]);
-            // As main.rs builds them: each set reads messages up to Go's limit.
-            let small = Routes::new()
-                .max_message_size(limits::SMALL)
-                .add_service(accounts.auth)
-                .add_service(accounts.users)
-                .add_service(accounts.api_keys)
-                .add_service(accounts.audit)
-                .add_service(accounts.teams)
-                .add_service(accounts.settings)
-                .add_service(hooks)
-                .add_service(templates)
-                .add_service(saved)
-                .add_service(signin)
-                .add_service(training)
-                .add_service(predict)
-                .fallback(health::router(db, None));
-            let large = Routes::new()
-                .max_message_size(limits::LARGE)
-                .add_service(sets)
-                .add_service(benches)
-                .add_service(scores)
-                .add_service(sols)
-                .add_service(model_calls)
-                .add_service(plans);
-            let documents = Routes::new()
-                .max_message_size(limits::DOCUMENTS)
-                .add_service(docs);
-            let local = limits::Split::new(
-                &limits::LARGE_SERVICES,
-                large,
-                limits::Split::new(&limits::DOCUMENT_SERVICES, documents, small),
-            );
-            let local = Downloads::new(guard.clone(), scored, solved, planned)
-                .uploads(UPLOADS.clone())
-                .before(local);
-            let front = Front::new(local, Ui::new("/nonexistent"), None, proxies)
-                .serving(served)
-                .plain(downloads::serves_with_uploads)
-                .uploads(uploads::Gate::new(uploads::DEFAULT_MAX_UPLOADS))
-                .changes(changes);
+            let shared = Shared {
+                secrets: Some(SecretBox::new(&KEY)),
+                web_dir: "/nonexistent".into(),
+                meter: METER.clone(),
+                answers: ANSWERS.clone(),
+                uploads: UPLOADS.clone(),
+                ..Shared::new(Some(url), &test_data().display().to_string())
+            };
+            let front = app::front(&Core::new(&shared), &Health::new());
             serve_on(listener, front, Config::default(), Some(handle))
                 .await
                 .unwrap();
