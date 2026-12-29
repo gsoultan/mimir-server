@@ -160,7 +160,7 @@ pub(crate) fn teach(
 /// usual ones. A model from before those has none noted, and keeps none.
 fn usual_layers(base: Option<&Base>) -> Vec<Layer> {
     let of_base = |b: &Base| {
-        let t = Tensors::read(&b.weights).ok()?;
+        let t = Tensors::read(b.weights.bytes()).ok()?;
         let noted = t.notes.get(mimir_arch::tensors::LAYERS);
         layers::parse(noted.map_or("", String::as_str)).ok()
     };
@@ -471,7 +471,7 @@ fn lay(t: &Task<'_>, spec: &Spec, features: &[String]) -> Result<(Tape<f32>, Net
         return Ok((tape, net, false));
     };
     if base.labels == spec.labels && base.features == features {
-        let read = Tensors::read(&base.weights).and_then(|w| net.load(&mut tape, &w));
+        let read = Tensors::read(base.weights.bytes()).and_then(|w| net.load(&mut tape, &w));
         if read.is_ok() {
             return Ok((tape, net, false));
         }

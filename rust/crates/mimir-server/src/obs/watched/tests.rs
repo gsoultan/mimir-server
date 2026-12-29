@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use kinetio_http::codec::h1::{parse_head, Limits};
 use kinetio_http::Headers;
 
 use super::*;
@@ -20,6 +21,11 @@ impl Service for Sample {
         match req.path() {
             "/boom" => panic!("no luck"),
             "/slow" => kinetio::time::sleep(Duration::from_secs(60)).await,
+            "/traced" => {
+                let sent = mimir_trace::inject();
+                let parent = sent.get(PARENT).map_or("", String::as_str);
+                return Response::text(parent.to_owned());
+            }
             _ => {}
         }
         let id = request_id::current().unwrap();
@@ -166,6 +172,33 @@ fn a_caller_that_leaves_is_counted() {
         service.call_stream(request("/stream"), body, writer).await;
     });
     assert_eq!((count(&metrics, "499"), count(&metrics, "201")), (1, 1));
+}
+
+/// internal/obs/trace_test.go's `TestTraceHTTPNotTracing`: spans are never
+/// recorded in these tests.
+#[test]
+fn a_callers_trace_goes_along_without_tracing() {
+    const CALLER: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+    let (service, _) = watched();
+    let ask = async |parent: Option<&str>| {
+        let line = parent.map_or(String::new(), |v| format!("Traceparent: {v}\r\n"));
+        let head = format!("GET /traced HTTP/1.1\r\nHost: a\r\n{line}\r\n");
+        let mut index = [Default::default(); 4];
+        let read = parse_head(head.as_bytes(), &mut index, &Limits::default());
+        let found = &index[..read.unwrap().unwrap().header_count];
+        let headers = Headers::new(head.as_bytes(), found);
+        let request = Request::new(Method::Get, "/traced", Version::Http11, headers, b"");
+        let answer = service.call(request).await;
+        let named = answer.headers().get(TRACED).map(str::to_owned);
+        let carried = String::from_utf8_lossy(answer.body_ref().as_bytes()).into_owned();
+        (carried, named)
+    };
+    kinetio::Runtime::new().unwrap().block_on(async {
+        let traced = (CALLER.to_owned(), Some(CALLER.to_owned()));
+        assert_eq!(ask(Some(CALLER)).await, traced);
+        assert_eq!(ask(None).await, (String::new(), None));
+        assert_eq!(ask(Some("junk")).await, (String::new(), None));
+    });
 }
 
 #[test]

@@ -32,7 +32,7 @@ use crate::jobs::{Datasets, Host, Job, JobStatus, Jobs, Level, Models, Origin, W
 use crate::refresh::{
     fetch_need, next_job, refresh, waits, CLAIM_LEASE, MEMORY_RETRY, REFRESHES_AT_ONCE,
 };
-use crate::settings::Epoch;
+use crate::settings::{DatasetKind, Epoch};
 use crate::task::{self, Follow, Outcome, Task};
 
 /// The fewest jobs that run at once when no number is set.
@@ -510,8 +510,8 @@ impl Runner {
             run,
         };
         let made = match self.threads {
-            0 => self.train(j, &follow),
-            n => looma::with_max_threads(n, || self.train(j, &follow)),
+            0 => self.traced(j, &follow),
+            n => looma::with_max_threads(n, || self.traced(j, &follow)),
         };
         let end = self.end(j, run, made);
         self.set_status(&j.id, &end);
@@ -530,6 +530,22 @@ impl Runner {
                 self.at.host.done(&done);
             }
         }
+    }
+
+    /// Runs j as a trace of its own: reading the examples, where it is
+    /// taught, and keeping the model.
+    fn traced(&self, j: &Job, follow: &dyn Follow) -> Result<String> {
+        let about = [
+            ("mimir.job_id", (&j.id).into()),
+            ("mimir.architecture", (&j.architecture).into()),
+        ];
+        let mut span = mimir_trace::start("training run", &about);
+        let made = span.within(|| self.train(j, follow));
+        span.set("mimir.model_id", made.as_deref().unwrap_or_default());
+        if let Err(e) = &made {
+            span.broke(e);
+        }
+        made
     }
 
     /// How a run that made this, or failed to, leaves its job.
@@ -605,10 +621,22 @@ impl Runner {
         t: &Task<'_>,
         follow: &dyn Follow,
     ) -> Result<Outcome> {
+        let mut span = mimir_trace::start("train here", &[("mimir.job_id", job.into())]);
+        let taught = span.within(|| self.teach_in_turn(job, t, follow));
+        if let Err(e) = &taught {
+            span.broke(e);
+        }
+        taught
+    }
+
+    fn teach_in_turn(&self, job: &str, t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
         let _turn = self.turn(job, follow)?;
         // Memory may have run short while it waited.
         if !self.ready_here() {
             return Err(Error::HeldBack);
+        }
+        if t.source.kind == DatasetKind::Mnist {
+            self.at.host.digits(&t.source.digits, follow)?;
         }
         catch_unwind(AssertUnwindSafe(|| (self.fit)(t, follow))).unwrap_or_else(|p| {
             let what = said(&*p);

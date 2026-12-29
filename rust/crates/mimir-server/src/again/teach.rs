@@ -45,14 +45,13 @@ impl Again {
         ctx: Ctx,
         req: pb::TeachAgainRequest,
     ) -> Result<pb::TeachAgainResponse> {
-        self.fetch_and_teach(&ctx, caller(&ctx)?, req, "").await
+        self.fetch_and_teach(caller(&ctx)?, req, "").await
     }
 
     /// `TeachAgain`; `why`, when set, says what had the model taught again,
     /// for the run's note, in place of a person asking.
     async fn fetch_and_teach(
         &self,
-        ctx: &Ctx,
         p: &Principal,
         req: pb::TeachAgainRequest,
         why: &str,
@@ -96,10 +95,10 @@ impl Again {
             // their own, which the runs from now on read.
             let name = copy_name(&m.name);
             let read = self.datasets.requery(&db, &src.data, query, &name).await;
-            src.data = read.map_err(|why| refresh_error(ctx, why))?;
+            src.data = read.map_err(|why| refresh_error(why))?;
         } else {
             let read = self.datasets.refresh(&db, &mut src.data).await;
-            read.map_err(|why| refresh_error(ctx, why))?;
+            read.map_err(|why| refresh_error(why))?;
         }
         let Source { job, root, data: d } = src;
         // Whichever run learns again on a schedule hands it to this one, so
@@ -257,8 +256,7 @@ impl Again {
                     model_id: m.id.clone(),
                     ..pb::TeachAgainRequest::default()
                 };
-                let ctx = Ctx::background();
-                let taught = self.fetch_and_teach(&ctx, &p, req, why).await?;
+                let taught = self.fetch_and_teach(&p, req, why).await?;
                 Ok(Relearning {
                     job: taught.job_id,
                     from: LearnsFrom::Fetched(taught.rows),

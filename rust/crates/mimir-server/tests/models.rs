@@ -8,7 +8,7 @@
 //! the Go server writes them: what each answers, who may make each call,
 //! the files a call keeps on disk and the audit events it records. Needs
 //! MIMIR_TEST_DATABASE_URL (a database the Go server's migrations made);
-//! without it the test says so and passes. docs/rust-port.md has the
+//! without it the test says so and passes. docs/rust.md has the
 //! side-by-side check against the Go server itself.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

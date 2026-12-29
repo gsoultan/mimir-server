@@ -13,7 +13,7 @@
 mod draft;
 pub mod example;
 pub(crate) mod flate;
-pub(crate) mod jpeg;
+pub mod jpeg;
 pub mod service;
 pub mod store;
 pub mod zip;
@@ -299,10 +299,7 @@ struct Catalog {
     templates: Vec<Template>,
 }
 
-const CATALOG_JSON: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../internal/templates/catalog.json"
-));
+const CATALOG_JSON: &str = include_str!("catalog.json");
 
 fn catalog() -> &'static Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();

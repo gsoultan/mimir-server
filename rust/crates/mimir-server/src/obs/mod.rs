@@ -9,20 +9,23 @@
 //! (rate, errors, duration) in Prometheus's text format. internal/obs, with
 //! the same names, labels and buckets, so dashboards and alerts made for
 //! the Go server keep working. Go's own metrics (`go_*`) have nothing to
-//! say here and aren't there.
+//! say here and aren't there. With a collector to send them to, traces as
+//! well ([`tracing`]).
 //!
 //! [`Watched`] goes around everything a core serves, and [`counted`] around
 //! the services whose calls are counted one by one.
 
 pub mod metrics;
 pub mod process;
-pub mod request_id;
+
 pub mod rpc;
 pub mod scrape;
 pub mod series;
+pub mod tracing;
 pub mod watched;
 
 pub use metrics::Metrics;
+pub use mimir_log::request_id;
 pub use rpc::counted;
 pub use scrape::Scrape;
 pub use watched::{Watched, Watching};

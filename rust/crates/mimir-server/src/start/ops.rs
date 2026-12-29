@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use chrono::{SecondsFormat, Utc};
 use mimir_store::schema;
 
-use super::database::{self, Plan as OpenPlan, SCHEMA};
+use super::database::{self, Plan as OpenPlan};
 use super::setup::{self, find_key, KeySource, Owner, Plan};
 use crate::backup::{self, files, pgtools, Manifest};
 use crate::config::{plain, PROGRAM};
@@ -429,12 +429,8 @@ fn run_migrate(args: &[String]) -> Result<()> {
         log_database_url: &target.file.log_database_url,
         data: &target.data,
         secrets: &SecretBox::new(key),
-        schema: SCHEMA,
     })
     .map_err(|e| e.to_string())?;
-    if !opened.differs.is_empty() {
-        return Err("the database has another version's schema, which the server it belongs to brings up to date; run with -check to see the difference".to_owned());
-    }
     log::info(
         "migrate: done",
         &[

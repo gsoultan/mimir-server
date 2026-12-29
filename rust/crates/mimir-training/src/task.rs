@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use mimir_arch::registry::output;
 use mimir_arch::{Architecture, How, Learner, Module, Spec, Watch};
 use mimir_data::schema::Column;
+use mimir_runtime::Map;
 
 use crate::error::{Error, Result};
 use crate::group::Group;
@@ -48,9 +49,10 @@ pub struct Task<'a> {
 /// A model to go on learning from. If the examples no longer fit it, as a
 /// new column or answer appeared, the run starts fresh and says so (see
 /// [`Outcome::fresh`]).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Base {
-    pub weights: Vec<u8>,
+    /// Its file, shared rather than copied: a language model's is big.
+    pub weights: Map,
     /// What it answers and reads. Its weights only carry over when both
     /// still match, so an answer never silently changes meaning.
     pub labels: Vec<String>,

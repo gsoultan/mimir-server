@@ -8,6 +8,7 @@
 //! worker/worker.go. Everything here stays on the core the worker runs
 //! on; work done on other threads speaks to it over channels.
 
+use mimir_log as log;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::future::Future;
@@ -110,9 +111,13 @@ pub(super) async fn serve(machine: &Rc<Machine>, end: &Stop) -> Ended {
     };
     let (out, queue) = mpsc::channel(MESSAGES);
     let link = Rc::new(Link::new(machine.clone(), &welcome, out));
-    eprintln!(
-        "worker: linked server={:?} as={:?} tasks={}",
-        machine.server, welcome.name, link.tasks
+    log::info(
+        "worker: linked",
+        &[
+            ("server", (&machine.server).into()),
+            ("as", (&welcome.name).into()),
+            ("tasks", link.tasks.to_string().into()),
+        ],
     );
     let ended = link.clone().hold(&stream, inbox, queue, end).await;
     stream.finish();
@@ -445,7 +450,10 @@ impl Link {
             models.shed(keep)
         };
         if bytes > 0 {
-            eprintln!("worker: memory is short; let go of models bytes={bytes} level={level}");
+            log::warn(
+                "worker: memory is short; let go of models",
+                &[("bytes", bytes.into()), ("level", level.to_string().into())],
+            );
         }
         self.unload(gone);
     }
@@ -457,7 +465,10 @@ impl Link {
             run.stop.stop(Why::LowMemory);
         }
         if !runs.is_empty() {
-            eprintln!("worker: memory stayed critical; stopped training runs, which go back to the console's queue runs={}", runs.len());
+            log::warn(
+                "worker: memory stayed critical; stopped training runs, which go back to the console's queue",
+                &[("runs", runs.len().into())],
+            );
         }
     }
 
@@ -473,9 +484,9 @@ impl Link {
             }
         };
         if timeout(WIND_DOWN, all).await.is_err() {
-            eprintln!(
-                "worker: tasks still running after their link ended tasks={}",
-                self.left.get()
+            log::warn(
+                "worker: tasks still running after their link ended",
+                &[("tasks", self.left.get().into())],
             );
         }
         let gone = self.models.borrow_mut().shed_all();

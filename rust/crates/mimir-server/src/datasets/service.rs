@@ -6,10 +6,8 @@
 
 //! `DatasetService`, answered as internal/api's training.go answers it:
 //! listing datasets, viewing one, paging through its rows (or those a
-//! finding picks), creating, making up, checking, profiling and fixing
-//! tables, and deleting datasets. A photo
-//! table is still viewed by the Go server, which reads its archive, and
-//! every call not served here is passed to it.
+//! finding picks), creating, checking, profiling and fixing tables, making
+//! rows up, and deleting datasets.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -24,6 +22,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::archs::{self, Shape};
 use super::fixes;
+use super::sample::memory;
 use super::sources;
 use super::store::{self, Use, ORIGIN_FORECAST};
 use crate::accounts::service::{timestamp, valid_id, Recorder};
@@ -31,8 +30,8 @@ use crate::auth::{self, internal, Guard, Principal, MODELS_WRITE};
 use crate::connections::service::Connections;
 use crate::csv;
 use crate::db::Database;
-use crate::files;
 use crate::secret::SecretBox;
+use crate::{files, memguard};
 
 kakarot::grpc_service!(pub DatasetService = "mimir.v1.DatasetService");
 
@@ -47,6 +46,9 @@ pub struct Datasets {
     pub(super) record: Recorder,
     /// The saved connections a query names.
     pub(super) conns: Connections,
+    /// The memory the server keeps itself within, which a sample of a big
+    /// query has to fit.
+    memory: memguard::Guard,
 }
 
 /// Go's `maxDeleteDatasets`: how many datasets one DeleteDatasets call
@@ -70,6 +72,24 @@ impl Datasets {
             data,
             record,
             conns,
+            memory: memguard::Guard::off(),
+        }
+    }
+
+    /// The same, within the memory `guard` watches.
+    #[must_use]
+    pub fn within(self, guard: memguard::Guard) -> Datasets {
+        Datasets {
+            memory: guard,
+            ..self
+        }
+    }
+
+    /// The memory there is to learn with: Go's `trainingMemory`.
+    pub(super) fn memory(&self) -> i64 {
+        match self.memory.limit() {
+            limit if limit > 0 => limit,
+            _ => memory(),
         }
     }
 
@@ -702,21 +722,6 @@ pub fn paths(svc: &grpcx::Service<DatasetService>) -> Vec<String> {
         .into_iter()
         .map(|m| format!("/{}/{m}", DatasetService::NAME))
         .collect()
-}
-
-/// The methods served here for some requests only (see
-/// [`crate::front::Front::partly`]).
-pub fn partly() -> Vec<String> {
-    [
-        "TestQuery",
-        "ProfileData",
-        "CreateDataset",
-        "CheckDataset",
-        "RefreshDataset",
-    ]
-    .iter()
-    .map(|m| format!("/{}/{m}", DatasetService::NAME))
-    .collect()
 }
 
 pub(super) fn endpoint<Req, Resp, F>(s: &Rc<Datasets>, f: F) -> Endpoint<Req, Resp>

@@ -23,7 +23,7 @@ use serde_json::{json, Map, Value};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::making::{ranker, Ready, CHUNK};
-use super::partners::{Fallback, Partners};
+use super::partners::Partners;
 use super::reading::order_delay;
 use super::records::capital;
 use super::service::{caller, jf, js, Visits};
@@ -289,12 +289,9 @@ impl Visits {
             );
             return Err(cant(why));
         }
-        let partners = self.partners(Fallback::Go(&ctx))?;
+        let partners = self.partners()?;
         let id = fc.id.clone();
-        let ready = self
-            .ready(Fallback::Go(&ctx), &db, fc)
-            .await?
-            .map_err(cant)?;
+        let ready = self.ready(&db, fc).await?.map_err(cant)?;
         let fc = self.read_again(&db, &id).await?;
         self.note_teaching(&db, &fc).await;
         let fc = self.read_again(&db, &id).await?;

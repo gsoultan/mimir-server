@@ -4,11 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Bringing a database to this version's schema, as the Go store does when
-//! it opens one (internal/store/store.go, `migrate` and `openLog`). The
-//! schema comes from the models alone. While the Go server still owns an
-//! installation's schema this one only reads it; see
-//! [`schema_plan`](crate::schema_plan).
+//! Bringing a database to this version's schema, which the server does each
+//! time it starts. The schema comes from the models alone.
 
 use chrono::{DateTime, Utc};
 use stormbreaker::driver::postgres::PgDb;
@@ -16,14 +13,14 @@ use stormbreaker::migrate::{self, AutoOptions, Change, ChangeKind, Object, Plan}
 use stormbreaker::prelude::*;
 use stormbreaker::schema::TableDef;
 
-/// The number of the newest migration the Go server ships with this
-/// schema: internal/store/migrations. Backups and the About page name it.
+/// The number of this schema. Backups and the About page name it, and a
+/// backup of a newer one isn't restored. It goes up by one with each change
+/// to the models: a test compares them with `testdata/schema.sql`.
 pub const SCHEMA_VERSION: i32 = 54;
 
 /// The `audit_events` table as a separate log database keeps it: the same
 /// columns and indexes as [`AuditEvent`](crate::AuditEvent), with the team
-/// as a plain id, since the teams it names live in the main database. Go:
-/// `tables.LogAuditEvent`.
+/// as a plain id, since the teams it names live in the main database.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "audit_events",
@@ -78,19 +75,6 @@ pub fn bring_up(db: &PgDb, log: bool) -> stormbreaker::Result<Plan> {
     migrate::auto(db, &wanted(log), options())
 }
 
-/// Whether the database has none of this server's tables, so that making
-/// them can't touch anything another server looks after.
-pub fn is_new(db: &PgDb, log: bool) -> stormbreaker::Result<bool> {
-    let wanted = wanted(log);
-    let plan = migrate::plan(db, &wanted, &options().declared_only())?;
-    let missing = plan
-        .changes
-        .iter()
-        .filter(|c| c.kind == ChangeKind::CreateTable)
-        .count();
-    Ok(missing == wanted.len())
-}
-
 /// Whether the database has no tables at all yet, so that a backup can go
 /// into it without replacing anything.
 pub fn is_empty(db: &PgDb) -> stormbreaker::Result<bool> {
@@ -106,9 +90,8 @@ pub struct Step {
     pub refused: Option<String>,
 }
 
-/// What [`bring_up`] would change, without changing it. Unlike
-/// [`schema_plan`](crate::schema_plan) it looks at every table there is,
-/// so what only a newer version has shows as refused.
+/// What [`bring_up`] would change, without changing it. It looks at every
+/// table there is, so what only a newer version has shows as refused.
 pub fn steps(db: &PgDb, log: bool) -> stormbreaker::Result<Vec<Step>> {
     let plan = migrate::plan(db, &wanted(log), &options())?;
     Ok(plan

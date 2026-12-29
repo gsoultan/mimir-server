@@ -8,6 +8,7 @@
 //! token rather than a person's credentials, so it does its own checking
 //! instead of going through the guard the other calls stand behind.
 
+use crate::log;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -148,7 +149,10 @@ impl Workers {
             store::add_sample(&db, id, sample).await
         });
         if kept.await.is_err() {
-            eprintln!("worker: keep stats: it took too long");
+            log::warn(
+                "worker: keep stats",
+                &[("error", "it took too long".into())],
+            );
         }
     }
 }

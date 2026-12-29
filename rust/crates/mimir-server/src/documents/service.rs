@@ -34,7 +34,6 @@ use crate::accounts::store::new_id;
 use crate::auth::{self, internal, Guard, Principal};
 use crate::datasets::store as datasets;
 use crate::db::Database;
-use crate::front::pass_to_go;
 use crate::models::archs;
 use crate::text::go_quote;
 use crate::webhooks::store::DEFAULT_TEAM;
@@ -62,11 +61,8 @@ pub struct Documents {
     pub(super) record: Recorder,
     /// The data folder (`-data`): its documents/ holds the files.
     pub(super) data: String,
-    /// Whether the server runs models itself (`-role standalone`). When it
-    /// doesn't, collections' models are refused, by the Go server while
-    /// there is one behind this.
+    /// Whether the server runs models itself (`-role standalone`).
     standalone: bool,
-    alone: bool,
 }
 
 impl Documents {
@@ -76,15 +72,6 @@ impl Documents {
             record,
             data,
             standalone,
-            alone: false,
-        }
-    }
-
-    /// With no Go server behind it: every call is answered here.
-    pub fn alone(self) -> Documents {
-        Documents {
-            alone: true,
-            ..self
         }
     }
 
@@ -178,12 +165,6 @@ impl Documents {
         req: pb::CreateCollectionRequest,
     ) -> Result<pb::CreateCollectionResponse> {
         let p = caller(&ctx)?;
-        if !self.standalone && !self.alone {
-            return Err(pass_to_go(
-                &ctx,
-                "Collections are made by the Go server when it leaves models to workers.",
-            ));
-        }
         let name = parse_name(&req.name)?;
         let instructions = collection_instructions(&req.instructions)?;
         let db = self.db().await?;
@@ -276,12 +257,6 @@ impl Documents {
         req: pb::UpdateCollectionRequest,
     ) -> Result<pb::UpdateCollectionResponse> {
         let p = caller(&ctx)?;
-        if !self.standalone && !self.alone {
-            return Err(pass_to_go(
-                &ctx,
-                "Collections are changed by the Go server when it leaves models to workers.",
-            ));
-        }
         let db = self.db().await?;
         let mut c = seen_collection(&db, p, &req.id).await?;
         let name = parse_name(&req.name)?;
@@ -767,16 +742,6 @@ fn not_found(id: &str) -> Error {
 pub fn paths(svc: &grpcx::Service<DocumentService>) -> Vec<String> {
     svc.methods()
         .into_iter()
-        .map(|m| format!("/{}/{m}", DocumentService::NAME))
-        .collect()
-}
-
-/// The methods served for some requests only while a Go server is behind
-/// this one: making and changing a collection go to it when it leaves
-/// models to workers.
-pub fn partly() -> Vec<String> {
-    ["CreateCollection", "UpdateCollection"]
-        .iter()
         .map(|m| format!("/{}/{m}", DocumentService::NAME))
         .collect()
 }

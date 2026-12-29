@@ -252,7 +252,6 @@ impl Engine {
             input_shape: &shape,
             labels: &m.spec.labels,
             input,
-            trace: &HashMap::new(),
         };
         let weights = async || files::read(&m.file).await.map_err(|e| e.to_string());
         match pool.predict(&q, until, weights).await {

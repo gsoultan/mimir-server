@@ -51,7 +51,6 @@ impl Setting {
             can_train_here: standalone,
             group_workers: i32::try_from(self.group_workers).unwrap_or(i32::MAX),
             stop_on_bad_data: self.stop_on_bad_data,
-            ..pb::Training::default()
         }
     }
 

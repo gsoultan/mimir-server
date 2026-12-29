@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 
 import { transport } from "../api/client";
 import { ArchitectureSchema, ModelSchema, ModelService, type Architecture, type Model } from "../api/gen/mimir/v1/model_pb";
-import { current, device, modelsCache, runtimeCache, type Ask, type Reply, type Request } from "./device-shared";
+import { current, device, modelsCache, oldRuntimeCache, runtimeCache, type Ask, type Reply, type Request } from "./device-shared";
 import { t } from "../i18n";
 
 export { current, device };
@@ -88,6 +88,7 @@ export async function remove(id: string): Promise<void> {
 export async function removeAll(): Promise<void> {
   await caches.delete(modelsCache);
   await caches.delete(runtimeCache);
+  await caches.delete(oldRuntimeCache);
   worker?.terminate();
   worker = undefined;
   dispatchEvent(new Event(changed));

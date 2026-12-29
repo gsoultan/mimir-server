@@ -6,21 +6,28 @@
 
 //! What this server allows the queue of runs, and what it is told of them.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use mimir_cluster::{Stop, Why};
+use mimir_training::digits::missing;
 use mimir_training::jobs::{Job, Level};
-use mimir_training::Host;
+use mimir_training::{Error, Follow, Host, Result};
 
 use super::done;
 use super::setting::Kept;
 use super::side::Side;
 use crate::log;
 use crate::memguard::{self, Guard};
+use crate::workers::digits;
 
 /// How long telling everyone that a run is over may take: the audit log,
 /// the webhooks and the alerts.
 const TELL: Duration = Duration::from_secs(2 * 60);
+
+/// How often a download looks whether its run should stop.
+const LOOK: Duration = Duration::from_millis(100);
 
 /// The least a step is cut to while memory is critical. Go's
 /// `minThrottled`.
@@ -60,6 +67,29 @@ impl Host for Here {
         }
         let usual = usize::try_from(self.memory.limit() / 4 * 3).ok()?;
         (usual > 0).then(|| usual.min(LEAST_ROOM.max(usual / 4)))
+    }
+
+    fn digits(&self, folder: &Path, follow: &dyn Follow) -> Result<()> {
+        if missing(folder).is_empty() {
+            return Ok(());
+        }
+        let stop = Stop::new();
+        let fetched = std::thread::scope(|scope| {
+            let fetching = scope.spawn(|| digits::fetch(folder, &stop));
+            while !fetching.is_finished() {
+                if follow.stopped() {
+                    stop.stop(Why::Asked);
+                }
+                std::thread::sleep(LOOK);
+            }
+            fetching.join()
+        });
+        match fetched {
+            Ok(Ok(())) => Ok(()),
+            _ if follow.stopped() => Err(Error::Stopped),
+            Ok(Err(why)) => Err(Error::other(why)),
+            Err(_) => Err(Error::other("fetching the handwritten digits broke")),
+        }
     }
 
     fn done(&self, job: &Job) {

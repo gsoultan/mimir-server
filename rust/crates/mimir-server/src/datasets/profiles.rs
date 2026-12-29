@@ -107,7 +107,7 @@ impl Datasets {
                 ..By::default()
             };
             let decide = Some(profile_decide(answer));
-            let read = self.fetch_to_learn(&ctx, &conn, query, by, decide).await?;
+            let read = self.fetch_to_learn(&conn, query, by, decide).await?;
             req.csv = read.csv;
             report = Some(sample_proto(read.report));
         }

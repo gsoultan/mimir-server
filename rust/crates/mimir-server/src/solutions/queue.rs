@@ -8,6 +8,7 @@
 //! internal/store's solutions.go keeps it: a run's status says whether it
 //! waits, runs or ended.
 
+use crate::log;
 use chrono::{DateTime, Utc};
 use kakarot::Result;
 use mimir_store as tables;
@@ -382,7 +383,13 @@ pub async fn finish(
     }
     if let Err(e) = prune(db, data, &run.solution_id).await {
         // They are left a while.
-        eprintln!("solution {}: old runs: {}", run.solution_id, e.message);
+        log::warn(
+            "solution: old runs",
+            &[
+                ("solution_id", (&run.solution_id).into()),
+                ("error", (&e.message).into()),
+            ],
+        );
     }
     Ok(true)
 }

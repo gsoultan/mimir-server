@@ -4,12 +4,13 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The table models, one per table of the Go server's `internal/store/tables`.
+//! The table models.
 //!
-//! Names and expressions are written as PostgreSQL reports them back, so the
-//! schema check compares like with like: storm's `uq_<table>_<column>`
-//! unique constraints are named indexes here, and a check reads as
-//! `pg_get_constraintdef` prints it (`BETWEEN` spelled out, `''::text`).
+//! Names and expressions are written as PostgreSQL reports them back, so that
+//! a database which matches them is seen to: a check reads as
+//! `pg_get_constraintdef` prints it (`BETWEEN` spelled out, `''::text`). After
+//! a change here, raise [`SCHEMA_VERSION`](crate::schema::SCHEMA_VERSION) and
+//! write `testdata/schema.sql` again (see tests/fresh.rs).
 
 // Clippy reads two foreign keys that both say `on_delete = "cascade"` as one
 // attribute given twice; they are separate keys of the same table.
@@ -19,7 +20,6 @@ use chrono::{DateTime, Utc};
 use stormbreaker::Model;
 
 /// A group of people and their things, kept apart from other teams.
-/// Go: `tables.Team`.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "teams",
@@ -30,7 +30,7 @@ use stormbreaker::Model;
     index(name = "uq_teams_name", unique, columns("name"))
 )]
 pub struct Team {
-    /// A UUIDv7 the server makes, kept as text as the Go server does.
+    /// A UUIDv7 the server makes, kept as text.
     #[storm(primary_key)]
     pub id: String,
     /// What people call the team; unique, 1 to 100 characters.
@@ -40,7 +40,6 @@ pub struct Team {
 }
 
 /// An account. Its team is a membership: people move between teams.
-/// Go: `tables.User`.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "users",
@@ -103,10 +102,7 @@ pub struct User {
     pub team_id: Option<String>,
 }
 
-// The tables below are generated from the schema the Go server's
-// migrations make, then checked by tests/schema.rs.
-
-/// The `architectures` table. Go: `tables.Architecture`.
+/// The `architectures` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "architectures",
@@ -152,7 +148,7 @@ pub struct Architecture {
     pub created_by: String,
 }
 
-/// The `benchmark_scores` table. Go: `tables.BenchmarkScore`.
+/// The `benchmark_scores` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "benchmark_scores",
@@ -199,7 +195,7 @@ pub struct BenchmarkScore {
     pub scored_at: Option<DateTime<Utc>>,
 }
 
-/// The `collections` table. Go: `tables.Collection`.
+/// The `collections` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "collections",
@@ -254,7 +250,7 @@ pub struct Collection {
     pub rerank_model_id: String,
 }
 
-/// The `connections` table. Go: `tables.Connection`.
+/// The `connections` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "connections",
@@ -303,7 +299,7 @@ pub struct Connection {
     pub created_by: String,
 }
 
-/// The `data_checks` table. Go: `tables.DataCheck`.
+/// The `data_checks` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "data_checks",
@@ -333,7 +329,7 @@ pub struct DataCheck {
     pub alert_columns: Vec<String>,
 }
 
-/// The `known_answers` table. Go: `tables.KnownAnswer`.
+/// The `known_answers` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "known_answers",
@@ -378,7 +374,7 @@ pub struct KnownAnswer {
     pub created_by: String,
 }
 
-/// The `model_versions` table. Go: `tables.ModelVersion`.
+/// The `model_versions` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "model_versions",
@@ -434,7 +430,7 @@ pub struct ModelVersion {
     pub note: String,
 }
 
-/// The `sessions` table. Go: `tables.Session`.
+/// The `sessions` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "sessions",
@@ -466,7 +462,7 @@ pub struct Session {
     pub expire_time: DateTime<Utc>,
 }
 
-/// The `settings` table. Go: `tables.Setting`.
+/// The `settings` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(table = "settings")]
 pub struct Setting {
@@ -475,7 +471,7 @@ pub struct Setting {
     pub value: String,
 }
 
-/// The `sign_in_identities` table. Go: `tables.SignInIdentity`.
+/// The `sign_in_identities` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "sign_in_identities",
@@ -509,7 +505,7 @@ pub struct SignInIdentity {
     pub last_sign_in: DateTime<Utc>,
 }
 
-/// The `test_questions` table. Go: `tables.TestQuestion`.
+/// The `test_questions` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "test_questions",
@@ -550,7 +546,7 @@ pub struct TestQuestion {
     pub created_by: String,
 }
 
-/// The `user_templates` table. Go: `tables.UserTemplate`.
+/// The `user_templates` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "user_templates",
@@ -586,7 +582,7 @@ pub struct UserTemplate {
     pub update_time: DateTime<Utc>,
 }
 
-/// The `visit_plan_salespersons` table. Go: `tables.VisitPlanSalesperson`.
+/// The `visit_plan_salespersons` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "visit_plan_salespersons",
@@ -639,7 +635,7 @@ pub struct VisitPlanSalesperson {
     pub days_off: serde_json::Value,
 }
 
-/// The `webhooks` table. Go: `tables.Webhook`.
+/// The `webhooks` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "webhooks",
@@ -678,7 +674,7 @@ pub struct Webhook {
     pub team_id: Option<String>,
 }
 
-/// The `workers` table. Go: `tables.Worker`.
+/// The `workers` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "workers",
@@ -705,7 +701,7 @@ pub struct Worker {
     pub read_data: bool,
 }
 
-/// The `answer_days` table. Go: `tables.AnswerDay`.
+/// The `answer_days` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "answer_days",
@@ -735,7 +731,7 @@ pub struct AnswerDay {
     pub correct: i64,
 }
 
-/// The `answers` table. Go: `tables.Answer`.
+/// The `answers` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "answers",
@@ -794,7 +790,7 @@ pub struct Answer {
     pub agrees: bool,
 }
 
-/// The `api_key_models` table. Go: `tables.APIKeyModel`.
+/// The `api_key_models` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "api_key_models",
@@ -821,7 +817,7 @@ pub struct ApiKeyModel {
     pub model_id: String,
 }
 
-/// The `api_keys` table. Go: `tables.APIKey`.
+/// The `api_keys` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "api_keys",
@@ -859,7 +855,7 @@ pub struct ApiKey {
     pub last_used: Option<DateTime<Utc>>,
 }
 
-/// The `audit_events` table. Go: `tables.LogAuditEvent`.
+/// The `audit_events` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "audit_events",
@@ -890,7 +886,7 @@ pub struct AuditEvent {
     pub team_id: Option<String>,
 }
 
-/// The `benchmarks` table. Go: `tables.Benchmark`.
+/// The `benchmarks` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "benchmarks",
@@ -931,7 +927,7 @@ pub struct Benchmark {
     pub created_by: String,
 }
 
-/// The `datasets` table. Go: `tables.Dataset`.
+/// The `datasets` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "datasets",
@@ -1002,7 +998,7 @@ pub struct Dataset {
     pub fixes: serde_json::Value,
 }
 
-/// The `deliveries` table. Go: `tables.Delivery`.
+/// The `deliveries` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "deliveries",
@@ -1048,7 +1044,7 @@ pub struct Delivery {
     pub next_attempt: Option<DateTime<Utc>>,
 }
 
-/// The `documents` table. Go: `tables.Document`.
+/// The `documents` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "documents",
@@ -1110,7 +1106,7 @@ pub struct Document {
     pub end_time: Option<DateTime<Utc>>,
 }
 
-/// The `example_files` table. Go: `tables.ExampleFile`.
+/// The `example_files` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "example_files",
@@ -1163,7 +1159,7 @@ pub struct ExampleFile {
     pub created_by: String,
 }
 
-/// The `models` table. Go: `tables.Model`.
+/// The `models` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "models",
@@ -1293,7 +1289,7 @@ pub struct MlModel {
     pub retrain_on_alert: bool,
 }
 
-/// The `passages` table. Go: `tables.Passage`.
+/// The `passages` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "passages",
@@ -1337,7 +1333,7 @@ pub struct Passage {
     pub end_seconds: f64,
 }
 
-/// The `recovery_codes` table. Go: `tables.RecoveryCode`.
+/// The `recovery_codes` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "recovery_codes",
@@ -1356,7 +1352,7 @@ pub struct RecoveryCode {
     pub code_hash: String,
 }
 
-/// The `scorings` table. Go: `tables.Scoring`.
+/// The `scorings` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "scorings",
@@ -1444,7 +1440,7 @@ pub struct Scoring {
     pub connection_id: String,
 }
 
-/// The `solution_pins` table. Go: `tables.SolutionPin`.
+/// The `solution_pins` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "solution_pins",
@@ -1470,7 +1466,7 @@ pub struct SolutionPin {
     pub position: i32,
 }
 
-/// The `solution_runs` table. Go: `tables.SolutionRun`.
+/// The `solution_runs` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "solution_runs",
@@ -1534,7 +1530,7 @@ pub struct SolutionRun {
     pub end_time: Option<DateTime<Utc>>,
 }
 
-/// The `solutions` table. Go: `tables.Solution`.
+/// The `solutions` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "solutions",
@@ -1578,7 +1574,7 @@ pub struct Solution {
     pub source_query: String,
 }
 
-/// The `training_jobs` table. Go: `tables.TrainingJob`.
+/// The `training_jobs` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "training_jobs",
@@ -1725,7 +1721,7 @@ pub struct TrainingJob {
     pub learn_all: bool,
 }
 
-/// The `usage` table. Go: `tables.Usage`.
+/// The `usage` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "usage",
@@ -1752,7 +1748,7 @@ pub struct Usage {
     pub predictions: i64,
 }
 
-/// The `user_models` table. Go: `tables.UserModel`.
+/// The `user_models` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "user_models",
@@ -1779,7 +1775,7 @@ pub struct UserModel {
     pub model_id: String,
 }
 
-/// The `visit_forecasts` table. Go: `tables.VisitForecast`.
+/// The `visit_forecasts` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "visit_forecasts",
@@ -1878,7 +1874,7 @@ pub struct VisitForecast {
     pub spec: serde_json::Value,
 }
 
-/// The `visit_plans` table. Go: `tables.VisitPlan`.
+/// The `visit_plans` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "visit_plans",
@@ -1991,7 +1987,7 @@ pub struct VisitPlan {
     pub work_days: i64,
 }
 
-/// The `worker_samples` table. Go: `tables.WorkerSample`.
+/// The `worker_samples` table.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[storm(
     table = "worker_samples",

@@ -129,7 +129,7 @@ impl Benchmarks {
     ) -> Result<pb::GetBenchmarkResponse> {
         let p = caller(&ctx)?;
         let db = self.db().await?;
-        let b = self.owned(&db, p.team(), &req.id).await?;
+        let b = owned(&db, p.team(), &req.id).await?;
         let scores = store::scores(&db, &b.id).await?;
         let ms = models::list(&db, p.team()).await?;
         let reach: HashMap<&str, &tables::MlModel> = ms
@@ -161,7 +161,7 @@ impl Benchmarks {
             }
         }
         res.benchmark = Some(bench);
-        let header = self.header(&b.id).await?;
+        let header = header(&self.data, &b.id).await?;
         let customs = datasets::customs(&db).await?;
         for m in &ms {
             if reach.contains_key(m.id.as_str())
@@ -298,11 +298,40 @@ impl Benchmarks {
     ) -> Result<pb::DeleteBenchmarkResponse> {
         let p = caller(&ctx)?;
         let db = self.db().await?;
-        let b = self.owned(&db, p.team(), &req.id).await?;
+        let b = owned(&db, p.team(), &req.id).await?;
         // Gone meanwhile reads as deleted.
         store::delete(&db, &self.data, &b.id).await?;
         self.record.audit(p, "benchmark.deleted", &b.name, "").await;
         Ok(pb::DeleteBenchmarkResponse::default())
+    }
+}
+
+/// One of the caller's team's benchmarks, or "No such benchmark.". Go's
+/// `getBenchmark`.
+pub(super) async fn owned(db: &AsyncPgDb, team: &str, id: &str) -> Result<tables::Benchmark> {
+    let missing = || Error::new(Code::NOT_FOUND, "No such benchmark.");
+    if !valid_id(id) {
+        return Err(missing());
+    }
+    match store::get(db, id).await? {
+        Some(b) if b.team_id.as_deref() == Some(team) => Ok(b),
+        _ => Err(missing()),
+    }
+}
+
+/// Go's `benchmarkHeader`: a benchmark's column names.
+pub(super) async fn header(data: &str, id: &str) -> Result<Vec<String>> {
+    let b = files::read(store::path(data, id))
+        .await
+        .map_err(|e| internal("read benchmark", e))?;
+    let mut r = csv::Reader::new(&b);
+    r.trim_leading_space = true;
+    match r.read() {
+        csv::Read::Record(h) => Ok(h
+            .into_iter()
+            .map(|c| c.trim_start_matches('\u{feff}').trim().to_owned())
+            .collect()),
+        _ => Err(internal("read benchmark", "no header")),
     }
 }
 
@@ -373,7 +402,7 @@ fn rare(r: &Value) -> bool {
 const BALANCED: &str = "balanced score (macro F1)";
 
 /// Go's `metric`: the headline score's name, and whether lower is better.
-fn metric(b: &tables::Benchmark, r: Option<&Value>) -> (&'static str, bool) {
+pub(super) fn metric(b: &tables::Benchmark, r: Option<&Value>) -> (&'static str, bool) {
     if b.kind == NUMBER {
         return ("average miss (MAE)", true);
     }

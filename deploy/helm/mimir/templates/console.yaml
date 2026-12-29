@@ -1,5 +1,4 @@
 {{- $workers := include "mimir.workersOn" . }}
-{{- $rust := .Values.console.rust.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -41,13 +40,7 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - -role={{ if $workers }}console{{ else }}standalone{{ end }}
-            {{- if $rust }}
-            # Behind the Rust server, which reaches it over the pod's
-            # loopback.
-            - -addr=:8081
-            {{- else }}
             - -addr=:8080
-            {{- end }}
             - -data=/data
             # Workers reach the console inside the cluster over plain HTTP.
             - -allow-plain-workers
@@ -79,16 +72,9 @@ spec:
                   name: {{ include "mimir.secretName" . }}
                   key: MIMIR_METRICS_TOKEN
             {{- end }}
-            {{- if $rust }}
-            # The Rust server passes on the client's address and scheme as
-            # the proxies it trusts gave them.
-            - name: MIMIR_TRUSTED_PROXIES
-              value: "127.0.0.1,::1"
-            {{- else }}
             {{- with .Values.console.trustedProxies }}
             - name: MIMIR_TRUSTED_PROXIES
               value: {{ . | quote }}
-            {{- end }}
             {{- end }}
             # Updates come with a new image, not from the About page.
             - name: MIMIR_UPDATES
@@ -97,23 +83,23 @@ spec:
               value: {{ printf "%s-console" (include "mimir.fullname" .) | quote }}
             {{- include "mimir.env" . | nindent 12 }}
           ports:
-            - name: {{ if $rust }}go{{ else }}http{{ end }}
-              containerPort: {{ if $rust }}8081{{ else }}8080{{ end }}
+            - name: http
+              containerPort: 8080
           livenessProbe:
             httpGet:
               path: /healthz
-              port: {{ if $rust }}go{{ else }}http{{ end }}
+              port: http
             periodSeconds: 10
             failureThreshold: 6
           readinessProbe:
             httpGet:
               path: /readyz
-              port: {{ if $rust }}go{{ else }}http{{ end }}
+              port: http
             periodSeconds: 5
           startupProbe:
             httpGet:
               path: /healthz
-              port: {{ if $rust }}go{{ else }}http{{ end }}
+              port: http
             periodSeconds: 5
             failureThreshold: 60
           resources:
@@ -125,76 +111,6 @@ spec:
               mountPath: /data
             - name: tmp
               mountPath: /tmp
-        {{- if $rust }}
-        # The Rust server takes the service's port and serves the web app
-        # and the calls moved to Rust; the rest go to the Go server above.
-        - name: rust
-          image: {{ include "mimir.image" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["/usr/local/bin/mimir-server-rs"]
-          args:
-            - --role={{ if $workers }}console{{ else }}standalone{{ end }}
-            - --addr=:8080
-            - --upstream=http://127.0.0.1:8081
-            - --data=/data
-            - --web-dir=/usr/share/mimir/web
-            - --max-uploads={{ .Values.console.rust.maxUploads }}
-            {{- range .Values.console.rust.extraArgs }}
-            - {{ . | quote }}
-            {{- end }}
-          env:
-            - name: MIMIR_DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.database.existingSecret | default (include "mimir.secretName" .) }}
-                  key: MIMIR_DATABASE_URL
-            {{- if .Values.database.logUrl }}
-            - name: MIMIR_LOG_DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "mimir.secretName" . }}
-                  key: MIMIR_LOG_DATABASE_URL
-            {{- end }}
-            - name: MIMIR_SECRET_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.existingSecretKeySecret | default (include "mimir.secretName" .) }}
-                  key: MIMIR_SECRET_KEY
-            {{- with .Values.console.trustedProxies }}
-            - name: MIMIR_TRUSTED_PROXIES
-              value: {{ . | quote }}
-            {{- end }}
-          ports:
-            - name: http
-              containerPort: 8080
-          livenessProbe:
-            httpGet:
-              path: /healthz
-              port: http
-            periodSeconds: 10
-            failureThreshold: 6
-          # Ready once the database and the Go server answer.
-          readinessProbe:
-            httpGet:
-              path: /readyz
-              port: http
-            periodSeconds: 5
-          startupProbe:
-            httpGet:
-              path: /healthz
-              port: http
-            periodSeconds: 5
-            failureThreshold: 60
-          resources:
-            {{- toYaml .Values.console.rust.resources | nindent 12 }}
-          securityContext:
-            {{- toYaml .Values.securityContext | nindent 12 }}
-          volumeMounts:
-            - name: data
-              mountPath: /data
-            - name: tmp
-              mountPath: /tmp
-        {{- end }}
       volumes:
         - name: data
           {{- if .Values.console.persistence.enabled }}

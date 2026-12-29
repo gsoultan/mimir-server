@@ -19,6 +19,7 @@ pub mod profile;
 mod profiles;
 pub mod reads;
 pub mod sample;
+pub mod scenes;
 pub mod service;
 pub mod sources;
 pub mod store;

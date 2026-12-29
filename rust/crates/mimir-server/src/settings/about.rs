@@ -79,6 +79,7 @@ fn about() -> pb::GetAboutResponse {
         schema_version: mimir_store::schema::SCHEMA_VERSION,
         parts,
         dependencies,
+        built_with: env!("MIMIR_BUILT_WITH").to_owned(),
         ..Default::default()
     }
 }
@@ -221,6 +222,11 @@ source = "registry"
         assert_eq!(about.version, version());
         assert_eq!(about.schema_version, 54);
         assert!(about.started.is_some());
+        assert!(
+            about.built_with.starts_with("Rust 1."),
+            "{}",
+            about.built_with
+        );
         let has = |path: &str| about.parts.iter().any(|p| p.path == path);
         assert!(has("github.com/gsoultan/kinetio-http") && has("github.com/gsoultan/stormbreaker"));
         assert!(about.dependencies.iter().any(|d| d.path == "rustls"));

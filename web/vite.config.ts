@@ -5,15 +5,15 @@ import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
-// API paths the dev server forwards to the Go server, and the service
+// API paths the dev server forwards to the server, and the service
 // worker must never answer from its cache.
 const api = ["/mimir.v1.", "/grpc.", "/api/", "/v1/"];
 
-// The browser runtime, which scripts/wasm.sh builds into the Go server's
+// The browser runtime, which scripts/wasm.sh builds into the server's
 // web/dist/wasm.
 const wasm = "/wasm/";
 
-// Where the dev server finds the Go server; scripts/dev.sh sets it.
+// Where the dev server finds the server; scripts/dev.sh sets it.
 const apiTarget = process.env.MIMIR_API ?? "http://localhost:8080";
 
 export default defineConfig({

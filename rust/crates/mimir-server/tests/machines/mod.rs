@@ -222,7 +222,7 @@ fn front(
     let local = fleet
         .program_before(local)
         .with_file(data.join("mimir-server"));
-    Front::new(local, Ui::new("/nonexistent"), None, proxies)
+    Front::new(local, Ui::new("/nonexistent"), proxies)
         .serving(served)
         .changes(changes.clone())
 }
@@ -604,7 +604,6 @@ pub fn buys(
         input_shape: &shape,
         labels: &made.spec.labels,
         input: &[age, 170.0],
-        trace: &HashMap::new(),
     };
     let deadline = Instant::now() + Duration::from_secs(30);
     let weights = async || Ok(made.weights.clone());

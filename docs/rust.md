@@ -1,0 +1,152 @@
+# mimir-server in Rust
+
+mimir-server is written in Rust, in [`rust/`](../rust). Up to version 0.7 it
+was a Go program. This page says what it is made of, how to work on it, and what
+changed for people who ran the Go server.
+
+## What it is made of
+
+| Need | Made with |
+| --- | --- |
+| Networking: one thread per core, no locks between them | [kinetio](https://github.com/gsoultan/kinetio) |
+| HTTP, gRPC, gRPC-Web, Connect and TLS | [kinetio-http](https://github.com/gsoultan/kinetio-http) |
+| Services (transport, endpoint, service) | [beerus](https://github.com/gsoultan/beerus), the crate `kakarot` |
+| The server's own database | [stormbreaker](https://github.com/gsoultan/stormbreaker) on [dbio](https://github.com/gsoultan/dbio) |
+| Other databases people read from | dbio's PostgreSQL and MySQL drivers |
+| Models and training | [ferrostat](https://github.com/gsoultan/ferrostat) |
+| The API | `proto/mimir/v1`, made into Rust by `kinetio-http-build` |
+| The web app | TypeScript in [`web/`](../web), built into the server |
+
+Everything the server keeps goes through stormbreaker: no hand-written SQL and
+no hand-written migrations. Encryption (TLS, signatures) is done by
+aws-lc-rs under rustls, which has C and assembly inside; everything else is
+Rust.
+
+A connection belongs to the core that opened it, so each core keeps its own
+database pool, and handlers and their state need not be `Send`. Work that takes
+long (reading a large table, a prediction, training) runs on helper threads
+(`files::work`, `kinetio::spawn_blocking`), so a core always has time for the
+next call.
+
+| Crate | What it holds |
+| --- | --- |
+| `mimir-server` | The server: every service, the pages it serves, background work, the commands |
+| `mimir-api` | The API's types and service traits, from `proto/` |
+| `mimir-store` | The tables, as stormbreaker models, and how the database is brought up to date |
+| `mimir-data` | Reading tables, dates and numbers, sorting, random numbers |
+| `mimir-arch` | The kinds of model, their settings, and running them on rows, time and lists |
+| `mimir-runtime` | Running nets: photos, sound, language, search |
+| `mimir-training` | Training runs, from a dataset to a finished model |
+| `mimir-teach` | Teaching nets on photos, sound, speech and text |
+| `mimir-docs` | Reading documents and searching them |
+| `mimir-visits` | Visit plans and visit forecasts |
+| `mimir-cluster` | The link between a console and its workers, and rented GPUs |
+| `mimir-worker` | A kit for a worker of your own, with your own kinds of model |
+| `mimir-device`, `mimir-one`, `mimir-wasm` | Models that run on their own: on a device, as one program, in a browser |
+| `mimir-log`, `mimir-trace` | Log lines and traces |
+| `mimir-load` | The load tester behind [capacity.md](capacity.md) |
+
+## Working on it
+
+    ./scripts/dev.sh            # the server and the web app, both reloading
+
+    cd rust
+    cargo fmt --check
+    cargo clippy --workspace --all-targets -- -D warnings
+    MIMIR_TEST_DATABASE_URL=postgres://user:pass@localhost:5432/mimir_test cargo test --workspace
+
+The tests that need a database use the one `MIMIR_TEST_DATABASE_URL` names, and
+say so and pass without it. Make it once with
+`mimir-server migrate -database-url … -secret-key-file …`.
+
+**A change to a table** is a change to its model in `mimir-store`. Give the
+schema the next number (`SCHEMA_VERSION` in `mimir-store/src/schema.rs`) and
+write the expected one again with `MIMIR_WRITE_SCHEMA=1 cargo test -p mimir-store --test
+fresh`; a test fails until both are done. On start the server brings the
+database up to date by itself. A change that could lose data is refused, so an
+older server won't start on a newer database.
+
+**What keeps a call cheap**, and what to keep to when adding one:
+
+- Who is calling is remembered on each core for one second (`seen.rs`), so a
+  signed-in caller's next calls ask the database nothing. A call that changes
+  something ends that memory at once.
+- Files are read with the runtime's file calls, and anything over 64 KiB is
+  worked through on a helper thread (`files.rs`).
+- Request messages are read up to a limit for each service (`limits.rs`): 256
+  MiB for the ones that take files, 80 MiB for documents, 16 MiB for the rest.
+  At most `-max-uploads` large ones are read at once (`uploads.rs`).
+- On the first SIGINT or SIGTERM the server takes no new connections, finishes
+  the calls under way and exits 0. A second signal ends it at once.
+
+## Moving from the Go server
+
+Install the new version over the old one, or let the console update itself. The
+flags, environment variables, configuration file, data folder, secret key, API,
+webhooks and workers' tokens are the same. On its first start it brings the
+database of any earlier version up to date and keeps every row. As always, make
+a backup before you update; going back to a Go version means restoring it.
+
+**Not in the Rust server**
+
+- SQLite files as a source of rows. dbio has no SQLite driver yet. The server
+  says so when a saved connection names one.
+- Several GPUs for one training run. A run uses one GPU, so rented machines
+  with more than one are no longer offered.
+- The Go package `worker` for workers with your own kinds of model. The crate
+  [`mimir-worker`](../rust/crates/mimir-worker) takes its place, with an
+  example.
+- Go's own metrics (`go_*`) on `/metrics`. The rest keep their names, labels
+  and buckets.
+
+**Models**
+
+- Models trained by the Go server keep working and give the same answers, up to
+  rounding in the last digits.
+- Trees are grown by ferrostat, so a model trained again on the same rows isn't
+  the same model. On our test tables the new ones were as good, or at most 5%
+  worse in average error for forecasts.
+- Checkpoints of runs the Go server left half done aren't read. Those runs
+  start from the beginning.
+- Scores measured again may differ a little from the ones stored.
+- Go and Rust workers can both link to the server, but can't share one run
+  that is split between workers.
+
+**Smaller differences**
+
+- Refusals carry a `google.rpc.ErrorInfo` detail besides the code and message.
+  Messages that come from a database driver or a file reader have its own
+  words.
+- The database size in Settings is PostgreSQL's estimate, which is 75 to 90% of
+  the exact size.
+- `-addr :8080` listens on IPv4. Use `[::]:8080` for both.
+- RSA keys under 2,048 bits are refused for sign-in providers.
+- A photo with marked areas may have at most 255 labels.
+
+## Later: photo and table uploads of 1 GB and more
+
+Today a photo ZIP may have 200 MB, 30,000 photos and 100,000 files, and a table
+1,000,000 rows, since the ZIP is read into memory and every photo, shrunk to
+48×48, stays there for the whole run. The agreed plan (2026-12-28) keeps memory
+fixed whatever the size, as PyTorch and TensorFlow do with sharded datasets,
+and uses what mimir knows: every photo is trained on at 48×48, so each is
+exactly 6,912 bytes, and a million photos are about 7 GB on disk.
+
+1. Upload in parts of 8 MiB that resume after a dropped connection, saved to
+   the data folder as they arrive, or read from an S3 bucket. A disk quota per
+   team in place of the caps, and several ZIPs can add to one dataset.
+2. Keep the originals, as they came, in shards: for previews, and for a later
+   model that trains at another size.
+3. Decode each photo once into training shards that hold pixels only: 48×48
+   photos, one byte a colour, packed photo, row, column, colour, stored once as
+   they came (not flipped, not shifted). Each shard holds 8,192 photos (about
+   57 MB), the last one fewer, so photo i is in shard i / 8,192 at byte
+   (i % 8,192) × 6,912. The labels go in a separate small file, kept in memory.
+   Each shard also keeps, per colour, the count, sum and sum of squares of its
+   bytes, so training needs no pass of its own for the mean and spread. This
+   gives a true random order and never decodes a JPEG twice.
+4. Train by streaming the shards with a shard reader in ferrostat: a few
+   batches read ahead, under a memory limit the server passes in. ferrostat's
+   image network does the random mirroring and shifts itself. A batch of 64 is
+   about 1.8 MB as floats, so the reader holds 10 to 20 MB whatever the count.
+5. Newer photos add shards rather than rewrite the set.

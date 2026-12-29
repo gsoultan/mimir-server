@@ -390,9 +390,8 @@ const PUBLIC: [&str; 6] = [
     "/mimir.v1.SignInService/ListSignInOptions",
 ];
 
-/// The permission each procedure needs: the Go server's `Required`
-/// (internal/auth/interceptor.go), every service. "" is any signed-in
-/// caller; a procedure missing here is refused.
+/// The permission each procedure needs, for every service. "" is any
+/// signed-in caller; a procedure missing here is refused.
 const REQUIRED: &[(&str, &str)] = &[
     ("/mimir.v1.ModelService/ListArchitectures", MODELS_READ),
     ("/mimir.v1.ModelService/SaveArchitecture", MODELS_WRITE),
@@ -874,54 +873,47 @@ struct Ask<'a> {
     ticket: seen::Ticket,
 }
 
+/// What a procedure needs, for tests of what names one.
+#[cfg(test)]
+pub(crate) fn needed_by(procedure: &str) -> Option<&'static str> {
+    let found = REQUIRED.iter().find(|(name, _)| *name == procedure);
+    found.map(|(_, needs)| *needs)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
 
-    /// The table is the Go server's, procedure for procedure: a method added
-    /// there fails here until it is added here too.
+    /// Every call of the API has a permission, unless anyone may make it, and
+    /// nothing else is listed: a call added to proto/ fails here until it is.
     #[test]
-    fn required_is_gos() {
-        let go = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../internal/auth/interceptor.go"
-        ))
-        .unwrap();
-        let body = &go[go.find("var Required = map[string]Permission{").unwrap()..];
-        let body = &body[..body.find("\n}\n").unwrap()];
-        let go_names = |perm: &str| match perm {
-            "ModelsRead" => MODELS_READ,
-            "ModelsPredict" => MODELS_PREDICT,
-            "ModelsWrite" => MODELS_WRITE,
-            "UsersRead" => USERS_READ,
-            "UsersWrite" => USERS_WRITE,
-            "UsersAdmin" => USERS_ADMIN,
-            "AuditRead" => AUDIT_READ,
-            "KeysManage" => KEYS_MANAGE,
-            "WebhooksManage" => WEBHOOKS_MANAGE,
-            "SettingsManage" => SETTINGS_MANAGE,
-            "WorkersManage" => WORKERS_MANAGE,
-            "TeamsManage" => TEAMS_MANAGE,
-            "DatabaseQuery" => DATABASE_QUERY,
-            "\"\"" => "",
-            other => panic!("unknown permission {other}"),
-        };
-        let mut want = Vec::new();
-        for line in body.lines() {
-            let line = line.trim();
-            let Some(rest) = line.strip_prefix("\"/mimir.v1.") else {
-                continue;
-            };
-            let (name, perm) = rest.split_once("\":").unwrap();
-            let perm = perm.trim().trim_end_matches(',');
-            want.push((format!("/mimir.v1.{name}"), go_names(perm)));
+    fn every_call_has_its_permission() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../proto/mimir/v1");
+        let mut calls = Vec::new();
+        for file in std::fs::read_dir(dir).unwrap() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            let mut service = "";
+            for line in text.lines().map(str::trim) {
+                if let Some(rest) = line.strip_prefix("service ") {
+                    service = rest.trim_end_matches(" {");
+                } else if let Some(rest) = line.strip_prefix("rpc ") {
+                    let method = rest.split('(').next().unwrap();
+                    calls.push(format!("/mimir.v1.{service}/{method}"));
+                }
+            }
         }
-        let have: Vec<(String, &str)> = REQUIRED
-            .iter()
-            .map(|(n, p)| ((*n).to_owned(), *p))
-            .collect();
-        assert_eq!(have, want);
+        // A worker signs in with its own token.
+        let own = "/mimir.v1.WorkerService/Link";
+        calls.retain(|c| !PUBLIC.contains(&c.as_str()) && c != own);
+        calls.sort();
+        let mut listed: Vec<&str> = REQUIRED.iter().map(|(name, _)| *name).collect();
+        listed.sort_unstable();
+        assert_eq!(listed, calls);
+        let kinds = permissions(OWNER);
+        for (name, needs) in REQUIRED {
+            assert!(needs.is_empty() || kinds.contains(needs), "{name}: {needs}");
+        }
     }
 
     #[test]

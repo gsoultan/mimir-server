@@ -69,12 +69,9 @@ impl Connections {
     }
 
     fn secrets(&self) -> Result<&SecretBox> {
-        self.secrets.as_ref().ok_or_else(|| {
-            internal(
-                "connection secret",
-                "no secret key: start the Go server once to make it",
-            )
-        })
+        self.secrets
+            .as_ref()
+            .ok_or_else(|| internal("connection secret", "no secret key"))
     }
 
     /// The service, behind `guard`.

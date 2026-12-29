@@ -677,14 +677,14 @@ fn tables_are_created_checked_and_refreshed_as_go_does() {
         (json!({ "name": "x", "templateId": id() }), "There's no template called"),
         (json!({ "name": "x", "example": true }), "Pick a template to use its example data."),
         (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "csv": b64("a,b\n1,2\n") }), "at least 10 rows with an answer are needed to learn anything"),
-        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "query": "select 1" }), "choose postgres, mysql or sqlite"),
-        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "connection": {} }), "choose postgres, mysql or sqlite"),
-        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "query": "select 1", "connection": {"driver": "sqlite", "dsn": "/srv/x.db"} }), "isn't served here yet"),
+        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "query": "select 1" }), "choose postgres or mysql"),
+        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "connection": {} }), "choose postgres or mysql"),
+        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "query": "select 1", "connection": {"driver": "sqlite", "dsn": "/srv/x.db"} }), "SQLite databases can't be read by this server."),
         (json!({ "name": "x", "query": "select 1" }), "A query gives a table; choose the table kind."),
         (json!({ "name": "x", "kind": "DATASET_KIND_PHOTOS", "archive": b64("PK") }), "that isn't a ZIP file"),
         (json!({ "name": "x", "kind": "DATASET_KIND_SOUNDS" }), "The file is empty. Upload a ZIP with one folder of WAV sounds per answer."),
-        (json!({ "name": "x", "kind": "DATASET_KIND_BOXES", "archive": b64("PK") }), "read by the Go server"),
-        (json!({ "name": "x", "kind": "DATASET_KIND_TEXT", "text": b64("hello") }), "read by the Go server"),
+        (json!({ "name": "x", "kind": "DATASET_KIND_BOXES", "archive": b64("PK") }), "that isn't a ZIP file"),
+        (json!({ "name": "x", "kind": "DATASET_KIND_TEXT" }), "The file is empty."),
     ] {
         let (status, body) = create(req.clone());
         assert_eq!(status, StatusCode::BAD_REQUEST, "{req}: {body}");
@@ -732,9 +732,10 @@ fn tables_are_created_checked_and_refreshed_as_go_does() {
     );
     let mut boxes = dataset(&home.id, "shop", 7, "2026-02-03T00:00:00Z");
     boxes.insert(&db).unwrap();
+    std::fs::write(dir.join(format!("{}.csv", boxes.id)), "PK").unwrap();
     let (status, body) = check(json!({ "datasetId": boxes.id }));
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.contains("checked by the Go server"), "{body}");
+    assert!(body.contains("that isn't a ZIP file"), "{body}");
     let (status, body) = check(json!({ "datasetId": ship, "templateId": "nope" }));
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.contains("There's no template called"), "{body}");

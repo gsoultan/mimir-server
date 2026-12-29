@@ -734,4 +734,57 @@ mod tests {
         assert_eq!(kind_of_values(&col(&["", " "]), 0), "empty");
         assert_eq!(kind_of_values(&col(&["1.", "x"]), 0), "text");
     }
+    /// Settings a MySQL connection string may hold, on a server of one's
+    /// own: MIMIR_TEST_MYSQL_DSN is a string without any, such as
+    /// `root:@tcp(127.0.0.1:3306)/mysql`.
+    #[test]
+    fn mysql_settings_are_followed() {
+        let Ok(dsn) = std::env::var("MIMIR_TEST_MYSQL_DSN") else {
+            eprintln!("MIMIR_TEST_MYSQL_DSN is not set; skipping");
+            return;
+        };
+        let ask = |settings: &str, query: &str| {
+            let dsn = format!("{dsn}?{settings}");
+            kinetio::block_on(async {
+                run("mysql", &dsn, None, query, 10, 1, Duration::from_secs(10)).await
+            })
+        };
+        let row = |settings: &str, query: &str| {
+            let mut got = ask(settings, query).unwrap();
+            got.rows.remove(0)
+        };
+        let times = "SELECT CAST('2024-02-29 10:11:12' AS DATETIME), CAST('2024-02-29' AS DATE), \
+                     CAST(NULL AS DATE), CAST('10:11:12' AS TIME)";
+        assert_eq!(
+            row("", times),
+            ["2024-02-29 10:11:12", "2024-02-29", "", "10:11:12"]
+        );
+        assert_eq!(
+            row("parseTime=true&loc=Asia%2FJakarta", times),
+            [
+                "2024-02-29T10:11:12+07:00",
+                "2024-02-29T00:00:00+07:00",
+                "",
+                "10:11:12"
+            ]
+        );
+        assert_eq!(
+            row(
+                "sql_mode=%27ANSI_QUOTES%27&group_concat_max_len=2048&collation=utf8mb4_bin&compress=true",
+                "SELECT @@sql_mode, @@group_concat_max_len, @@collation_connection, 'A' = 'a', REPEAT('x', 3)"
+            ),
+            ["ANSI_QUOTES", "2048", "utf8mb4_bin", "0", "xxx"]
+        );
+        let Err(Failure::Bad(why)) = ask("nonsense=1", "SELECT 1") else {
+            panic!("took nonsense");
+        };
+        assert!(
+            why.starts_with("couldn't connect: Error 1193 (HY000): "),
+            "{why}"
+        );
+        assert!(matches!(
+            ask("readTimeout=300ms", "SELECT SLEEP(3)"),
+            Err(Failure::TimedOut)
+        ));
+    }
 }

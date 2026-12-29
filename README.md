@@ -11,7 +11,9 @@ UI, and workers on other machines that run and teach models for it.
 
 ## Run it
 
-You need Go 1.27, [Bun](https://bun.sh) and PostgreSQL (14 or later).
+You need [Rust](https://rustup.rs) 1.100, [Bun](https://bun.sh), a C
+compiler (the TLS library's cryptography is C and assembly) and PostgreSQL
+(14 or later).
 
 ```sh
 make            # builds the web UI, then bin/mimir-server with it embedded
@@ -260,10 +262,8 @@ setup wrote.
 
 ### In a container, or from a release
 
-The `Dockerfile` builds the web UI and a static binary (no GPU backends:
-it is built with `-tags nocuda,norocm`, since mimir loads the CUDA and ROCm
-libraries through the C library's loader) on a distroless image that runs
-as a non-root user, with the data folder at `/data`:
+The `Dockerfile` builds the web UI and the server on a distroless image
+that runs as a non-root user, with the data folder at `/data`:
 
 ```sh
 docker build --build-arg VERSION=$(git describe --tags --always) -t mimir-server .
@@ -284,14 +284,14 @@ helm install mimir deploy/helm/mimir \
   --set database.url='postgres://mimir:secret@postgres:5432/mimir'
 ```
 
-Pushing a `v*` tag runs [GoReleaser](https://goreleaser.com)
-(`.goreleaser.yaml`): it builds release archives for Linux, macOS and
-Windows on amd64 and arm64, with SHA-256 sums, and attaches them to a
-GitHub release with notes from the merged pull requests.
-The release binaries keep the GPU backends, so on Linux they need glibc.
-`goreleaser release --snapshot --clean` tries a release locally into
-`dist/`. `make build` and CI stamp the version (`git describe`) with
-`-ldflags "-X main.version=..."`; workers report it to the console.
+Pushing a `v*` tag runs `.github/workflows/release.yml`: it builds the
+server for Linux, macOS and Windows on amd64 and arm64, makes release
+archives and Linux packages with SHA-256 sums (`scripts/package.sh`), and
+attaches them to a GitHub release with notes from the merged pull
+requests. The usual Linux archives need glibc 2.28 or later and can use a
+GPU; the ones named `_static` run on any Linux, without one. `make build`
+and CI stamp the version (`git describe`) through `MIMIR_VERSION`;
+workers report it to the console.
 
 ## Who can do what
 
@@ -383,11 +383,11 @@ server-wide settings are theirs alone.
 
 ## How models load
 
-A mimir model is Go code plus weights, so the server keeps a registry of
-known model types in `internal/arch`: handwritten-digit networks
+A mimir model is code plus weights, so the server keeps a registry of
+known model types in `rust/crates/mimir-arch`: handwritten-digit networks
 (`mnist-mlp`, `mnist-cnn`), table and photo networks (`table-mlp`,
 `text-mlp`, `number-mlp`, `photo-cnn`, `photo-table`), and models fit to a
-whole table at once with mimir's `tree` and `linear` packages: boosted
+whole table at once: boosted
 trees (`table-boost`, `number-boost`, and `table-xgboost`, `number-xgboost`
 with XGBoost's own default settings), random forests (`table-forest`,
 `number-forest`) and logistic and linear regression (`table-linear`,
@@ -397,12 +397,12 @@ naive Bayes (`table-bayes`). `table-either` and `number-either` teach
 boosted trees and a network on the same rows and keep the one that does
 better on the rows kept aside, as models from a history do. `table-auto` and `number-auto` try them all
 with a range of settings, score each on rows held out by
-cross-validation, and keep the best (mimir's `automl` package); they are
+cross-validation, and keep the best; they are
 the default for tables.
 Photos can also be read by an 18-layer ResNet (`photo-resnet`) or a
-MobileNetV2 (`photo-mobilenet`) from mimir's `vision` package, and sounds
+MobileNetV2 (`photo-mobilenet`), and sounds
 by `sound`, a small convolutional network over each second's log mel
-spectrogram from mimir's `audio` package; a sound is asked about as a WAV
+spectrogram; a sound is asked about as a WAV
 file in Predict's `sound` field. `find-things` finds things in photos, as
 CenterNet does on a ResNet-18 of a quarter the usual width: each photo is
 read whole at 128 by 128, and Predict answers with `boxes`, each a label,
@@ -423,7 +423,7 @@ model is saved as a Mimir Model file of buffers with its shape in the
 metadata, so it is served, kept on devices and moved between workers like
 a network. An upload names its type, and the server checks the weights
 fit that type before storing them. To serve a model type of your own without changing
-the server, write it in Go and run it on a worker (see Your own model
+the server, write it in Rust and run it on a worker (see Your own model
 types).
 
 **Models → Build a model** is where a new model starts. It asks what the
@@ -1076,8 +1076,8 @@ new version after a model learns again, and opens with no network.
 
 Table, photo and digits models up to 50 MB can run on devices. Language
 models and models in your own code stay on the server. The browser runs
-the same Go code as the server, built for WebAssembly (`cmd/mimir-wasm`),
-so a model answers the same in both places. Apps can download a model
+the same Rust code as the server, built for WebAssembly
+(`rust/crates/mimir-wasm`), so a model answers the same in both places. Apps can download a model
 someone allowed onto devices with `ModelService/GetDeviceModel`.
 
 ### OpenAI-compatible API
@@ -1237,8 +1237,8 @@ anything public.
   `mimir_model_loads_total` and `mimir_model_load_seconds` by kind; the
   predictions, `mimir_predictions_total`, `mimir_prediction_batch_size`,
   `mimir_prediction_batch_seconds` and `mimir_prediction_queue_seconds`
-  (how long a prediction waited for its batch) by engine; plus Go runtime
-  and process metrics. Set `-metrics-token` (or `MIMIR_METRICS_TOKEN`) to
+  (how long a prediction waited for its batch) by engine; plus process
+  metrics. Set `-metrics-token` (or `MIMIR_METRICS_TOKEN`) to
   require `Authorization: Bearer <token>`; without it anyone who can reach
   the port can read them, and the console warns at start when it listens
   beyond loopback.
@@ -1430,8 +1430,7 @@ finished weights. If one worker drops out the others stop and the run goes
 back in the queue, starting over; a split run keeps no checkpoints.
 
 Measured on one machine with each worker a process of its own pinned to
-one CPU (`MIMIR_GROUP_BENCH=1 go test -run TestGroupBench -v
-./internal/server`):
+one CPU, with the server as it was before it moved from Go to Rust:
 
 | Run, 3 epochs | 1 worker | 2 workers | 3 workers |
 | --- | --- | --- | --- |
@@ -1446,33 +1445,24 @@ the closer it gets to the per-epoch speed-up. Splitting a run makes it
 faster; it doesn't make it smaller: each worker still holds the whole
 model and dataset, about as much memory as one worker training alone.
 
-The built-in model types train this way. A custom worker's handler takes
-part when it implements `worker.GroupTrainer` and averages its weights
-with `TrainTask.Group.Mean`.
+The built-in model types train this way. A model type of your own takes
+part when its `Train` says so with `in_groups` and averages its weights
+with `run.group()`'s `mean`.
 
-### Every GPU in a machine
+### GPUs
 
-A worker or standalone server on a machine with several NVIDIA GPUs
-trains each run on all of them at once, as PyTorch's
-DistributedDataParallel does in one process: the model has a copy on each
-GPU, every batch is split between them, and their gradients are summed
-over NCCL into one step, so the run takes the same steps it would on one
-GPU with the same batch size, only sooner. The batch is split, not
-multiplied, so a GPU gets a share of each batch: raise the batch size
-under the run's settings to keep several busy. `-gpus N` limits a run to
-the first N GPUs (`-gpus 1` turns it off). One run holds the GPUs at a
-time; a second run that starts meanwhile trains on the first GPU beside
-it, as on a machine with one. The Workers page shows how many GPUs a
-worker teaches on, the console sends a run to an idle worker with the
-most GPUs first, and the run's page says how many it trained on.
+A server or worker on a machine with a GPU has its models compute there:
+an NVIDIA card on Linux, with its driver and the CUDA 12 runtime compiler
+(`libnvrtc.so.12`; cuBLAS is used when it is there), an AMD card on Linux
+with ROCm, or the GPU of a Mac. The log says at start which one it uses,
+or why one that is there can't be used. `-gpus -1` keeps to the processor.
 
-It applies to the built-in neural networks, such as the table, photo and
-sound models; models that fit in one go (trees, nearest neighbours and
-the like), object finders, and fine-tunes of language models use one
-device. It combines with *One run
-on several workers*: each worker then trains its share on all its GPUs.
-This hasn't yet been measured on real multi-GPU machines; the same code
-path runs in the tests with two CPU devices standing in for the GPUs.
+Language models and their fine-tunes, models that read text, sounds and
+photos with words, boosted trees, nearest neighbours and the networks for
+tables run on the GPU. Networks for photos and the other kinds run on the
+processor. A run uses one GPU, however many the machine has; to teach on
+several at once, start a worker for each (with `CUDA_VISIBLE_DEVICES`) and
+let them share a run, as above.
 
 ### Dashboards
 
@@ -1513,21 +1503,28 @@ people's credentials.
 ### Your own model types
 
 For a model type mimir can't build itself, such as one that calls your
-own Go code or another library, write the model in Go with the `worker`
-package and run it as a worker. **Build a model → Write your own model** walks through it:
+own code or another library, write the model in Rust with the
+[`mimir-worker`](rust/crates/mimir-worker/src/lib.rs) crate and run it as a
+worker. **Build a model → Write your own model** walks through it:
 
 1. **Describe it**: the name your code runs it under, what people send
    (a row of columns, a photo or a list of numbers) and what it answers
    (one of a few groups, a number, or a ranked list of a set number of
    items). This is `ModelService.SaveArchitecture`; the type then shows
    up wherever model types do.
-2. **Write it**: the page gives a starting `main.go` that implements
-   `Predict`, and `Train` to teach it here, and calls `worker.Run` with
-   a handler under that name.
+2. **Write it**: the page gives a starting `src/main.rs` that implements
+   `Predict`, and `Train` to teach it here, and runs a `Worker` that
+   answers for that name:
+
+   ```sh
+   cargo new my-model && cd my-model
+   cargo add mimir-worker --git https://github.com/gsoultan/mimir-server
+   ```
+
 3. **Connect it**: make a worker token and run it. The page waits and
    moves on when a worker running that type joins.
 4. **Teach it or upload what you trained**: teaching sends the examples
-   to that worker's `Train`; an upload keeps the file as it is, with how
+   to that worker's `train`; an upload keeps the file as it is, with how
    many numbers the model reads and the answers it picks from.
 
 Its models answer only on workers that run its code, even on a console
@@ -1563,7 +1560,7 @@ Owners find these under **Settings**; admins see their team's
 
 ## Develop
 
-You need Go, [Bun](https://bun.sh), and a container tool running (Apple's
+You need [Rust](https://rustup.rs), [Bun](https://bun.sh), and a container tool running (Apple's
 [container](https://github.com/apple/container) on a Mac, Docker or
 Podman) or a PostgreSQL database of your own. Then:
 
@@ -1572,7 +1569,7 @@ make dev        # or ./scripts/dev.sh
 ```
 
 Open http://localhost:5173. The web app reloads as you edit it, and the
-server rebuilds and restarts whenever a Go or SQL file changes (a build
+server rebuilds and restarts whenever a Rust file changes (a build
 error is printed and the old server keeps running). Webhooks may point at
 local addresses. Stop everything with Ctrl+C.
 
@@ -1589,7 +1586,7 @@ system start`), and Docker or Podman otherwise. On Windows, run it in WSL.
 | --- | --- | --- |
 | `MIMIR_DATABASE_URL` | a PostgreSQL container | The server's database |
 | `MIMIR_DEV_DATA` | `./data/dev` | Data folder |
-| `MIMIR_DEV_ADDR` | `localhost:8080` | Where the Go server listens |
+| `MIMIR_DEV_ADDR` | `localhost:8080` | Where the server listens |
 | `MIMIR_DEV_ARGS` | | Extra server flags, such as `-role console` |
 | `MIMIR_DEV_PG_PORT` | `55432` | Local port of the PostgreSQL container |
 | `MIMIR_DEV_ENGINE` | the first one running | `container`, `docker` or `podman` |
@@ -1599,62 +1596,39 @@ URL whose role may create databases; each test makes its own database and
 drops it after. Without it those tests are skipped.
 
 ```sh
-make test       # go vet, go test, web typecheck and unit tests
-make gen        # regenerate code after editing proto/ (needs protoc-gen-go
-                # and protoc-gen-connect-go on PATH)
+make test       # format, clippy, tests, web typecheck and unit tests
+make gen        # regenerate the web app's API code after editing proto/
 make wasm       # rebuild the browser runtime into web/dist/wasm
 ```
 
-`make web` builds the browser runtime too. The web app bundles Go's
-`wasm_exec.js` from `web/src/workers`; after moving to a new Go version,
-`make wasm` says to copy it again.
+`make web` builds the browser runtime too. The Rust code of the API is
+made from `proto/` whenever it is built.
 
 | Path | What's there |
 | --- | --- |
-| `cmd/mimir-server` | The binary |
-| `internal/api` | Connect handlers |
-| `internal/arch` | Known model types |
-| `internal/alert` | Email and Telegram alerts |
-| `internal/auth` | Passwords, sessions, API keys, permissions |
-| `internal/runtime` | Loads weights into mimir and runs them |
-| `internal/ask` | Turns a question by column name into the numbers a model reads |
-| `internal/device`, `cmd/mimir-wasm` | Models answering in the browser |
-| `internal/store` | PostgreSQL metadata (through [storm](https://github.com/gsoultan/storm)) and weight files |
-| `internal/webhook` | Signing, delivery and retries |
-| `internal/server` | HTTP wiring, health, web UI serving |
+| `rust/crates/mimir-server` | The server: accounts, models, datasets, training, solutions, documents, visits, the web app |
+| `rust/crates/mimir-api` | The API, made from `proto/` |
+| `rust/crates/mimir-store` | The tables (through [stormbreaker](https://github.com/gsoultan/stormbreaker)) |
+| `rust/crates/mimir-arch` | Known model types |
+| `rust/crates/mimir-data` | Turns a question by column name into the numbers a model reads |
+| `rust/crates/mimir-training`, `mimir-teach` | The queue of runs, and teaching |
+| `rust/crates/mimir-runtime` | Loads language, speech and photo models and runs them |
+| `rust/crates/mimir-cluster`, `mimir-worker` | Workers and rented GPUs; the kit for model types of your own |
+| `rust/crates/mimir-docs`, `mimir-visits` | Documents; visits and forecasts of orders |
+| `rust/crates/mimir-device`, `mimir-wasm` | Models answering in the browser |
+| `rust/crates/mimir-one`, `mimir-load` | A model packed to run on its own; the load tester |
 | `web` | React 19, Mantine 9, TanStack Router and Query, Connect, PWA |
 
 ### The database schema
 
-The tables are Go structs in `internal/store/tables`, one per file, with
-the shared columns as mixins (`mixins.go`: id and creation time, display
-name, owning team) and the roles, statuses and kinds as named types
-(`enums.go`) that package store uses directly. The typed query code
-in `internal/store/db` and the migrations in `internal/store/migrations`
-are generated from them with storm's CLI, at the version go.mod requires
-(`go install github.com/gsoultan/storm/v2/cmd/storm@$(go list -m -f '{{.Version}}' github.com/gsoultan/storm/v2)`),
-and both are committed. After changing a struct, against a scratch PostgreSQL database:
-
-```sh
-export STORM_DSN='postgres://postgres@localhost:5432/scratch?sslmode=disable'
-storm diff <change_name> -out internal/store/migrations   # new migration
-storm generate internal/store/db                          # query code
-storm verify -stale internal/store/db                     # what CI checks
-storm verify -pending -out internal/store/migrations
-```
-
-At start the server brings the database up to the structs with storm's
-automigrate, in one transaction under an advisory lock, so several servers
-starting together are safe. The files in `internal/store/migrations` are
-the reviewed SQL for each change (embedded in the binary), and CI fails
-when they or the generated code fall behind the structs.
-
-Every query and every migration goes through storm; the server runs no
-statement of its own. A type change PostgreSQL has no cast for (JSON once kept in
-a text column becoming an array or jsonb) is declared on the column with
-`ConvertFrom(storm.JSONText)`, and automigrate writes the conversion. The
-server lets automigrate replace indexes and CHECK constraints, which hold
-no data, and still refuses any plan that drops a table or column.
+The tables are Rust structs in `rust/crates/mimir-store`, one per file.
+Every query and every migration goes through
+[stormbreaker](https://github.com/gsoultan/stormbreaker); the server runs
+no statement of its own. At start it brings the database up to the
+structs, in one transaction under an advisory lock, so several servers
+starting together are safe, and refuses any plan that drops a table or a
+column. `mimir-server migrate -check` lists what a start would change, and
+`mimir-server migrate` makes the changes without starting.
 
 ## License
 

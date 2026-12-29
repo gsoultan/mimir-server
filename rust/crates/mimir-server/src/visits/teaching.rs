@@ -9,6 +9,7 @@
 //! asks (`TeachVisitForecast`) or when one is due to learn again. Go's
 //! `teachForecast`, `teachHistory` and `teachDueForecasts`.
 
+use crate::log;
 use chrono::Utc;
 use kakarot::{Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
@@ -22,7 +23,6 @@ use tables::{Dataset, VisitForecast as Forecast};
 use super::forecast::History;
 use super::forecast_store::{self, Started};
 use super::history::Spec;
-use super::partners::Fallback;
 use super::planner::SERVER;
 use super::records::{self, capital};
 use super::sampling::{queries, Queried, Source};
@@ -209,8 +209,9 @@ pub(super) fn dataset_of(t: &Described) -> Dataset {
     d
 }
 
-fn log(what: &str, id: &str, why: &str) {
-    eprintln!("mimir-server-rs: {what} {id}: {why}");
+fn failed(what: &str, id: &str, why: &str) {
+    let fields = [("forecast_id", id.into()), ("error", why.into())];
+    log::error(what, if id.is_empty() { &fields[1..] } else { &fields });
 }
 
 impl Visits {
@@ -242,8 +243,7 @@ impl Visits {
         req: pb::TeachVisitForecastRequest,
     ) -> Result<pb::TeachVisitForecastResponse> {
         let p = caller(&ctx)?;
-        let to = Fallback::Go(&ctx);
-        let partners = self.partners(to)?;
+        let partners = self.partners()?;
         let runs = &partners.training;
         let db = self.db().await?;
         let fc = self.forecast_for(&db, p, &req.id).await?;
@@ -252,10 +252,10 @@ impl Visits {
         }
         runs.check_limit(&db, p).await?;
         let fc = if from_history(&fc) {
-            let (h, _) = self.model_history(to, &fc).await?.map_err(cant)?;
+            let (h, _) = self.model_history(&fc).await?.map_err(cant)?;
             self.teach_history(&db, runs, fc, h, &actor(p)).await?
         } else {
-            let h = self.forecast_history(to, &fc).await?.map_err(cant)?;
+            let h = self.forecast_history(&fc).await?.map_err(cant)?;
             self.teach_forecast(&db, runs, fc, h, &actor(p)).await?
         };
         Ok(pb::TeachVisitForecastResponse {
@@ -409,7 +409,7 @@ impl Visits {
         run.settings.hold_out = r.hold_out;
         let id = runs.add(db, run, "").await?.id;
         if let Err(e) = keep::prune_versions(db, &self.data, &lead.id).await {
-            log("history model: prune versions", &fc.id, &e.message);
+            failed("history model: prune versions", &fc.id, &e.message);
         }
         let started = if chance {
             Started {
@@ -431,7 +431,6 @@ impl Visits {
     /// why they can't be read, for people.
     pub(super) async fn model_history(
         &self,
-        to: Fallback<'_>,
         fc: &Forecast,
     ) -> Result<std::result::Result<(records::History, records::Findings), String>> {
         let mut spec = Spec::of(&fc.spec).normal();
@@ -442,7 +441,7 @@ impl Visits {
                 driver: &fc.driver,
                 dsn: &dsn,
             };
-            read = match self.sample_history(to, src, &spec).await? {
+            read = match self.sample_history(src, &spec).await? {
                 Ok(q) => q,
                 Err((i, why)) => {
                     let what = table_name(&spec, i);
@@ -454,7 +453,6 @@ impl Visits {
             Ok(r) => r,
             Err(why) => return Ok(Err(why)),
         };
-        self.check_letters(to, logs.iter().map(Vec::as_slice).chain([&details[..]]))?;
         spec.months = fc.history_months;
         let today = example::today();
         let size = logs.iter().map(Vec::len).sum::<usize>() + details.len();
@@ -505,7 +503,7 @@ impl Visits {
         let runs = &partners.training;
         let due = match forecast_store::due(db, Utc::now()).await {
             Ok(due) => due,
-            Err(e) => return log("visit forecast: due", "", &e.message),
+            Err(e) => return failed("visit forecast: due", "", &e.message),
         };
         for fc in due {
             if self.being_taught(db, &fc).await {
@@ -513,7 +511,7 @@ impl Visits {
             }
             let id = fc.id.clone();
             if let Err(e) = self.teach_due(db, runs, fc).await {
-                log("visit forecast: teach", &id, &e.message);
+                failed("visit forecast: teach", &id, &e.message);
             }
         }
     }
@@ -521,9 +519,8 @@ impl Visits {
     /// Teaches one forecast that is due; the admins hear why when its rows
     /// can't be read.
     async fn teach_due(&self, db: &AsyncPgDb, runs: &Training, fc: Forecast) -> Result<()> {
-        let to = Fallback::None;
         let (subject, why) = if from_history(&fc) {
-            match reason(self.model_history(to, &fc).await)? {
+            match reason(self.model_history(&fc).await)? {
                 Ok((h, _)) => {
                     self.teach_history(db, runs, fc, h, SERVER).await?;
                     return Ok(());
@@ -531,7 +528,7 @@ impl Visits {
                 Err(why) => ("Model couldn't learn: ", why),
             }
         } else {
-            match reason(self.forecast_history(to, &fc).await)? {
+            match reason(self.forecast_history(&fc).await)? {
                 Ok(h) => {
                     self.teach_forecast(db, runs, fc, h, SERVER).await?;
                     return Ok(());

@@ -4,24 +4,24 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A database made from the models alone must be the one the Go migrations
-//! make. Run with MIMIR_TEST_DATABASE_URL set to a database the Go server
-//! has set up, on a server where its user may make databases, and with
-//! pg_dump on PATH: it sees everything there is, also what stormbreaker
-//! does not read back.
+//! Databases made from the models, and one the last Go server left behind.
+//! Run with MIMIR_TEST_DATABASE_URL set to a database on a server where its
+//! user may make others, and with psql and pg_dump on PATH: pg_dump sees
+//! everything there is, also what stormbreaker does not read back.
 
 use std::collections::BTreeSet;
 use std::process::Command;
 
-use mimir_store::schema;
+use chrono::DateTime;
+use mimir_store::{schema, Team};
 use stormbreaker::driver::postgres::PgDb;
-use stormbreaker::Executor;
+use stormbreaker::{Crud, Executor, Model};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 /// What the models can't say and stormbreaker makes differently: a unique
 /// column is a unique index there, a UNIQUE constraint (which is one with
-/// an entry in pg_constraint) in the Go migrations.
+/// an entry in pg_constraint) in what the Go server made.
 const UNIQUE: [(&str, &str, &str); 11] = [
     ("api_keys", "uq_api_keys_secret_hash", "secret_hash"),
     ("architectures", "uq_architectures_name", "name"),
@@ -84,8 +84,8 @@ impl Drop for Fresh {
 }
 
 /// Every statement of the database's schema, with the columns of a table
-/// in name order: columns are added over the years by migrations, all at
-/// once here, and nothing asks for them by place.
+/// in name order: columns are added over the years to a database that is
+/// there, all at once to a new one, and nothing asks for them by place.
 fn schema_of(url: &str) -> Result<Option<BTreeSet<String>>> {
     let out = match Command::new("pg_dump")
         .args(["--schema-only", "--no-owner", "--no-privileges", url])
@@ -123,23 +123,90 @@ fn schema_of(url: &str) -> Result<Option<BTreeSet<String>>> {
     Ok(Some(found))
 }
 
-#[test]
-fn a_new_database_is_the_one_the_migrations_make() -> Result<()> {
-    let Ok(go) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+/// The database the tests may make others beside.
+fn base() -> Option<String> {
+    let url = std::env::var("MIMIR_TEST_DATABASE_URL").ok();
+    if url.is_none() {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
-        return Ok(());
-    };
-    let fresh = Fresh::new(&go, "fresh")?;
-    let db = PgDb::connect(&fresh.url)?;
-    let steps = schema::steps(&db, false)?;
-    assert!(steps.len() > 40 && steps.iter().all(|s| s.refused.is_none()));
-    assert_eq!(schema::bring_up(&db, false)?.changes.len(), steps.len());
-    // It is up to date now, for this check and for the one an existing
-    // database gets.
-    assert_eq!(schema::steps(&db, false)?, []);
-    assert!(mimir_store::schema_plan(&db)?.is_empty());
+    }
+    url
+}
 
-    let (Some(want), Some(got)) = (schema_of(&go)?, schema_of(&fresh.url)?) else {
+/// The models and their number go together: `testdata/schema.sql` is what
+/// making a database takes, under the number it had then. After a change to
+/// the models, raise `SCHEMA_VERSION` and run this once with
+/// MIMIR_WRITE_SCHEMA=1.
+#[test]
+fn a_change_to_the_models_has_a_new_number() -> Result<()> {
+    let Some(base) = base() else { return Ok(()) };
+    let fresh = Fresh::new(&base, "number")?;
+    let db = PgDb::connect(&fresh.url)?;
+    let mut now = format!("-- schema {}\n", schema::SCHEMA_VERSION);
+    for step in schema::steps(&db, false)? {
+        assert_eq!(step.refused, None);
+        now.push_str(&step.sql);
+    }
+    let kept = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/schema.sql");
+    if std::env::var_os("MIMIR_WRITE_SCHEMA").is_some() {
+        std::fs::write(kept, &now)?;
+    }
+    let was = std::fs::read_to_string(kept)?;
+    assert!(
+        was == now,
+        "the models changed: raise SCHEMA_VERSION, then run this with MIMIR_WRITE_SCHEMA=1"
+    );
+    Ok(())
+}
+
+/// A database the last server written in Go left behind is taken over as it
+/// is, with what is in it.
+#[test]
+fn the_go_servers_database_is_taken_over() -> Result<()> {
+    let Some(base) = base() else { return Ok(()) };
+    let old = Fresh::new(&base, "old")?;
+    let dump = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/last-go-schema.sql");
+    let restored = Command::new("psql")
+        .args(["-q", "-v", "ON_ERROR_STOP=1", "-o", "/dev/null", "-f", dump])
+        .arg(&old.url)
+        .output();
+    match restored {
+        Ok(out) => assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("no psql; skipping");
+            return Ok(());
+        }
+        Err(e) => return Err(e.into()),
+    }
+    let db = PgDb::connect(&old.url)?;
+    let mut team = Team {
+        id: "t1".into(),
+        name: "Sales".into(),
+        create_time: DateTime::UNIX_EPOCH,
+    };
+    team.insert(&db)?;
+    let steps = schema::steps(&db, false)?;
+    assert!(steps.iter().all(|s| s.refused.is_none()), "{steps:?}");
+    let mut taken = schema::bring_up(&db, false)?.changes;
+    assert_eq!(taken.len(), steps.len());
+    // Nothing had to change for the first schema without Go, number 54.
+    if schema::SCHEMA_VERSION == 54 {
+        assert!(taken.is_empty(), "{taken:?}");
+    }
+    taken = schema::bring_up(&db, false)?.changes;
+    assert!(taken.is_empty(), "{taken:?}");
+    assert_eq!(Team::query().all(&db)?, [team]);
+
+    // It is the database this version makes, but for how unique columns are
+    // kept.
+    let new = Fresh::new(&base, "new")?;
+    let db = PgDb::connect(&new.url)?;
+    schema::bring_up(&db, false)?;
+    assert_eq!(schema::steps(&db, false)?, []);
+    let (Some(was), Some(is)) = (schema_of(&old.url)?, schema_of(&new.url)?) else {
         eprintln!("no pg_dump; the schemas are compared as stormbreaker sees them only");
         return Ok(());
     };
@@ -155,9 +222,9 @@ fn a_new_database_is_the_one_the_migrations_make() -> Result<()> {
             format!("CREATE UNIQUE INDEX {name} ON public.{table} USING btree ({columns})")
         })
         .collect();
-    let missing: BTreeSet<String> = want.difference(&got).cloned().collect();
-    let extra: BTreeSet<String> = got.difference(&want).cloned().collect();
-    assert_eq!(missing, constraints, "what only the Go migrations make");
+    let missing: BTreeSet<String> = was.difference(&is).cloned().collect();
+    let extra: BTreeSet<String> = is.difference(&was).cloned().collect();
+    assert_eq!(missing, constraints, "what only the Go server made");
     assert_eq!(extra, indexes, "what only the models make");
     Ok(())
 }
@@ -165,11 +232,8 @@ fn a_new_database_is_the_one_the_migrations_make() -> Result<()> {
 /// A log database of its own has its one table, without the link to teams.
 #[test]
 fn a_new_log_database() -> Result<()> {
-    let Ok(go) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
-        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
-        return Ok(());
-    };
-    let fresh = Fresh::new(&go, "log")?;
+    let Some(base) = base() else { return Ok(()) };
+    let fresh = Fresh::new(&base, "log")?;
     let db = PgDb::connect(&fresh.url)?;
     assert_eq!(schema::bring_up(&db, true)?.changes.len(), 4);
     assert_eq!(schema::steps(&db, true)?, []);

@@ -60,7 +60,6 @@ impl Calls {
             }),
             limits: Some(limits_proto(limits)),
             training: Some(self.training()),
-            ..pb::GetSettingsResponse::default()
         })
     }
 

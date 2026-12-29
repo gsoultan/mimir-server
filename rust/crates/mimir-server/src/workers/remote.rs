@@ -12,6 +12,7 @@
 //! What reads a saved connection finds the workers through [`through`],
 //! which every core of a server that takes workers is told once.
 
+use crate::log;
 use std::cell::RefCell;
 
 use mimir_cluster::{Error, Pool, Rows, Source};
@@ -107,7 +108,10 @@ fn failure(e: &Error) -> Failure {
     if matches!(e, Error::TimedOut) {
         return Failure::TimedOut;
     }
-    eprintln!("workers: reading a database: {e}");
+    log::error(
+        "workers: reading a database",
+        &[("error", e.to_string().into())],
+    );
     Failure::Bad("something went wrong on the server. Please try again".to_owned())
 }
 

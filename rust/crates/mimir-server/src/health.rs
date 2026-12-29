@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! /healthz, /readyz and the services grpc.health.v1 reports, as the Go
-//! server's internal/server/health.go has them.
+//! /healthz, /readyz and the services grpc.health.v1 reports.
 
 use std::time::Duration;
 
@@ -14,13 +13,12 @@ use kinetio_http::{Body, Request, Response, Router, StatusCode};
 
 use crate::log;
 use crate::memguard::Guard;
-use crate::upstream::Upstream;
 
-/// How long /readyz waits for the database, as in Go.
+/// How long /readyz waits for the database.
 const READY_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The services grpc.health.v1 answers for, besides the server as a whole.
-/// The same list as the Go server's, so probes need not change.
+/// Probes name them, so none may go away.
 pub const SERVICES: [&str; 16] = [
     "mimir.v1.ModelService",
     "mimir.v1.PredictService",
@@ -42,16 +40,15 @@ pub const SERVICES: [&str; 16] = [
 
 pub use crate::db::Database;
 
-/// The plain HTTP health routes. With a Go server behind this one, ready
-/// also means the Go server takes a connection: most calls still go there.
+/// The plain HTTP health routes.
 ///
 /// While `memory` is short, a second line says so. The server stays ready:
 /// it keeps answering with the models it has loaded, and a single one taken
 /// out of its load balancer would answer nothing.
-pub fn router(db: Database, upstream: Option<Upstream>, memory: Guard) -> Router {
+pub fn router(db: Database, memory: Guard) -> Router {
     Router::new().route("/healthz", get(live)).route(
         "/readyz",
-        get(async move |_req: Request<'_>| ready(&db, upstream.as_ref(), &memory).await),
+        get(async move |_req: Request<'_>| ready(&db, &memory).await),
     )
 }
 
@@ -71,29 +68,15 @@ async fn live(_req: Request<'_>) -> Response {
     plain(StatusCode::OK, "ok\n")
 }
 
-/// What Go says of a ping that took too long.
+/// What the log says of a ping that took too long.
 const TOO_LATE: &str = "context deadline exceeded";
 
 fn unready(what: &str, why: impl std::fmt::Display) {
     log::warn(what, &[("error", why.to_string().into())]);
 }
 
-/// 200 when the database (and the Go server, if there is one) answers
-/// within [`READY_TIMEOUT`], 503 otherwise.
-async fn ready(db: &Database, upstream: Option<&Upstream>, memory: &Guard) -> Response {
-    if let Some(upstream) = upstream {
-        match kinetio::time::timeout(READY_TIMEOUT, upstream.ping()).await {
-            Ok(Ok(())) => {}
-            Ok(Err(err)) => {
-                unready("readyz: the Go server is unreachable", &err);
-                return plain(StatusCode::SERVICE_UNAVAILABLE, "upstream unreachable\n");
-            }
-            Err(_) => {
-                unready("readyz: the Go server is unreachable", TOO_LATE);
-                return plain(StatusCode::SERVICE_UNAVAILABLE, "upstream unreachable\n");
-            }
-        }
-    }
+/// 200 when the database answers within [`READY_TIMEOUT`], 503 otherwise.
+async fn ready(db: &Database, memory: &Guard) -> Response {
     match kinetio::time::timeout(READY_TIMEOUT, db.ping()).await {
         Ok(Ok(())) => match memory.ready_line() {
             None => plain(StatusCode::OK, "ok\n"),

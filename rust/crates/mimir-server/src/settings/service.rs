@@ -22,7 +22,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use kakarot::grpcx::{self, Named};
+use kakarot::grpcx;
 use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use stormbreaker::driver::postgres::AsyncPgDb;
@@ -36,12 +36,11 @@ use super::{
     DAYS_OFF_UPLOAD, DEFAULT_RETENTION, KEY_COMPANY_DAYS_OFF, KEY_EMAIL, KEY_RETENTION,
     KEY_TELEGRAM,
 };
-use crate::accounts::service::{Accounts, AuthService, Recorder, Services, SettingsService};
+use crate::accounts::service::{Accounts, Recorder, Services};
 use crate::alerts::{self, Notifier};
 use crate::auth::{self, internal, Guard, Principal, SETTINGS_MANAGE};
 use crate::connections::service::Connections;
 use crate::db::Database;
-use crate::front::pass_to_go;
 use crate::mailaddr;
 use crate::secret::SecretBox;
 use crate::sso::client::Client;
@@ -62,12 +61,11 @@ pub struct Settings {
     pub(super) secrets: Option<SecretBox>,
     /// The saved connections, for the company's days off read by a query.
     conns: Connections,
-    /// What makes the first owner, on a server that stands alone; none
-    /// when there is a Go server behind this one, which makes it.
-    alone: Option<(Accounts, Opening)>,
+    /// What makes the first owner.
+    first: Option<(Accounts, Opening)>,
     /// The sign-in providers, as this core knows them.
     pub(crate) sso: Client,
-    /// The server's own updates, on one that stands alone.
+    /// The server's own updates.
     pub(super) upkeep: Option<Arc<Upkeep>>,
     /// The connected workers' versions, for `GetAbout`.
     workers: Option<WorkerVersions>,
@@ -76,7 +74,7 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// `data` is the Go server's data directory (`-data`).
+    /// `data` is the data folder (`-data`).
     pub fn new(
         db: Database,
         record: Recorder,
@@ -90,7 +88,7 @@ impl Settings {
             record,
             secrets,
             conns,
-            alone: None,
+            first: None,
             sso: Client::new(),
             notifier,
             upkeep: None,
@@ -98,8 +96,8 @@ impl Settings {
         }
     }
 
-    /// The same calls and those of a server that looks after itself: its
-    /// updates and what it is built on.
+    /// The same calls and those about the server's own updates and what it
+    /// is built on.
     pub fn upkeep(self, upkeep: Option<Arc<Upkeep>>) -> Settings {
         Settings { upkeep, ..self }
     }
@@ -112,12 +110,11 @@ impl Settings {
         }
     }
 
-    /// The same calls with no Go server behind them, so that every one is
-    /// answered here. The first owner is made for whoever knows the token
-    /// `opening` holds.
-    pub fn alone(self, accounts: Accounts, opening: Opening) -> Settings {
+    /// The same calls and the one that makes the first owner, for whoever
+    /// knows the token `opening` holds.
+    pub fn first_owner(self, accounts: Accounts, opening: Opening) -> Settings {
         Settings {
-            alone: Some((accounts, opening)),
+            first: Some((accounts, opening)),
             ..self
         }
     }
@@ -304,24 +301,12 @@ impl Settings {
         })
     }
 
-    /// Passes the calls about first-run setup to the Go server while there
-    /// is no database yet. Alone, such a server never gets this far:
-    /// [`crate::start::setup_server`] answers until it has one.
-    fn has_database(&self, ctx: &Ctx) -> Result<()> {
-        if self.alone.is_some() || self.db.configured() {
-            return Ok(());
-        }
-        let why = "A server without a database is set up by the Go server.";
-        Err(pass_to_go(ctx, why))
-    }
-
     /// Go's `GetSetupState`.
     async fn get_setup_state(
         &self,
-        ctx: Ctx,
+        _ctx: Ctx,
         _req: pb::GetSetupStateRequest,
     ) -> Result<pb::GetSetupStateResponse> {
-        self.has_database(&ctx)?;
         let db = self.db().await?;
         let n = store::count_users(&db).await?;
         let mut res = pb::GetSetupStateResponse {
@@ -337,10 +322,9 @@ impl Settings {
     /// Go's `CheckDatabase`, which is for a server that has no database yet.
     async fn check_database(
         &self,
-        ctx: Ctx,
+        _ctx: Ctx,
         _req: pb::CheckDatabaseRequest,
     ) -> Result<pb::CheckDatabaseResponse> {
-        self.has_database(&ctx)?;
         Err(Error::new(
             auth::failed_precondition(),
             "This server already has its database.",
@@ -352,7 +336,6 @@ impl Settings {
     /// when it stands alone, else the Go server, which the call is passed
     /// to.
     async fn setup(&self, ctx: Ctx, req: pb::SetupRequest) -> Result<pb::SetupResponse> {
-        self.has_database(&ctx)?;
         let db = self.db().await?;
         if store::count_users(&db).await? > 0 {
             return Err(Error::new(
@@ -361,21 +344,14 @@ impl Settings {
             ));
         }
         drop(db);
-        match &self.alone {
+        match &self.first {
             Some((accounts, opening)) => owner::make(accounts, opening, &ctx, req).await,
-            None => Err(pass_to_go(
-                &ctx,
-                "The first owner is made by the Go server, which holds the setup token.",
-            )),
+            None => Err(internal("setup", "nothing here makes the first owner")),
         }
     }
 
     /// The company's days off now, or why they can't be read.
-    async fn read_company_days_off(
-        &self,
-        _: &Ctx,
-        c: &CompanyDaysOff,
-    ) -> Result<(Vec<DayOff>, String)> {
+    async fn read_company_days_off(&self, c: &CompanyDaysOff) -> Result<(Vec<DayOff>, String)> {
         match company::read(&self.db, self.secrets.as_ref(), c).await {
             Ok(days) => Ok((days, String::new())),
             Err(Unread::Why(why)) => Ok((Vec::new(), why)),
@@ -394,7 +370,7 @@ impl Settings {
         let db = self.db().await?;
         let mut c = company::load(&db).await?;
         drop(db);
-        let (days, problem) = self.read_company_days_off(&ctx, &c).await?;
+        let (days, problem) = self.read_company_days_off(&c).await?;
         if !p.can(SETTINGS_MANAGE) {
             c = CompanyDaysOff {
                 source: c.source,
@@ -445,7 +421,7 @@ impl Settings {
             }
             _ => return Err(invalid("Take the days off from a file, a query, or none.")),
         }
-        let (days, problem) = self.read_company_days_off(&ctx, &c).await?;
+        let (days, problem) = self.read_company_days_off(&c).await?;
         if !problem.is_empty() {
             return Err(invalid(&problem));
         }
@@ -551,18 +527,6 @@ fn day_off_proto(d: &DayOff) -> pb::DayOff {
         salesperson_id: d.salesperson.clone(),
         name: d.name.clone(),
     }
-}
-
-/// The paths of the `AuthService` and `SettingsService` methods served
-/// here for some requests only (see [`crate::front::Front::partly`]).
-pub fn partly() -> Vec<String> {
-    let auth = ["GetSetupState", "CheckDatabase", "Setup"]
-        .iter()
-        .map(|m| format!("/{}/{m}", AuthService::NAME));
-    let settings = ["GetCompanyDaysOff", "UpdateCompanyDaysOff"]
-        .iter()
-        .map(|m| format!("/{}/{m}", SettingsService::NAME));
-    auth.chain(settings).collect()
 }
 
 pub(super) fn endpoint<Req, Resp, F>(s: &Rc<Settings>, f: F) -> Endpoint<Req, Resp>

@@ -12,6 +12,7 @@
 //! part of the server that isn't given ([`Partners`]) stays with the Go
 //! server.
 
+use crate::log;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -25,7 +26,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::example;
 use super::history::{self, Spec};
-use super::partners::{Fallback, Partners};
+use super::partners::Partners;
 use super::reasons::{self, Part};
 use super::route;
 use super::store::{self, PeopleQuery};
@@ -34,7 +35,6 @@ use crate::accounts::service::{timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal, DATABASE_QUERY};
 use crate::connections::service::Connections;
 use crate::db::Database;
-use crate::front::pass_to_go;
 use crate::secret::SecretBox;
 
 kakarot::grpc_service!(pub VisitService = "mimir.v1.VisitService");
@@ -44,13 +44,13 @@ kakarot::grpc_service!(pub VisitService = "mimir.v1.VisitService");
 pub struct Visits {
     pub(super) db: Database,
     pub(super) secrets: Option<SecretBox>,
-    /// The Go server's data directory (`-data`): visit_plans/ and
+    /// The data folder (`-data`): visit_plans/ and
     /// visit_forecasts/ hold their files.
     pub(super) data: String,
     pub(super) record: Recorder,
     /// The saved connections a query names.
     pub(super) conns: Connections,
-    /// Given where nothing is behind this server.
+    /// What only the calls about plans and models use.
     pub(super) partners: Option<Rc<Partners>>,
 }
 
@@ -87,18 +87,18 @@ impl Visits {
         }
     }
 
-    /// The same calls, those that need `partners` served here too.
+    /// The same calls and those that need `partners`.
     #[must_use]
     pub fn with(mut self, partners: Partners) -> Visits {
         self.partners = Some(Rc::new(partners));
         self
     }
 
-    /// The rest of the server, for a call that needs it, or the Go server.
-    pub(super) fn partners(&self, to: Fallback<'_>) -> Result<Rc<Partners>> {
+    /// The rest of the server, for a call that needs it.
+    pub(super) fn partners(&self) -> Result<Rc<Partners>> {
         self.partners
             .clone()
-            .ok_or_else(|| to.pass("This isn't served here while a Go server is behind."))
+            .ok_or_else(|| internal("visits", "made without the rest of the server"))
     }
 
     pub(crate) async fn db(&self) -> Result<AsyncPgDb> {
@@ -554,10 +554,7 @@ impl Visits {
             Some(sc) => {
                 let zone = match zone::find(&js(&plan.settings, "time_zone")) {
                     Found::Zone(z) => z,
-                    Found::Unknown => Zone::utc(), // as Go plans one it doesn't know
-                    Found::Elsewhere => {
-                        return Err(pass_to_go(&ctx, "This host has no file for the time zone."));
-                    }
+                    Found::Unknown => Zone::utc(),
                 };
                 Some(zone.next(sc.at_minute, &sc.weekdays, after))
             }
@@ -636,7 +633,7 @@ impl Visits {
         };
         drop(db);
         Ok(pb::GetVisitPlanResultsResponse {
-            results: Some(self.plan_results(Fallback::Go(&ctx), &plan, &fc).await?),
+            results: Some(self.plan_results(&plan, &fc).await?),
         })
     }
 
@@ -742,9 +739,12 @@ impl Visits {
             return fc;
         }
         if let Err(e) = store::set_forecast_models(db, &fc.id, &c.model_id, &a.model_id).await {
-            eprintln!(
-                "mimir-server-rs: visit forecast {}: set models: {}",
-                fc.id, e.message
+            log::warn(
+                "visit forecast: set models",
+                &[
+                    ("forecast_id", (&fc.id).into()),
+                    ("error", (&e.message).into()),
+                ],
             );
             return fc;
         }
@@ -790,9 +790,12 @@ impl Visits {
             o.insert("teachings".into(), Value::Array(teachings));
         }
         if let Err(e) = store::set_forecast_proof(db, &fc.id, proof).await {
-            eprintln!(
-                "mimir-server-rs: visit forecast {}: note teaching: {}",
-                fc.id, e.message
+            log::warn(
+                "visit forecast: note teaching",
+                &[
+                    ("forecast_id", (&fc.id).into()),
+                    ("error", (&e.message).into()),
+                ],
             );
         }
     }
@@ -1648,31 +1651,6 @@ pub fn paths(svc: &grpcx::Service<VisitService>) -> Vec<String> {
         .into_iter()
         .map(|m| format!("/{}/{m}", VisitService::NAME))
         .collect()
-}
-
-/// The methods served here for some requests only (see
-/// [`crate::front::Front::partly`]).
-pub fn partly() -> Vec<String> {
-    [
-        "SimulateVisitPlan",
-        "CreateVisitPlan",
-        "RunVisitPlan",
-        "SetVisitPlanRepeat",
-        "CreateVisitForecast",
-        "TeachVisitForecast",
-        "SetVisitForecastHistory",
-        "SetVisitForecastQuery",
-        "RenewVisitForecast",
-        "GetVisitForecastProof",
-        "DeleteVisitForecast",
-        "GetVisitPlanResults",
-        "GetForecastCustomer",
-        "PeekHistory",
-        "CheckHistory",
-    ]
-    .iter()
-    .map(|m| format!("/{}/{m}", VisitService::NAME))
-    .collect()
 }
 
 fn endpoint<Req, Resp, F>(s: &Rc<Visits>, f: F) -> Endpoint<Req, Resp>

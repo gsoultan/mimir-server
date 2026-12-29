@@ -4,22 +4,19 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What a console does from its settings to its first request, in the order
-//! of cmd/mimir-server/main.go's `run`: TLS, first-run setup when there is
-//! no database yet, the secret key, the database, and the token its first
-//! owner needs. In front of the Go server (`--upstream`) all of that is the
-//! Go server's, and this one only reads what it needs.
+//! What a console does from its settings to its first request, in order:
+//! TLS, first-run setup when there is no database yet, the secret key, the
+//! database, and the token its first owner needs.
 
 use kinetio_http::Server;
-use stormbreaker::driver::postgres::PgDb;
 
-use super::database::{self, Opened, SCHEMA};
+use super::database::{self, Opened};
 use super::owner::{setup_token, Opening, TOKEN_ENV};
 use super::setup::find_key;
 use super::setup_server::{self, redact_or_none, Console, Outcome, Waiting};
 use crate::config::{plain, Config};
 use crate::config_file::File;
-use crate::dburl::{redact, Target};
+use crate::dburl::redact;
 use crate::log;
 use crate::memguard;
 use crate::proxies::Proxies;
@@ -32,8 +29,8 @@ pub struct Ready {
     pub cfg: Config,
     /// The proxies believed, which know whether TLS is served here.
     pub proxies: Proxies,
-    /// `None` only in front of a Go server that hasn't made its key yet.
-    pub secrets: Option<SecretBox>,
+    /// Seals and opens stored secrets.
+    pub secrets: SecretBox,
     pub tls: Option<Tls>,
     /// Lets the first owner in while there are no accounts.
     pub opening: Opening,
@@ -47,35 +44,24 @@ pub struct Ready {
 /// Gets the console ready to serve. `None` when it was told to stop while
 /// it waited for its setup.
 pub fn console(mut cfg: Config) -> Result<Option<Ready>, String> {
-    if cfg.alone() {
-        cfg.load_file()?;
-    }
+    cfg.load_file()?;
     let mut proxies = parse_proxies(&cfg)?;
     let tls = tls::load(&cfg.tls_cert, &cfg.tls_key, cfg.tls_auto, &cfg.data)?;
     let mut waiting = None;
-    if cfg.alone() && cfg.database_url.is_none() {
+    if cfg.database_url.is_none() {
         let Some((file, server)) = first_run(&cfg, &proxies, tls.as_ref())? else {
             return Ok(None);
         };
         waiting = match take_setup(&mut cfg, &file, server) {
-            Next::Go(waiting) => waiting,
+            Next::Serve(waiting) => waiting,
             Next::Stop => return Ok(None),
         };
         proxies = parse_proxies(&cfg)?;
     }
-    let mut auto_updates = false;
-    let opening;
-    let secrets = if cfg.alone() {
-        let secrets = own_key(&cfg)?;
-        open_store(&mut cfg, &secrets)?;
-        auto_updates = automatic(&cfg).map_err(|e| format!("update setting: {e}"))?;
-        opening = first_owner(&cfg)?;
-        Some(secrets)
-    } else {
-        opening = Opening::default();
-        check_upstream_store(&cfg);
-        go_servers_key(&cfg)?
-    };
+    let secrets = own_key(&cfg)?;
+    open_store(&mut cfg, &secrets)?;
+    let auto_updates = automatic(&cfg).map_err(|e| format!("update setting: {e}"))?;
+    let opening = first_owner(&cfg)?;
     if proxies.any() {
         log::info(
             "trusting forwarded headers",
@@ -106,7 +92,7 @@ impl Ready {
         if self.waiting.take().is_some_and(Waiting::stop) {
             return Ok(None);
         }
-        if cfg.metrics_token.is_empty() && cfg.alone() && !cfg.loopback_only() {
+        if cfg.metrics_token.is_empty() && !cfg.loopback_only() {
             log::warn(
                 "/metrics is open to anyone who can reach this address; set -metrics-token ($MIMIR_METRICS_TOKEN) to require a token",
                 &[("addr", cfg.listen.as_str().into())],
@@ -182,7 +168,7 @@ fn first_run(
 /// What follows first-run setup.
 enum Next {
     /// The console, whose place the setup server keeps until then.
-    Go(Option<Waiting>),
+    Serve(Option<Waiting>),
     /// Nothing: the server was told to stop.
     Stop,
 }
@@ -194,7 +180,7 @@ fn take_setup(cfg: &mut Config, file: &File, waiting: Waiting) -> Next {
     let from = cfg.listen.clone();
     cfg.take_file(file);
     if cfg.listen == from {
-        return Next::Go(Some(waiting));
+        return Next::Serve(Some(waiting));
     }
     log::info(
         "setup: moving to the new listen address",
@@ -203,7 +189,7 @@ fn take_setup(cfg: &mut Config, file: &File, waiting: Waiting) -> Next {
     if waiting.stop() {
         return Next::Stop;
     }
-    Next::Go(None)
+    Next::Serve(None)
 }
 
 /// The key stored secrets are sealed with, made when there is none.
@@ -238,7 +224,6 @@ fn open_store(cfg: &mut Config, secrets: &SecretBox) -> Result<(), String> {
         log_database_url: &file.log_database_url,
         data: &cfg.data,
         secrets,
-        schema: SCHEMA,
     })
     .map_err(|e| e.to_string())?;
     let log_url = if file.log_database_url == file.database_url {
@@ -253,9 +238,6 @@ fn open_store(cfg: &mut Config, secrets: &SecretBox) -> Result<(), String> {
 }
 
 fn tell(opened: &Opened, url: &str, log_url: &str) {
-    if !opened.differs.is_empty() {
-        warn_schema(&opened.differs);
-    }
     log::info(
         "database ready",
         &[
@@ -264,13 +246,6 @@ fn tell(opened: &Opened, url: &str, log_url: &str) {
             ("migration_steps", opened.steps.into()),
             ("secrets_encrypted", opened.sealed.into()),
         ],
-    );
-}
-
-fn warn_schema(sql: &str) {
-    log::warn(
-        "the database schema differs from this server's; start the Go server once to bring it up to date",
-        &[("it_would_take", sql.into())],
     );
 }
 
@@ -299,50 +274,4 @@ fn first_owner(cfg: &Config) -> Result<Opening, String> {
         );
     }
     Ok(Opening::new(token))
-}
-
-/// The Go server's key, which only it makes.
-fn go_servers_key(cfg: &Config) -> Result<Option<SecretBox>, String> {
-    let key = secret::load(
-        std::env::var(secret::ENV).ok().as_deref(),
-        cfg.secret_key_file.as_deref(),
-        &cfg.data,
-    )?;
-    if key.is_none() {
-        log::warn(
-            "no secret key yet: two-step verification answers an error until the Go server has made it",
-            &[("data", cfg.data.as_str().into())],
-        );
-    }
-    Ok(key.map(|k| SecretBox::new(&k)))
-}
-
-/// Says whether the Go server's schema is the one the models expect. It
-/// owns the schema, so a difference is reported, not fixed, and a database
-/// that doesn't answer yet doesn't stop this server.
-fn check_upstream_store(cfg: &Config) {
-    let Some(url) = &cfg.database_url else {
-        log::warn(
-            "no database yet: /readyz answers 503 until --database-url or $MIMIR_DATABASE_URL is set",
-            &[],
-        );
-        return;
-    };
-    let plan = Target::parse(url).and_then(|target| {
-        PgDb::connect(&target.url)
-            .and_then(|db| {
-                let plan = mimir_store::schema_plan(&db);
-                db.close();
-                plan
-            })
-            .map_err(|e| e.to_string())
-    });
-    match plan {
-        Ok(plan) if plan.is_empty() => log::info("database schema matches", &[]),
-        Ok(plan) => warn_schema(&plan.sql()),
-        Err(e) => log::error(
-            "could not check the database schema",
-            &[("error", e.into())],
-        ),
-    }
 }

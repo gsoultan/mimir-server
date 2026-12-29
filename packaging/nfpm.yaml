@@ -1,0 +1,67 @@
+# The Linux packages for systems with glibc and systemd: Debian, Ubuntu,
+# Fedora, RHEL and Arch. scripts/package.sh runs nfpm on this file. Each
+# package installs the binary in /usr/bin, a mimir-server system account,
+# its data folder in /var/lib/mimir-server and settings in
+# /etc/mimir-server that upgrades keep. Nothing starts until you enable it,
+# and an upgrade never restarts a running server. See docs/deploy.md.
+name: mimir-server
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: net
+priority: optional
+vendor: gsoultan
+homepage: https://github.com/gsoultan/mimir-server
+maintainer: gsoultan <23358102+gsoultan@users.noreply.github.com>
+description: |-
+  Train and serve machine learning models on your own server
+  mimir-server is a web console and API that teaches models from your
+  own data and answers with them.
+contents:
+  - src: ${BINARY}
+    dst: /usr/bin/mimir-server
+    expand: true
+    file_info: { mode: 0755 }
+  - src: packaging/systemd/mimir-server.service
+    dst: /usr/lib/systemd/system/mimir-server.service
+    file_info: { mode: 0644 }
+  - src: packaging/systemd/mimir-server-worker.service
+    dst: /usr/lib/systemd/system/mimir-server-worker.service
+    file_info: { mode: 0644 }
+  - src: packaging/systemd/mimir-server-backup.service
+    dst: /usr/lib/systemd/system/mimir-server-backup.service
+    file_info: { mode: 0644 }
+  - src: packaging/systemd/mimir-server-backup.timer
+    dst: /usr/lib/systemd/system/mimir-server-backup.timer
+    file_info: { mode: 0644 }
+  # Settings, kept on upgrade when you have changed them.
+  - src: packaging/mimir-server.env
+    dst: /etc/mimir-server/mimir-server.env
+    type: config|noreplace
+    file_info: { mode: 0640 }
+  - src: packaging/worker.env
+    dst: /etc/mimir-server/worker.env
+    type: config|noreplace
+    file_info: { mode: 0600 }
+  - src: docs/deploy.md
+    dst: /usr/share/doc/mimir-server/deploy.md
+    file_info: { mode: 0644 }
+scripts:
+  preinstall: packaging/scripts/preinstall.sh
+  postinstall: packaging/scripts/postinstall.sh
+  preremove: packaging/scripts/preremove.sh
+  postremove: packaging/scripts/postremove.sh
+# pg_dump, for backups.
+overrides:
+  deb:
+    recommends: [postgresql-client]
+  rpm:
+    recommends: [postgresql]
+rpm:
+  group: System Environment/Daemons
+archlinux:
+  packager: gsoultan <23358102+gsoultan@users.noreply.github.com>
+  # Arch runs these on upgrade in place of the install scripts.
+  scripts:
+    preupgrade: packaging/scripts/preinstall.sh
+    postupgrade: packaging/scripts/postinstall.sh

@@ -9,7 +9,7 @@
 //! PeekHistory and CheckHistory, from uploads and from queries on a
 //! team's database. Needs MIMIR_TEST_DATABASE_URL; without it each test
 //! says so and passes. The engines' answers are checked against Go's own
-//! in the unit tests of src/visits/reading.rs; docs/rust-port.md has the
+//! in the unit tests of src/visits/reading.rs; docs/rust.md has the
 //! side-by-side check against the Go server.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -301,7 +301,7 @@ fn histories_are_peeked_and_checked_as_go_does() {
     );
     assert_eq!(
         b["message"],
-        "Reading this database isn't served here yet (driver sqlite)."
+        "SQLite databases can't be read by this server. Copy the table to PostgreSQL, MySQL or MariaDB, or export it as CSV and upload that."
     );
     // A table that isn't UTF-8 goes to the Go server where there is one;
     // alone, it is read with a mark for each letter that isn't known.
@@ -646,8 +646,8 @@ fn forecast_customers_and_plan_results_are_read_as_go_reads_them() {
         ),
         (
             &elsewhere,
-            "invalid_argument",
-            "Reading this database isn't served here yet (driver sqlite).",
+            "failed_precondition",
+            "The orders or visits query didn't give rows: SQLite databases can't be read by this server. Copy the table to PostgreSQL, MySQL or MariaDB, or export it as CSV and upload that.",
         ),
     ] {
         let (_, b) = customer(&h.owner, &fc.id, "C-0001", "en");

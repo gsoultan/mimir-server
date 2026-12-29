@@ -9,6 +9,7 @@
 //! learning, and makes the plans in the queue one at a time, each planning
 //! several salespeople at once.
 
+use crate::log;
 use std::pin::pin;
 use std::time::Duration;
 
@@ -23,7 +24,6 @@ use mimir_visits::plan::{
 };
 
 use super::making::{told, Halt, Making, Progress, Ready};
-use super::partners::Fallback;
 use super::reading::{write_csv, Fetch};
 use super::records::capital;
 use super::service::Visits;
@@ -49,8 +49,9 @@ const LOOK: Duration = Duration::from_secs(30);
 /// How long after the database couldn't be reached it is tried again.
 const AGAIN: Duration = Duration::from_secs(5);
 
-fn log(what: &str, id: &str, why: &str) {
-    eprintln!("mimir-server-rs: {what} {id}: {why}");
+fn failed(what: &str, id: &str, why: &str) {
+    let fields = [("plan_id", id.into()), ("error", why.into())];
+    log::error(what, if id.is_empty() { &fields[1..] } else { &fields });
 }
 
 /// The loop as the server starts it, on a thread of its own. A plan a
@@ -62,7 +63,7 @@ pub async fn serve(shared: Shared, stop: Stop) {
         let back = async { plan_store::reset_running(&visits.db().await?).await };
         match stop.or(back).await {
             Some(Ok(_)) => return visits.run_visit_plans(shared.plans, stop, LOOK).await,
-            Some(Err(e)) => log("visit plans", "", &e.message),
+            Some(Err(e)) => failed("visit plans", "", &e.message),
             None => return,
         }
         if !again.beat(&stop).await {
@@ -87,7 +88,7 @@ impl Visits {
         loop {
             let looked = self.look_at_plans(&queue, &stop, &mut going);
             if let Some(Err(e)) = stop.or(looked).await {
-                log("visit plans", "", &e.message);
+                failed("visit plans", "", &e.message);
             }
             let look = queue.wait(&mut every, &stop);
             if going.is_empty() {
@@ -115,7 +116,7 @@ impl Visits {
     ) -> Result<(), Error> {
         let db = self.db().await?;
         if let Err(e) = plan_store::queue_due(&db, Utc::now()).await {
-            log("visit plan: queue due", "", &e.message);
+            failed("visit plan: queue due", "", &e.message);
         }
         self.teach_due_forecasts(&db).await;
         while going.len() < AT_ONCE && !stop.stopped() {
@@ -143,7 +144,7 @@ impl Visits {
             Some(Some(Ok(out))) => Ok(out),
             Some(Some(Err(Halt::Failed(why)))) => Err(why),
             Some(Some(Err(Halt::Broke(e)))) => {
-                log("visit plan", &plan.id, &e.message);
+                failed("visit plan", &plan.id, &e.message);
                 Err(told(&e).unwrap_or_else(|| "Something went wrong making the plan.".to_owned()))
             }
         };
@@ -152,7 +153,6 @@ impl Visits {
 
     /// Go's `runVisitPlan` up to its end: the claimed plan made.
     async fn make_claimed(&self, plan: &tables::VisitPlan) -> Result<Outcome, Halt> {
-        let to = Fallback::None;
         let settings = Settings::from_json(&plan.settings);
         let (customers, salespeople) = self.plan_rows(plan, &settings).await?;
         let mut job = Making {
@@ -180,18 +180,18 @@ impl Visits {
             let fc = store::forecast(&db, &settings.forecast_id)
                 .await
                 .map_err(|e| {
-                    log("visit plan: forecast", &plan.id, &e.message);
+                    failed("visit plan: forecast", &plan.id, &e.message);
                     "Something went wrong reading the visit forecast.".to_owned()
                 })?
                 .ok_or_else(|| "The visit forecast was deleted.".to_owned())?;
-            job.forecast = Some(self.ready(to, &db, fc).await??);
+            job.forecast = Some(self.ready(&db, fc).await??);
         }
         drop(db);
         job.days_off = self
             .plan_days_off(plan, &settings, job.forecast.as_ref())
             .await?;
         job.settings = settings;
-        self.make_plan(to, job, &Progress::of(self, &plan.id)).await
+        self.make_plan(job, &Progress::of(self, &plan.id)).await
     }
 
     /// The plan's connection string, opened.
@@ -214,10 +214,7 @@ impl Visits {
         most: usize,
     ) -> Result<Vec<u8>, Halt> {
         let dsn = self.plan_dsn(plan)?;
-        match self
-            .run_query(Fallback::None, &plan.driver, &dsn, query, most)
-            .await?
-        {
+        match self.run_query(&plan.driver, &dsn, query, most).await? {
             Fetch::Rows((columns, rows)) => {
                 Ok(files::aside(move || write_csv(&columns, &rows)).await)
             }
@@ -301,7 +298,7 @@ impl Visits {
             }
             FROM_UPLOAD => Ok(settings.days_off.clone()),
             // A plan with no days off of its own takes the company's.
-            _ => Ok(self.company_days_off(Fallback::None).await?),
+            _ => Ok(self.company_days_off().await?),
         }
     }
 
@@ -317,7 +314,7 @@ impl Visits {
         let (plan, db) = match ended.await {
             Ok((Some(done), db)) => (done, db),
             Ok((None, _)) => return,
-            Err(e) => return log("visit plan: finish", &plan.id, &e.message),
+            Err(e) => return failed("visit plan: finish", &plan.id, &e.message),
         };
         let team = plan.team_id.as_deref().unwrap_or("");
         let (what, detail) = match &failure {
@@ -335,7 +332,7 @@ impl Visits {
             .await;
         emit_in(&db, team, what, plan_event(&plan)).await;
         if let Some(why) = failure {
-            log("visit plan failed", &plan.id, &why);
+            failed("visit plan failed", &plan.id, &why);
             self.alert(&format!("Visit plan failed: {}", plan.name), &why)
                 .await;
         }

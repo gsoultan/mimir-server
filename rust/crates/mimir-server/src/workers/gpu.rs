@@ -11,6 +11,7 @@
 //! Changes to the setting take turns, on every core, so that two of them
 //! can't lose one another.
 
+use crate::log;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -271,7 +272,7 @@ impl Workers {
         let mut c = self.gpu_config(db).await?;
         if c.worker_id == id {
             if let Err(why) = self.stop_rented().await {
-                eprintln!("rented GPU: stop: {why}");
+                log::warn("rented GPU: stop", &[("error", why.into())]);
             }
             c.enabled = false;
             c.worker_id.clear();
@@ -338,14 +339,14 @@ impl Workers {
         let cloud = match Clouds::new() {
             Ok(cloud) => cloud,
             Err(why) => {
-                eprintln!("rented GPU: {why}");
+                log::error("rented GPU", &[("error", why.into())]);
                 return;
             }
         };
         // Without the config the machines of an earlier start can't be
         // found again, so keep trying.
         while let Err(e) = self.load_rented().await {
-            eprintln!("rented GPU: config: {}", e.message);
+            log::error("rented GPU: config", &[("error", (&e.message).into())]);
             if timeout(LOAD_AGAIN, stop.wait()).await.is_ok() {
                 return;
             }
@@ -472,6 +473,9 @@ fn said(c: &Config) -> String {
     what
 }
 
+/// A provider and the machines to pick from there. A run uses one GPU, so
+/// those with several, which cost as many times more, aren't offered; one
+/// picked before stays as it is.
 fn provider_proto(p: &gpu::Provider) -> pb::CloudGpuProvider {
     pb::CloudGpuProvider {
         id: p.id.to_owned(),
@@ -479,6 +483,7 @@ fn provider_proto(p: &gpu::Provider) -> pb::CloudGpuProvider {
         gpus: p
             .gpus
             .iter()
+            .filter(|g| g.count == 1)
             .map(|g| pb::CloudGpuChoice {
                 id: g.id.to_owned(),
                 label: g.label.to_owned(),

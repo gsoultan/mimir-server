@@ -9,6 +9,7 @@
 //! out: internal/memguard. The budget comes from a setting, `$GOMEMLIMIT`,
 //! the container's limit or the machine's memory.
 
+use mimir_log as log;
 use std::fmt;
 use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
 use std::sync::Arc;
@@ -93,7 +94,13 @@ impl Guard {
         if limit <= 0 {
             return Guard(None);
         }
-        eprintln!("memory: budget set limit={:?} from={from:?}", format(limit));
+        log::info(
+            "memory: budget set",
+            &[
+                ("limit", format(limit).into()),
+                ("from", from.to_string().into()),
+            ],
+        );
         Guard(Some(Arc::new(Watched {
             limit,
             level: AtomicU8::new(0),
@@ -171,16 +178,18 @@ impl Watched {
             return;
         }
         self.level.store(next, Ordering::Release);
-        eprintln!(
-            "memory: {} used={:?} limit={:?}",
-            if next > old {
-                "running low; shedding caches and holding back training"
-            } else {
-                "easing"
-            },
-            format(used),
-            format(self.limit)
-        );
+        let fields = [
+            ("used", format(used).into()),
+            ("limit", format(self.limit).into()),
+        ];
+        if next > old {
+            log::warn(
+                "memory: running low; shedding caches and holding back training",
+                &fields,
+            );
+        } else {
+            log::info("memory: easing", &fields);
+        }
         self.changed.ring();
     }
 }

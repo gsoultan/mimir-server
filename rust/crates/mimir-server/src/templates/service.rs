@@ -23,7 +23,6 @@ use crate::accounts::service::{timestamp, valid_id, Recorder};
 use crate::accounts::store as accounts;
 use crate::auth::{self, internal, Guard, Principal};
 use crate::db::Database;
-use crate::front::pass_to_go;
 use crate::text::go_quote;
 
 kakarot::grpc_service!(pub TemplateService = "mimir.v1.TemplateService");
@@ -148,12 +147,6 @@ impl Templates {
             return Err(invalid("Pick a template."));
         }
         if let Some(t) = super::get(&id) {
-            if !example::made_here(t) {
-                return Err(pass_to_go(
-                    &ctx,
-                    "Examples are made by the Go server on this machine.",
-                ));
-            }
             let ex = example::example(t);
             return Ok(pb::GetTemplateExampleResponse {
                 file_name: ex.file_name,
@@ -481,16 +474,6 @@ pub fn paths(svc: &grpcx::Service<TemplateService>) -> Vec<String> {
         .into_iter()
         .map(|m| format!("/{}/{m}", TemplateService::NAME))
         .collect()
-}
-
-/// The methods served here for some requests only (see
-/// [`crate::front::Front::partly`]): none on amd64; elsewhere the Go
-/// server makes the examples (see [`example::made_here`]).
-pub fn partly() -> Vec<String> {
-    if cfg!(target_arch = "x86_64") {
-        return Vec::new();
-    }
-    vec![format!("/{}/GetTemplateExample", TemplateService::NAME)]
 }
 
 /// An endpoint calling `f` on the shared state.

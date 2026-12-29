@@ -9,6 +9,7 @@
 //! server asks one of them, over its link, to run each read and send the
 //! rows back.
 
+use mimir_log as log;
 use std::future::Future;
 use std::time::Duration;
 
@@ -140,7 +141,10 @@ impl Pool {
             match self.read_once(slot, task.clone(), &mut take).await? {
                 Attempt::Done => return Ok(()),
                 Attempt::Lost(worker) => {
-                    eprintln!("worker: dropped during a read; trying another worker={worker:?}");
+                    log::warn(
+                        "worker: dropped during a read; trying another",
+                        &[("worker", worker.to_string().into())],
+                    );
                 }
             }
         }

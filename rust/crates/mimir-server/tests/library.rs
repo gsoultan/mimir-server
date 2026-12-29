@@ -92,10 +92,7 @@ fn bench(go: Option<SocketAddr>) -> Option<Bench> {
 
 /// A file of the Go converter's tests.
 fn test_file(name: &str) -> Vec<u8> {
-    let dir = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../internal/convert/testdata/"
-    );
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/models/");
     std::fs::read(format!("{dir}{name}")).unwrap()
 }
 
@@ -496,10 +493,7 @@ fn answers(b: &Bench) -> Map<String, Value> {
         "UpdateCollection",
         json!({"id": shops[0], "name": "Shop help", "speechModelId": speech.id}),
     );
-    let mp3 = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../internal/runtime/testdata/tone.mp3"
-    );
+    let mp3 = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/tone.mp3");
     let mp3 = std::fs::read(mp3).unwrap();
     for (name, data) in [
         ("call.wav", &call[..]),

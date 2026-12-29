@@ -133,6 +133,14 @@ pub fn sized(mut columns: Vec<Column>, features: &[String]) -> Vec<Column> {
     columns
 }
 
+/// How many bytes of files [`task`] would put in the message.
+pub fn weight(t: &Task<'_>) -> usize {
+    let base = t
+        .base
+        .map_or(0, |b| b.weights.bytes().len() + b.adapter.len());
+    base.saturating_add(t.source.file.len())
+}
+
 /// The message that asks a worker to teach t.
 pub fn task(job: &str, t: &Task<'_>) -> pb::TrainTask {
     let (base, source) = (t.base, t.source);
@@ -144,7 +152,7 @@ pub fn task(job: &str, t: &Task<'_>) -> pb::TrainTask {
         target: source.target.clone(),
         columns: source.columns.iter().map(column).collect(),
         history: epochs(&t.history),
-        base_weights: base.map(|b| b.weights.clone()).unwrap_or_default(),
+        base_weights: base.map(|b| b.weights.bytes().to_vec()).unwrap_or_default(),
         base_labels: base.map(|b| b.labels.clone()).unwrap_or_default(),
         base_features: base.map(|b| b.features.clone()).unwrap_or_default(),
         ..pb::TrainTask::default()

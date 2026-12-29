@@ -188,7 +188,7 @@ pub fn score_base(
     if resolve(a, &was).labels != spec.labels || base.features != l.features {
         return Ok(None);
     }
-    let Ok(model) = mimir_arch::open(a, &resolve(a, &was), &base.weights) else {
+    let Ok(model) = mimir_arch::open(a, &resolve(a, &was), base.weights.bytes()) else {
         return Ok(None);
     };
     let real = l.train.real_only();

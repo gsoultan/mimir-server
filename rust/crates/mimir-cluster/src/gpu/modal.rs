@@ -7,6 +7,7 @@
 //! modal.com: a GPU sandbox running NVIDIA's CUDA image, which Modal stops
 //! itself once its time is up.
 
+use mimir_log as log;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -348,7 +349,10 @@ impl Account {
         };
         if let Err(error) = self.terminate(id).await {
             let error = error.message();
-            eprintln!("gpucloud: stop a sandbox that never ran machine={id} error={error:?}");
+            log::warn(
+                "gpucloud: stop a sandbox that never ran",
+                &[("machine", id.into()), ("error", error.to_string().into())],
+            );
         }
         Err(why.unwrap_or_else(|| {
             "ResourceExhaustedError: Insufficient capacity to create sandbox.".to_owned()

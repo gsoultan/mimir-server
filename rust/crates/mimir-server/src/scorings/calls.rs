@@ -94,7 +94,7 @@ impl Queued {
         let customs = datasets::customs(&db).await?;
         models::scorable(models::lookup(&m.architecture, &customs))
             .map_err(|why| invalid(format!("{} can't score a table: {why}.", m.name)))?;
-        let mut found = self.rows_of(&ctx, &db, p, &mut req).await?;
+        let mut found = self.rows_of(&db, p, &mut req).await?;
         check_repeat(req.repeat_seconds, &found.driver)?;
         let csv = check_rows(std::mem::take(&mut found.csv), &m)?;
         let name = match req.name.trim() {
@@ -120,7 +120,6 @@ impl Queued {
     /// Reads the rows a request names, the one way it does.
     async fn rows_of(
         &self,
-        ctx: &Ctx,
         db: &AsyncPgDb,
         p: &Principal,
         req: &mut pb::CreateScoringRequest,
@@ -159,7 +158,7 @@ impl Queued {
             });
         }
         if let Some((conn, connection_id)) = conn.or_else(|| asked.then(Default::default)) {
-            return self.queried(ctx, p, conn, connection_id, query).await;
+            return self.queried(p, conn, connection_id, query).await;
         }
         if let Some((conn, connection_id)) = bucket {
             may_connect(p, "Only admins can connect storage.")?;
@@ -193,14 +192,13 @@ impl Queued {
 
     async fn queried(
         &self,
-        ctx: &Ctx,
         p: &Principal,
         conn: pb::Connection,
         connection_id: String,
         query: String,
     ) -> Result<Found> {
         may_connect(p, "Only admins can connect a database.")?;
-        let got = self.sets.fetch(ctx, &conn, &query, MAX_ROWS).await?;
+        let got = self.sets.fetch(&conn, &query, MAX_ROWS).await?;
         let csv = move || csv::write_all(&got.columns, &got.rows).into_bytes();
         Ok(Found {
             csv: files::aside(csv).await,

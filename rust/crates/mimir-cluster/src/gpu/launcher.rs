@@ -7,6 +7,7 @@
 //! Starts a machine when training waits for one, and keeps track of it:
 //! `Launcher` of internal/gpucloud.
 
+use mimir_log as log;
 use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -177,7 +178,7 @@ impl Now {
     /// Notes a failure and waits before trying again, longer each time, so
     /// that a mistake in the setup doesn't start machine after machine.
     fn fail(&mut self, error: String, at: SystemTime) {
-        eprintln!("gpucloud: {error}");
+        log::warn(&format!("gpucloud: {error}"), &[]);
         self.backoff = (self.backoff * 2).clamp(RETRY, LONGEST_RETRY);
         self.retry = at.checked_add(self.backoff);
         self.set(State::Failed, error, at);
@@ -319,7 +320,10 @@ impl Launcher {
                     now.set(State::Asleep, String::new(), at);
                 }
             }
-            Err(error) => eprintln!("gpucloud: look at the queue error={error:?}"),
+            Err(error) => log::warn(
+                "gpucloud: look at the queue",
+                &[("error", error.to_string().into())],
+            ),
         }
     }
 
@@ -355,19 +359,34 @@ impl Launcher {
         };
         let at = self.time();
         lock(&self.now).set(State::Starting, String::new(), at);
-        eprintln!(
-            "gpucloud: starting a GPU provider={} gpu={:?} worker_id={}",
-            p.id, config.gpu, config.worker_id
+        log::info(
+            "gpucloud: starting a GPU",
+            &[
+                ("provider", p.id.into()),
+                ("gpu", (&config.gpu).into()),
+                ("worker_id", (&config.worker_id).into()),
+            ],
         );
-        let started = timeout(START_LIMIT, cloud.start(&config, &machine)).await;
+        let about = [
+            ("mimir.gpu_provider", p.id.into()),
+            ("mimir.gpu", (&config.gpu).into()),
+        ];
+        let mut span = mimir_trace::start("rent a GPU", &about);
+        let starting = timeout(START_LIMIT, cloud.start(&config, &machine));
+        let started = span.around(starting).await;
         let started = started.unwrap_or_else(|_| {
             // It may still come up, so look for it before the next try.
             lock(&self.now).looked = false;
             Err("it took too long".to_owned())
         });
+        match &started {
+            Ok(id) => span.set("mimir.machine", id),
+            Err(why) => span.broke(why),
+        }
+        drop(span);
         match started {
             Ok(id) => {
-                eprintln!("gpucloud: started machine={id}");
+                log::info("gpucloud: started", &[("machine", (&id).into())]);
                 let at = self.time();
                 lock(&self.now).follow(id, config, at);
             }
@@ -389,9 +408,13 @@ impl Launcher {
         let exited = match cloud.exited(config, id).await {
             Ok(exited) => exited,
             Err(error) => {
-                eprintln!(
-                    "gpucloud: ask about the machine provider={} machine={id} error={error:?}",
-                    p.id
+                log::warn(
+                    "gpucloud: ask about the machine",
+                    &[
+                        ("provider", p.id.into()),
+                        ("machine", id.into()),
+                        ("error", error.to_string().into()),
+                    ],
                 );
                 return;
             }
@@ -408,7 +431,10 @@ impl Launcher {
                 let mut now = lock(&self.now);
                 now.rented = None;
                 if joined {
-                    eprintln!("gpucloud: the GPU stopped provider={} machine={id}", p.id);
+                    log::info(
+                        "gpucloud: the GPU stopped",
+                        &[("provider", p.id.into()), ("machine", id.into())],
+                    );
                     return now.rest(at);
                 }
                 let how = match exited {
@@ -432,7 +458,10 @@ impl Launcher {
                 now.fail(error, at);
             }
             Verdict::Remove(why) => {
-                eprintln!("gpucloud: {why} provider={} machine={id}", p.id);
+                log::info(
+                    &format!("gpucloud: {why}"),
+                    &[("provider", p.id.into()), ("machine", id.into())],
+                );
                 if self.remove(cloud, rented, p).await {
                     let at = self.time();
                     let mut now = lock(&self.now);
@@ -495,9 +524,13 @@ impl Launcher {
         match cloud.stop(&rented.config, &rented.id).await {
             Ok(()) => true,
             Err(error) => {
-                eprintln!(
-                    "gpucloud: stop the machine provider={} machine={} error={error:?}",
-                    p.id, rented.id
+                log::warn(
+                    "gpucloud: stop the machine",
+                    &[
+                        ("provider", p.id.into()),
+                        ("machine", (&rented.id).into()),
+                        ("error", error.to_string().into()),
+                    ],
                 );
                 false
             }

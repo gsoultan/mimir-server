@@ -428,11 +428,6 @@ mod tests {
 
     #[test]
     fn every_page_s_procedure_has_a_permission() {
-        let go = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../internal/auth/interceptor.go"
-        ))
-        .unwrap();
         for page in [
             Page::Scoring,
             Page::VisitPlan,
@@ -444,7 +439,8 @@ mod tests {
             Page::Runs,
             Page::Answers,
         ] {
-            assert!(go.contains(&format!("\"{}\"", page.procedure())));
+            let name = page.procedure();
+            assert!(crate::auth::needed_by(name).is_some(), "{name}");
         }
     }
 }

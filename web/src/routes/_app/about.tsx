@@ -2,8 +2,8 @@ import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { Anchor, Avatar, Badge, Button, Card, CopyButton, Group, Modal, ScrollArea, SimpleGrid, Stack, Table, Text, ThemeIcon, Title } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import {
-  IconBook, IconBrandGithub, IconBriefcase, IconBug, IconBuildingStore, IconCheck, IconCode, IconCopy, IconCpu, IconDatabase,
-  IconExternalLink, IconFileZip, IconLock, IconMail, IconMathFunction, IconPackages, IconSparkles, IconUserHeart, type Icon,
+  IconBolt, IconBook, IconBrandGithub, IconBriefcase, IconBug, IconBuildingStore, IconCheck, IconCode, IconCopy, IconCpu, IconDatabase,
+  IconExternalLink, IconFileZip, IconLock, IconMail, IconMathFunction, IconPackages, IconPlugConnected, IconSparkles, IconStack2, IconUserHeart, IconWorld, type Icon,
 } from "@tabler/icons-react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -26,11 +26,15 @@ const repo = "https://github.com/gsoultan/mimir-server";
 const author = "Gembit Soultan Shirazi";
 const licenseEmail = "gembit.soultan@gmail.com";
 
-// What each mimir project the server is built on does, by module path.
+// What each mimir project the server is built on does, by its address.
 const partInfo: Record<string, { name: string; what: string; icon: Icon }> = {
-  "github.com/gsoultan/mimir": { name: "mimir", what: t("The machine learning engine: teaches models and gets their answers."), icon: IconMathFunction },
+  "github.com/gsoultan/ferrostat": { name: "ferrostat", what: t("The machine learning engine: teaches models and gets their answers."), icon: IconMathFunction },
   "github.com/gsoultan/mimir-model": { name: "mimir-model", what: t("The model file format, so a model moves between servers and devices."), icon: IconFileZip },
-  "github.com/gsoultan/storm": { name: "storm", what: t("Talks to the database and keeps its tables up to date."), icon: IconDatabase },
+  "github.com/gsoultan/stormbreaker": { name: "stormbreaker", what: t("Asks the database, and keeps its tables up to date."), icon: IconDatabase },
+  "github.com/gsoultan/dbio": { name: "dbio", what: t("Speaks to PostgreSQL, MySQL and MariaDB."), icon: IconPlugConnected },
+  "github.com/gsoultan/kinetio": { name: "kinetio", what: t("Runs thousands of calls at once on a few processor cores."), icon: IconBolt },
+  "github.com/gsoultan/kinetio-http": { name: "kinetio-http", what: t("Answers browsers and apps over HTTP and gRPC."), icon: IconWorld },
+  "github.com/gsoultan/beerus": { name: "beerus", what: t("Gives every call its limits, its log line and its errors."), icon: IconStack2 },
 };
 
 function About() {
@@ -59,7 +63,7 @@ function About() {
           <Title order={2} fz={18}>{t("What mimir is")}</Title>
           <Text c="dimmed" mt={8}>{t("mimir-server lets you build, teach and run your own models, then ask them questions from this page, from your apps, or on your phone. Everything runs on your own server: your data and your questions stay with you.")}</Text>
           <Stack gap="sm" mt="md">
-            <Fact icon={IconCode} title={t("Written in Go")} text={t("One program, no Python, no extra services to install.")} />
+            <Fact icon={IconCode} title={t("Written in Rust")} text={t("One program, no Python, no extra services to install.")} />
             <Fact icon={IconCpu} title={t("Runs on CPU or GPU")} text={t("On this machine, on workers you add, or on rented GPUs.")} />
             <Fact icon={IconLock} title={t("Your data stays here")} text={t("Nothing is sent anywhere unless you connect it.")} />
           </Stack>
@@ -131,7 +135,7 @@ function About() {
             <Table.Tbody>
               {about.dependencies.map((d) => (
                 <Table.Tr key={d.path}>
-                  <Table.Td><Anchor href={`https://pkg.go.dev/${d.path}`} target="_blank" rel="noreferrer" size="sm">{d.path}</Anchor></Table.Td>
+                  <Table.Td><Anchor href={`https://crates.io/crates/${d.path}`} target="_blank" rel="noreferrer" size="sm">{d.path}</Anchor></Table.Td>
                   <Table.Td><Text ff="monospace" size="xs" c="dimmed">{d.version}</Text></Table.Td>
                 </Table.Tr>
               ))}
@@ -162,7 +166,7 @@ function Version({ about }: { about: GetAboutResponse }) {
       <SimpleGrid cols={{ base: 2, sm: 3 }} spacing="lg" verticalSpacing="md" mt="lg" pt="lg" style={{ borderTop: "1px solid var(--mimir-line)" }}>
         <Fieldv label={t("Running for")} value={about.started ? duration(Math.max(0, (Date.now() - timestampDate(about.started).getTime()) / 1000)) : "—"} />
         <Fieldv label={t("Commit")} value={about.commit ? `${about.commit.slice(0, 7)}${about.modified ? t(" (changed)") : ""}` : "—"} mono />
-        <Fieldv label={t("Built with")} value={about.goVersion ? `Go ${about.goVersion}` : "—"} />
+        <Fieldv label={t("Built with")} value={about.builtWith || "—"} />
         <Fieldv label={t("Database")} value={`PostgreSQL · schema ${about.schemaVersion}`} />
         <Fieldv label={t("Workers")} value={workers(about)} />
         <Fieldv label={t("Address")} value={window.location.host} />

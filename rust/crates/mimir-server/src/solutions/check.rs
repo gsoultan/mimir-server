@@ -135,7 +135,7 @@ impl Solutions {
             ));
         }
         let given = self
-            .request_rows(&ctx, p, req.rows.unwrap_or_default(), &req.solution_id)
+            .request_rows(p, req.rows.unwrap_or_default(), &req.solution_id)
             .await?;
         let (header, mut rows) = Held::open(given.rows).ok_or_else(|| invalid(NO_HEADER))?;
         let count = rows.count().await;

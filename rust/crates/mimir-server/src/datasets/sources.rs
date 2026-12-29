@@ -228,7 +228,6 @@ impl Datasets {
     /// never from the server's own database or files.
     pub(crate) async fn fetch(
         &self,
-        _: &Ctx,
         conn: &pb::Connection,
         query: &str,
         limit: usize,
@@ -262,7 +261,7 @@ impl Datasets {
     ) -> Result<pb::TestQueryResponse> {
         let p = caller(&ctx)?;
         let (conn, _) = self.use_connection(p, req.connection.as_ref()).await?;
-        let r = self.fetch(&ctx, &conn, req.query.trim(), MAX_ROWS).await?;
+        let r = self.fetch(&conn, req.query.trim(), MAX_ROWS).await?;
         Ok(pb::TestQueryResponse {
             columns: r.columns,
             rows: i64::try_from(r.rows.len()).unwrap_or(i64::MAX),
@@ -298,12 +297,10 @@ impl Datasets {
             .all_async(&db)
             .await
             .map_err(db_err("list models"))?;
-        let secrets = self.secrets.as_ref().ok_or_else(|| {
-            internal(
-                "connection secret",
-                "no secret key: start the Go server once to make it",
-            )
-        })?;
+        let secrets = self
+            .secrets
+            .as_ref()
+            .ok_or_else(|| internal("connection secret", "no secret key"))?;
         let saved: HashMap<String, crate::connections::store::Connection> =
             crate::connections::store::list(&db, secrets, p.team())
                 .await?

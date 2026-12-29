@@ -118,6 +118,9 @@ pub(crate) fn learn(
     }
     // Nothing held out: score on what it learned from.
     let real = rows.real_only();
+    // The story shows them in the order of the pass after the one that
+    // scored them.
+    real.set_epoch(1);
     let scored = l.test.as_ref().unwrap_or(&real);
     let j = judge(&*model, scored, spread, follow)?;
     if l.test.is_some() {

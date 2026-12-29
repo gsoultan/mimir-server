@@ -6,7 +6,7 @@
 
 //! VisitService on the Rust server, against rows written as the Go server
 //! writes them. Needs MIMIR_TEST_DATABASE_URL; without it each test says
-//! so and passes. docs/rust-port.md has the side-by-side check against the
+//! so and passes. docs/rust.md has the side-by-side check against the
 //! Go server.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -653,10 +653,10 @@ fn plan_repeats_and_deletes_are_kept_as_go_keeps_them() {
     assert_eq!(b["plan"]["schedule"], Value::Null);
     assert_eq!(b["plan"]["nextRunTime"], Value::Null);
 
-    // A zone this host has no file for goes to the Go server.
+    // "Local" is the zone of the server itself.
     let (status, b) = repeat(&local.id, r#","schedule":{"atMinute":60}"#);
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(b["message"], "This host has no file for the time zone.");
+    assert_eq!(status, StatusCode::OK, "{b}");
+    assert_eq!(b["plan"]["schedule"], json!({"atMinute": 60}));
     // Every hour needs no zone.
     let (status, _) = repeat(&local.id, r#","repeatSeconds":3600"#);
     assert_eq!(status, StatusCode::OK);
@@ -683,6 +683,11 @@ fn plan_repeats_and_deletes_are_kept_as_go_keeps_them() {
                 "visit_plan.repeat".into(),
                 "From the database".into(),
                 "stopped".into()
+            ),
+            (
+                "visit_plan.repeat".into(),
+                "Local".into(),
+                "01:00 every day".into()
             ),
             (
                 "visit_plan.repeat".into(),

@@ -27,14 +27,8 @@ pub struct Part {
 /// The language every code has wording in.
 pub const ENGLISH: &str = "en";
 
-const EN: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../internal/forecast/reasons/en.json"
-));
-const ID: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../internal/forecast/reasons/id.json"
-));
+const EN: &str = include_str!("reasons/en.json");
+const ID: &str = include_str!("reasons/id.json");
 
 type Catalog = HashMap<String, String>;
 
@@ -196,6 +190,8 @@ pub fn word(lang: &str, parts: &[Part]) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
     fn part(code: &str, kv: &[(&str, &str)]) -> Part {
@@ -207,11 +203,8 @@ mod tests {
     }
 
     #[test]
-    fn every_language_of_the_go_tree_is_here() {
-        let dir = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../internal/forecast/reasons"
-        );
+    fn every_language_file_is_read() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/reasons");
         let mut langs: Vec<String> = std::fs::read_dir(dir)
             .unwrap()
             .map(|e| {
@@ -224,6 +217,41 @@ mod tests {
             .collect();
         langs.sort();
         assert_eq!(langs, vec!["en", "id"]);
+    }
+
+    /// The names in braces of a text, once each.
+    fn placeholders(text: &str) -> BTreeSet<&str> {
+        let named =
+            |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+        text.split('{')
+            .skip(1)
+            .filter_map(|rest| rest.split_once('}'))
+            .map(|(name, _)| name)
+            .filter(|name| named(name))
+            .collect()
+    }
+
+    /// Every language words only codes English has, with the same
+    /// placeholders, and the web app carries the same wordings.
+    #[test]
+    fn catalogs_agree() {
+        let all = catalogs();
+        let english = &all[ENGLISH];
+        for (lang, words) in all {
+            for (code, text) in words {
+                let base = english
+                    .get(code)
+                    .unwrap_or_else(|| panic!("{lang}: {code}"));
+                assert_eq!(placeholders(text), placeholders(base), "{lang}: {code}");
+            }
+            let web = format!(
+                "{}/../../../web/src/i18n/reasons/{lang}.json",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let web: Catalog =
+                serde_json::from_str(&std::fs::read_to_string(web).unwrap()).unwrap();
+            assert_eq!(&web, words, "{lang}");
+        }
     }
 
     #[test]

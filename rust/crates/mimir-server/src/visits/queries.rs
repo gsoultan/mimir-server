@@ -14,7 +14,6 @@ use mimir_api::mimir::v1 as pb;
 use mimir_store::VisitForecast as Forecast;
 
 use super::history::Spec;
-use super::partners::Fallback;
 use super::records::{self, capital};
 use super::service::{caller, from_history, invalid, Visits};
 use super::teaching::taught_now;
@@ -98,8 +97,7 @@ impl Visits {
                 "Only people who may change models can change this.",
             ));
         }
-        let to = Fallback::Go(&ctx);
-        let partners = req.teach.then(|| self.partners(to)).transpose()?;
+        let partners = req.teach.then(|| self.partners()).transpose()?;
         let runs = partners.as_ref().map(|p| &p.training);
         let db = self.db().await?;
         let fc = self.forecast_for(&db, p, &req.id).await?;
@@ -116,7 +114,7 @@ impl Visits {
         if let Some(runs) = runs {
             runs.check_limit(&db, p).await?;
         }
-        let (h, findings, problem) = self.shown_by(to, &next).await?;
+        let (h, findings, problem) = self.shown_by(&next).await?;
         if !problem.is_empty() {
             return Err(invalid(format!("Nothing was changed, because the new query's rows can't be learned from. {problem}")));
         }
@@ -146,10 +144,10 @@ impl Visits {
 
     /// Reads a forecast's rows by its queries, and tries to make examples
     /// of them.
-    async fn shown_by(&self, to: Fallback<'_>, fc: &Forecast) -> Result<Shown> {
+    async fn shown_by(&self, fc: &Forecast) -> Result<Shown> {
         let today = example::today();
         if from_history(fc) {
-            let (h, found) = self.model_history(to, fc).await?.map_err(invalid)?;
+            let (h, found) = self.model_history(fc).await?.map_err(invalid)?;
             return Ok(files::aside(move || {
                 let mut problem = found.problem.clone();
                 if problem.is_empty() {
@@ -159,7 +157,7 @@ impl Visits {
             })
             .await);
         }
-        let h = self.forecast_history(to, fc).await?.map_err(invalid)?;
+        let h = self.forecast_history(fc).await?.map_err(invalid)?;
         Ok(files::aside(move || {
             let found = h.find(today);
             let mut problem = found.problem.clone();

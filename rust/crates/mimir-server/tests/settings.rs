@@ -9,7 +9,7 @@
 //! the way the Go server writes them. The settings are the server's, not a
 //! team's, so the test puts back what it found. Needs
 //! MIMIR_TEST_DATABASE_URL; without it the test says so and passes.
-//! docs/rust-port.md has the side-by-side check against the Go server.
+//! docs/rust.md has the side-by-side check against the Go server.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

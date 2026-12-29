@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use kakarot::{Code, Ctx, Error, Result};
+use kakarot::{Code, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
 use serde_json::Value;
@@ -156,7 +156,6 @@ impl Solutions {
     /// `kept`, when there is one. Go's `requestRows`.
     pub(super) async fn request_rows(
         &self,
-        ctx: &Ctx,
         p: &Principal,
         rows: pb::SolutionRows,
         kept: &str,
@@ -188,7 +187,7 @@ impl Solutions {
         if asked {
             let (conn, connection_id) = self.query_connection(p, &rows).await?;
             let query = rows.query.trim().to_owned();
-            let got = self.sets().fetch(ctx, &conn, &query, MAX_ROWS).await?;
+            let got = self.sets().fetch(&conn, &query, MAX_ROWS).await?;
             let rows = as_csv(got).await;
             if rows.len() > MAX_CSV_BYTES {
                 return Err(invalid(format!(

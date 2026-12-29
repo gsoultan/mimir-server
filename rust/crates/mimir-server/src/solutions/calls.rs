@@ -189,7 +189,7 @@ impl Solved {
         let (s, p) = (&self.solutions, caller(&ctx)?);
         let me = &req.solution_id;
         let rows = req.rows.unwrap_or_default();
-        let rows = s.request_rows(&ctx, p, rows, me).await?.rows;
+        let rows = s.request_rows(p, rows, me).await?.rows;
         let Made { steps, sent } = s.steps_of(p, req.steps, me).await?;
         let Checked {
             rows: list,
@@ -245,7 +245,7 @@ impl Solved {
                 "Give the rows: a CSV or Excel file, a table dataset, or a query.",
             ));
         };
-        let got = s.request_rows(&ctx, p, rows, "").await?;
+        let got = s.request_rows(p, rows, "").await?;
         let made = s.steps_of(p, req.steps, "").await?;
         if empty(&made.steps) {
             return Err(invalid(NOTHING));
@@ -315,7 +315,7 @@ impl Solved {
         let new_rows = given.is_some();
         let (rows, from) = match given {
             Some(rows) => {
-                let got = s.request_rows(&ctx, p, rows, "").await?;
+                let got = s.request_rows(p, rows, "").await?;
                 (got.rows, got.from)
             }
             None => {

@@ -929,12 +929,6 @@ impl Index {
 }
 
 /// The paths of the methods served, for the front.
-/// The calls answered here that pass some requests to the Go server:
-/// `CheckSolution` with rows, lists or steps only it reads.
-pub fn partly() -> Vec<String> {
-    vec![format!("/{}/CheckSolution", SolutionService::NAME)]
-}
-
 pub fn paths(svc: &grpcx::Service<SolutionService>) -> Vec<String> {
     svc.methods()
         .into_iter()
