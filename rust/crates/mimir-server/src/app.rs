@@ -24,6 +24,7 @@ use crate::benchmarks::service::Benchmarks;
 use crate::connections::service::Connections;
 use crate::datasets::service::Datasets;
 use crate::db::Database;
+use crate::documents::library::Library;
 use crate::documents::service::Documents;
 use crate::downloads::upload::Uploads;
 use crate::downloads::{self, Downloads};
@@ -104,6 +105,9 @@ pub struct Shared {
     pub together: Arc<predict::Together>,
     /// Wakes the runner of scorings, and cuts one short.
     pub scorings: Queue,
+    /// The passages of the collections searched last, and what wakes the
+    /// reader of added documents.
+    pub documents: documents::Together,
 }
 
 /// What the workers tell the rest of this server.
@@ -164,6 +168,7 @@ impl Shared {
             histories: Arc::default(),
             together: Arc::default(),
             scorings: Queue::new(),
+            documents: documents::Together::default(),
         }
     }
 
@@ -222,6 +227,7 @@ impl Shared {
             histories: Arc::default(),
             together: Arc::new(predict::Together::new(&cfg.helper_models)),
             scorings: Queue::new(),
+            documents: documents::Together::default(),
             data: cfg.data.clone(),
         }
     }
@@ -317,7 +323,9 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         Connections::new(db.clone(), record(), secrets.clone(), data.clone()).service(guard);
     let tables = Datasets::new(db.clone(), secrets.clone(), data.clone(), record());
     let sets = tables.service(guard);
-    let docs = Documents::new(db.clone(), record(), data.clone(), s.standalone).service(guard);
+    let kept = Documents::new(db.clone(), record(), data.clone(), s.standalone);
+    let kept = if s.alone() { kept.alone() } else { kept };
+    let docs = kept.service(guard);
     let config = Settings::new(db.clone(), record(), secrets.clone(), data.clone())
         .first_owner(c.accounts.clone(), s.opening.clone());
     let benches = Benchmarks::new(db.clone(), data.clone(), record()).service(guard);
@@ -352,6 +360,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         quality::service::add_feedback(&asked, trained.clone(), s.answers.clone());
         usage::service::add_calls(&accounts.settings, db.clone(), s.meter.clone(), record());
         scored.add_queue_calls(&scores, tables, s.scorings.clone());
+        Library::new(kept, s.documents.clone(), asks.clone()).add_calls(&docs);
     }
 
     let mut served = accounts.paths();
@@ -428,7 +437,11 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     .partly(connections::service::partly())
     .partly(datasets::service::partly())
     .partly(settings::service::partly())
-    .partly(documents::service::partly())
+    .partly(if s.alone() {
+        Vec::new()
+    } else {
+        documents::service::partly()
+    })
     .partly(benchmarks::service::partly())
     .partly(models::service::partly())
     .partly(visits::service::partly())

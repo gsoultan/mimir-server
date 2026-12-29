@@ -1032,6 +1032,7 @@ dependencies = [
  "mimir-arch",
  "mimir-cluster",
  "mimir-data",
+ "mimir-docs",
  "mimir-runtime",
  "mimir-store",
  "mimir-training",

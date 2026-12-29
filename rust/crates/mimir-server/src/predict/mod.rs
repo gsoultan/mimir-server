@@ -190,7 +190,7 @@ impl Asks {
 
     /// Counts one more prediction of whoever asks, unless they are over a
     /// limit.
-    async fn admit_asker(&self, db: &AsyncPgDb, by: Asker<'_>) -> Result<()> {
+    pub(crate) async fn admit_asker(&self, db: &AsyncPgDb, by: Asker<'_>) -> Result<()> {
         match by {
             Asker::Caller(ctx, p) => self.admit(ctx, db, p).await,
             Asker::Server => Ok(()),
@@ -200,7 +200,7 @@ impl Asks {
     /// Has the models of the console work on a thread that may block. The
     /// work is told to stop when this is dropped, as when the caller goes
     /// away.
-    async fn blocking<T: Send + 'static>(
+    pub(crate) async fn blocking<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Cache, &Cancel) -> mimir_runtime::Result<T> + Send + 'static,
     ) -> mimir_runtime::Result<T> {
