@@ -255,14 +255,18 @@ impl Drop for Machine {
 }
 
 /// Answers with the sum of the input and the size of the weights, and
-/// teaches by handing back the weights it was given at the start.
+/// teaches by handing back the weights it was given at the start. In a
+/// group it averages its place in it with the others' first.
 #[derive(Default)]
 pub struct Crew {
     pub held: Mutex<HashMap<String, (String, usize)>>,
     pub loads: AtomicUsize,
     pub taught: Mutex<Vec<pb::TrainTask>>,
-    /// The weights a run ends with.
+    /// The weights a run ends with, and how its model reads examples.
     pub weights: Vec<u8>,
+    pub spec: Option<pb::ModelSpec>,
+    /// What each group it was in agreed on.
+    pub means: Mutex<Vec<Vec<f32>>>,
 }
 
 impl Crew {
@@ -316,6 +320,13 @@ impl Teaches for Crew {
 
     fn teach(&self, task: pb::TrainTask, run: &Run) -> Result<pb::TrainResult, String> {
         self.taught.lock().unwrap().push(task);
+        if let Some(group) = run.group() {
+            let mut mean = Vec::new();
+            for _ in 0..20 {
+                mean = group.mean(vec![group.rank as f32; 3], 1.0)?;
+            }
+            self.means.lock().unwrap().push(mean);
+        }
         for epoch in 1..=2 {
             run.progress(Progress {
                 epoch,
@@ -326,6 +337,7 @@ impl Teaches for Crew {
         }
         Ok(pb::TrainResult {
             weights: self.weights.clone(),
+            spec: self.spec.clone(),
             fresh: true,
             ..pb::TrainResult::default()
         })
