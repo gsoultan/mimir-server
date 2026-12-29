@@ -8,8 +8,7 @@
 //! versions.go, trials.go, cutoff.go, quality.go, modelexample.go,
 //! cases.go, reviews.go, retrain.go): listing and reading models and
 //! their versions, renaming them, trying a version, cut-offs, test
-//! questions and what they ask for review. The calls that need the Go
-//! process's memory or its ML engine are passed to it.
+//! questions and what they ask for review.
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -70,6 +69,11 @@ const MAX_CASE_VALUE: usize = 1000;
 impl Models {
     pub fn new(db: Database, data: String, record: Recorder) -> Models {
         Models { db, data, record }
+    }
+
+    /// The folder with the models and their examples.
+    pub(crate) fn data(&self) -> &str {
+        &self.data
     }
 
     pub(crate) async fn db(&self) -> Result<AsyncPgDb> {
@@ -1021,7 +1025,7 @@ fn reviewable(m: &tables::MlModel, reg: &Registry) -> Option<String> {
 }
 
 /// Go's `deviceRefusal`: why a model may not run in a browser.
-fn device_refusal(m: &tables::MlModel, reg: &Registry) -> Option<String> {
+pub(crate) fn device_refusal(m: &tables::MlModel, reg: &Registry) -> Option<String> {
     let Some(a) = reg.lookup(&m.architecture) else {
         return Some(format!(
             "This model's type ({}) isn't available on this server anymore.",
