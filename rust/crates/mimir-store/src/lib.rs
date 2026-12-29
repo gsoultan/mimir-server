@@ -11,6 +11,7 @@
 //! applies it: [`schema_plan`] only reports how the live database differs
 //! from these models, and a test checks that it does not.
 
+pub mod schema;
 mod tables;
 
 pub use tables::{

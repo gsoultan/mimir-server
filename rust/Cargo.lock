@@ -1013,6 +1013,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "argon2",
+ "aws-lc-rs",
  "base64",
  "chrono",
  "dbio-mysql",
@@ -1024,6 +1025,7 @@ dependencies = [
  "kinetio",
  "kinetio-http",
  "kinetio-http-service",
+ "kinetio-http-tls",
  "mimir-api",
  "mimir-arch",
  "mimir-cluster",
@@ -1031,6 +1033,7 @@ dependencies = [
  "mimir-runtime",
  "mimir-store",
  "regex",
+ "rustls",
  "serde",
  "serde_json",
  "sha1 0.10.7",

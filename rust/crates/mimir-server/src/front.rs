@@ -10,14 +10,17 @@
 
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use kinetio_http::stream::{BodyReader, ResponseWriter};
-use kinetio_http::{HeaderList, Request, Response, Service, StatusCode};
+use kinetio_http::{HeaderList, Method, Request, Response, Service, StatusCode};
 use kinetio_http_service::stream::exchange;
 
+use crate::pages::Pages;
 use crate::proxies::Proxies;
 use crate::seen::Changes;
+use crate::sso::redirects::is_callback;
 use crate::ui::Ui;
 use crate::uploads;
 use crate::upstream::Upstream;
@@ -61,6 +64,8 @@ pub enum Route {
     Local,
     /// The web app, served here.
     Ui,
+    /// One of the [`Pages`], served here.
+    Page,
     /// Everything not ported yet, passed to the Go server.
     Upstream,
 }
@@ -86,12 +91,16 @@ pub struct Front<L> {
     /// carrying [`PASS_HEADER`] goes to the Go server instead.
     partly: HashSet<String>,
     ui: Ui,
+    pages: Pages,
     upstream: Option<Upstream>,
     proxies: Rc<Proxies>,
     /// How many uploads are read here at once, when capped.
     uploads: Option<Arc<uploads::Gate>>,
     /// Told of every call that may change who may do what.
     changes: Arc<Changes>,
+    /// Set for a server that isn't set up yet; true once setup is done and
+    /// the full server is on its way.
+    not_yet: Option<Arc<AtomicBool>>,
 }
 
 impl<L: Service> Front<L> {
@@ -101,11 +110,47 @@ impl<L: Service> Front<L> {
             served: HashSet::new(),
             partly: HashSet::new(),
             ui,
+            pages: Pages::new(),
             upstream,
             proxies,
             uploads: None,
             changes: Arc::default(),
+            not_yet: None,
         }
+    }
+
+    /// Answer 503 for every call not served here, as a server that isn't
+    /// set up yet does: Go's `SetupHandler`. `finished` says that setup is
+    /// done and the full server is starting.
+    pub fn not_yet(mut self, finished: Arc<AtomicBool>) -> Front<L> {
+        self.not_yet = Some(finished);
+        self
+    }
+
+    /// The 503 for `path`, if it is one a server not set up yet can't
+    /// serve.
+    fn too_early(&self, path: &str) -> Option<Response> {
+        let finished = self.not_yet.as_ref()?;
+        if self.served.contains(path) || !needs_setup(path) {
+            return None;
+        }
+        // Connect's error shape, so the web app shows the message.
+        let msg = if finished.load(Ordering::Acquire) {
+            r#"{"code":"unavailable","message":"The server is starting. Try again in a moment."}"#
+        } else {
+            r#"{"code":"unavailable","message":"This server isn't set up yet. Finish setup first."}"#
+        };
+        Some(
+            Response::text(msg)
+                .status(StatusCode::SERVICE_UNAVAILABLE)
+                .header("content-type", "application/json"),
+        )
+    }
+
+    /// Serve these paths here.
+    pub fn pages(mut self, pages: Pages) -> Front<L> {
+        self.pages = pages;
+        self
     }
 
     /// Tell `changes`, which every core's guard shares, of the calls that
@@ -145,21 +190,24 @@ impl<L: Service> Front<L> {
         if self.served.contains(path) {
             return Route::Local;
         }
+        if self.pages.takes(path) {
+            return Route::Page;
+        }
         route(path)
     }
 
-    /// Whether the browser reached us over HTTPS: a trusted proxy's word,
-    /// since this server serves plain HTTP.
+    /// Whether the browser reached us over HTTPS.
     fn https(&self, req: &Request<'_>) -> bool {
-        req.peer().is_some_and(|p| self.proxies.trusts(p.ip()))
-            && req
-                .header("x-forwarded-proto")
-                .is_some_and(|v| v.trim().eq_ignore_ascii_case("https"))
+        crate::auth::https(req, &self.proxies)
     }
 
     /// The Go server's `harden`: a request carrying a session cookie from
-    /// another site is refused.
+    /// another site is refused, but for a sign-in provider sending the
+    /// browser back.
     fn cross_site(&self, req: &Request<'_>) -> bool {
+        if req.method() == Method::Get && is_callback(req.path()) {
+            return false;
+        }
         let https = self.https(req);
         let name = if https {
             SECURE_SESSION_COOKIE
@@ -203,6 +251,9 @@ impl<L: Service> Service for Front<L> {
                 Response::text(CROSS_SITE).status(StatusCode::FORBIDDEN),
             );
         }
+        if let Some(response) = self.too_early(req.path()) {
+            return self.harden(&req, response);
+        }
         match route {
             Route::Local => {
                 let response = self.local.call(req).await;
@@ -212,15 +263,20 @@ impl<L: Service> Service for Front<L> {
                 let response = self.ui.serve(&req).await;
                 self.harden(&req, response)
             }
-            // Only reached when there is no Go server to pass it to.
-            Route::Upstream => self.not_served(&req),
+            // Pages are always streamed, and the rest is only reached when
+            // there is no Go server to pass it to.
+            Route::Page | Route::Upstream => self.not_served(&req),
         }
     }
 
     fn is_stream(&self, req: &Request<'_>) -> bool {
+        if self.too_early(req.path()).is_some() {
+            return false;
+        }
         match self.route(req.path()) {
             Route::Local => self.local.is_stream(req),
             Route::Ui => false,
+            Route::Page => true,
             Route::Upstream => self.upstream.is_some(),
         }
     }
@@ -244,6 +300,7 @@ impl<L: Service> Service for Front<L> {
             (Route::Local, Some(upstream)) if self.partly.contains(req.path()) => {
                 self.local_or_go(req, body, response, upstream).await
             }
+            (Route::Page, _) => self.page(&req, response).await,
             (Route::Local, _) => self.local_stream(req, body, response).await,
             _ => response.respond(StatusCode::NOT_FOUND, HeaderList::new()),
         }
@@ -291,31 +348,42 @@ impl<L: Service> Front<L> {
         response.finish(None);
     }
 
-    /// A streamed call served here.
+    /// A streamed call served here (gRPC, gRPC-Web and Connect).
     async fn local_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
-        {
-            {
-                // The streamed calls served here (gRPC, gRPC-Web and
-                // Connect) get what `call` gives the others: a cross-site
-                // request with a session is refused, and every answer
-                // carries the `harden` headers.
-                let mut headers = HeaderList::new();
-                for (name, value) in self.harden_headers(&req) {
-                    // Constant, valid headers: insert cannot fail.
-                    let _ = headers.insert(name, value);
-                }
-                let mut response = response;
-                if self.cross_site(&req) {
-                    let _ = headers.insert("content-type", "text/plain; charset=utf-8");
-                    response.send_head(StatusCode::FORBIDDEN, headers);
-                    let _ = response.write(CROSS_SITE.as_bytes()).await;
-                    response.finish(None);
-                    return;
-                }
-                response.add_headers(headers);
-                self.local.call_stream(req, body, response).await
-            }
+        if let Some(response) = self.admit(&req, response).await {
+            self.local.call_stream(req, body, response).await;
         }
+    }
+
+    /// One of the [`Pages`].
+    async fn page(&self, req: &Request<'_>, response: ResponseWriter) {
+        if let Some(response) = self.admit(req, response).await {
+            self.pages.serve(req, response).await;
+        }
+    }
+
+    /// Gives a streamed answer what `call` gives the others: a cross-site
+    /// request with a session is refused, which leaves `None`, and every
+    /// answer carries the `harden` headers.
+    async fn admit(
+        &self,
+        req: &Request<'_>,
+        mut response: ResponseWriter,
+    ) -> Option<ResponseWriter> {
+        let mut headers = HeaderList::new();
+        for (name, value) in self.harden_headers(req) {
+            // Constant, valid headers: insert cannot fail.
+            let _ = headers.insert(name, value);
+        }
+        if self.cross_site(req) {
+            let _ = headers.insert("content-type", "text/plain; charset=utf-8");
+            response.send_head(StatusCode::FORBIDDEN, headers);
+            let _ = response.write(CROSS_SITE.as_bytes()).await;
+            response.finish(None);
+            return None;
+        }
+        response.add_headers(headers);
+        Some(response)
     }
 
     /// A call served here unless its handler passes it on: the request is
@@ -428,6 +496,17 @@ impl<L: Service> Front<L> {
             upstream.forward(req, reader, response).await;
         }
     }
+}
+
+/// Whether a server without its database can't answer `path`.
+fn needs_setup(path: &str) -> bool {
+    path.starts_with("/v1/")
+        || path.starts_with("/mimir.v1.")
+        || path.starts_with("/grpc.")
+        || matches!(
+            path,
+            "/readyz" | "/metrics" | "/api/backup" | "/api/uploads"
+        )
 }
 
 /// The response header a handler sets to have its call passed to the Go
