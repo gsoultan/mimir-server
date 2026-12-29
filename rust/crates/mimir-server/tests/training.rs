@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use common::*;
+use mimir_server::templates::jpeg::{self, Rgba};
+use mimir_server::templates::zip::Writer;
 use mimir_server::training::{Teaching, LEAVE};
 use serde_json::{json, Value};
 
@@ -150,6 +152,13 @@ impl Drop for School {
     }
 }
 
+/// Asks a model, as the console does.
+fn asked(school: &School, model: &str, what: Value) -> Value {
+    let mut req = what;
+    req["modelId"] = json!(model);
+    school.call("PredictService/Predict", &req).unwrap()
+}
+
 /// Loans paid back by those who earn enough.
 fn loans(rows: usize) -> String {
     let mut csv = String::from("income,age,city,paid\n");
@@ -214,6 +223,157 @@ fn a_table_model_is_taught_and_kept() {
     assert_eq!(guess["estimates"][0]["runs"], 1, "{guess}");
     assert_eq!(guess["rows"], "300");
     assert!(guess["memory"]["need"].is_string(), "{guess}");
+}
+
+/// What homes of a size sell for.
+fn homes(rows: usize) -> String {
+    let mut csv = String::from("size,rooms,price\n");
+    for i in 0..rows {
+        let (size, rooms) = (30 + (i * 37) % 200, 1 + i % 5);
+        writeln!(csv, "{size},{rooms},{}", size * 1000 + rooms * 500).unwrap();
+    }
+    csv
+}
+
+/// Reviews that say how they like it.
+fn reviews(rows: usize) -> String {
+    let mut csv = String::from("review,liked\n");
+    let (good, bad) = (
+        ["great", "lovely", "tasty", "perfect"],
+        ["awful", "cold", "slow", "broken"],
+    );
+    for i in 0..rows {
+        let (words, liked) = if i % 2 == 0 {
+            (good, "yes")
+        } else {
+            (bad, "no")
+        };
+        let what = ["soup", "phone", "room"][i % 3];
+        let (a, b) = (words[i / 2 % 4], words[i / 5 % 4]);
+        writeln!(csv, "the {what} was {a} and {b},{liked}").unwrap();
+    }
+    csv
+}
+
+/// A photo of one colour, a little different each time.
+fn photo(of: [u8; 3], i: usize) -> Vec<u8> {
+    let mut m = Rgba::new(32, 32);
+    for x in 0..32 {
+        for y in 0..32 {
+            let shade = |c: u8| c.saturating_sub(((x * 3 + y * 5 + i * 11) % 40) as u8);
+            m.set(x, y, [shade(of[0]), shade(of[1]), shade(of[2]), 255]);
+        }
+    }
+    jpeg::encode(&m, 90)
+}
+
+const RED: [u8; 3] = [230, 40, 40];
+const BLUE: [u8; 3] = [40, 40, 230];
+
+#[test]
+fn a_new_model_is_scored_on_its_benchmarks_and_asked() {
+    let _one = serial();
+    let Some(school) = School::new("Score a model") else {
+        return;
+    };
+    let loans = school.table("Loans", &loans(400), "paid");
+    let made = school.call(
+        "BenchmarkService/CreateBenchmark",
+        &json!({"name": "Fair test", "datasetId": loans}),
+    );
+    let bench = made.unwrap()["benchmark"]["id"].take();
+    let run = school.queue(&loans, "table-boost", json!({})).unwrap();
+    let model = school.finished(&run)["modelId"].take();
+    let scored = || {
+        let until = Instant::now() + LONG;
+        loop {
+            let got = school.call("BenchmarkService/GetBenchmark", &json!({ "id": bench }));
+            let got = got.unwrap();
+            let score = &got["scores"][0];
+            match score["status"].as_str() {
+                Some("JOB_STATUS_SUCCEEDED") => return score.clone(),
+                Some("JOB_STATUS_FAILED") => panic!("{score}"),
+                _ => assert!(Instant::now() < until, "not scored: {got}"),
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let by_itself = scored();
+    assert_eq!(by_itself["modelId"], model);
+    assert!(by_itself["headline"].as_f64().unwrap() > 0.9, "{by_itself}");
+    assert_eq!(by_itself["report"]["examples"], "80", "{by_itself}");
+
+    let again = school.call(
+        "BenchmarkService/ScoreModels",
+        &json!({"benchmarkId": bench, "modelIds": [model, model]}),
+    );
+    let again = again.unwrap();
+    assert_eq!(again["scores"].as_array().unwrap().len(), 1, "{again}");
+    assert_eq!(again["scores"][0]["status"], "JOB_STATUS_QUEUED");
+    assert_eq!(scored()["headline"], by_itself["headline"]);
+
+    let model = model.as_str().unwrap();
+    for (income, paid) in [("9500", "yes"), ("1200", "no")] {
+        let said = asked(
+            &school,
+            model,
+            json!({"fields": {"income": income, "age": "30", "city": "Medan"}}),
+        );
+        assert_eq!(said["guesses"][0]["label"], paid, "{said}");
+    }
+}
+
+#[test]
+fn numbers_words_and_photos_are_taught_and_asked() {
+    let _one = serial();
+    let Some(school) = School::new("Teach the rest") else {
+        return;
+    };
+    let homes = school.table("Homes", &homes(400), "price");
+    let run = school.queue(&homes, "number-boost", json!({})).unwrap();
+    let model = school.finished(&run)["modelId"].take();
+    let home = json!({"fields": {"size": "100", "rooms": "3"}});
+    let said = asked(&school, model.as_str().unwrap(), home);
+    assert_eq!(said["number"], true, "{said}");
+    let price = said["value"].as_f64().unwrap();
+    assert!((85_000.0..118_000.0).contains(&price), "{said}");
+
+    let reviews = school.table("Reviews", &reviews(200), "liked");
+    let run = school.queue(&reviews, "text-mlp", json!({})).unwrap();
+    let model = school.finished(&run)["modelId"].take();
+    for (words, liked) in [
+        ("the soup was tasty and great", "yes"),
+        ("the room was cold and awful", "no"),
+    ] {
+        let review = json!({"fields": {"review": words}});
+        let said = asked(&school, model.as_str().unwrap(), review);
+        assert_eq!(said["guesses"][0]["label"], liked, "{said}");
+    }
+
+    let mut zip = Writer::new();
+    for (name, of) in [("red", RED), ("blue", BLUE)] {
+        for i in 0..24 {
+            let b = photo(of, i);
+            zip.add(&format!("{name}/{i}.jpg"), 0, &b, &b);
+        }
+    }
+    let zip = base64::engine::general_purpose::STANDARD.encode(zip.finish());
+    let made = school.call(
+        "DatasetService/CreateDataset",
+        &json!({"name": "Colours", "kind": "DATASET_KIND_PHOTOS", "archive": zip}),
+    );
+    let colours = made.unwrap()["dataset"]["id"].take();
+    let few = json!({"epochs": 2, "batchSize": 8});
+    let run = school
+        .queue(colours.as_str().unwrap(), "photo-cnn", few)
+        .unwrap();
+    let j = school.finished(&run);
+    let model = j["modelId"].as_str().unwrap();
+    for (name, of) in [("red", RED), ("blue", BLUE)] {
+        let photo = base64::engine::general_purpose::STANDARD.encode(photo(of, 99));
+        let said = asked(&school, model, json!({ "photo": photo }));
+        assert_eq!(said["guesses"][0]["label"], name, "{said}");
+    }
 }
 
 #[test]

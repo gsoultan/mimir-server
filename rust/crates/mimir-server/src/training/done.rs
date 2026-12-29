@@ -15,7 +15,9 @@ use mimir_training::{Error, Result};
 use super::datasets::from_api;
 use super::rows::{self, status_of};
 use super::side::Desk;
+use crate::benchmarks::scoring::Scoring;
 use crate::datasets::store as datasets;
+use crate::log;
 use crate::models::event::{emit_in, model_event_by, Json};
 use crate::models::proto::accuracy;
 use crate::models::store;
@@ -72,6 +74,13 @@ pub async fn tell(desk: &Desk, id: &str) -> Result<()> {
                 emit_in(&db, team, "model.created", event).await;
                 // So the first question is answered as quickly as the rest.
                 desk.workers.warm_model(&m.id);
+                if let Err(e) = Scoring::of(&desk.core).after(&db, &j, m).await {
+                    let of = [
+                        ("model_id", m.id.as_str().into()),
+                        ("error", e.message.as_str().into()),
+                    ];
+                    log::warn("benchmark: couldn't score a new model", &of);
+                }
             }
             let body = format!(
                 "{} learned from {dataset} and gets {right} of held-out examples right. It's ready to try.",

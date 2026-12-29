@@ -9,5 +9,6 @@
 
 pub mod freeze;
 pub mod report;
+pub mod scoring;
 pub mod service;
 pub mod store;

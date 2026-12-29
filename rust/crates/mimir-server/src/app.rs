@@ -23,6 +23,7 @@ use crate::asking::{Engine, Options, Ready as Asked, Shelf};
 use crate::auth::Guard;
 use crate::background::Queue;
 use crate::backup::download::Download;
+use crate::benchmarks::scoring::Scoring;
 use crate::benchmarks::service::Benchmarks;
 use crate::config::Config;
 use crate::connections::service::Connections;
@@ -496,6 +497,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         // queue of runs: the Go server's, while there is one behind this.
         fleet.add_model_calls(&model_calls);
         Training::new(c).add_calls(&training);
+        Scoring::of(c).add_calls(&benches);
         Again::new(c).add_calls(&model_calls, &sets);
         training::settings::add_calls(&accounts.settings, config.clone(), s.clone());
         asks.add_model_calls(&model_calls, &trained);
