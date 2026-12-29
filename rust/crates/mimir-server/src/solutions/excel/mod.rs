@@ -24,7 +24,7 @@ pub mod schema;
 mod sheet;
 pub mod tables;
 pub mod xml;
-mod zip;
+pub(crate) mod zip;
 
 use std::collections::HashMap;
 

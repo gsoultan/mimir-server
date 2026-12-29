@@ -27,6 +27,9 @@ mimir-runtime.workspace = true
 # Checking who signed an uploaded model file.
 mim.workspace = true
 mimir-cluster.workspace = true
+# Models packed to run on their own: what the pack's program reads.
+mimir-device.workspace = true
+mimir-one.workspace = true
 mimir-api = { path = "../mimir-api" }
 kakarot.workspace = true
 sha2.workspace = true

@@ -24,6 +24,7 @@ pub mod proto;
 pub mod renew;
 pub mod service;
 pub mod signature;
+pub mod standalone;
 pub mod store;
 pub mod upkeep;
 pub mod weights;

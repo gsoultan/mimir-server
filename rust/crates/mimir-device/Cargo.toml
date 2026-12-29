@@ -10,6 +10,9 @@ publish.workspace = true
 [dependencies]
 mimir-arch.workspace = true
 mimir-data.workspace = true
+# Models that are whole files, graph and all.
+ferrostat.workspace = true
+mim.workspace = true
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [dev-dependencies]

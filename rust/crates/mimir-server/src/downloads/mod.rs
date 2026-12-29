@@ -15,6 +15,7 @@ pub mod reply;
 mod solutions;
 pub mod upload;
 mod visits;
+pub mod zip;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -26,6 +27,8 @@ use kinetio_http::{Method, Request, Response, Service, StatusCode};
 use self::reply::{Body, Reply, Shape};
 use self::upload::Uploads;
 use crate::auth::Guard;
+use crate::models::service::Models;
+use crate::models::standalone;
 use crate::scorings::models::caller;
 use crate::scorings::service::Scorings;
 use crate::scorings::store as scorings;
@@ -58,6 +61,8 @@ enum Page {
     RunResults2,
     /// /api/uploads, sent to
     Upload,
+    /// /api/models/{id}/standalone
+    Standalone,
 }
 
 impl Page {
@@ -72,6 +77,7 @@ impl Page {
             Page::Key | Page::Key2 | Page::Fields => "/mimir.v1.SolutionService/LookupSolution",
             Page::SetFields => "/mimir.v1.SolutionService/UpdateSolution",
             Page::Upload => "/mimir.v1.ModelService/CreateModel",
+            Page::Standalone => "/mimir.v1.ModelService/UpdateModel",
         }
     }
 
@@ -96,6 +102,7 @@ fn find(method: Method, path: &str) -> Option<(Page, String, String)> {
         "scorings" => (Page::Scoring, next()?, (next()?, next(), next())),
         "visit-plans" => (Page::VisitPlan, next()?, (next()?, next(), next())),
         "solutions" => (Page::Results, next()?, (next()?, next(), next())),
+        "models" => (Page::Standalone, next()?, (next()?, next(), next())),
         "v2" if next()? == "solutions" => (Page::Results2, next()?, (next()?, next(), next())),
         _ => return None,
     };
@@ -109,6 +116,7 @@ fn find(method: Method, path: &str) -> Option<(Page, String, String)> {
         (Page::Results, ("results", Some(_), None)) if read => Page::Key,
         (Page::Results, ("runs", Some(_), None)) if read => Page::Run,
         (Page::Results, ("runs", Some(_), Some("results"))) if read => Page::RunResults,
+        (Page::Standalone, ("standalone", None, _)) if read => Page::Standalone,
         (Page::Results2, ("fields", None, _)) if read => Page::Fields,
         (Page::Results2, ("fields", None, _)) if method == Method::Put => Page::SetFields,
         (Page::Results2, ("results", None, _)) if read => Page::Results2,
@@ -124,12 +132,17 @@ fn find(method: Method, path: &str) -> Option<(Page, String, String)> {
     Some((page, part(id)?, of))
 }
 
-/// Whether the call is answered here when models are added here too:
-/// [`serves`], and the uploads they are added from. `CreateModel` takes
-/// them from this process's list, so both move at once.
+/// Whether the call is answered here when models are looked after here too:
+/// [`serves`], the uploads they are added from, and themselves, packed to
+/// run on their own. `CreateModel` takes uploads from this process's list,
+/// so both move at once.
 #[must_use]
-pub fn serves_with_uploads(req: &Request<'_>) -> bool {
-    is_upload(req) || serves(req)
+pub fn serves_with_models(req: &Request<'_>) -> bool {
+    is_upload(req) || is_standalone(req) || serves(req)
+}
+
+fn is_standalone(req: &Request<'_>) -> bool {
+    matches!(find(req.method(), req.path()), Some((Page::Standalone, ..)))
 }
 
 fn is_upload(req: &Request<'_>) -> bool {
@@ -143,8 +156,13 @@ pub fn serves(req: &Request<'_>) -> bool {
         Some((Page::Results | Page::RunResults, ..)) => !req
             .query_param("format")
             .is_some_and(|f| f.eq_ignore_ascii_case("pdf")),
+        Some((Page::Standalone, ..)) => false,
         found => found.is_some(),
     }
+}
+
+fn no_page() -> Error {
+    Error::new(Code::NOT_FOUND, "No such page.")
 }
 
 /// What the downloads read from.
@@ -154,6 +172,7 @@ pub struct Downloads {
     solutions: Solutions,
     visits: Visits,
     uploads: Option<Arc<Uploads>>,
+    models: Option<Models>,
 }
 
 impl Downloads {
@@ -164,13 +183,20 @@ impl Downloads {
             solutions,
             visits,
             uploads: None,
+            models: None,
         }
     }
 
     /// Takes uploads too, into the list `CreateModel` takes them from: see
-    /// [`serves_with_uploads`].
+    /// [`serves_with_models`].
     pub fn uploads(mut self, uploads: Arc<Uploads>) -> Self {
         self.uploads = Some(uploads);
+        self
+    }
+
+    /// Hands out models packed to run on their own too.
+    pub fn models(mut self, models: Models) -> Self {
+        self.models = Some(models);
         self
     }
 
@@ -179,7 +205,8 @@ impl Downloads {
         if self.uploads.is_some() && is_upload(req) {
             return Some((Page::Upload, String::new(), String::new()));
         }
-        find(req.method(), req.path()).filter(|_| serves(req))
+        let alone = self.models.is_some() && is_standalone(req);
+        find(req.method(), req.path()).filter(|_| alone || serves(req))
     }
 
     /// `rest` with the downloads served in front of it.
@@ -215,7 +242,11 @@ impl Downloads {
             Page::RunResults2 => solutions::run_results2(&self.solutions, req, p, id, of).await,
             Page::Upload => match &self.uploads {
                 Some(uploads) => uploads.receive(req, body, p).await,
-                None => Err(Error::new(Code::NOT_FOUND, "No such page.")),
+                None => Err(no_page()),
+            },
+            Page::Standalone => match &self.models {
+                Some(models) => standalone::download(models, req, p, id).await,
+                None => Err(no_page()),
             },
         }
     }
@@ -299,6 +330,7 @@ mod tests {
             ("/api/solutions/a/results/k%2F1%20x", Page::Key, "a|k/1 x"),
             ("/api/solutions/a/runs/r", Page::Run, "a|r"),
             ("/api/solutions/a/runs/r/results", Page::RunResults, "a|r"),
+            ("/api/models/m/standalone", Page::Standalone, "m|"),
             ("/api/v2/solutions/a/fields", Page::Fields, "a|"),
             ("/api/v2/solutions/a/results", Page::Results2, "a|"),
             ("/api/v2/solutions/a/results/k", Page::Key2, "a|k"),
@@ -347,6 +379,8 @@ mod tests {
             Page::Results,
             Page::Key,
             Page::SetFields,
+            Page::Upload,
+            Page::Standalone,
         ] {
             assert!(go.contains(&format!("\"{}\"", page.procedure())));
         }
