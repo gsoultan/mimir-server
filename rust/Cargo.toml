@@ -44,6 +44,7 @@ mimir-docs = { path = "crates/mimir-docs" }
 mimir-cluster = { path = "crates/mimir-cluster" }
 mimir-runtime = { path = "crates/mimir-runtime" }
 mimir-visits = { path = "crates/mimir-visits" }
+mimir-trace = { path = "crates/mimir-trace" }
 mimir-training = { path = "crates/mimir-training" }
 mimir-teach = { path = "crates/mimir-teach" }
 # The machine learning (github.com/gsoultan/ferrostat) and the reader and
