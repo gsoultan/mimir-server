@@ -463,12 +463,12 @@ enum Said {
 impl ForecastAsker {
     /// The answers about rows, in their order; "stopped" for those left
     /// when `stop` says so.
-    pub async fn ask(
+    pub async fn ask<R: AsRef<[String]>>(
         &self,
         engine: &Engine,
         shelf: &Shelf,
         db: &AsyncPgDb,
-        rows: &[Vec<String>],
+        rows: &[R],
         stop: &Cancel,
     ) -> Vec<Cells> {
         let ready = async |m: &Model| {
@@ -496,15 +496,15 @@ impl ForecastAsker {
 
     /// Asks about some of the rows: who they are about and what is known
     /// of them is worked out away from the core.
-    async fn ask_some(
+    async fn ask_some<R: AsRef<[String]>>(
         &self,
         engine: &Engine,
         models: &Asks<Option<std::rc::Rc<Ready>>>,
-        rows: &[Vec<String>],
+        rows: &[R],
         stop: &Cancel,
         out: &mut Vec<Cells>,
     ) {
-        let who: Vec<Who> = rows.iter().map(|r| self.who_in(r)).collect();
+        let who: Vec<Who> = rows.iter().map(|r| self.who_in(r.as_ref())).collect();
         let (f, today) = (self.forecast.clone(), self.today);
         let seen = files::aside(move || {
             let about = |w: Who| w.map(|w| f.about(&w, today));

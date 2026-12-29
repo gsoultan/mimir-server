@@ -99,10 +99,14 @@ pub struct Shared {
     pub answers: Arc<Answers>,
     /// Model files sent ahead of the calls that use them.
     pub uploads: Arc<Uploads>,
-    /// The forecasts made ready to be asked.
-    pub histories: Arc<Histories>,
     /// Wakes the runner of scorings, and cuts one short.
     pub scorings: Queue,
+    /// The same for the runner of solutions.
+    pub solutions: Queue,
+    /// The same for the loop that makes visit plans.
+    pub plans: Queue,
+    /// The forecasts made ready to be asked.
+    pub histories: Arc<Histories>,
 }
 
 /// What the workers tell the rest of this server.
@@ -160,8 +164,10 @@ impl Shared {
             meter: Meter::new(),
             answers: Answers::new(),
             uploads: Uploads::new(data, DEFAULT_MODEL_BYTES),
-            histories: Arc::default(),
             scorings: Queue::new(),
+            solutions: Queue::new(),
+            plans: Queue::new(),
+            histories: Arc::default(),
         }
     }
 
@@ -216,8 +222,10 @@ impl Shared {
             meter: Meter::new(),
             answers: Answers::new(),
             uploads: Uploads::new(&cfg.data, megabytes(cfg.max_model_mb)),
-            histories: Arc::default(),
             scorings: Queue::new(),
+            solutions: Queue::new(),
+            plans: Queue::new(),
+            histories: Arc::default(),
             data: cfg.data.clone(),
         }
     }
@@ -276,6 +284,18 @@ impl Core {
         )
     }
 
+    /// The solutions, as this core reads and asks them.
+    pub fn solutions(&self) -> Solutions {
+        Solutions::new(
+            self.db.clone(),
+            self.shared.secrets.clone(),
+            self.shared.data.clone(),
+            self.record.clone(),
+            self.shelf.clone(),
+            self.shared.histories.clone(),
+        )
+    }
+
     /// The pages and downloads outside the API.
     fn pages(&self, settings: &Settings) -> Pages {
         let Some(url) = &self.shared.database_url else {
@@ -321,7 +341,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let scores = scored.service(guard);
     let planned = Visits::new(db.clone(), secrets.clone(), data.clone(), record());
     let plans = planned.service(guard);
-    let solved = Solutions::new(db.clone(), secrets.clone(), data.clone(), record());
+    let solved = c.solutions();
     let sols = solved.service(guard);
     let trained = Models::new(db.clone(), data.clone(), record());
     trained.add_dataset_calls(&sets);
@@ -345,6 +365,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         quality::service::add_feedback(&asked, trained.clone(), s.answers.clone());
         usage::service::add_calls(&accounts.settings, db.clone(), s.meter.clone(), record());
         scored.add_queue_calls(&scores, tables, s.scorings.clone());
+        solved.add_queue_calls(&sols, s.solutions.clone());
     }
 
     let mut served = accounts.paths();
@@ -403,8 +424,10 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let mut files = Downloads::new(guard.clone(), scored, solved, planned);
     let mut plain: fn(&kinetio_http::Request<'_>) -> bool = downloads::serves;
     if s.alone() {
-        files = files.uploads(s.uploads.clone());
-        plain = downloads::serves_with_uploads;
+        files = files
+            .uploads(s.uploads.clone())
+            .solved(c.solutions().beside(s.solutions.clone()));
+        plain = downloads::serves_all;
     }
     Front::new(
         files.before(local),

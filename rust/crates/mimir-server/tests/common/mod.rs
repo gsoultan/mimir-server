@@ -16,6 +16,8 @@
     clippy::panic
 )]
 
+pub mod taught;
+
 pub use std::net::SocketAddr;
 pub use std::rc::Rc;
 pub use std::sync::atomic::{AtomicU64, Ordering};
@@ -89,12 +91,30 @@ pub static ANSWERS: std::sync::LazyLock<Arc<quality::answers::Answers>> =
 pub static SCORINGS: std::sync::LazyLock<mimir_server::background::Queue> =
     std::sync::LazyLock::new(mimir_server::background::Queue::new);
 
+/// The same for a solution's run.
+pub static SOLUTIONS: std::sync::LazyLock<mimir_server::background::Queue> =
+    std::sync::LazyLock::new(mimir_server::background::Queue::new);
+
 /// The uploads the servers under test keep, of up to three megabytes.
 pub static UPLOADS: std::sync::LazyLock<Arc<downloads::upload::Uploads>> =
     std::sync::LazyLock::new(|| {
         std::fs::create_dir_all(test_data().join("models")).unwrap();
         downloads::upload::Uploads::new(&test_data().display().to_string(), 3 << 20)
     });
+
+/// What the servers under test share, with nothing behind them.
+pub fn shared(url: String) -> Shared {
+    Shared {
+        secrets: Some(SecretBox::new(&KEY)),
+        web_dir: "/nonexistent".into(),
+        meter: METER.clone(),
+        answers: ANSWERS.clone(),
+        scorings: SCORINGS.clone(),
+        solutions: SOLUTIONS.clone(),
+        uploads: UPLOADS.clone(),
+        ..Shared::new(Some(url), &test_data().display().to_string())
+    }
+}
 
 /// The Rust server with nothing behind it: only what it serves answers.
 pub fn server(url: String) -> Running {
@@ -105,15 +125,7 @@ pub fn server(url: String) -> Running {
         kinetio::Runtime::new().unwrap().block_on(async move {
             let listener = kinetio::net::TcpListener::bind("127.0.0.1:0").unwrap();
             tx.send(listener.local_addr().unwrap()).unwrap();
-            let shared = Shared {
-                secrets: Some(SecretBox::new(&KEY)),
-                web_dir: "/nonexistent".into(),
-                meter: METER.clone(),
-                answers: ANSWERS.clone(),
-                scorings: SCORINGS.clone(),
-                uploads: UPLOADS.clone(),
-                ..Shared::new(Some(url), &test_data().display().to_string())
-            };
+            let shared = shared(url);
             let front = app::front(&Core::new(&shared), &Health::new());
             serve_on(listener, front, Config::default(), Some(handle))
                 .await
