@@ -5,13 +5,15 @@
 // at the root of this repository.
 
 //! The paths that are neither an API call nor the web app: the backup
-//! download and the sign-in redirects. Each is served here once it has its part; without it the path
-//! goes where it went before.
+//! download, the sign-in redirects and the metrics. Each is served here
+//! once it has its part; without it the path goes where it went before.
 
 use kinetio_http::stream::ResponseWriter;
-use kinetio_http::{HeaderList, Method, Request, Response, StatusCode};
+use kinetio_http::{HeaderList, Method, Request, StatusCode};
 
 use crate::backup::download::Download;
+use crate::obs::scrape::{self, Scrape};
+use crate::refusal::send;
 use crate::sso::redirects::{self, Redirects};
 
 /// The handlers there are.
@@ -19,6 +21,7 @@ use crate::sso::redirects::{self, Redirects};
 pub struct Pages {
     backup: Option<Download>,
     sso: Option<Redirects>,
+    metrics: Option<Scrape>,
 }
 
 impl Pages {
@@ -38,10 +41,17 @@ impl Pages {
         self
     }
 
+    /// Serve `/metrics`.
+    pub fn metrics(mut self, scrape: Option<Scrape>) -> Pages {
+        self.metrics = scrape;
+        self
+    }
+
     /// Whether `path` is served here.
     pub fn takes(&self, path: &str) -> bool {
         (path == "/api/backup" && self.backup.is_some())
             || (path.starts_with(redirects::PATH) && self.sso.is_some())
+            || (path == scrape::PATH && self.metrics.is_some())
     }
 
     pub async fn serve(&self, req: &Request<'_>, response: ResponseWriter) {
@@ -51,22 +61,15 @@ impl Pages {
             let _ = headers.insert("allow", "GET, HEAD");
             return response.respond(StatusCode::METHOD_NOT_ALLOWED, headers);
         }
-        match (&self.sso, &self.backup) {
-            (Some(sso), _) if req.path().starts_with(redirects::PATH) => {
+        match (&self.sso, &self.metrics, &self.backup) {
+            (Some(sso), _, _) if req.path().starts_with(redirects::PATH) => {
                 send(sso.serve(req).await, response).await;
             }
-            (_, Some(backup)) => backup.serve(req, response).await,
+            (_, Some(scrape), _) if req.path() == scrape::PATH => {
+                send(scrape.serve(req).await, response).await;
+            }
+            (_, _, Some(backup)) => backup.serve(req, response).await,
             _ => response.respond(StatusCode::NOT_FOUND, HeaderList::new()),
         }
     }
-}
-
-/// Sends a whole answer.
-async fn send(answer: Response, mut response: ResponseWriter) {
-    let (status, headers, body) = answer.into_parts();
-    response.send_head(status, headers);
-    if !body.as_bytes().is_empty() {
-        let _ = response.write(body.as_bytes()).await;
-    }
-    response.finish(None);
 }

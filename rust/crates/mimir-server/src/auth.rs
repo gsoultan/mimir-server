@@ -677,7 +677,8 @@ pub fn rate_limited() -> Code {
 /// The Go server's answer to a failure of its own: the cause is logged,
 /// never shown.
 pub fn internal(what: &str, cause: impl std::fmt::Display) -> Error {
-    eprintln!("mimir-server-rs: request failed: {what}: {cause}");
+    let error = format!("{what}: {cause}");
+    crate::log::error("request failed", &[("error", error.into())]);
     Error::new(
         Code::INTERNAL,
         "Something went wrong on the server. Please try again.",

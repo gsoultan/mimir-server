@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use kinetio_http::grpc::{Health, Routes};
+use kinetio_http::grpc::Health;
 use kinetio_http::Service;
 
 use crate::accounts::service::{Accounts, Recorder};
@@ -21,6 +21,7 @@ use crate::auth::Guard;
 use crate::background::Queue;
 use crate::backup::download::Download;
 use crate::benchmarks::service::Benchmarks;
+use crate::config::Config;
 use crate::connections::service::Connections;
 use crate::datasets::service::Datasets;
 use crate::db::Database;
@@ -30,6 +31,7 @@ use crate::downloads::upload::Uploads;
 use crate::downloads::{self, Downloads};
 use crate::front::Front;
 use crate::models::Models;
+use crate::obs::{counted, Metrics, Scrape, Watched, Watching};
 use crate::pages::Pages;
 use crate::predict::{self, Asks};
 use crate::proxies::Proxies;
@@ -38,6 +40,7 @@ use crate::scorings::service::Scorings;
 use crate::secret::SecretBox;
 use crate::seen::Changes;
 use crate::settings::service::Settings;
+use crate::settings::updates::Upkeep;
 use crate::solutions::service::Solutions;
 use crate::sso::redirects::Redirects;
 use crate::start::boot::Ready;
@@ -53,8 +56,8 @@ use crate::visits::service::Visits;
 use crate::webhooks::service::Webhooks;
 use crate::workers::{self, Workers};
 use crate::{
-    benchmarks, connections, datasets, documents, health, limits, models, quality, scorings,
-    settings, solutions, templates, training, uploads, usage, visits, webhooks,
+    benchmarks, connections, datasets, documents, health, limits, memguard, models, quality,
+    scorings, settings, solutions, templates, training, uploads, usage, visits, webhooks,
 };
 
 /// The largest model file an upload may be, unless the settings say
@@ -103,6 +106,15 @@ pub struct Shared {
     pub histories: Arc<Histories>,
     /// What the calls that ask models share.
     pub together: Arc<predict::Together>,
+    /// The server's own updates, on one that is on its own.
+    pub upkeep: Option<Arc<Upkeep>>,
+    /// The memory this process keeps itself within.
+    pub memory: memguard::Guard,
+    /// What is counted, on a server that is on its own: its Go server
+    /// counts for one that isn't.
+    pub metrics: Option<Arc<Metrics>>,
+    /// What `/metrics` asks for; "" lets anyone read it.
+    pub metrics_token: String,
     /// Wakes the runner of scorings, and cuts one short.
     pub scorings: Queue,
     /// The passages of the collections searched last, and what wakes the
@@ -167,6 +179,10 @@ impl Shared {
             uploads: Uploads::new(data, DEFAULT_MODEL_BYTES),
             histories: Arc::default(),
             together: Arc::default(),
+            upkeep: None,
+            memory: memguard::Guard::off(),
+            metrics: None,
+            metrics_token: String::new(),
             scorings: Queue::new(),
             documents: documents::Together::default(),
         }
@@ -201,6 +217,16 @@ impl Shared {
             cache_bytes: megabytes(cfg.model_cache_mb),
             pool: Some(machines.pool().clone()),
         });
+        // In front of the Go server, uploads and predictions are in its
+        // memory, and it counts what comes.
+        let (memory, metrics) = if cfg.alone() {
+            let metrics = Arc::new(Metrics::new());
+            engine.cache().set_observer(metrics.clone());
+            engine.cache().set_batching(batching(cfg));
+            (ready.memory.clone(), Some(metrics))
+        } else {
+            (memguard::Guard::off(), None)
+        };
         let database_url = cfg.database_url.clone();
         Shared {
             log_database_url: cfg
@@ -215,7 +241,7 @@ impl Shared {
             standalone: cfg.alone(),
             allow_private_webhooks: cfg.allow_private_webhooks,
             webhook_workers: usize::try_from(cfg.webhook_workers).unwrap_or(0),
-            gate: uploads::Gate::new(cfg.max_uploads),
+            gate: uploads::Gate::within(cfg.max_uploads, memory),
             changes: Arc::default(),
             opening: ready.opening.clone(),
             machines,
@@ -226,6 +252,10 @@ impl Shared {
             uploads: Uploads::new(&cfg.data, megabytes(cfg.max_model_mb)),
             histories: Arc::default(),
             together: Arc::new(predict::Together::new(&cfg.helper_models)),
+            upkeep: None,
+            memory: ready.memory.clone(),
+            metrics,
+            metrics_token: cfg.metrics_token.clone(),
             scorings: Queue::new(),
             documents: documents::Together::default(),
             data: cfg.data.clone(),
@@ -286,6 +316,34 @@ impl Core {
         )
     }
 
+    /// The settings calls and what they look after.
+    pub fn settings(&self) -> Settings {
+        let s = &self.shared;
+        let pool = s.machines.pool().clone();
+        let versions = move || {
+            pool.statuses()
+                .iter()
+                .map(|w| w.hello.version.clone())
+                .collect()
+        };
+        Settings::new(
+            self.db.clone(),
+            self.record.clone(),
+            s.secrets.clone(),
+            s.data.clone(),
+        )
+        .first_owner(self.accounts.clone(), s.opening.clone())
+        .upkeep(s.upkeep.clone())
+        .worker_versions(Rc::new(versions))
+    }
+
+    fn scrape(&self) -> Option<Scrape> {
+        let s = &self.shared;
+        let metrics = s.metrics.clone()?;
+        let (engine, memory) = (s.engine.clone(), s.memory.clone());
+        Some(Scrape::new(metrics, engine, memory, &s.metrics_token))
+    }
+
     /// The pages and downloads outside the API.
     fn pages(&self, settings: &Settings) -> Pages {
         let Some(url) = &self.shared.database_url else {
@@ -298,6 +356,25 @@ impl Core {
                 self.accounts.clone(),
                 self.proxies.clone(),
             ))
+            .metrics(self.scrape())
+    }
+}
+
+/// What answers one core's requests, watched: [`front`] with what goes
+/// around it.
+pub fn watched(c: &Core, health: &Health) -> Watched<Front<impl Service>> {
+    let watching = match &c.shared.metrics {
+        Some(metrics) => Watching::Everything(metrics.clone()),
+        None => Watching::Nothing,
+    };
+    Watched::new(front(c, health), watching)
+}
+
+/// How predictions are put together, going by the settings.
+fn batching(cfg: &Config) -> mimir_runtime::Batching {
+    mimir_runtime::Batching {
+        max: usize::try_from(cfg.predict_batch).unwrap_or(0),
+        wait: cfg.predict_batch_wait,
     }
 }
 
@@ -326,8 +403,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let kept = Documents::new(db.clone(), record(), data.clone(), s.standalone);
     let kept = if s.alone() { kept.alone() } else { kept };
     let docs = kept.service(guard);
-    let config = Settings::new(db.clone(), record(), secrets.clone(), data.clone())
-        .first_owner(c.accounts.clone(), s.opening.clone());
+    let config = c.settings();
     let benches = Benchmarks::new(db.clone(), data.clone(), record()).service(guard);
     let scored = Scorings::new(db.clone(), secrets.clone(), data.clone(), record());
     let scores = scored.service(guard);
@@ -383,7 +459,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     }
 
     // Each set reads messages up to Go's limit for its services.
-    let small = Routes::new()
+    let small = counted(s.metrics.clone())
         .max_message_size(limits::SMALL)
         .add_service(health.clone())
         .add_service(accounts.auth)
@@ -398,8 +474,12 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         .add_service(signin)
         .add_service(training)
         .add_service(asked)
-        .fallback(health::router(db.clone(), upstream.clone()));
-    let large = Routes::new()
+        .fallback(health::router(
+            db.clone(),
+            upstream.clone(),
+            s.memory.clone(),
+        ));
+    let large = counted(s.metrics.clone())
         .max_message_size(limits::LARGE)
         .add_service(sets)
         .add_service(benches)
@@ -408,10 +488,10 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         .add_service(model_calls)
         .add_service(plans)
         .add_service(links);
-    let documents = Routes::new()
+    let documents = counted(s.metrics.clone())
         .max_message_size(limits::DOCUMENTS)
         .add_service(docs);
-    let media = Routes::new()
+    let media = counted(s.metrics.clone())
         .max_message_size(limits::MEDIA)
         .add_service(media);
     let small = limits::Split::new(&limits::MEDIA_SERVICES, media, small);
