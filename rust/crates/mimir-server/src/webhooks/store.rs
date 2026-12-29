@@ -248,6 +248,7 @@ pub async fn enqueue_for(
         next_attempt: Some(at),
     };
     row.insert_async(db).await.map_err(db_err("enqueue"))?;
+    super::dispatch::queued().kick();
     Ok(delivery_of(row))
 }
 

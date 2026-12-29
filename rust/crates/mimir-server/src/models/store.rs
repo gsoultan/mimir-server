@@ -773,6 +773,36 @@ pub async fn example_file_of(
         .map_err(db_err("example file of"))
 }
 
+/// The models that expect newer files, in every team. Go's
+/// `RenewingModels`.
+pub async fn renewing(db: &AsyncPgDb) -> Result<Vec<tables::MlModel>, Error> {
+    tables::MlModel::query()
+        .filter(tables::MlModel::RENEW_EVERY_SECONDS.gt(0))
+        .order_by(tables::MlModel::ID.asc())
+        .limit(10_000)
+        .all_async(db)
+        .await
+        .map_err(db_err("renewing models"))
+}
+
+/// Records that a model's file due at `due` is late; false when that was
+/// already, here or by another server, so each late file is told of once.
+/// Go's `ClaimRenewWarning`.
+pub async fn claim_renew_warning(
+    db: &AsyncPgDb,
+    model_id: &str,
+    due: DateTime<Utc>,
+) -> Result<bool, Error> {
+    let told = tables::MlModel::RENEW_WARNED_FOR;
+    let claimed = tables::MlModel::query()
+        .filter(tables::MlModel::ID.eq(model_id.to_owned()))
+        .filter(told.is_null().or(told.lt(Some(due))))
+        .update_async(db, vec![told.set(Some(due))])
+        .await
+        .map_err(db_err("claim renew warning"))?;
+    Ok(claimed > 0)
+}
+
 /// The names of a team's datasets by id, for the runs that learned from
 /// them. Go's `datasetNames`.
 pub async fn dataset_names(db: &AsyncPgDb, team: &str) -> Result<HashMap<String, String>, Error> {
