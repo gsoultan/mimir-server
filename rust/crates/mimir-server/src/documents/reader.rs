@@ -27,7 +27,7 @@ use super::service::{MATCHES, TRANSCRIPT};
 use super::store::{self, Read, MAX_PASSAGES};
 use super::{photos, Together};
 use crate::accounts::service::Recorder;
-use crate::app::Core;
+use crate::app::{Core, Shared};
 use crate::asking::{Shelf, Shelved};
 use crate::background::{caught, Every, Stop};
 use crate::db::Database;
@@ -44,6 +44,10 @@ const BATCH: usize = 16;
 const LONGEST: Duration = Duration::from_secs(30 * 60);
 /// The same for a whole recording, which may be hours of speech.
 const LONGEST_RECORDING: Duration = Duration::from_secs(12 * 60 * 60);
+
+/// How often the queue is looked at though nobody woke the reader: once
+/// the database is back, or for what another server's reader left.
+const LOOK: Duration = Duration::from_secs(30);
 
 /// Said when the server itself failed.
 const BROKE: &str = "Something went wrong on the server; add it again.";
@@ -72,6 +76,11 @@ impl Reading {
             together: c.shared.documents.clone(),
         }
     }
+}
+
+/// The reader as the server starts it, on a thread of its own.
+pub async fn serve(shared: Shared, stop: Stop) {
+    run(Reading::new(&Core::new(&shared)), stop, LOOK).await;
 }
 
 /// Reads queued documents until it is time to stop, looking every `every`
