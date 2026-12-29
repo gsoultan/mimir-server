@@ -42,6 +42,7 @@ mimir-arch = { path = "crates/mimir-arch" }
 mimir-device = { path = "crates/mimir-device" }
 mimir-docs = { path = "crates/mimir-docs" }
 mimir-cluster = { path = "crates/mimir-cluster" }
+mimir-worker = { path = "crates/mimir-worker" }
 mimir-runtime = { path = "crates/mimir-runtime" }
 mimir-visits = { path = "crates/mimir-visits" }
 mimir-training = { path = "crates/mimir-training" }
