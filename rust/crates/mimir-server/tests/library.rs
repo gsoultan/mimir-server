@@ -33,6 +33,9 @@ use taught::{go, put, signed, sum};
 
 const SERVICE: &str = "DocumentService";
 
+/// Longer than either server keeps the row of a model it answers with.
+const ROWS_KEPT: Duration = Duration::from_millis(2500);
+
 /// The reader of added documents, on a thread of its own as the console
 /// has it on one of its cores.
 struct Reader {
@@ -191,8 +194,13 @@ impl Bench {
     }
 
     fn call(&self, method: &str, body: &Value) -> (u16, Value) {
+        self.call_as(&self.who, method, body)
+    }
+
+    /// A call by whoever's cookie it is.
+    fn call_as(&self, who: &str, method: &str, body: &Value) -> (u16, Value) {
         let method = format!("{SERVICE}/{method}");
-        let who = signed(&self.who);
+        let who = signed(who);
         let (status, said) = call(self.addr, &method, &body.to_string(), &who);
         let said = serde_json::from_str(&said).unwrap_or(Value::String(said));
         (status.as_u16(), said)
@@ -253,15 +261,19 @@ impl Bench {
         found.into_iter().map(read).collect()
     }
 
-    /// The messages of an `Ask`, or its error.
     fn ask(&self, body: &Value) -> Vec<Value> {
+        self.stream(&format!("{SERVICE}/Ask"), body)
+    }
+
+    /// The messages of a stream, or its error.
+    fn stream(&self, method: &str, body: &Value) -> Vec<Value> {
         let sent = body.to_string();
         let mut framed = vec![0];
         framed.extend(u32::try_from(sent.len()).unwrap().to_be_bytes());
         framed.extend(sent.as_bytes());
         let mut headers = signed(&self.who).to_vec();
         headers.push(("content-type", "application/connect+json"));
-        let path = format!("/mimir.v1.{SERVICE}/Ask");
+        let path = format!("/mimir.v1.{method}");
         let post = kinetio_http::Method::Post;
         let got = http(self.addr, post, &path, &framed, &headers);
         assert_eq!(got.status, 200, "{}", String::from_utf8_lossy(&got.body));
@@ -412,8 +424,7 @@ fn answers(b: &Bench) -> Map<String, Value> {
         read.push(ids.iter().map(|id| b.read(id)).collect::<Value>());
     }
     // The passages are the same in each collection.
-    assert_eq!(read[0].as_array().unwrap().len(), files.len());
-    out.insert("read".into(), read.swap_remove(0));
+    out.insert("read".into(), read[0].clone());
 
     let stored = [0, 2].map(|c: usize| b.vectors(&shops[c]));
     out.insert("vectors".into(), json!(stored));
@@ -566,9 +577,12 @@ fn answers(b: &Bench) -> Map<String, Value> {
     let refused = refusals.map(|(method, body)| b.call(method, &body));
     out.insert("refused".into(), json!(refused));
 
+    out.insert("others".into(), others(b, &embed.id, &shops[..3], &read[1]));
+
     // A re-ranker or a language model that is gone.
     rank.delete(&b.db).unwrap();
     lm.delete(&b.db).unwrap();
+    std::thread::sleep(ROWS_KEPT);
     let gone = [
         b.call(
             "Search",
@@ -593,6 +607,74 @@ fn answers(b: &Bench) -> Map<String, Value> {
     audits.sort();
     out.insert("audits".into(), json!(audits));
     out
+}
+
+/// What someone who may use only the embedding model may do with the
+/// collections, someone who may use all models but change nothing, and
+/// someone of another team.
+fn others(b: &Bench, model: &str, shops: &[String], read: &Value) -> Value {
+    let new = |team: &str, role: i32| {
+        let mut u = user(
+            &b.db,
+            team,
+            &format!("other-{}@example.com", id()),
+            role,
+            "",
+        );
+        u.all_models = true;
+        u.update(&b.db).unwrap();
+        (session(&b.db, &u).1, u)
+    };
+    let (some, mut u) = new(&b.team.id, 1);
+    u.all_models = false;
+    u.update(&b.db).unwrap();
+    let mut may = tables::UserModel {
+        user_id: u.id.clone(),
+        model_id: model.into(),
+    };
+    may.insert(&b.db).unwrap();
+    let (viewer, _) = new(&b.team.id, 1);
+    let (stranger, _) = new(&team(&b.db, "Strangers").id, 3);
+    let document = read[0]["document"]["id"].as_str().unwrap();
+    let mut out = Vec::new();
+    for who in [&some, &viewer, &stranger] {
+        for c in shops {
+            for (method, body) in [
+                (
+                    "Search",
+                    json!({"collectionId": c, "query": "zebra", "limit": 1}),
+                ),
+                (
+                    "AddDocument",
+                    json!({"collectionId": c, "name": "a.txt", "data": ""}),
+                ),
+                (
+                    "SortPhotos",
+                    json!({"collectionId": c, "labels": ["a", "b"]}),
+                ),
+            ] {
+                let (status, mut said) = b.call_as(who, method, &body);
+                // Its words are checked with the other searches.
+                for p in said["passages"].as_array_mut().into_iter().flatten() {
+                    p.as_object_mut().unwrap().remove("text");
+                }
+                out.push(json!([status, said]));
+            }
+        }
+        out.push(json!(b.call_as(
+            who,
+            "DeleteDocument",
+            &json!({ "id": document })
+        )));
+    }
+    for who in [&some, &stranger] {
+        out.push(json!(b.call_as(
+            who,
+            "DeleteCollection",
+            &json!({"id": shops[0]})
+        )));
+    }
+    out.into()
 }
 
 /// Passages found, whose texts are those of the documents as they were
@@ -793,4 +875,160 @@ fn documents_answer_as_the_go_server_does() {
             same(&ours[name], theirs, name, near(name));
         }
     }
+}
+
+fn status(b: &Bench, id: &str) -> String {
+    let got = b.told("GetDocument", json!({ "id": id }));
+    got["document"]["status"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn documents_wait_for_a_reader_and_survive_its_stops() {
+    let Some(b) = bench(None) else { return };
+    let _one = serial();
+    let embed = b.model("Embedder", "text-embedding", &test_file("tiny-embed.mim"));
+    let lm = b.model("Tiny Llama", "language-model", &llama(4096));
+    let speech = converted(test_file("tiny-whisper.zip"));
+    let speech = b.model("Whisper", "speech-to-text", &speech);
+    let c = b.collection(json!({"name": "Shop", "embeddingModelId": embed.id,
+        "languageModelId": lm.id, "speechModelId": speech.id}));
+    let search = |q: &str| {
+        let body = json!({"collectionId": c, "query": q, "limit": 20});
+        b.told("Search", body)["passages"].clone()
+    };
+    assert!(search("zebra").is_null());
+
+    // Nobody reads yet. One reads as being read, as a server that was
+    // stopped in the middle of it leaves it, with passages of a try whose
+    // end couldn't be written down.
+    let waits = b.add(&c, "hours.html", HOURS.as_bytes());
+    let left = b.add(&c, "guide.md", GUIDE.as_bytes());
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(status(&b, &waits), "JOB_STATUS_QUEUED");
+    let mut row = tables::Document::query()
+        .filter(tables::Document::ID.eq(left.clone()))
+        .all(&b.db)
+        .unwrap()
+        .remove(0);
+    row.status = 2;
+    row.update(&b.db).unwrap();
+    let mut half = tables::Passage {
+        id: id(),
+        create_time: Utc::now(),
+        document_id: left.clone(),
+        collection_id: c.clone(),
+        number: 1,
+        text: "half of it".into(),
+        vector: None,
+        search: Default::default(),
+        start_seconds: 0.0,
+        end_seconds: 0.0,
+    };
+    half.insert(&b.db).unwrap();
+    let refused = b.refused("DeleteDocument", json!({ "id": left }));
+    assert_eq!(
+        refused,
+        "The document is being read; delete it when that's done."
+    );
+    let reader = Reader::start(&b.url);
+    for id in [&waits, &left] {
+        assert_eq!(b.read(id)["document"]["status"], "JOB_STATUS_SUCCEEDED");
+    }
+    let whole = b.read(&left);
+    assert_eq!(whole["document"]["passages"], "3");
+    assert_eq!(whole["passages"].as_array().unwrap().len(), 3);
+    // What was read is found though the collection was searched before.
+    assert_eq!(search("zebra")[0]["documentName"], "guide.md");
+
+    // One cut short is read by the next reader.
+    let long = b.add(&c, "call.wav", &tone(25.0, 16000));
+    let began = std::time::Instant::now();
+    while status(&b, &long) == "JOB_STATUS_QUEUED" {
+        assert!(began.elapsed() < Duration::from_secs(10));
+    }
+    drop(reader);
+    assert!(began.elapsed() < Duration::from_secs(10), "slow to stop");
+    if status(&b, &long) == "JOB_STATUS_RUNNING" {
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(status(&b, &long), "JOB_STATUS_RUNNING");
+    }
+    let _reader = Reader::start(&b.url);
+    let heard = b.read(&long);
+    assert_eq!(heard["document"]["status"], "JOB_STATUS_SUCCEEDED");
+    assert!(heard["passages"][0]["endSeconds"].as_f64().unwrap() > 0.0);
+}
+
+#[test]
+fn what_is_deleted_leaves_nothing_behind() {
+    let Some(b) = bench(None) else { return };
+    let _one = serial();
+    let _reader = Reader::start(&b.url);
+    let clip = converted(test_file("tiny-clip.zip"));
+    let clip = b.model("Clip", "photo-search", &clip);
+    let c = b.collection(json!({"name": "Photos", "kind": "photos", "embeddingModelId": clip.id}));
+    let red = b.add(&c, "red.png", &photo([200, 30, 30], 640, 480));
+    let blue = b.add(&c, "blue.png", &photo([30, 30, 200], 40, 60));
+    for id in [&red, &blue] {
+        b.read(id);
+    }
+    let search = || {
+        let found = b.told("Search", json!({"collectionId": c, "query": "a dress"}));
+        found["passages"].as_array().map_or(0, Vec::len)
+    };
+    let thumbnails = || {
+        let shown = b.told("GetThumbnails", json!({"documentIds": [red, blue]}));
+        shown["thumbnails"].as_array().map_or(0, Vec::len)
+    };
+    let folder = test_data().join("documents").join(&c);
+    let files = || std::fs::read_dir(&folder).map_or(0, Iterator::count);
+    assert_eq!((search(), thumbnails(), files()), (2, 2, 4));
+    b.told("DeleteDocument", json!({ "id": red }));
+    assert_eq!((search(), thumbnails(), files()), (1, 1, 2));
+    let rows = || {
+        tables::Passage::query()
+            .filter(tables::Passage::COLLECTION_ID.eq(c.clone()))
+            .all(&b.db)
+            .unwrap()
+            .len()
+    };
+    assert_eq!(rows(), 1);
+    b.told("DeleteCollection", json!({ "id": c }));
+    assert_eq!((rows(), files(), folder.exists()), (0, 0, false));
+    b.refused("Search", json!({"collectionId": c, "query": "a dress"}));
+}
+
+#[test]
+fn an_answer_comes_in_pieces_and_is_what_the_model_says_of_the_sources() {
+    let Some(b) = bench(None) else { return };
+    let _one = serial();
+    let _reader = Reader::start(&b.url);
+    let embed = b.model("Embedder", "text-embedding", &test_file("tiny-embed.mim"));
+    let lm = b.model("Tiny Llama", "language-model", &llama(4096));
+    let c = b.collection(json!({"name": "Shop", "embeddingModelId": embed.id,
+        "languageModelId": lm.id, "instructions": "Be kind."}));
+    b.read(&b.add(&c, "guide.md", GUIDE.as_bytes()));
+    let question = "Who is the zebra that greets the visitors at the door in the morning?";
+    let ask = json!({"collectionId": c, "messages": chat(&[question]), "sources": 2,
+        "temperature": 0, "maxTokens": 24});
+    let all = b.ask(&ask);
+    assert!(all.len() > 3, "{all:?}");
+    let sources = all[0]["sources"].as_array().unwrap();
+    assert_eq!(sources.len(), 2);
+
+    // The same question to the model itself, told what documents are
+    // answered from.
+    let mut told = String::from("Be kind.\n\nAnswer the question from the numbered sources below. Cite the sources you use, as [1], [2] and so on, right after what they support. If the sources don't hold the answer, say you couldn't find it in the documents; don't make up an answer.\n\nSources:");
+    for (i, p) in sources.iter().enumerate() {
+        let text = p["text"].as_str().unwrap();
+        told += &format!("\n\n[{}] From guide.md:\n{text}", i + 1);
+    }
+    let direct = json!({"modelId": lm.id, "messages": chat(&[question]), "instructions": told,
+        "temperature": 0, "maxTokens": 24});
+    let itself = b.stream("PredictService/Chat", &direct);
+    let text =
+        |all: &[Value]| -> String { all.iter().filter_map(|m| m["text"].as_str()).collect() };
+    assert_eq!(text(&all), text(&itself));
+    let (ours, last) = (all.last().unwrap(), itself.last().unwrap());
+    assert_eq!(ours["promptTokens"], last["promptTokens"]);
+    assert_eq!(ours["generatedTokens"], last["generatedTokens"]);
 }

@@ -308,3 +308,45 @@ fn sorted(index: &Index, chances: &[Vec<f64>]) -> Vec<pb::SortedPhoto> {
     });
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_have_bounds() {
+        for (asked, want) in [
+            (0, Some(5)),
+            (1, Some(1)),
+            (20, Some(20)),
+            (21, None),
+            (-1, None),
+            (i32::MAX, None),
+        ] {
+            assert_eq!(count(asked, MOST, DEFAULT), want, "{asked}");
+        }
+    }
+
+    #[test]
+    fn labels_are_trimmed_and_checked() {
+        let of = |all: &[&str]| {
+            let all: Vec<String> = all.iter().map(|l| (*l).to_owned()).collect();
+            labels(&all).map_err(|e| e.message)
+        };
+        assert_eq!(
+            of(&["a dress", " a shirt "]).unwrap_or_default(),
+            ["a dress", "a shirt"]
+        );
+        let long = "é".repeat(MAX_PHRASE);
+        assert!(of(&["a", &long]).is_ok());
+        for bad in [
+            &["a"][..],
+            &[],
+            &["a", " "],
+            &["a", &format!("{long}é")],
+            &["a"; 65],
+        ] {
+            assert!(of(bad).is_err(), "{bad:?}");
+        }
+    }
+}

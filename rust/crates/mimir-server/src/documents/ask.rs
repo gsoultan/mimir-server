@@ -346,3 +346,59 @@ async fn with_fewer(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chat(all: &[(&str, &str)]) -> Vec<Message> {
+        all.iter().map(|(r, c)| Message::new(*r, *c)).collect()
+    }
+
+    fn texts(all: &[Message]) -> Vec<&str> {
+        all.iter().map(|m| m.content.as_str()).collect()
+    }
+
+    #[test]
+    fn times_read_as_go_writes_them() {
+        for (seconds, want) in [
+            (0.0, "0:00"),
+            (59.9, "0:59"),
+            (61.0, "1:01"),
+            (3599.0, "59:59"),
+            (3600.0, "1:00:00"),
+            (36_725.5, "10:12:05"),
+        ] {
+            assert_eq!(clock(seconds), want);
+        }
+    }
+
+    #[test]
+    fn the_model_reads_the_last_of_a_long_chat() {
+        let short = chat(&[("user", "a"), ("assistant", "b"), ("user", "c")]);
+        assert_eq!(texts(&recent(short)), ["a", "b", "c"]);
+        let turns = ["user", "assistant"].into_iter().cycle();
+        let all = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+        let long: Vec<_> = turns.zip(all).collect();
+        assert_eq!(texts(&recent(chat(&long))), all[2..]);
+        // One that would start with an answer starts after it.
+        assert_eq!(texts(&recent(chat(&long[1..]))), all[2..]);
+        assert_eq!(texts(&recent(chat(&long[..8]))), all[2..8]);
+        assert!(recent(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn a_short_follow_up_is_searched_with_the_question_before() {
+        let before = [("user", "Tell me about lamps"), ("assistant", "They shine")];
+        let with = |last: &str| {
+            let mut all = before.to_vec();
+            all.push(("user", last));
+            searched(&chat(&all))
+        };
+        assert_eq!(with("and kettles?"), "Tell me about lamps\nand kettles?");
+        let long = "é".repeat(SHORT);
+        assert_eq!(with(&long), long);
+        assert_eq!(searched(&chat(&[("user", "and?")])), "and?");
+        assert_eq!(searched(&[]), "");
+    }
+}
