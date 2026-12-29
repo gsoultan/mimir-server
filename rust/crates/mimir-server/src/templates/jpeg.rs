@@ -415,7 +415,7 @@ fn fdct(b: &mut Block) {
         b[40 + i] = x6;
         b[56 + i] = x4;
     }
-    for row in b.chunks_exact_mut(8) {
+    for row in b.as_chunks_mut::<8>().0 {
         let (mut x0, mut x1, mut x2, mut x3) = (row[0], row[1], row[2], row[3]);
         let (mut x4, mut x5, mut x6, mut x7) = (row[4], row[5], row[6], row[7]);
         (x0, x7) = (x0 + x7, x0 - x7);

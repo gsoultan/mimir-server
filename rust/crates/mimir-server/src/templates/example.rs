@@ -1304,7 +1304,11 @@ mod tests {
     }
 
     fn data() -> serde_json::Value {
-        serde_json::from_str(include_str!("../../testdata/template_examples.json")).unwrap()
+        serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../mimir-data/testdata/template_examples.json"
+        )))
+        .unwrap()
     }
 
     /// Every catalog template's example, as Go 1.27 made it on amd64.
@@ -1359,7 +1363,7 @@ mod tests {
         // Every table and text template from three seeds, the photo ones
         // (with details or without) from seed 1.
         assert_eq!(checked, 3 * 85 + 15);
-        crate::gomath::tests::with_fma(false, || {
+        crate::gomath::with_fma(false, || {
             for t in all.iter().filter(|t| made_here(t)) {
                 let want = &d["nofma"]["examples"][&t.id];
                 let got = example(t);

@@ -33,6 +33,7 @@ use super::tidy;
 use crate::accounts::service::{clean_name, valid_id};
 use crate::accounts::store::new_id;
 use crate::auth::{failed_precondition, internal, Principal};
+use crate::files;
 use crate::front::pass_to_go;
 use crate::templates::{self, Template, TEAM_CATEGORY};
 use crate::text::go_quote;
@@ -157,7 +158,7 @@ impl Datasets {
                 "Photos, sounds and photo tables are checked by the Go server, which reads their archives.",
             ));
         }
-        let Some(b) = self.read(&d.id) else {
+        let Some(b) = self.read(&d.id).await else {
             return Err(internal("read dataset", "store: not found"));
         };
         let target = if tpl.is_none() {
@@ -183,9 +184,14 @@ impl Datasets {
         let mut nd = Described::default();
         let mut check = None;
         if d.kind == archs::TABLE {
-            let (t, c) =
-                describe_table(&b, &target, tpl.as_ref(), &req.r#match, &known).map_err(invalid)?;
-            nd = t.describe();
+            let matched = req.r#match;
+            let (t, c) = files::work(b.len(), move || {
+                describe_table(&b, &target, tpl.as_ref(), &matched, &known)
+                    .map(|(t, c)| (t.describe(), c))
+            })
+            .await
+            .map_err(invalid)?;
+            nd = t;
             check = Some(c);
         }
         if req.apply {
@@ -223,7 +229,7 @@ impl Datasets {
         let customs = store::customs(&db).await?;
         Ok(pb::CheckDatasetResponse {
             check,
-            dataset: Some(self.proto(&d, &customs)),
+            dataset: Some(self.proto(d, &customs)),
         })
     }
 
@@ -274,19 +280,23 @@ impl Datasets {
                         "That file is too big. Tables up to 64 MB work here.",
                     ));
                 }
-                let t = tidy::read(&req.csv, false, &[]);
-                let known = t.known();
-                let (tab, c) = describe_table(
-                    &t.csv,
-                    req.target.trim(),
-                    tpl.as_ref(),
-                    &HashMap::new(),
-                    &known,
-                )
+                let (nd, c, csv) = files::work(req.csv.len(), move || {
+                    let t = tidy::read(&req.csv, false, &[]);
+                    let known = t.known();
+                    describe_table(
+                        &t.csv,
+                        req.target.trim(),
+                        tpl.as_ref(),
+                        &HashMap::new(),
+                        &known,
+                    )
+                    .map(|(tab, c)| (tab.describe(), c, t.csv))
+                })
+                .await
                 .map_err(invalid)?;
-                describe(&mut d, &tab.describe());
+                describe(&mut d, &nd);
                 check = Some(c);
-                Some(t.csv)
+                Some(csv)
             }
             archs::PHOTOS | archs::PHOTO_TABLE | archs::SOUNDS | archs::BOXES => {
                 return Err(pass_to_go(
@@ -314,13 +324,13 @@ impl Datasets {
         };
         d.name = name;
         d.team_id = Some(p.team().to_owned());
-        self.insert(&db, &mut d, file.as_deref()).await?;
+        self.insert(&db, &mut d, file).await?;
         self.record
             .audit(p, "dataset.create", &d.name, &format!("{} rows", d.rows))
             .await;
         let customs = store::customs(&db).await?;
         Ok(pb::CreateDatasetResponse {
-            dataset: Some(self.proto(&d, &customs)),
+            dataset: Some(self.proto(d, &customs)),
             check,
         })
     }
@@ -330,7 +340,7 @@ impl Datasets {
         &self,
         db: &AsyncPgDb,
         d: &mut tables::Dataset,
-        file: Option<&[u8]>,
+        file: Option<Vec<u8>>,
     ) -> Result<()> {
         d.id = new_id();
         d.create_time = now();
@@ -339,13 +349,17 @@ impl Datasets {
         }
         let path = self.table_path(&d.id);
         if let Some(file) = file {
-            std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o750)
-                .create(self.dataset_dir())
-                .map_err(|e| internal("create dataset", e))?;
-            write_file_atomic(&path, file).map_err(|e| internal("write dataset", e))?;
             d.size_bytes = i64::try_from(file.len()).unwrap_or(i64::MAX);
+            let (dir, path) = (self.dataset_dir(), path.clone());
+            files::aside(move || {
+                std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o750)
+                    .create(dir)?;
+                write_file_atomic(&path, &file)
+            })
+            .await
+            .map_err(|e| internal("write dataset", e))?;
         }
         if let Err(e) = d.insert_async(db).await {
             let _ = std::fs::remove_file(&path);

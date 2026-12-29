@@ -1,0 +1,36 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+//! How each kind of model is taught and opened, a file for each family.
+
+pub mod auto;
+pub mod fitted;
+pub mod groups;
+pub mod network;
+pub mod straight;
+pub mod trees;
+
+use crate::learner::Learner;
+
+/// How the kind called name learns; None for one that doesn't learn from a
+/// whole table at once.
+pub fn learner(name: &str) -> Option<&'static Learner> {
+    Some(match name {
+        "table-auto" | "number-auto" => &auto::AUTO,
+        "table-boost" | "number-boost" | "table-either" => &trees::BOOSTING,
+        "number-counts" | "number-either" => &trees::COUNTS,
+        "table-xgboost" | "number-xgboost" => &trees::XGBOOST,
+        "table-forest" | "number-forest" => &trees::FOREST,
+        "table-linear" | "number-linear" => &straight::STRAIGHT,
+        "table-svm" | "number-svm" => &straight::KERNEL_MACHINE,
+        "table-knn" | "number-knn" => &straight::NEAREST,
+        "table-bayes" => &straight::NAIVE_BAYES,
+        "find-groups" => &groups::GROUPS,
+        "odd-one" => &groups::ODD_ONE,
+        "odd-one-local" => &groups::ODD_LOCAL,
+        _ => return None,
+    })
+}

@@ -17,6 +17,7 @@ use kinetio_http::{HeaderList, Request, Response, Service, StatusCode};
 use kinetio_http_service::stream::exchange;
 
 use crate::proxies::Proxies;
+use crate::seen::Changes;
 use crate::ui::Ui;
 use crate::uploads;
 use crate::upstream::Upstream;
@@ -89,6 +90,8 @@ pub struct Front<L> {
     proxies: Rc<Proxies>,
     /// How many uploads are read here at once, when capped.
     uploads: Option<Arc<uploads::Gate>>,
+    /// Told of every call that may change who may do what.
+    changes: Arc<Changes>,
 }
 
 impl<L: Service> Front<L> {
@@ -101,7 +104,15 @@ impl<L: Service> Front<L> {
             upstream,
             proxies,
             uploads: None,
+            changes: Arc::default(),
         }
+    }
+
+    /// Tell `changes`, which every core's guard shares, of the calls that
+    /// may change who may do what.
+    pub fn changes(mut self, changes: Arc<Changes>) -> Front<L> {
+        self.changes = changes;
+        self
     }
 
     /// Cap the uploads read here at once with `gate`, which every core
@@ -185,6 +196,7 @@ impl<L: Service> Front<L> {
 impl<L: Service> Service for Front<L> {
     async fn call(&self, req: Request<'_>) -> Response {
         let route = self.route(req.path());
+        let _change = self.changes.begin(req.path());
         if route != Route::Upstream && self.cross_site(&req) {
             return self.harden(
                 &req,
@@ -215,6 +227,7 @@ impl<L: Service> Service for Front<L> {
 
     async fn call_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
         let route = self.route(req.path());
+        let _change = self.changes.begin(req.path());
         // Held until the call is answered. A cross-site request is
         // refused before the gate, as Go's `harden` runs first.
         let _slot = match (&self.uploads, route) {

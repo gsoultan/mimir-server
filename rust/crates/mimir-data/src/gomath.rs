@@ -277,8 +277,8 @@ pub fn log(x: f64) -> f64 {
 /// `useFMA`, set when the processor has both AVX and FMA. The two paths
 /// differ in the last place now and then.
 fn use_fma() -> bool {
-    #[cfg(test)]
-    if let Some(fma) = tests::FORCE_FMA.with(std::cell::Cell::get) {
+    #[cfg(feature = "force-fma")]
+    if let Some(fma) = FORCE_FMA.with(std::cell::Cell::get) {
         return fma;
     }
     static FMA: OnceLock<bool> = OnceLock::new();
@@ -735,25 +735,26 @@ pub fn erf(x: f64) -> f64 {
     }
 }
 
+#[cfg(feature = "force-fma")]
+thread_local! {
+    /// Which `math.Exp` path this thread's tests take, when set.
+    static FORCE_FMA: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f` with `math.Exp` on the given path, as Go runs it with or
+/// without `GODEBUG=cpu.fma=off`. For tests.
+#[cfg(feature = "force-fma")]
+pub fn with_fma<T>(fma: bool, f: impl FnOnce() -> T) -> T {
+    FORCE_FMA.with(|c| c.set(Some(fma)));
+    let out = f();
+    FORCE_FMA.with(|c| c.set(None));
+    out
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-    use std::cell::Cell;
-
-    thread_local! {
-        /// Which `math.Exp` path this thread's tests take, when set.
-        pub(crate) static FORCE_FMA: Cell<Option<bool>> = const { Cell::new(None) };
-    }
-
-    /// Runs `f` with `math.Exp` on the given path, as Go runs it with or
-    /// without `GODEBUG=cpu.fma=off`.
-    pub(crate) fn with_fma<T>(fma: bool, f: impl FnOnce() -> T) -> T {
-        FORCE_FMA.with(|c| c.set(Some(fma)));
-        let out = f();
-        FORCE_FMA.with(|c| c.set(None));
-        out
-    }
 
     #[test]
     fn formats_as_go_g() {

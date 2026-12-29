@@ -29,6 +29,7 @@ use super::store;
 use super::table::{self, Described};
 use crate::auth::{failed_precondition, internal};
 use crate::csv;
+use crate::files;
 
 /// Go's `maxFixes`: how many fixes one dataset keeps.
 const MAX_FIXES: usize = 50;
@@ -158,31 +159,35 @@ impl Datasets {
 
     /// Go's `ReadRawDataset`: a table's rows before its fixes, when it has
     /// fixes and they are kept, else its file.
-    fn read_raw(&self, d: &tables::Dataset) -> std::io::Result<Vec<u8>> {
+    async fn read_raw(&self, d: &tables::Dataset) -> std::io::Result<Vec<u8>> {
         if !cleanup::fixes_of(&d.fixes).is_empty() {
-            match std::fs::read(self.raw_path(&d.id)) {
+            match files::read(self.raw_path(&d.id)).await {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 other => return other,
             }
         }
-        std::fs::read(self.table_path(&d.id))
+        files::read(self.table_path(&d.id)).await
     }
 
     /// Go's `KeepRawDataset`: raw kept as the rows before d's fixes, or
     /// let go when d has none.
-    fn keep_raw(&self, id: &str, fixes: &[Fix], raw: &[u8]) -> std::io::Result<()> {
-        if fixes.is_empty() {
-            return match std::fs::remove_file(self.raw_path(id)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            };
-        }
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o750)
-            .create(self.dataset_dir())?;
-        write_file_atomic(&self.raw_path(id), raw)
+    async fn keep_raw(&self, id: &str, fixes: &[Fix], raw: Vec<u8>) -> std::io::Result<()> {
+        let (dir, path, none) = (self.dataset_dir(), self.raw_path(id), fixes.is_empty());
+        files::aside(move || {
+            if none {
+                return match std::fs::remove_file(path) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                    _ => Ok(()),
+                };
+            }
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o750)
+                .create(dir)?;
+            write_file_atomic(&path, &raw)
+        })
+        .await
     }
 
     /// Go's `RenewDataset` for a table: file stored as its rows, and d's
@@ -191,11 +196,13 @@ impl Datasets {
         &self,
         db: &AsyncPgDb,
         d: &mut tables::Dataset,
-        file: &[u8],
+        file: Vec<u8>,
     ) -> Result<()> {
-        write_file_atomic(&self.table_path(&d.id), file)
-            .map_err(|e| internal("write dataset", e))?;
         d.size_bytes = i64::try_from(file.len()).unwrap_or(i64::MAX);
+        let path = self.table_path(&d.id);
+        files::aside(move || write_file_atomic(&path, &file))
+            .await
+            .map_err(|e| internal("write dataset", e))?;
         let changed = tables::Dataset::query()
             .filter(tables::Dataset::ID.eq(d.id.clone()))
             .update_async(
@@ -252,18 +259,27 @@ impl Datasets {
             )));
         }
         // A missing file is Go's internal error here, not "missing".
-        let raw = self.read_raw(&d).map_err(|e| internal("read dataset", e))?;
-        let (header, _, _) = page(&raw, 0, 0);
-        cleanup::check(&fixes, &header, &d.target).map_err(|e| bad_fix(&e))?;
-        let (fixed, done) = cleanup::apply(&raw, &fixes);
+        let raw = self
+            .read_raw(&d)
+            .await
+            .map_err(|e| internal("read dataset", e))?;
         let known = columns(&d.columns);
-        let t = table::parse_table(&fixed, &d.target, &hints(&known), &known).map_err(invalid)?;
+        let target = d.target.clone();
+        let (raw, fixed, done, described) = files::work(raw.len(), move || {
+            let (header, _, _) = page(&raw, 0, 0);
+            cleanup::check(&fixes, &header, &target).map_err(|e| bad_fix(&e))?;
+            let (fixed, done) = cleanup::apply(&raw, &fixes);
+            let t = table::parse_table(&fixed, &target, &hints(&known), &known).map_err(invalid)?;
+            Ok::<_, Error>((raw, fixed, done, t.describe()))
+        })
+        .await?;
         let mut nd = d.clone();
-        describe(&mut nd, &t.describe());
+        describe(&mut nd, &described);
         nd.fixes = cleanup::fixes_json(&done);
-        self.keep_raw(&nd.id, &done, &raw)
+        self.keep_raw(&nd.id, &done, raw)
+            .await
             .map_err(|e| internal("keep rows before fixes", e))?;
-        self.renew(&db, &mut nd, &fixed).await?;
+        self.renew(&db, &mut nd, fixed).await?;
         let what = if done.is_empty() {
             "every fix taken back".to_owned()
         } else {
@@ -282,7 +298,7 @@ impl Datasets {
             .await;
         let customs = store::customs(&db).await?;
         Ok(pb::FixDatasetResponse {
-            dataset: Some(self.proto(&nd, &customs)),
+            dataset: Some(self.proto(nd, &customs)),
         })
     }
 }

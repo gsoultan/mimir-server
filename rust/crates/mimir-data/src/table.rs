@@ -11,9 +11,9 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use super::dates;
-use super::schema::{self, Column, Detector};
 use crate::csv;
+use crate::dates;
+use crate::schema::{self, Column, Detector};
 use crate::text::go_quote;
 
 pub const MAX_ROWS: usize = 1_000_000;
@@ -522,7 +522,7 @@ pub fn parse_table(
                     *u = true;
                 }
             });
-            if (row - 1) % stride == 0 {
+            if (row - 1).is_multiple_of(stride) {
                 leak_rows.push(row - 1);
                 for (j, kept) in nums.iter_mut().enumerate() {
                     let Some(kept) = kept else { continue };
@@ -644,7 +644,7 @@ mod tests {
     /// tables: what each describes, or why it can't be read.
     #[test]
     fn tables_read_as_go_reads_them() {
-        let all: Value = serde_json::from_str(include_str!("../../testdata/tables.json")).unwrap();
+        let all: Value = serde_json::from_str(include_str!("../testdata/tables.json")).unwrap();
         let mut bad = Vec::new();
         for (n, c) in all["tables"].as_array().unwrap().iter().enumerate() {
             let csv = c["CSV"].as_str().unwrap();

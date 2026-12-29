@@ -1,0 +1,33 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+//! The kinds of model mimir-server knows: what each reads and answers, how
+//! a saved one is opened, and how one is taught. The machine learning is
+//! ferrostat's; this is what the server makes of it.
+//!
+//! - [`registry`]: every kind, by name.
+//! - [`tensors`]: a model file's weights and notes, read and written.
+//! - [`module`]: an opened model, which answers questions.
+//! - [`learner`]: teaching one from a whole table.
+//! - [`ask`]: from a question's fields to the numbers a model reads.
+
+pub mod ask;
+pub mod error;
+pub mod kinds;
+pub mod layers;
+pub mod learner;
+pub mod media;
+pub mod module;
+pub mod picture;
+pub mod registry;
+pub mod rules;
+pub mod tensors;
+
+pub use error::{Error, Result};
+pub use learner::{Cells, Data, How, Inputs, Learned, Learner, Made, Task, Unwatched, Watch};
+pub use module::{open, Module, Spec};
+pub use registry::{lookup, Architecture};
+pub use tensors::Tensors;

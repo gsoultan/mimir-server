@@ -18,8 +18,8 @@ use super::check::is_id;
 use super::gosort;
 use super::schema;
 use super::table::{Profile, Table};
-use crate::visits::gomath;
-use crate::visits::gorand::{Pcg, Rand};
+use crate::gomath;
+use crate::gorand::{Pcg, Rand};
 
 /// Go's `MinPictureRows`.
 pub const MIN_PICTURE_ROWS: usize = 20;

@@ -14,9 +14,9 @@ use std::sync::LazyLock;
 
 use serde_json::{json, Map, Value};
 
-use super::dates::{self, Style};
-use super::unicode;
+use crate::dates::{self, Style};
 use crate::plain;
+use crate::unicode;
 
 pub const NUMBER: &str = "number";
 pub const CATEGORY: &str = "category";
@@ -852,7 +852,7 @@ mod tests {
     /// testdata/tables.json holds the Go code's own answers.
     #[test]
     fn numbers_read_as_go_reads_them() {
-        let all: Value = serde_json::from_str(include_str!("../../testdata/tables.json")).unwrap();
+        let all: Value = serde_json::from_str(include_str!("../testdata/tables.json")).unwrap();
         let mut bad = Vec::new();
         for c in all["numbers"].as_array().unwrap() {
             let v = c["V"].as_str().unwrap();

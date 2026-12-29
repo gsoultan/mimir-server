@@ -1169,6 +1169,25 @@ Still answered by the Go server, and why:
   `Example` isn't ported.
 - Refreshing a history's dataset: built again by the Go server.
 
+### Speed
+
+What keeps a call cheap, and what to keep to when adding one:
+
+- **Who is calling** is remembered on each core for one second after the
+  database has said so (`seen.rs`), so a signed-in caller's next calls ask
+  the database nothing. Any call that changes something, answered here or
+  passed to the Go server, ends that memory at once (`Changes`); a change
+  made by another server on the same database is noticed within the second.
+- **Big files** are read with the runtime's file calls, and anything over
+  64 KiB is worked through on a helper thread (`files.rs`), so one large
+  table doesn't hold up the other calls on its core.
+- **Stopping**: on the first SIGINT or SIGTERM the server takes no new
+  connections, finishes the calls under way and exits 0; a second signal
+  ends it at once.
+
+Go's CSV reader, dates, sorting, random numbers and formatting live in
+`rust/crates/mimir-data`, which the server and the coming model crates share.
+
 ### Known gaps upstream
 
 - stormbreaker names a column-level `unique` `<table>_<column>_key`, where

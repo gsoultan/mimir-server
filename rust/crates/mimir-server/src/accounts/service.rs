@@ -200,10 +200,16 @@ impl Accounts {
 
     async fn who_am_i(&self, ctx: Ctx, _req: pb::WhoAmIRequest) -> Result<pb::WhoAmIResponse> {
         let p = caller(&ctx)?;
-        let db = self.db().await?;
         let mut user = user_proto(&p.user);
-        if let Some(name) = store::team_name(&db, &p.user.team_id).await? {
-            user.team_name = name;
+        if p.team_name.get().is_none() {
+            let db = self.db().await?;
+            let name = store::team_name(&db, &p.user.team_id).await?;
+            // Another call may have asked at the same time; either answer
+            // will do.
+            let _ = p.team_name.set(name);
+        }
+        if let Some(Some(name)) = p.team_name.get() {
+            user.team_name.clone_from(name);
         }
         user.access = Some(access_proto(&p.access));
         let mut res = pb::WhoAmIResponse {
@@ -216,9 +222,7 @@ impl Accounts {
         };
         if let Some(session) = &p.session {
             res.session_id = session.id.clone();
-            if !p.user.two_factor {
-                res.must_set_up_two_factor = store::must_enroll(&db, &p.user).await?;
-            }
+            res.must_set_up_two_factor = p.must_enroll;
         }
         Ok(res)
     }

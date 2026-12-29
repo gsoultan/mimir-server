@@ -94,7 +94,7 @@ pub struct Shape<'a> {
     pub kind: i32,
     pub labels: &'a [String],
     /// Each column's name and kind.
-    pub columns: &'a [(String, String)],
+    pub columns: &'a [(&'a str, &'a str)],
     pub number_target: bool,
     pub skipped: i64,
     pub target: &'a str,
@@ -202,8 +202,8 @@ fn ordered(answers: &[String]) -> bool {
     })
 }
 
-fn has_text(columns: &[(String, String)]) -> bool {
-    columns.iter().any(|(_, k)| k == "text")
+fn has_text(columns: &[(&str, &str)]) -> bool {
+    columns.iter().any(|(_, k)| *k == "text")
 }
 
 /// Go's `training.Architectures`: the model types, built in then
@@ -244,7 +244,7 @@ fn fits(a: &Trait, d: &Shape) -> bool {
             } else if a.answers == "details" {
                 has_text(d.columns) && d.columns.len() >= 2
             } else if a.also {
-                d.number_target && d.columns.iter().any(|(_, k)| k == "number")
+                d.number_target && d.columns.iter().any(|(_, k)| *k == "number")
             } else if a.outcome {
                 d.number_target || labels == 2
             } else if a.target == "none" && a.text {
@@ -285,8 +285,11 @@ mod tests {
             custom("my-rank", "tensor", "ranked"),
             custom("my-table", "table", "class"),
         ];
-        let all: Value =
-            serde_json::from_str(include_str!("../../testdata/datasets.json")).unwrap();
+        let all: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../mimir-data/testdata/datasets.json"
+        )))
+        .unwrap();
         let strs = |v: &Value| -> Vec<String> {
             v.as_array()
                 .map(|a| a.iter().map(|x| x.as_str().unwrap().to_owned()).collect())
@@ -295,16 +298,11 @@ mod tests {
         let cases = all["cases"].as_array().unwrap();
         for c in cases {
             let labels = strs(&c["Labels"]);
-            let columns: Vec<(String, String)> = c["Columns"]
+            let columns: Vec<(&str, &str)> = c["Columns"]
                 .as_array()
                 .map(|a| {
                     a.iter()
-                        .map(|x| {
-                            (
-                                x["N"].as_str().unwrap().to_owned(),
-                                x["K"].as_str().unwrap().to_owned(),
-                            )
-                        })
+                        .map(|x| (x["N"].as_str().unwrap(), x["K"].as_str().unwrap()))
                         .collect()
                 })
                 .unwrap_or_default();
