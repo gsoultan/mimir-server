@@ -319,8 +319,7 @@ Things to know:
 - **The password goes to the worker.** The console keeps it encrypted
   and sends it over the worker's encrypted link with each read; the
   worker keeps it only while it reads.
-- **SQLite files and storage** aren't read through workers: a SQLite
-  file would be one on the worker's own disk.
+- **Storage** isn't read through workers; the console reads it.
 
 ### Training on a rented GPU
 

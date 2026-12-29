@@ -590,7 +590,7 @@ made (`TrainingSettings.balance`).
 Databases, storage and web APIs are set up once under **Connections** and
 then picked wherever data is read: teaching a model, scoring a list,
 planning visits and sales forecasts. Adding one asks what to connect
-first (PostgreSQL, MySQL, a SQLite file, Cloudflare R2, AWS S3, other
+first (PostgreSQL, MySQL, Cloudflare R2, AWS S3, other
 S3-compatible storage, or a web API), then only the fields that kind
 needs, such as server, port, database, user and password, with **Paste a
 connection string instead** for those who have one. **Test the
@@ -622,10 +622,8 @@ or link that reads a whole large table (as a `CREATE INDEX` to copy for
 whoever runs the database; mimir never changes it), naming columns
 instead of `*`, leaving out rows with no answer, and reading only recent
 rows when it keeps learning. **Try the query** shows the columns to pick
-the answer from. The query runs in a read-only transaction (SQLite files
-open read-only, with `ATTACH` turned off so a query can't reach other
-files), returns up to a million rows, and can't point at the server's
-own data folder or database.
+the answer from. The query runs in a read-only transaction, returns up to
+a million rows, and can't point at the server's own database.
 
 Examples from a query can **keep learning** every hour, day or week. When
 a pass is due the server runs the query again, then teaches the same
