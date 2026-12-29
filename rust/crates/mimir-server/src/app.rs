@@ -583,6 +583,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     if s.alone() {
         files = files
             .uploads(s.uploads.clone())
+            .again(Again::new(c))
             .solved(c.solutions().beside(s.solutions.clone()));
         plain = downloads::serves_all;
     }

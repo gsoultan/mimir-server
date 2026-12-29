@@ -6,9 +6,11 @@
 
 //! The plain HTTP calls that read results: a scoring's, a solution's (both
 //! of its APIs) and a visit plan's, as internal/api serves them under
-//! /api, and the calls next to them that run a solution or ask it. PDF
-//! reports, which need a PDF writer, stay with the Go server.
+//! /api, the calls next to them that run a solution or ask it, and the one
+//! that gives a model a newer file. PDF reports, which need a PDF writer,
+//! stay with the Go server.
 
+pub mod examples;
 pub mod excel;
 pub mod fields;
 pub mod reply;
@@ -25,6 +27,7 @@ use kinetio_http::{Method, Request, Response, Service, StatusCode};
 
 use self::reply::{Body, Reply, Shape};
 use self::upload::Uploads;
+use crate::again::Again;
 use crate::auth::Guard;
 use crate::scorings::models::caller;
 use crate::scorings::service::Scorings;
@@ -63,6 +66,8 @@ enum Page {
     Runs,
     /// /api/v2/solutions/{id}/answers, sent rows
     Answers,
+    /// /api/models/{id}/examples, sent a newer file
+    Examples,
 }
 
 impl Page {
@@ -79,12 +84,13 @@ impl Page {
             Page::Upload => "/mimir.v1.ModelService/CreateModel",
             Page::Runs => "/mimir.v1.SolutionService/StartSolutionRun",
             Page::Answers => "/mimir.v1.SolutionService/AnswerSolution",
+            Page::Examples => "/mimir.v1.DatasetService/RenewExamples",
         }
     }
 
     /// Whether it asks models, or queues work for the runner that does.
     fn asks(self) -> bool {
-        matches!(self, Page::Runs | Page::Answers)
+        matches!(self, Page::Runs | Page::Answers | Page::Examples)
     }
 
     fn shape(self) -> Shape {
@@ -109,6 +115,7 @@ fn find(method: Method, path: &str) -> Option<(Page, String, String)> {
     let mut next = || parts.next();
     let (page, id, more) = match next()? {
         "scorings" => (Page::Scoring, next()?, (next()?, next(), next())),
+        "models" => (Page::Examples, next()?, (next()?, next(), next())),
         "visit-plans" => (Page::VisitPlan, next()?, (next()?, next(), next())),
         "solutions" => (Page::Results, next()?, (next()?, next(), next())),
         "v2" if next()? == "solutions" => (Page::Results2, next()?, (next()?, next(), next())),
@@ -120,6 +127,7 @@ fn find(method: Method, path: &str) -> Option<(Page, String, String)> {
     let page = match (page, more) {
         (Page::Scoring, ("results", None, _)) if read => Page::Scoring,
         (Page::VisitPlan, ("visits.csv", None, _)) if read => Page::VisitPlan,
+        (Page::Examples, ("examples", None, _)) if method == Method::Post => Page::Examples,
         (Page::Results, ("results", None, _)) if read => Page::Results,
         (Page::Results, ("results", Some(_), None)) if read => Page::Key,
         (Page::Results, ("runs", Some(_), None)) if read => Page::Run,
@@ -179,6 +187,7 @@ pub struct Downloads {
     visits: Visits,
     uploads: Option<Arc<Uploads>>,
     solved: Option<Rc<Solved>>,
+    again: Option<Again>,
 }
 
 impl Downloads {
@@ -190,7 +199,14 @@ impl Downloads {
             visits,
             uploads: None,
             solved: None,
+            again: None,
         }
+    }
+
+    /// Takes newer files of models' examples: see [`serves_all`].
+    pub fn again(mut self, again: Again) -> Self {
+        self.again = Some(again);
+        self
     }
 
     /// Runs solutions over the lists apps send, and answers their rows:
@@ -251,6 +267,11 @@ impl Downloads {
                 Some(uploads) => uploads.receive(req, body, p).await,
                 None => Err(nothing()),
             },
+            Page::Examples => {
+                let again = self.again.as_ref().ok_or_else(nothing)?;
+                let most = self.uploads.as_ref().map_or(0, |u| u.most());
+                examples::take(again, req, body, most, p, id).await
+            }
             Page::Runs | Page::Answers => {
                 let solved = self.solved.as_ref().ok_or_else(nothing)?;
                 if page == Page::Runs {
