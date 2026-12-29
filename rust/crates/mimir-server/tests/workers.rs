@@ -280,12 +280,19 @@ fn a_link_from_elsewhere_has_to_be_encrypted() {
     let https = ("x-forwarded-proto", "https");
     assert_eq!(link(console.addr, &token, &[heard, https]).0, "1");
     drop(console);
-    let options = Options {
+    let leave = Options {
         allow_plain: true,
         ..Options::default()
     };
-    let console = Console::start(&url, options, "127.0.0.1");
-    assert_eq!(link(console.addr, &token, &[heard]).0, "1");
+    let own = Options {
+        tls: true,
+        ..Options::default()
+    };
+    for options in [leave, own] {
+        let console = Console::start(&url, options, "127.0.0.1");
+        assert_eq!(link(console.addr, &token, &[heard]).0, "1");
+    }
+    let console = Console::start(&url, Options::default(), "");
     answered(
         console.addr,
         &p.owner,
