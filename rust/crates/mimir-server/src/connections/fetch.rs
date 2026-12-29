@@ -5,20 +5,18 @@
 // at the root of this repository.
 
 //! A query on a team's PostgreSQL or MySQL database, run read-only through
-//! dbio, or a path of its web API, with each value written as text the way the Go server writes it
-//! (`dbsource.run` with caduceus's `codec.Natural` and go-sql-driver's text
-//! rows, then `text`), so a preview reads the same from either server.
-//! What it can't write the same way (PostgreSQL arrays, MySQL times read
-//! with `parseTime`) is left to the Go server.
+//! dbio, or a path of its web API, with each value written as text the way
+//! Go's drivers handed it on (`dbsource.run` with caduceus's
+//! `codec.Natural` and go-sql-driver's text rows, then `text`): what models
+//! learned from a database stays what its rows look like now.
 
 use std::future::Future;
 use std::time::Duration;
 
-use chrono::{DateTime, Local, NaiveDate, Offset, TimeZone, Utc};
-
 use super::conns::REMOTE;
-use super::source::{my_conn, pg_conn, Failure};
-use super::webapi;
+use super::source::{my_conn, pg_conn, Failure, NO_SQLITE};
+use super::{govalue, mydsn, webapi};
+use crate::visits::zone::Zone;
 use crate::workers::remote;
 
 /// The most columns a query may give (`dbsource.MaxColumns`).
@@ -132,12 +130,6 @@ impl Batch {
     }
 }
 
-/// Whether queries on databases of `driver` run here: through dbio, or
-/// through workers.
-pub fn reads(driver: &str) -> bool {
-    matches!(driver, "postgres" | "mysql") || (driver == REMOTE && remote::is_on())
-}
-
 /// Go's `run`: `query` read-only, its first `limit` rows kept, wanting at
 /// least `need` columns. Each wait is bounded by `wait`.
 pub async fn run(
@@ -182,7 +174,7 @@ pub async fn again(
             let csv = move || crate::csv::write_all(&r.columns, &r.rows).into_bytes();
             Ok(crate::files::aside(csv).await)
         }
-        Err(Failure::Bad(why) | Failure::NotHere(why)) => Err(why),
+        Err(Failure::Bad(why)) => Err(why),
         Err(Failure::TimedOut) => Err("context deadline exceeded".into()),
     }
 }
@@ -207,7 +199,10 @@ pub async fn each<S: Sink>(
         return run_api(dsn, query, need, out).await;
     }
     if !matches!(driver, "postgres" | "mysql" | "sqlite") {
-        return Err(Failure::Bad("choose postgres, mysql or sqlite".into()));
+        return Err(Failure::Bad("choose postgres or mysql".into()));
+    }
+    if driver == "sqlite" {
+        return Err(Failure::Bad(NO_SQLITE.into()));
     }
     if dsn.trim().is_empty() {
         return Err(Failure::Bad("the connection is empty".into()));
@@ -215,10 +210,10 @@ pub async fn each<S: Sink>(
     if query.trim().is_empty() {
         return Err(Failure::Bad("the query is empty".into()));
     }
-    match driver {
-        "postgres" => run_pg(dsn, own, query, need, wait, out).await?,
-        "mysql" => run_my(dsn, query, need, wait, out).await?,
-        other => return Err(Failure::NotHere(format!("driver {other}"))),
+    if driver == "postgres" {
+        run_pg(dsn, own, query, need, wait, out).await?;
+    } else {
+        run_my(dsn, query, need, wait, out).await?;
     }
     Ok(String::new())
 }
@@ -279,11 +274,6 @@ async fn run_pg<S: Sink>(
     if columns.len() > MAX_COLUMNS {
         return Err(too_many_columns());
     }
-    for c in columns {
-        if GO_ARRAYS.contains(&c.type_oid()) {
-            return Err(Failure::NotHere(format!("array column {}", c.name())));
-        }
-    }
     out.begin(columns.iter().map(|c| c.name().to_owned()).collect());
     let mut batch = Batch::default();
     let mut wanted = out.room() > 0;
@@ -298,12 +288,9 @@ async fn run_pg<S: Sink>(
                     .map(Option::unwrap_or_default)
                     .map_err(|e| e.to_string())
             })
-            .map_err(|e| match e {
-                CellError::Go(why) => Failure::NotHere(why),
-                CellError::Bad(why) => Failure::Bad(format!(
-                    "column {}: {why}",
-                    crate::text::go_quote(col.name())
-                )),
+            .map_err(|why| {
+                let name = crate::text::go_quote(col.name());
+                Failure::Bad(format!("column {name}: {why}"))
             })?;
             cells.push(v);
         }
@@ -345,7 +332,7 @@ async fn run_my<S: Sink>(
     wait: Duration,
     out: &mut S,
 ) -> Result<(), Failure> {
-    let (mut conn, parse_time) = my_conn(dsn, wait).await?;
+    let (mut conn, times) = my_conn(dsn, wait).await?;
     let mut tx = conn
         .transaction_with(dbio_mysql::TxOptions {
             read_only: true,
@@ -363,46 +350,39 @@ async fn run_my<S: Sink>(
         };
         if !begun {
             begun = true;
-            out.begin(begin_my(row.columns(), need, parse_time)?);
+            out.begin(begin_my(row.columns(), need)?);
         }
         let mut cells = Vec::with_capacity(row.len());
         for (i, col) in row.columns().iter().enumerate() {
-            cells.push(my_cell(col, row.raw(i)).map_err(Failure::Bad)?);
+            cells.push(my_cell(col, row.raw(i), times.as_ref()).map_err(Failure::Bad)?);
         }
         wanted = batch.push(cells, out).await;
     }
     if !begun {
         // No rows: the columns are still the result's.
-        out.begin(begin_my(rows.columns(), need, parse_time)?);
+        out.begin(begin_my(rows.columns(), need)?);
     }
     batch.hand_over(out).await;
     Ok(())
 }
 
-fn begin_my(
-    columns: &[dbio_mysql::Column],
-    need: usize,
-    parse_time: bool,
-) -> Result<Vec<String>, Failure> {
+fn begin_my(columns: &[dbio_mysql::Column], need: usize) -> Result<Vec<String>, Failure> {
     if columns.len() < need {
         return Err(few_columns());
     }
     if columns.len() > MAX_COLUMNS {
         return Err(too_many_columns());
     }
-    if parse_time && columns.iter().any(|c| my_temporal(c.column_type())) {
-        return Err(Failure::NotHere("parseTime".into()));
-    }
     Ok(columns.iter().map(|c| c.name().to_owned()).collect())
 }
 
-fn my_temporal(t: u8) -> bool {
-    // TIMESTAMP, DATE, DATETIME, NEWDATE.
-    matches!(t, 7 | 10 | 12 | 14)
-}
-
-/// One MySQL text-protocol value as go-sql-driver hands it to `text`.
-fn my_cell(col: &dbio_mysql::Column, raw: Option<&[u8]>) -> Result<String, String> {
+/// One MySQL text-protocol value as go-sql-driver hands it to `text`;
+/// `times` is the zone dates and times are in when they are read as times.
+fn my_cell(
+    col: &dbio_mysql::Column,
+    raw: Option<&[u8]>,
+    times: Option<&Zone>,
+) -> Result<String, String> {
     let Some(raw) = raw else {
         return Ok(String::new());
     };
@@ -416,38 +396,27 @@ fn my_cell(col: &dbio_mysql::Column, raw: Option<&[u8]>) -> Result<String, Strin
         8 => s.parse::<i64>().map_err(|_| bad())?.to_string(),
         4 => go_float(f64::from(s.parse::<f32>().map_err(|_| bad())?), 32),
         5 => go_float(s.parse::<f64>().map_err(|_| bad())?, 64),
-        _ => s.into_owned(),
+        t => match times {
+            Some(zone) if mydsn::is_time(t) => mydsn::time_text(&s, zone)?,
+            _ => s.into_owned(),
+        },
     })
 }
 
-/// Array types caduceus reads into a Go slice, which `text` writes as
-/// `[a b]`: left to the Go server.
-const GO_ARRAYS: &[u32] = &[
-    1000, 1001, 1005, 1007, 1016, 1028, 1021, 1022, 1182, 1183, 1115, 1185, 1187, 2951, 1009, 1015,
-    1014, 1003, 199, 3807,
-];
-
-pub enum CellError {
-    Go(String),
-    Bad(String),
-}
-
 /// One PostgreSQL value as `dbsource.cell` writes it. `text` is the value as
-/// PostgreSQL writes it, for the types caduceus asks for as text.
+/// PostgreSQL writes it, for the types caduceus asks for as text. Times
+/// with a zone are shown in the server's own.
 pub fn pg_cell(
     oid: u32,
     raw: Option<&[u8]>,
     text: impl FnOnce() -> Result<String, String>,
-) -> Result<String, CellError> {
+) -> Result<String, String> {
     let Some(raw) = raw else {
         return Ok(String::new());
     };
-    let be = |n: usize| -> Result<[u8; 8], CellError> {
+    let be = |n: usize| -> Result<[u8; 8], String> {
         if raw.len() != n {
-            return Err(CellError::Bad(format!(
-                "{n} bytes expected, {} sent",
-                raw.len()
-            )));
+            return Err(format!("{n} bytes expected, {} sent", raw.len()));
         }
         let mut b = [0u8; 8];
         b[8 - n..].copy_from_slice(raw);
@@ -477,7 +446,7 @@ pub fn pg_cell(
         701 => go_float(f64::from_bits(u64::from_be_bytes(be(8)?)), 64),
         2950 => {
             if raw.len() != 16 {
-                return Err(CellError::Bad("a uuid is 16 bytes".into()));
+                return Err("a uuid is 16 bytes".into());
             }
             let h: String = raw.iter().map(|b| format!("{b:02x}")).collect();
             format!(
@@ -489,58 +458,13 @@ pub fn pg_cell(
                 &h[20..32]
             )
         }
-        1082 => {
-            let days = u64::from_be_bytes(be(4)?) as u32 as i32;
-            match days {
-                i32::MAX => "infinity".into(),
-                i32::MIN => "-infinity".into(),
-                d => {
-                    let date = NaiveDate::from_ymd_opt(2000, 1, 1)
-                        .and_then(|e| e.checked_add_signed(chrono::Duration::days(i64::from(d))))
-                        .and_then(|d| d.and_hms_opt(0, 0, 0))
-                        .ok_or_else(|| CellError::Go("date out of range".into()))?;
-                    rfc3339(&Utc.from_utc_datetime(&date))?
-                }
-            }
-        }
-        1114 | 1184 => {
-            let micros = i64::from_be_bytes(be(8)?);
-            match micros {
-                i64::MAX => "infinity".into(),
-                i64::MIN => "-infinity".into(),
-                m => {
-                    let t = DateTime::<Utc>::from_timestamp_micros(m + 946_684_800_000_000)
-                        .ok_or_else(|| CellError::Go("time out of range".into()))?;
-                    if oid == 1184 {
-                        rfc3339(&t.with_timezone(&Local))?
-                    } else {
-                        rfc3339(&t)?
-                    }
-                }
-            }
-        }
-        _ => text().map_err(CellError::Bad)?,
+        1082 | 1114 => govalue::pg_time(raw, &Zone::utc())?,
+        1184 => govalue::pg_time(raw, govalue::here())?,
+        _ => match govalue::array(oid, raw, govalue::here()) {
+            Some(written) => written?,
+            None => text()?,
+        },
     })
-}
-
-/// Go's `time.RFC3339`: whole seconds, Z for UTC.
-fn rfc3339<Tz: TimeZone>(t: &DateTime<Tz>) -> Result<String, CellError> {
-    use chrono::Datelike;
-    if !(1..=9999).contains(&t.year()) {
-        return Err(CellError::Go("a year Go writes its own way".into()));
-    }
-    let off = t.offset().fix().local_minus_utc();
-    let zone = if off == 0 {
-        "Z".to_owned()
-    } else {
-        let sign = if off < 0 { '-' } else { '+' };
-        let a = off.abs();
-        format!("{sign}{:02}:{:02}", a / 3600, a / 60 % 60)
-    };
-    Ok(format!(
-        "{}{zone}",
-        t.naive_local().format("%Y-%m-%dT%H:%M:%S")
-    ))
 }
 
 /// Go's `float`: no exponent for an everyday size, else `strconv`'s
@@ -560,22 +484,7 @@ pub fn go_float(x: f64, bits: u32) -> String {
             format!("{x}")
         };
     }
-    let e = if bits == 32 {
-        format!("{:e}", x as f32)
-    } else {
-        format!("{x:e}")
-    };
-    // Rust writes 1e21 and 1.5e-7; Go 1e+21 and 1.5e-07.
-    match e.split_once('e') {
-        Some((m, exp)) => {
-            let (sign, digits) = match exp.strip_prefix('-') {
-                Some(d) => ('-', d),
-                None => ('+', exp),
-            };
-            format!("{m}e{sign}{digits:0>2}")
-        }
-        None => e,
-    }
+    govalue::with_exponent(x, bits).0
 }
 
 /// Rows a preview shows (`dbsource.PreviewRows`).

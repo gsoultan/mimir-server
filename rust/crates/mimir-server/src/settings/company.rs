@@ -29,8 +29,6 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 pub enum Unread {
     /// Said to people.
     Why(String),
-    /// This server doesn't read that database.
-    NotHere(String),
     Failed(Error),
 }
 
@@ -79,11 +77,6 @@ async fn query(
         .ok_or_else(|| Unread::Why("The connection the company's days off are read through is gone. Pick another one in Settings.".into()))?;
     drop(at);
     let (driver, dsn) = conns::source(&conn.kind, &conn.settings, &conn.secret);
-    if !fetch::reads(&driver) {
-        return Err(Unread::NotHere(
-            "Reading this kind of database isn't served here yet.".into(),
-        ));
-    }
     let most = daysoff::MAX_DAYS_OFF;
     let got = fetch::run(
         &driver,
@@ -104,9 +97,6 @@ async fn query(
         Ok(r) => Ok(csv::write_all(&r.columns, &r.rows).into_bytes()),
         Err(source::Failure::Bad(msg)) => Err(why(&msg)),
         Err(source::Failure::TimedOut) => Err(why("context deadline exceeded")),
-        Err(source::Failure::NotHere(why)) => Err(Unread::NotHere(format!(
-            "Reading this database isn't served here yet ({why})."
-        ))),
     }
 }
 
@@ -124,7 +114,7 @@ pub async fn now(db: &Database, secrets: Option<&SecretBox>) -> Vec<DayOff> {
     };
     read(db, secrets, &c).await.unwrap_or_else(|e| {
         let why = match e {
-            Unread::Why(why) | Unread::NotHere(why) => why,
+            Unread::Why(why) => why,
             Unread::Failed(e) => e.message,
         };
         log::warn("company days off: can't read them", &[("why", why.into())]);

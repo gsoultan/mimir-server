@@ -91,8 +91,9 @@ pub fn dialect(driver: &str, dsn: &str) -> String {
 }
 
 fn pool() -> Result<Pool, Failure> {
-    POOL.with_borrow(Clone::clone)
-        .ok_or_else(|| Failure::NotHere(format!("driver {REMOTE}")))
+    POOL.with_borrow(Clone::clone).ok_or_else(|| {
+        Failure::Bad("this server doesn't read databases through workers".to_owned())
+    })
 }
 
 /// A failed read, in words for the person who set the connection up when
@@ -285,7 +286,7 @@ mod tests {
         kinetio::block_on(async {
             assert!(!is_on());
             let dsn = r#"{"workers":["a"],"driver":"mysql","dsn":"d"}"#;
-            assert!(matches!(tables(dsn).await, Err(Failure::NotHere(_))));
+            assert!(matches!(tables(dsn).await, Err(Failure::Bad(_))));
             through(&Pool::new(mimir_cluster::Options {
                 read_wait: std::time::Duration::from_millis(10),
                 ..Default::default()

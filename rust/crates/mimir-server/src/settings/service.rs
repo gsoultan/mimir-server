@@ -370,18 +370,15 @@ impl Settings {
         }
     }
 
-    /// The company's days off now, or why they can't be read; a query only
-    /// the Go server reads is passed to it, while there is one.
+    /// The company's days off now, or why they can't be read.
     async fn read_company_days_off(
         &self,
-        ctx: &Ctx,
+        _: &Ctx,
         c: &CompanyDaysOff,
     ) -> Result<(Vec<DayOff>, String)> {
         match company::read(&self.db, self.secrets.as_ref(), c).await {
             Ok(days) => Ok((days, String::new())),
             Err(Unread::Why(why)) => Ok((Vec::new(), why)),
-            Err(Unread::NotHere(why)) if self.alone.is_some() => Ok((Vec::new(), why)),
-            Err(Unread::NotHere(why)) => Err(pass_to_go(ctx, &why)),
             Err(Unread::Failed(e)) => Err(e),
         }
     }

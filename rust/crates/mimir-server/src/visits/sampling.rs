@@ -145,7 +145,7 @@ impl Visits {
     /// database's reason why not. Go's `sample.Fetch`.
     async fn sample(
         &self,
-        to: Fallback<'_>,
+        _: Fallback<'_>,
         src: Source<'_>,
         query: &str,
         plan: Plan,
@@ -162,11 +162,6 @@ impl Visits {
             Ok(_) => {}
             Err(source::Failure::Bad(msg)) => return Ok(Err(msg)),
             Err(source::Failure::TimedOut) => return Ok(Err("context deadline exceeded".into())),
-            Err(source::Failure::NotHere(why)) => {
-                return Err(to.pass(&format!(
-                    "Reading this database isn't served here yet ({why})."
-                )))
-            }
         }
         let Sampling {
             sampler, columns, ..

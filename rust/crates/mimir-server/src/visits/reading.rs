@@ -236,10 +236,9 @@ impl Visits {
     }
 
     /// Runs `query` read-only for up to `limit` rows, wanting two columns.
-    /// A database this server doesn't read is passed to the Go server.
     pub(super) async fn run_query(
         &self,
-        to: Fallback<'_>,
+        _: Fallback<'_>,
         driver: &str,
         dsn: &str,
         query: &str,
@@ -250,9 +249,6 @@ impl Visits {
             Ok(r) => Ok(Fetch::Rows((r.columns, r.rows))),
             Err(source::Failure::Bad(msg)) => Ok(Fetch::Failed(msg)),
             Err(source::Failure::TimedOut) => Ok(Fetch::Failed("context deadline exceeded".into())),
-            Err(source::Failure::NotHere(why)) => Err(to.pass(&format!(
-                "Reading this database isn't served here yet ({why})."
-            ))),
         }
     }
 

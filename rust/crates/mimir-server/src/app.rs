@@ -671,7 +671,6 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         c.proxies.clone(),
     )
     .serving(served)
-    .partly(connections::service::partly())
     .partly(datasets::service::partly())
     .partly(settings::service::partly())
     .partly(if s.alone() {

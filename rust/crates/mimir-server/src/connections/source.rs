@@ -6,28 +6,39 @@
 
 //! What a saved database connection can read, asked of the database itself
 //! through dbio's drivers: internal/dbsource's `Tables`, for PostgreSQL and
-//! MySQL. The catalog queries are the Go server's, run read-only, so both
-//! servers list the same tables, columns, keys, indexes and sizes.
+//! MySQL. The catalog queries run read-only.
 //!
 //! These are the team's own databases, not the server's: the catalog
 //! queries are the feature, as in Go, and nothing here touches the
 //! server's records (which go through stormbreaker).
 
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::LazyLock;
 use std::time::Duration;
+
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::CertificateDer;
+use rustls::RootCertStore;
 
 use serde::{Deserialize, Serialize};
 
 use super::conns;
 use super::fetch::{my_bad, my_connect_failed};
+use super::mydsn;
 use super::own::{OwnDatabase, OWN_DATABASE};
+use super::pgdsn;
+use crate::visits::zone::Zone;
 use crate::workers::remote;
 
 /// A wait bound on one look at a database (`dbsource.Timeout`).
 pub const TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 /// How long connecting may take (the Go dialer's 30 seconds).
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// What a SQLite database is refused with.
+pub const NO_SQLITE: &str = "SQLite databases can't be read by this server. Copy the table to PostgreSQL, MySQL or MariaDB, or export it as CSV and upload that.";
 
 const MAX_TABLES: usize = 500;
 /// The most rows one catalog query reads (`maxCatalog`).
@@ -64,9 +75,6 @@ pub struct Column {
 #[derive(Debug)]
 pub enum Failure {
     Bad(String),
-    /// Something only the Go server reads yet: a setting dbio's drivers
-    /// don't take, such as a libpq keyword or a named TLS config.
-    NotHere(String),
     /// A wait ran out.
     TimedOut,
 }
@@ -140,10 +148,8 @@ pub(super) async fn pg_conn(
     wait: Duration,
 ) -> Result<dbio_postgres::kinetio::Conn, Failure> {
     let connect_failed = |e: &dyn std::fmt::Display| Failure::Bad(format!("couldn't connect: {e}"));
-    let mut cfg: dbio_postgres::Config = dsn
-        .parse()
-        .map_err(|e: dbio_postgres::Error| Failure::NotHere(e.to_string()))?;
-    cfg.connect_timeout(CONNECT_TIMEOUT).io_timeout(Some(wait));
+    let mut cfg = pgdsn::config(dsn).map_err(Failure::Bad)?;
+    cfg.io_timeout(Some(wait));
     let mut conn = dbio_postgres::kinetio::Conn::connect_config(&cfg)
         .await
         .map_err(|e| connect_failed(&e))?;
@@ -163,18 +169,39 @@ pub(super) async fn pg_conn(
     Ok(conn)
 }
 
-/// A MySQL connection for reading, each wait bounded by `wait`, and
-/// whether its DSN asks for `parseTime`.
+/// A MySQL connection for reading, each wait bounded by `wait`, and the
+/// zone its times are read in when its string asks for them (`parseTime`).
 pub(super) async fn my_conn(
     dsn: &str,
     wait: Duration,
-) -> Result<(dbio_mysql::kinetio::Conn, bool), Failure> {
-    let (mut cfg, parse_time) = mysql_config(dsn)?;
-    cfg.io_timeout(Some(wait));
-    let conn = dbio_mysql::kinetio::Conn::connect_config(&cfg)
+) -> Result<(dbio_mysql::kinetio::Conn, Option<Zone>), Failure> {
+    let mut asked = mydsn::config(dsn).map_err(Failure::Bad)?;
+    let wait = asked.wait.map_or(wait, |w| w.min(wait));
+    asked.cfg.io_timeout(Some(wait));
+    let mut conn = dbio_mysql::kinetio::Conn::connect_config(&asked.cfg)
         .await
         .map_err(|e| my_connect_failed(&e))?;
-    Ok((conn, parse_time))
+    for statement in &asked.start {
+        conn.execute(statement.as_str(), &())
+            .await
+            .map_err(|e| my_connect_failed(&e))?;
+    }
+    Ok((conn, asked.times))
+}
+
+/// The file of roots this machine trusts, looked at once: a company's own
+/// authority is often among them. None, for the driver's own list, when
+/// there is none or the driver couldn't use every one in it.
+pub(super) fn trusted_roots() -> Option<PathBuf> {
+    static ROOTS: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+        let file = PathBuf::from(crate::tls::system_bundle()?);
+        let mut roots = RootCertStore::empty();
+        for cert in CertificateDer::pem_file_iter(&file).ok()? {
+            roots.add(cert.ok()?).ok()?;
+        }
+        (!roots.is_empty()).then_some(file)
+    });
+    ROOTS.clone()
 }
 
 /// Runs the catalog queries in one read-only transaction.
@@ -240,45 +267,13 @@ async fn read_catalog(
             }
             let _ = tx.rollback().await;
         }
-        other => return Err(Failure::NotHere(format!("driver {other}"))),
+        _ => return Err(no_tables()),
     }
     Ok(out)
 }
 
-/// A MySQL DSN, as go-sql-driver/mysql reads it, as dbio's settings.
-fn mysql_config(dsn: &str) -> Result<(dbio_mysql::Config, bool), Failure> {
-    let d = conns::parse_mysql(dsn).map_err(Failure::NotHere)?;
-    let mut cfg = dbio_mysql::Config::new();
-    match d.net.as_str() {
-        "unix" => {
-            cfg.socket(&d.addr);
-        }
-        "tcp" => {
-            let (host, port) = crate::gourl::split_host_port(&d.addr)
-                .map_err(|e| Failure::NotHere(format!("address {}: {e}", d.addr)))?;
-            let port: u16 = port
-                .parse()
-                .map_err(|_| Failure::NotHere(format!("address {}: port", d.addr)))?;
-            cfg.host(host, port);
-        }
-        other => return Err(Failure::NotHere(format!("network {other}"))),
-    }
-    // go-sql-driver's tls: true checks the certificate and the name,
-    // skip-verify and preferred check neither.
-    let ssl = match d.tls.as_str() {
-        "true" => dbio_mysql::SslMode::VerifyIdentity,
-        "skip-verify" => dbio_mysql::SslMode::Required,
-        "preferred" => dbio_mysql::SslMode::Preferred,
-        "" | "false" => dbio_mysql::SslMode::Disabled,
-        other => return Err(Failure::NotHere(format!("tls={other}"))),
-    };
-    cfg.user(&d.user)
-        .password(&d.passwd)
-        .database(&d.db_name)
-        .ssl_mode(ssl)
-        .connect_timeout(CONNECT_TIMEOUT)
-        .io_timeout(Some(TIMEOUT));
-    Ok((cfg, d.parse_time))
+fn no_tables() -> Failure {
+    Failure::Bad("only databases have tables".to_owned())
 }
 
 /// How a query names schema.table: the bare name in PostgreSQL's public
@@ -339,8 +334,11 @@ pub async fn tables(
     if driver == conns::REMOTE {
         return remote::tables(dsn).await;
     }
+    if driver == "sqlite" {
+        return Err(Failure::Bad(NO_SQLITE.to_owned()));
+    }
     let Some(c) = catalog(driver) else {
-        return Err(Failure::NotHere(format!("driver {driver}")));
+        return Err(no_tables());
     };
     if dsn.trim().is_empty() {
         return Err(Failure::Bad("the connection is empty".to_owned()));
@@ -448,16 +446,5 @@ mod tests {
         assert_eq!(table_name("", "t"), "t");
         assert_eq!(table_name("public", "t"), "t");
         assert_eq!(table_name("sales", "t"), "sales.t");
-    }
-
-    #[test]
-    fn mysql_settings_from_a_dsn() {
-        assert!(mysql_config("u:p@tcp(db:3306)/shop?tls=true").is_ok());
-        assert!(mysql_config("u:p@unix(/tmp/m.sock)/shop").is_ok());
-        assert!(matches!(
-            mysql_config("u:p@tcp6(db)/shop"),
-            Err(Failure::NotHere(_))
-        ));
-        assert!(matches!(mysql_config("junk"), Err(Failure::NotHere(_))));
     }
 }

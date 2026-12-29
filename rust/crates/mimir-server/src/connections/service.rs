@@ -6,10 +6,11 @@
 
 //! `ConnectionService`, answered as internal/api's connections.go answers
 //! it: listing, viewing, making, changing and deleting saved connections,
-//! reading a pasted connection string, and trying a PostgreSQL or MySQL
-//! database and listing its tables through dbio. The rest that reaches an
-//! outside source (SQLite files, databases read through workers, storage,
-//! web APIs, queries) is passed to the Go server.
+//! reading a pasted connection string, trying what a connection leads to,
+//! and listing a database's tables and trying queries on it. PostgreSQL and
+//! MySQL databases are read through dbio, here or by a worker. SQLite files
+//! aren't read: such a connection stays listed and can be deleted, and
+//! making, changing or trying one says what to do instead.
 
 use std::rc::Rc;
 
@@ -23,14 +24,13 @@ use super::check;
 use super::conns::{self, REMOTE};
 use super::fetch;
 use super::own;
-use super::source;
+use super::source::{self, NO_SQLITE};
 use super::store::{self, Connection, Delete, New, Write};
 use super::webapi;
 use super::{summary, Settings};
 use crate::accounts::service::{actor, clean_name, timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal};
 use crate::db::Database;
-use crate::front::pass_to_go;
 use crate::secret::SecretBox;
 use crate::storage;
 use crate::text::go_quote;
@@ -173,6 +173,7 @@ impl Connections {
         let p = caller(&ctx)?;
         let name = clean_name("connection", &req.name)?;
         let kind = req.kind.as_str();
+        readable(kind)?;
         let settings = clean_connection(kind, req.settings.as_ref(), &req.secret)?;
         let db = self.db().await?;
         self.check_via(&db, &settings.via).await?;
@@ -211,6 +212,7 @@ impl Connections {
         let p = caller(&ctx)?;
         let db = self.db().await?;
         let mut c = self.owned(&db, p, &req.id).await?;
+        readable(&c.kind)?;
         c.name = clean_name("connection", &req.name)?;
         if !req.keep_secret {
             c.secret = req.secret.clone();
@@ -310,7 +312,7 @@ impl Connections {
         }
         let (driver, dsn) = conns::source(&c.kind, &c.settings, &c.secret);
         self.check_source(&driver, &dsn)?;
-        let tables = match self.tables(&ctx, &driver, &dsn).await? {
+        let tables = match self.tables(&driver, &dsn).await {
             Ok(t) => t,
             Err(msg) => return Err(invalid(&sentence(&msg))),
         };
@@ -431,16 +433,10 @@ impl Connections {
         if query.is_empty() {
             return Err(invalid("Write or build a query first."));
         }
-        if !fetch::reads(&driver) {
-            return Err(pass_to_go(
-                &ctx,
-                "Reading this kind of database isn't served here yet.",
-            ));
-        }
         let own = self.db.url().and_then(own::OwnDatabase::new);
         let p = match fetch::preview(&driver, &dsn, own.as_ref(), query).await {
             Ok(p) => p,
-            Err(f) => return Err(self.query_failed(&ctx, f)),
+            Err(f) => return Err(query_failed(f)),
         };
         Ok(pb::PreviewQueryResponse {
             columns: p
@@ -473,14 +469,14 @@ impl Connections {
         if query.is_empty() {
             return Err(invalid("Write or build a query first."));
         }
-        let tables = match self.tables(&ctx, &driver, &dsn).await? {
+        let tables = match self.tables(&driver, &dsn).await {
             Ok(t) => t,
             Err(msg) => return Err(invalid(&sentence(&msg))),
         };
         let own = self.db.url().and_then(own::OwnDatabase::new);
         let plan = match check::explain(&driver, &dsn, own.as_ref(), query, &tables).await {
             Ok(p) => p,
-            Err(f) => return Err(self.query_failed(&ctx, f)),
+            Err(f) => return Err(query_failed(f)),
         };
         let tips = check::advise(&check::Advice {
             driver: &remote::dialect(&driver, &dsn),
@@ -517,22 +513,9 @@ impl Connections {
         })
     }
 
-    /// Go's `mapQuery`: a reason people can act on, or the Go server.
-    fn query_failed(&self, ctx: &Ctx, f: source::Failure) -> Error {
-        match f {
-            source::Failure::Bad(msg) => invalid(&sentence(&msg)),
-            source::Failure::TimedOut => invalid("The database took too long to answer."),
-            source::Failure::NotHere(why) => pass_to_go(
-                ctx,
-                &format!("Reading this database isn't served here yet ({why})."),
-            ),
-        }
-    }
-
     /// Go's `TestConnection`: connects and says what it found. A connection
     /// that doesn't work is a result, not an error, so people can read
-    /// why. Databases read through workers and SQLite files are still
-    /// tried by the Go server.
+    /// why.
     async fn test_connection(
         &self,
         ctx: Ctx,
@@ -562,14 +545,14 @@ impl Connections {
             let (_, dsn) = conns::source(&kind, &settings, &secret);
             match webapi::fetch(&dsn, path, webapi::MAX_ROWS, 1).await {
                 Ok(answer) => Ok(read_api(answer)),
-                Err(source::Failure::Bad(why) | source::Failure::NotHere(why)) => Err(why),
+                Err(source::Failure::Bad(why)) => Err(why),
                 Err(source::Failure::TimedOut) => Err("the API took too long to answer".into()),
             }
         } else if conns::is_database(&kind) {
             let (driver, dsn) = conns::source(&kind, &settings, &secret);
             self.check_source(&driver, &dsn)?;
-            self.tables(&ctx, &driver, &dsn)
-                .await?
+            self.tables(&driver, &dsn)
+                .await
                 .map(|t| read_tables(t.len()))
         } else {
             return Err(invalid("Choose what to connect."));
@@ -589,32 +572,18 @@ impl Connections {
         Ok(res)
     }
 
-    /// The tables a PostgreSQL or MySQL database lists, read here through
-    /// dbio; `Ok(Err(why))` when it can't be read, in words for people. A
-    /// database this server doesn't read yet goes to the Go server.
+    /// The tables a database lists, or why it can't be read, in words for
+    /// people.
     async fn tables(
         &self,
-        ctx: &Ctx,
         driver: &str,
         dsn: &str,
-    ) -> Result<std::result::Result<Vec<source::Table>, String>> {
-        if !fetch::reads(driver) {
-            return Err(pass_to_go(
-                ctx,
-                "Reading this kind of database isn't served here yet.",
-            ));
-        }
+    ) -> std::result::Result<Vec<source::Table>, String> {
         let own = self.db.url().and_then(own::OwnDatabase::new);
         match source::tables(driver, dsn, own.as_ref()).await {
-            Ok(t) => Ok(Ok(t)),
-            Err(source::Failure::Bad(msg)) => Ok(Err(msg)),
-            Err(source::Failure::TimedOut) => {
-                Ok(Err("the database took too long to answer".into()))
-            }
-            Err(source::Failure::NotHere(why)) => Err(pass_to_go(
-                ctx,
-                &format!("Reading this database isn't served here yet ({why})."),
-            )),
+            Ok(t) => Ok(t),
+            Err(source::Failure::Bad(msg)) => Err(msg),
+            Err(source::Failure::TimedOut) => Err("the database took too long to answer".into()),
         }
     }
 
@@ -807,19 +776,27 @@ fn connection_proto(c: &Connection, uses: usize) -> pb::SavedConnection {
     }
 }
 
+/// Refuses a kind of connection nothing here reads. Those made before stay
+/// listed.
+fn readable(kind: &str) -> Result<()> {
+    if kind == "sqlite" {
+        return Err(invalid(NO_SQLITE));
+    }
+    Ok(())
+}
+
+/// Go's `mapQuery`: why a query failed, for people.
+fn query_failed(f: source::Failure) -> Error {
+    match f {
+        source::Failure::Bad(msg) => invalid(&sentence(&msg)),
+        source::Failure::TimedOut => invalid("The database took too long to answer."),
+    }
+}
+
 /// The paths of the methods served, for the front.
 pub fn paths(svc: &grpcx::Service<ConnectionService>) -> Vec<String> {
     svc.methods()
         .into_iter()
-        .map(|m| format!("/{}/{m}", ConnectionService::NAME))
-        .collect()
-}
-
-/// The methods served here for some requests only, the rest passed to the
-/// Go server (see [`crate::front::Front::partly`]).
-pub fn partly() -> Vec<String> {
-    ["ListTables", "TestConnection", "PreviewQuery", "CheckQuery"]
-        .iter()
         .map(|m| format!("/{}/{m}", ConnectionService::NAME))
         .collect()
 }

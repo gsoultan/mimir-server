@@ -10,15 +10,18 @@
 //! Listing, viewing, making, changing and deleting them, and reading a
 //! pasted connection string, are served here, as are testing storage and
 //! web APIs, and testing, listing tables, building, checking and previewing
-//! queries on PostgreSQL and MySQL databases. SQLite files and databases
-//! read through workers are passed to the Go server.
+//! queries on PostgreSQL and MySQL databases, here or through workers.
+//! Connections to SQLite files stay listed, but nothing reads them.
 
 pub mod build;
 pub mod check;
 pub mod conns;
 pub mod fetch;
+mod govalue;
 pub mod json;
+mod mydsn;
 pub mod own;
+mod pgdsn;
 pub mod service;
 pub mod source;
 pub mod store;

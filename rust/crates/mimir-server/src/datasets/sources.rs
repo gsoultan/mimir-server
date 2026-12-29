@@ -24,7 +24,6 @@ use super::store::Use;
 use crate::accounts::service::timestamp;
 use crate::auth::{self, internal, Principal};
 use crate::connections::{conns, fetch, own, source};
-use crate::front::pass_to_go;
 use crate::text::go_quote;
 
 /// Go's `training.MaxRows`: the most rows a dataset holds.
@@ -226,11 +225,10 @@ impl Datasets {
     }
 
     /// Go's `fetchUpTo`: a query read for a dataset, up to `limit` rows,
-    /// never from the server's own database or files. PostgreSQL, MySQL and
-    /// web APIs are read here; the rest by the Go server.
+    /// never from the server's own database or files.
     pub(crate) async fn fetch(
         &self,
-        ctx: &Ctx,
+        _: &Ctx,
         conn: &pb::Connection,
         query: &str,
         limit: usize,
@@ -252,10 +250,6 @@ impl Datasets {
             Ok(r) => Ok(r),
             Err(source::Failure::Bad(msg)) => Err(invalid(msg)),
             Err(source::Failure::TimedOut) => Err(invalid("context deadline exceeded")),
-            Err(source::Failure::NotHere(why)) => Err(pass_to_go(
-                ctx,
-                &format!("Reading this database isn't served here yet ({why})."),
-            )),
         }
     }
 
