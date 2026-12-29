@@ -78,7 +78,8 @@ pub fn history(h: Vec<pb::EpochResult>) -> Vec<Epoch> {
         .collect()
 }
 
-fn column(c: &Column) -> pb::Column {
+/// A column, for the wire.
+pub fn column(c: &Column) -> pb::Column {
     pb::Column {
         name: c.name.clone(),
         kind: c.kind.clone(),
@@ -93,7 +94,8 @@ fn column(c: &Column) -> pb::Column {
     }
 }
 
-fn column_back(c: pb::Column) -> Column {
+/// The same, back.
+pub fn column_back(c: pb::Column) -> Column {
     Column {
         name: c.name,
         kind: c.kind,

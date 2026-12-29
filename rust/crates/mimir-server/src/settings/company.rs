@@ -18,6 +18,7 @@ use crate::auth::internal;
 use crate::connections::{conns, fetch, own, source, store as saved};
 use crate::csv;
 use crate::db::Database;
+use crate::log;
 use crate::secret::SecretBox;
 
 /// How long the query may take.
@@ -78,7 +79,7 @@ async fn query(
         .ok_or_else(|| Unread::Why("The connection the company's days off are read through is gone. Pick another one in Settings.".into()))?;
     drop(at);
     let (driver, dsn) = conns::source(&conn.kind, &conn.settings, &conn.secret);
-    if driver != "postgres" && driver != "mysql" {
+    if !fetch::reads(&driver) {
         return Err(Unread::NotHere(
             "Reading this kind of database isn't served here yet.".into(),
         ));
@@ -126,7 +127,7 @@ pub async fn now(db: &Database, secrets: Option<&SecretBox>) -> Vec<DayOff> {
             Unread::Why(why) | Unread::NotHere(why) => why,
             Unread::Failed(e) => e.message,
         };
-        eprintln!("company days off: can't read them: {why}");
+        log::warn("company days off: can't read them", &[("why", why.into())]);
         Vec::new()
     })
 }

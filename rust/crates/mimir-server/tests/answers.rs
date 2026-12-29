@@ -20,6 +20,7 @@
 mod common;
 mod taught;
 
+use base64::prelude::{Engine as _, BASE64_STANDARD};
 use common::*;
 use serde_json::{json, Value};
 use taught::{both, both_near, taught, version, Taught};
@@ -377,6 +378,78 @@ fn the_smallest_changes_that_flip_an_answer_are_found() {
         }
     }
     assert!(found > 5, "{found}");
+}
+
+#[test]
+fn a_browser_gets_the_models_it_may_have() {
+    let Some(b) = bench() else { return };
+    let get = "ModelService/GetDeviceModel";
+    let mut t = b.taught("table-knn").unwrap();
+    let ask = json!({"id": t.row.id});
+    let no = b.refused(get, ask.clone());
+    assert!(
+        no.starts_with("This model runs on the server only."),
+        "{no}"
+    );
+    t.row.on_device = true;
+    t.row.update(&b.db).unwrap();
+    let (_, m) = b.call(get, ask.clone());
+    let weights = BASE64_STANDARD
+        .decode(m["weights"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(taught::sum(&weights), t.row.sha256);
+    assert_eq!(m["model"]["id"], json!(t.row.id));
+    let refusals = [
+        ("language-model", 1, "Language models"),
+        ("speech-to-text", 1, "Speech to text models"),
+        ("pull-details", 1, "Models that pull details"),
+        ("table-knn", 60 << 20, "This model is 60 MB"),
+    ];
+    for (kind, size, why) in refusals {
+        t.row.architecture = kind.into();
+        t.row.size_bytes = size;
+        t.row.update(&b.db).unwrap();
+        let no = b.refused(get, ask.clone());
+        assert!(no.starts_with(why), "{no}");
+    }
+}
+
+#[test]
+fn an_example_is_picked_of_a_photo_tables_rows() {
+    let Some(b) = bench() else { return };
+    let (Some(mut t), Some(zip)) = (b.taught("photo-table"), taught::file("photo-table.data.gz"))
+    else {
+        return;
+    };
+    let about = taught::file("photo-table.json.gz").unwrap();
+    let about: Value = serde_json::from_slice(&about).unwrap();
+    let mut data = dataset(&b.team.id, "Photos", 4, "2026-03-01T00:00:00Z");
+    data.target = about["target"].as_str().unwrap().into();
+    data.insert(&b.db).unwrap();
+    let mut job = run_on(&b.team.id, &data.id, 3);
+    job.insert(&b.db).unwrap();
+    t.row.job_id = job.id.clone();
+    t.row.update(&b.db).unwrap();
+    let dir = test_data().join("datasets");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("{}.zip", data.id));
+    std::fs::write(&file, zip).unwrap();
+    let get = "ModelService/GetModelExample";
+    let ask = json!({"modelId": t.row.id});
+    let e = b.ours(get, ask.clone());
+    let answer = json!(e["answer"].as_str().unwrap());
+    assert!(json!(t.row.labels).as_array().unwrap().contains(&answer));
+    let columns = t.row.columns.as_array().unwrap();
+    let read: Vec<&str> = columns
+        .iter()
+        .filter(|c| c["kind"] != "photo")
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    let fields = e["fields"].as_object().unwrap();
+    assert!(!fields.is_empty() && fields.keys().all(|k| read.contains(&k.as_str())));
+    std::fs::write(&file, b"no zip").unwrap();
+    let why = b.refused(get, ask);
+    assert_eq!(why, "Something went wrong on the server. Please try again.");
 }
 
 #[test]

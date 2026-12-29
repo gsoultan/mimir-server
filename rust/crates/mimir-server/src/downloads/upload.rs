@@ -87,7 +87,7 @@ pub fn uploader(p: &Principal) -> String {
 }
 
 /// Go's `megabytes`: a size for people: 256 MB, 2 GB.
-fn megabytes(n: u64) -> String {
+pub(super) fn megabytes(n: u64) -> String {
     if n >= 1 << 30 && n.is_multiple_of(1 << 30) {
         return format!("{} GB", n >> 30);
     }
@@ -141,6 +141,11 @@ impl Uploads {
             .get(id)
             .filter(|w| w.owner == owner && w.since.elapsed() < KEPT_FOR)?;
         waiting.remove(id).map(|w| w.upload)
+    }
+
+    /// The largest file taken.
+    pub fn most(&self) -> u64 {
+        self.most
     }
 
     /// Removes the uploads that have waited for `age`.

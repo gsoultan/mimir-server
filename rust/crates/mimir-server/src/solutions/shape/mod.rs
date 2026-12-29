@@ -41,6 +41,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+pub use self::cells::number;
 pub use self::people::COMPANY_DAYS_OFF;
 pub use self::ready::shape_name;
 pub use self::timeline::Expanded;

@@ -30,6 +30,7 @@ use crate::datasets::archs::{PHOTO_TABLE, TABLE};
 use crate::datasets::{fixes, store as datasets};
 use crate::db::Database;
 use crate::files;
+use crate::log;
 use crate::models::event::{emit_in, Json};
 use crate::models::service::{week, Week, QUALITY_MIN_FEEDBACK};
 use crate::models::store as models;
@@ -66,7 +67,7 @@ pub type Local<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 
 /// Teaches a model again when an alert about it fires, with no person
 /// there: the way in to teaching for the checks, so they can be tested
-/// without it. [`crate::models::teach::Teaching`] is the real one.
+/// without it. [`crate::again::Again`] is the real one.
 pub trait Relearn {
     /// Queues a pass for `m`; `why` is what the alert found, for the
     /// pass's note. The error is what to tell its owners.
@@ -116,12 +117,12 @@ impl Checks {
         while every.beat(&stop).await {
             let now = Utc::now();
             for (what, done) in [
-                ("quality check", stop.or(self.quality(now)).await),
-                ("data check", stop.or(self.questions(now)).await),
+                ("quality: check", stop.or(self.quality(now)).await),
+                ("data: check", stop.or(self.questions(now)).await),
             ] {
                 match done {
                     Some(Ok(())) => {}
-                    Some(Err(e)) => eprintln!("{what}: {}", e.message),
+                    Some(Err(e)) => log::error(what, &[("error", e.message.as_str().into())]),
                     None => return,
                 }
             }
@@ -198,11 +199,14 @@ impl Checks {
         ];
         event.extend(taught.map(|t| ("retrain", t.json())));
         emit_in(db, team(m), "model.accuracy_dropped", event).await;
-        eprintln!(
-            "model accuracy dropped: model {} got {:.3} right this week, {:.3} when trained",
-            m.id,
-            q.accuracy(),
-            m.accuracy
+        log::warn(
+            "model accuracy dropped",
+            &[
+                ("model_id", (&m.id).into()),
+                ("week_accuracy", q.accuracy().into()),
+                ("trained_accuracy", m.accuracy.into()),
+                ("feedback", q.feedback.into()),
+            ],
         );
     }
 
@@ -218,7 +222,13 @@ impl Checks {
         ids.dedup();
         for id in ids {
             if let Err(e) = self.questions_of(&db, id, now).await {
-                eprintln!("data check: model {id}: {}", e.message);
+                log::warn(
+                    "data check",
+                    &[
+                        ("model_id", id.into()),
+                        ("error", e.message.as_str().into()),
+                    ],
+                );
             }
         }
         Ok(())
@@ -313,9 +323,9 @@ impl Checks {
         })
         .await;
         done.unwrap_or_else(|e| {
-            eprintln!(
-                "data check: couldn't read the examples of model {}: {e}",
-                m.id
+            log::warn(
+                "data check: couldn't read the examples",
+                &[("model_id", (&m.id).into()), ("error", e.into())],
             );
             Vec::new()
         })
@@ -372,10 +382,13 @@ impl Checks {
         ];
         event.extend(taught.map(|t| ("retrain", t.json())));
         emit_in(db, team(m), "model.data_changed", event).await;
-        eprintln!(
-            "model questions changed: model {}, {} columns, {asked} questions",
-            m.id,
-            big.len()
+        log::warn(
+            "model questions changed",
+            &[
+                ("model_id", (&m.id).into()),
+                ("columns", big.len().into()),
+                ("questions", asked.into()),
+            ],
         );
     }
 
@@ -409,7 +422,13 @@ impl Checks {
         let r = match self.teach.relearn(m, why).await {
             Ok(r) => r,
             Err(e) => {
-                eprintln!("retrain on alert: model {}: {}", m.id, e.message);
+                log::warn(
+                    "retrain on alert",
+                    &[
+                        ("model_id", (&m.id).into()),
+                        ("error", e.message.as_str().into()),
+                    ],
+                );
                 let msg = if e.is(Code::INTERNAL) {
                     "it couldn't start"
                 } else {
@@ -425,7 +444,13 @@ impl Checks {
         };
         let when = now.to_rfc3339_opts(SecondsFormat::Secs, true);
         if let Err(e) = settings::set(db, None, &key, &when).await {
-            eprintln!("retrain on alert: keep when: model {}: {}", m.id, e.message);
+            log::warn(
+                "retrain on alert: keep when",
+                &[
+                    ("model_id", (&m.id).into()),
+                    ("error", e.message.as_str().into()),
+                ],
+            );
         }
         let how = match r.from {
             LearnsFrom::Fetched(rows) => format!("from its {rows} rows fetched just now"),

@@ -5,8 +5,8 @@
 // at the root of this repository.
 
 //! A solution's results over plain HTTP: its first API, which gives them as
-//! CSV, JSON or Excel files, as internal/api/solutionsbuilt.go does, and the
-//! standard one under /api/v2, as internal/api/solutionapi.go does.
+//! CSV, JSON, Excel or PDF files, as internal/api/solutionsbuilt.go does,
+//! and the standard one under /api/v2, as internal/api/solutionapi.go does.
 
 use std::collections::HashMap;
 use std::io;
@@ -25,6 +25,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 use super::excel::Workbook;
 use super::fields::{self, Field, Saved};
 use super::reply::{file_name, json_value, Body, Make, Reply};
+use super::report::{About, Report};
 use crate::auth::{failed_precondition, internal, Principal};
 use crate::connections::json::{self, Json};
 use crate::csv::Record;
@@ -33,9 +34,11 @@ use crate::scorings::models::JOB_SUCCEEDED;
 use crate::settings::gojson::{quote, Obj};
 use crate::settings::store as settings;
 use crate::solutions::calls::Solved;
+use crate::solutions::cond::eq_fold;
 use crate::solutions::lookup::cell;
 use crate::solutions::plan::COL_PROBLEM;
 use crate::solutions::service::{no_run, run_proto, Solutions};
+use crate::solutions::shape::shape_name;
 use crate::solutions::sources::MAX_CSV_BYTES;
 use crate::solutions::steps;
 use crate::solutions::store::{self, Solution};
@@ -210,7 +213,42 @@ async fn download(
                 body,
             ))
         }
+        "pdf" => {
+            let (header, rows) = open(path).await?;
+            let about = about(sol, run, all, &header);
+            let body = Body::Made(Box::new(Report::new(about, header, rows)));
+            Ok(Reply::download(
+                "application/pdf",
+                &format!("{name}.pdf"),
+                body,
+            ))
+        }
         _ => Err(Error::new(Code::INVALID, "Ask for csv, json, xlsx or pdf.")),
+    }
+}
+
+/// What a report of a run says besides its rows. A summary's first sum and
+/// the number a ranking goes by get bars.
+fn about(sol: &Solution, run: &tables::SolutionRun, all: bool, header: &[String]) -> About {
+    let result = &sol.steps()["result"];
+    let shape = steps::s(result, "shape");
+    let by = steps::s(result, "by");
+    About {
+        title: sol.row.name.clone(),
+        about: sol.row.about.clone(),
+        shape: match shape_name(&shape) {
+            _ if all => "every row with all its answers".into(),
+            name => name.unwrap_or_default().into(),
+        },
+        read: run.rows,
+        results: run.results,
+        failed: run.failed,
+        made: run.end_time.unwrap_or_else(chrono::Utc::now),
+        bar: match shape.as_str() {
+            "summary" if !all => Some(1),
+            "ranked" if !all => header.iter().position(|h| eq_fold(h, &by)),
+            _ => None,
+        },
     }
 }
 

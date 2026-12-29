@@ -10,12 +10,11 @@
 
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use kakarot::grpcx;
 use kakarot::{Code, Ctx, Error, Result};
-use kinetio::sync::mpsc;
 use kinetio_http::Shutdown;
 use mimir_api::mimir::v1 as pb;
 
@@ -23,6 +22,7 @@ use super::service::{caller, endpoint, Settings};
 use super::store;
 use crate::accounts::service::{timestamp, SettingsService};
 use crate::auth;
+use crate::background::Kick;
 use crate::log;
 use crate::start::boot::Ready;
 use crate::update::version::bare;
@@ -58,8 +58,7 @@ pub struct Upkeep {
     updater: Option<Arc<Updater>>,
     auto: AtomicBool,
     /// Asks [`Settings::run_updates`] to look now.
-    kick: mpsc::Sender<()>,
-    kicked: Mutex<Option<mpsc::Receiver<()>>>,
+    kick: Kick,
     /// Set when the server is to start again on a new version.
     restart: Arc<AtomicBool>,
 }
@@ -80,12 +79,10 @@ impl Upkeep {
     }
 
     fn new(updater: Option<Updater>, auto: bool, restart: Arc<AtomicBool>) -> Upkeep {
-        let (kick, kicked) = mpsc::channel(1);
         Upkeep {
             updater: updater.map(Arc::new),
             auto: AtomicBool::new(auto),
-            kick,
-            kicked: Mutex::new(Some(kicked)),
+            kick: Kick::default(),
             restart,
         }
     }
@@ -264,8 +261,7 @@ impl Settings {
         drop(db);
         upkeep.auto.store(auto, Ordering::Relaxed);
         let what = if auto {
-            // Full when it was asked already and hasn't looked yet.
-            let _ = upkeep.kick.try_send(());
+            upkeep.kick.kick();
             "on: new versions are installed as they come out"
         } else {
             "off: new versions are installed only when someone presses Update"
@@ -280,23 +276,18 @@ impl Settings {
 
     /// Installs new versions as they come out while automatic updates are
     /// on: it looks soon after start and when they are turned on, then
-    /// every `interval`. It ends when the server restarts on a new version,
-    /// and at once when another core runs it already.
+    /// every `interval`. It ends when the server restarts on a new version.
+    /// One loop of a server runs it.
     pub async fn run_updates(&self, interval: Duration) {
         let Some(upkeep) = &self.upkeep else {
             return;
         };
-        let kicked = upkeep
-            .kicked
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        let (Some(updater), Some(mut kicked)) = (&upkeep.updater, kicked) else {
+        let Some(updater) = &upkeep.updater else {
             return;
         };
         let mut wait = FIRST_LOOK;
         loop {
-            let _ = kinetio::time::timeout(wait, kicked.recv()).await;
+            let _ = kinetio::time::timeout(wait, upkeep.kick.kicked()).await;
             wait = interval;
             if upkeep.auto() && self.update_now(updater).await {
                 return;

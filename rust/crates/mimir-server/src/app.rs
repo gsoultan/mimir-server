@@ -18,6 +18,7 @@ use kinetio_http::Service;
 use mimir_runtime::Cancel;
 
 use crate::accounts::service::{Accounts, Recorder};
+use crate::again::{Again, Turns};
 use crate::asking::{Engine, Options, Ready as Asked, Shelf};
 use crate::auth::Guard;
 use crate::background::Queue;
@@ -124,6 +125,8 @@ pub struct Shared {
     pub intake: Arc<Intake>,
     /// Wakes the runner of scorings, and cuts one short.
     pub scorings: Queue,
+    /// Which models are being given newer examples.
+    pub turns: Turns,
     /// The same for the runner of solutions.
     pub solutions: Queue,
     /// The same for the loop that makes visit plans.
@@ -231,6 +234,7 @@ impl Shared {
             metrics_token: String::new(),
             intake: Arc::default(),
             scorings: Queue::new(),
+            turns: Turns::default(),
             solutions: Queue::new(),
             plans: Queue::new(),
             documents: documents::Together::default(),
@@ -309,6 +313,7 @@ impl Shared {
                 required: cfg.require_signed_models,
             })),
             scorings: Queue::new(),
+            turns: Turns::default(),
             solutions: Queue::new(),
             plans: Queue::new(),
             documents: documents::Together::default(),
@@ -380,15 +385,19 @@ impl Core {
                 .map(|w| w.hello.version.clone())
                 .collect()
         };
-        Settings::new(
+        let settings = Settings::new(
             self.db.clone(),
             self.record.clone(),
             s.secrets.clone(),
             s.data.clone(),
         )
-        .first_owner(self.accounts.clone(), s.opening.clone())
         .upkeep(s.upkeep.clone())
-        .worker_versions(Rc::new(versions))
+        .worker_versions(Rc::new(versions));
+        if s.alone() {
+            settings.alone(self.accounts.clone(), s.opening.clone())
+        } else {
+            settings
+        }
     }
 
     fn scrape(&self) -> Option<Scrape> {
@@ -495,6 +504,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let trained = Models::new(db.clone(), data.clone(), record());
     trained.add_dataset_calls(&sets);
     let model_calls = trained.service(guard);
+    predict::device::add_calls(&model_calls, &trained);
     let training = trained.training_service(guard);
     let asks = Asks::new(c);
     let asked = asks.service(guard);
@@ -510,7 +520,9 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         // queue of runs: the Go server's, while there is one behind this.
         fleet.add_model_calls(&model_calls);
         Training::new(c).add_calls(&training);
+        Again::new(c).add_calls(&model_calls, &sets);
         training::settings::add_calls(&accounts.settings, config.clone(), s.clone());
+        settings::database::add_calls(&accounts.settings, config.clone(), c.log.clone());
         asks.add_model_calls(&model_calls, &trained);
         // So are the models loaded to answer with.
         let upkeep = models::upkeep::Upkeep {
@@ -597,6 +609,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     if s.alone() {
         files = files
             .uploads(s.uploads.clone())
+            .again(Again::new(c))
             .solved(c.solutions().beside(s.solutions.clone()));
         plain = downloads::serves_all;
     }

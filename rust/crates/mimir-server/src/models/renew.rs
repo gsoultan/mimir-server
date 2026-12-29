@@ -6,8 +6,8 @@
 
 //! Newer example files for a model, as internal/api's renew.go answers
 //! for them: `DatasetService`'s ListExampleFiles and SetRenewal, and what
-//! SetRetrainOnAlert asks of a model. Teaching a model from a newer file
-//! needs the trainer and stays with the Go server.
+//! SetRetrainOnAlert asks of a model. [`crate::again`] teaches a model from
+//! a newer file.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -46,11 +46,12 @@ const MAX_RENEW_EVERY: i64 = 366 * 24 * 3600;
 const FILE_USES: [&str; 3] = ["ask", "replace", "add"];
 
 /// Go's `renewSource`: where a model's examples come from.
-#[derive(Default)]
-pub(super) struct Source {
+pub(crate) struct Source {
+    /// The run that made the version answering now.
+    pub(crate) job: tables::TrainingJob,
     /// The run that taught the model's first version.
-    root: Option<tables::TrainingJob>,
-    pub(super) data: Option<tables::Dataset>,
+    pub(crate) root: tables::TrainingJob,
+    pub(crate) data: tables::Dataset,
 }
 
 /// Go's `source`: how a model's examples arrive.
@@ -65,7 +66,7 @@ fn source(d: &tables::Dataset) -> &'static str {
 }
 
 /// Go's `kindWord`.
-fn kind_word(k: i32) -> &'static str {
+pub(crate) fn kind_word(k: i32) -> &'static str {
     match k {
         PHOTOS | PHOTO_TABLE | BOXES => "photos",
         SOUNDS => "sounds",
@@ -81,13 +82,13 @@ impl Models {
     /// Go's `renewable`: where a model's examples come from, and why a
     /// newer file can't renew them (Go's FailedPrecondition), when it
     /// can't. A server failure is the error.
-    pub(super) async fn renewable(
+    pub(crate) async fn renewable(
         &self,
         db: &AsyncPgDb,
         m: &tables::MlModel,
         reg: &Registry,
-    ) -> Result<(Source, Option<String>)> {
-        let no = |why: &str| Ok((Source::default(), Some(why.to_owned())));
+    ) -> Result<(Option<Source>, Option<String>)> {
+        let no = |why: &str| Ok((None, Some(why.to_owned())));
         let a = reg.lookup(&m.architecture);
         if m.job_id.is_empty() {
             return no(
@@ -150,10 +151,11 @@ impl Models {
             );
         };
         let (driver, kind) = (d.driver.clone(), d.kind);
-        let src = Source {
-            root: Some(root),
-            data: Some(d),
-        };
+        let src = Some(Source {
+            job: j,
+            root,
+            data: d,
+        });
         if driver == STORAGE {
             return Ok((
                 src,
@@ -189,7 +191,7 @@ impl Models {
     ) -> Option<String> {
         match self.renewable(db, m, reg).await {
             Ok((src, None)) => {
-                let kind = src.data.as_ref().map_or(0, |d| d.kind);
+                let kind = src.map_or(0, |src| src.data.kind);
                 if kind == TABLE {
                     None
                 } else {
@@ -200,7 +202,7 @@ impl Models {
                     ))
                 }
             }
-            Ok((src, Some(_))) if src.data.as_ref().is_some_and(|d| !d.driver.is_empty()) => None,
+            Ok((Some(src), Some(_))) if !src.data.driver.is_empty() => None,
             Ok((_, Some(why))) => Some(why),
             Err(e) => Some(e.message),
         }
@@ -226,7 +228,7 @@ impl Models {
             res.renewable = false;
             res.reason = why;
         }
-        if let Some(d) = &src.data {
+        if let Some(d) = src.as_ref().map(|src| &src.data) {
             res.source = source(d).to_owned();
             res.kind = dataset_kind(d.kind);
             if !d.driver.is_empty() && p.can(DATABASE_QUERY) && p.can(MODELS_WRITE) {
@@ -235,7 +237,7 @@ impl Models {
                 res.answer_column = d.target.clone();
             }
         }
-        let Some(root) = src.root else {
+        let Some(Source { root, .. }) = src else {
             return Ok(res);
         };
         let files = store::example_files(&db, &m.id, 50).await?;
