@@ -20,6 +20,7 @@ pub mod forecast;
 pub mod gosort;
 pub mod history;
 pub mod offers;
+pub mod plan;
 pub mod proof;
 pub mod reasons;
 pub mod records;
