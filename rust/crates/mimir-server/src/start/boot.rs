@@ -8,7 +8,7 @@
 //! TLS, first-run setup when there is no database yet, the secret key, the
 //! database, and the token its first owner needs.
 
-use kinetio_http::Server;
+use mimir_os::serve::Server;
 
 use super::database::{self, Opened};
 use super::owner::{setup_token, Opening, TOKEN_ENV};

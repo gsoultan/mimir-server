@@ -37,7 +37,7 @@ mimir-device.workspace = true
 mimir-one.workspace = true
 mimir-trace.workspace = true
 mimir-log.workspace = true
-mimir-os.workspace = true
+mimir-os = { workspace = true, features = ["tls"] }
 mimir-visits.workspace = true
 mimir-docs.workspace = true
 mimir-api = { path = "../mimir-api" }

@@ -1054,6 +1054,7 @@ dependencies = [
  "ctrlc",
  "iana-time-zone",
  "kinetio",
+ "kinetio-http",
  "rustix",
 ]
 

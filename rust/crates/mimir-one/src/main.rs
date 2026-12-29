@@ -17,8 +17,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use kinetio_http::{Config, Server, Shutdown};
+use kinetio_http::{Config, Shutdown};
 use mimir_one::{App, Pack, INFO_FILE, MAX_QUESTION};
+use mimir_os::serve::Server;
 use mimir_os::stop::{self, Asked};
 
 const USAGE: &str = "\

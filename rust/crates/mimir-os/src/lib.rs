@@ -12,9 +12,11 @@
 //! - [`stop`]: being told to stop, by Ctrl-C or the service manager.
 //! - [`programs`]: finding other programs, how they ended, and starting one
 //!   in this one's place.
+//! - [`serve`]: answering on every core, where the system can.
 //! - [`machine`]: its name, its addresses and its disk.
 
 pub mod files;
 pub mod machine;
 pub mod programs;
+pub mod serve;
 pub mod stop;
