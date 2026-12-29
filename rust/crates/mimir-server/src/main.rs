@@ -52,14 +52,7 @@ fn main() -> ExitCode {
     }
     let cfg = match config::Config::from_env_and_args(std::env::args().skip(1)) {
         Ok(cfg) => cfg,
-        Err(config::Error::Help) => {
-            print!("{}", config::USAGE);
-            return ExitCode::SUCCESS;
-        }
-        Err(err) => {
-            eprintln!("mimir-server-rs: {err}\n\n{}", config::USAGE);
-            return ExitCode::from(2);
-        }
+        Err(err) => return ExitCode::from(err.report()),
     };
     let proxies = match proxies::Proxies::parse(&cfg.trusted_proxies) {
         Ok(proxies) => proxies,
