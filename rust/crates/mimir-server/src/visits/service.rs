@@ -666,7 +666,7 @@ impl Visits {
             ],
             details_csv: companies,
             details_name: "example-companies.csv".to_owned(),
-            spec: Some(Spec::of(&spec).normal().proto()),
+            spec: Some(history::spec_proto(&Spec::of(&spec).normal())),
         })
     }
 
@@ -836,7 +836,7 @@ impl Visits {
             out.connection_id = fc.connection_id.clone();
         }
         if let Some(spec) = &spec {
-            out.history = Some(spec.proto());
+            out.history = Some(history::spec_proto(spec));
             out.history_findings = Some(history::findings_proto(f, spec));
             out.findings = Some(pb::VisitForecastFindings {
                 from: js(f, "From"),

@@ -16,8 +16,8 @@
 
 use std::collections::HashMap;
 
-use super::gomath::{self, g};
-use crate::text::go_quote;
+use mimir_data::gomath::{self, g};
+use mimir_data::text::go_quote;
 
 /// Go's `visit.MaxStops`, `MaxDays` and `MaxRoutes`.
 pub const MAX_STOPS: usize = 2000;
@@ -595,7 +595,7 @@ mod tests {
     /// why it refused the bad ones), written by the Go code itself.
     #[test]
     fn plans_as_go_plans() {
-        let all: Value = serde_json::from_str(include_str!("../../testdata/visits.json")).unwrap();
+        let all: Value = serde_json::from_str(include_str!("../testdata/visits.json")).unwrap();
         assert_eq!(
             (std::f64::consts::PI / 180.0).to_bits(),
             all["pi_180_bits"].as_u64().unwrap()

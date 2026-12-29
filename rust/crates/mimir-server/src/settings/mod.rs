@@ -18,6 +18,9 @@ pub mod service;
 pub mod signin;
 pub mod store;
 
+/// A list of days off as internal/forecast's `ReadDaysOff` reads it.
+pub use mimir_visits::daysoff;
+
 use serde_json::Value;
 
 use gojson::{Obj, Read};

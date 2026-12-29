@@ -7,18 +7,22 @@
 //! Raw records read as internal/history reads them: a spec checked
 //! (`Spec.Check`), every id's rows (`Read`), what they show (`Find`) and
 //! the examples a model would learn from (`Examples`, with
-//! internal/leak's `Cut` for columns that give the answer away). Only
-//! what `CheckHistory` shows is kept of the examples: their count, the
-//! dates, a few rows and the leaks.
+//! internal/leak's `Cut` for columns that give the answer away), and one
+//! id as of a day, for asking the model (`At`).
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
-use super::forecast::{equal_fold, go_lower, MONTH_DAYS};
-use super::history::{who_columns, Cond, Spec};
-use crate::datasets::tidy;
-use crate::plain::{go_parse_float, yes_no};
-use crate::settings::daysoff::{self, parse_day, read_csv};
+use serde_json::{json, Value};
+
+use mimir_data::plain::{go_parse_float, yes_no};
+use mimir_data::{table, tidy};
+
+use crate::daysoff::{self, parse_day, read_csv};
+use crate::forecast::{equal_fold, go_lower, MONTH_DAYS};
+use crate::history::{one, who_columns, Cond, Spec};
+use crate::table::{cents, Csv};
+use crate::teach::float_json;
 
 /// Go's `history.Plainly`.
 pub const PLAINLY: i64 = 1;
@@ -336,11 +340,7 @@ pub fn num(v: f64) -> String {
     if v.is_nan() {
         return String::new();
     }
-    let r = (v * 100.0).round() / 100.0;
-    if r.is_infinite() {
-        return if r > 0.0 { "+Inf" } else { "-Inf" }.into();
-    }
-    format!("{r}")
+    cents(v)
 }
 
 /// Go's `daysBetween`.
@@ -361,7 +361,7 @@ struct Event {
     keep: Vec<String>,
 }
 
-type Events = Rc<Vec<Event>>;
+type Events = Arc<Vec<Event>>;
 
 /// One id's rows: Go's `entity`.
 #[derive(Clone, Debug)]
@@ -459,6 +459,13 @@ pub struct History {
     measures: Vec<MeasureAt>,
     question: MeasureAt,
     keep_at: Vec<(usize, usize)>,
+    /// How each log names its ids, and the rows of those that name only
+    /// some of the main log's columns, by the ones they name.
+    tables: Vec<Table>,
+    shared: Vec<Option<HashMap<String, Events>>>,
+    /// The same for the details table, when there is one.
+    details_table: Table,
+    details_by: Option<HashMap<String, Vec<String>>>,
 }
 
 /// Go's `Fix`.
@@ -485,9 +492,12 @@ pub struct Findings {
     pub problem: String,
 }
 
-/// What `CheckHistory` shows of Go's `Examples`.
+/// Go's `Examples`: the table a model learns from, and what to show of
+/// it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Examples {
+    /// The table itself, when it was asked for.
+    pub table: Vec<u8>,
     pub rows: usize,
     pub dates: i64,
     pub step: i64,
@@ -670,6 +680,10 @@ impl History {
             measures,
             question,
             keep_at,
+            tables: Vec::new(),
+            shared: Vec::new(),
+            details_table: Table::default(),
+            details_by: None,
         };
         let mut tbls: Vec<Table> = Vec::with_capacity(nl);
         let mut shared: Vec<Option<HashMap<String, Vec<Event>>>> = vec![None; nl];
@@ -764,22 +778,23 @@ impl History {
             }
             evs
         };
-        let mut shared_rc: Vec<Option<HashMap<String, Events>>> = Vec::with_capacity(nl);
-        for (i, by) in shared.into_iter().enumerate() {
-            shared_rc.push(by.map(|by| {
+        let read = std::mem::take(&mut shared);
+        let mut shared: Vec<Option<HashMap<String, Events>>> = Vec::with_capacity(nl);
+        for (i, by) in read.into_iter().enumerate() {
+            shared.push(by.map(|by| {
                 by.into_iter()
-                    .map(|(k, evs)| (k, Rc::new(in_order(i, evs))))
+                    .map(|(k, evs)| (k, Arc::new(in_order(i, evs))))
                     .collect()
             }));
         }
-        let empty: Events = Rc::new(Vec::new());
+        let empty: Events = Arc::new(Vec::new());
         for (id, (who, logs)) in ents {
             let mut any = false;
             let mut first = i64::MAX;
             let mut out: Vec<Events> = Vec::with_capacity(nl);
             for (i, evs) in logs.into_iter().enumerate() {
                 if !tbls[i].full {
-                    let got = shared_rc[i]
+                    let got = shared[i]
                         .as_ref()
                         .and_then(|by| by.get(&tbls[i].of(&who)))
                         .cloned()
@@ -793,7 +808,7 @@ impl History {
                     first = first.min(ev.day);
                     h.first = h.first.min(ev.day);
                 }
-                out.push(Rc::new(evs));
+                out.push(Arc::new(evs));
             }
             if !any {
                 continue;
@@ -862,8 +877,12 @@ impl History {
                 for e in h.ents.values_mut() {
                     e.details = by.get(&tb.of(&e.who)).cloned().unwrap_or_default();
                 }
+                h.details_by = Some(by);
+                h.details_table = tb;
             }
         }
+        h.tables = tbls;
+        h.shared = shared;
         Ok(h)
     }
 
@@ -904,9 +923,9 @@ impl History {
             let then = both - now;
             let mut trend = 0.0;
             if then > 0.0 {
-                trend = super::forecast::go_max(
+                trend = crate::forecast::go_max(
                     -100.0,
-                    super::forecast::go_min(300.0, (now - then) / then * 100.0),
+                    crate::forecast::go_min(300.0, (now - then) / then * 100.0),
                 );
             } else if now > 0.0 && evs.first().is_some_and(|ev| ev.day < day - l.longer) {
                 trend = 100.0;
@@ -919,7 +938,7 @@ impl History {
             let (mut since, mut gap) = (never, never);
             if let Some(lastev) = evs.last() {
                 let n = evs.len();
-                since = super::forecast::go_min((day - lastev.day) as f64, never);
+                since = crate::forecast::go_min((day - lastev.day) as f64, never);
                 let j = evs.partition_point(|ev| ev.day < day - l.usual);
                 let c = n - j;
                 if c >= 2 && lastev.day > evs[j].day {
@@ -929,7 +948,7 @@ impl History {
             nums.push(since);
             nums.push(gap);
         }
-        nums.push(super::forecast::go_min((day - e.first) as f64, never));
+        nums.push(crate::forecast::go_min((day - e.first) as f64, never));
         for &(li, slot) in &self.keep_at {
             let evs = before(e.logs[li].as_slice(), day);
             let v = evs
@@ -981,6 +1000,141 @@ impl History {
                 }
             }
         }
+    }
+
+    /// Go's `find`: the id with the values `who`, in the order of the
+    /// spec's. One with no rows of its own still has the rows and details
+    /// of the tables that name only some of its columns.
+    fn entity(&self, who: &[String], day: i64) -> Entity {
+        let mut vals: Vec<String> = who.iter().map(|v| v.trim().to_owned()).collect();
+        vals.resize(self.spec.who().len(), String::new());
+        if !vals.contains(&String::new()) {
+            if let Some(e) = self.ents.get(&vals.join(KEY_SEP)) {
+                return e.clone();
+            }
+        }
+        let logs = self
+            .tables
+            .iter()
+            .zip(&self.shared)
+            .map(|(table, by)| {
+                by.as_ref()
+                    .and_then(|by| by.get(&table.of(&vals)))
+                    .cloned()
+                    .unwrap_or_default()
+            })
+            .collect();
+        let details = self
+            .details_by
+            .as_ref()
+            .and_then(|by| by.get(&self.details_table.of(&vals)))
+            .cloned()
+            .unwrap_or_default();
+        Entity {
+            who: vals,
+            logs,
+            first: day,
+            details,
+        }
+    }
+
+    /// Go's `At`: an id as of `day`, for asking a model: each column the
+    /// model reads by name, as text, and why, in a few words for people.
+    /// `who` are the id's values, in the order of `Spec::who`. An id with
+    /// no rows is described as one never seen.
+    pub fn at(&self, day: i64, who: &[String]) -> (HashMap<String, String>, String) {
+        let e = self.entity(who, day);
+        let (nums, texts) = self.describe(&e, day);
+        let cells = nums.into_iter().map(num).chain(texts);
+        let mut fields: HashMap<String, String> =
+            self.spec.columns().into_iter().zip(cells).collect();
+        fields.extend(self.spec.who().into_iter().zip(e.who.iter().cloned()));
+        fields.insert(AS_OF.to_owned(), daysoff::date(day));
+        let why = self.why(&e, day);
+        (fields, why)
+    }
+
+    /// The rows of log i of an id before `day`.
+    fn seen<'a>(&self, e: &'a Entity, i: usize, day: i64) -> &'a [Event] {
+        before(e.logs.get(i).map_or(&[][..], |evs| evs.as_slice()), day)
+    }
+
+    /// Go's `why`: what an id's recent past shows: the rows the question
+    /// is about (only those it counts, when it has a condition), then
+    /// each other log, with the rows its counted measures keep.
+    fn why(&self, e: &Entity, day: i64) -> String {
+        let s = &self.spec;
+        let q = &s.question;
+        let asked = idx(q.log, s.logs.len());
+        let main = asked.unwrap_or(0);
+        let words = s.log_name(main as i64).replace('_', " ");
+        let mut at = NO_MEASURE;
+        let mut wher = String::new();
+        if asked.is_some() {
+            at.cond = self.question.cond;
+            if let Some(c) = &q.r#where {
+                wher = format!(" {}", cond_words(c));
+            }
+        }
+        let evs = self.seen(e, main, day);
+        let last = evs
+            .iter()
+            .rev()
+            .find(|ev| at.cond.is_none_or(|c| ev.ok.get(c) == Some(&true)));
+        let mut out = match last {
+            _ if evs.is_empty() => format!("No {words} yet."),
+            None => format!("No {words}{wher} yet."),
+            Some(last) => {
+                let l = &s.look;
+                let (recent, _) = aggregate(evs, day, l.recent, COUNT, at);
+                let (longer, _) = aggregate(evs, day, l.longer, COUNT, at);
+                format!(
+                    "{}{wher} in the last {} days and {} in the last {}; the last one {}.",
+                    counted(recent, &words),
+                    l.recent,
+                    num(longer),
+                    l.longer,
+                    ago(day - last.day)
+                )
+            }
+        };
+        for i in (0..s.logs.len()).filter(|&i| i != main) {
+            out.push(' ');
+            out.push_str(&self.log_why(e, day, i));
+        }
+        out
+    }
+
+    /// Go's `logWhy`: what log i shows of an id: how many rows lately,
+    /// how many of them each counted measure with a condition keeps, and
+    /// the last one.
+    fn log_why(&self, e: &Entity, day: i64, i: usize) -> String {
+        let s = &self.spec;
+        let words = s.log_name(i as i64).replace('_', " ");
+        let evs = self.seen(e, i, day);
+        let Some(last) = evs.last() else {
+            return format!("No {words} yet.");
+        };
+        let recent = s.look.recent;
+        let (rows, _) = aggregate(evs, day, recent, COUNT, NO_MEASURE);
+        let mut out = format!("{} in the last {recent} days", counted(rows, &words));
+        if rows > 0.0 {
+            let mut kept = Vec::new();
+            for (m, &at) in s.measures.iter().zip(&self.measures) {
+                let Some(c) = m.r#where.as_ref().filter(|_| m.log == i as i64) else {
+                    continue;
+                };
+                if m.agg == COUNT {
+                    let (n, _) = aggregate(evs, day, recent, COUNT, at);
+                    kept.push(format!("{} {}", num(n), cond_words(c)));
+                }
+            }
+            if !kept.is_empty() {
+                out.push_str(&format!(" ({})", kept.join(", ")));
+            }
+        }
+        out.push_str(&format!(", the last one {}.", ago(day - last.day)));
+        out
     }
 
     /// Go's `Find`: what the history shows as of day `today`.
@@ -1038,9 +1192,24 @@ impl History {
         f
     }
 
-    /// Go's `Examples`, as far as `CheckHistory` shows them. The error
-    /// is for people, without "history: ".
+    /// Go's `Examples`: the table a model learns from. The error is for
+    /// people, without "history: ".
     pub fn examples(&self, today: i64) -> Result<Examples, String> {
+        self.make_examples(today, true)
+    }
+
+    /// The examples without their table, to show them or to tell whether
+    /// they can be made.
+    pub fn peek_examples(&self, today: i64) -> Result<Examples, String> {
+        self.make_examples(today, false)
+    }
+
+    /// Every step days (a week, or more for large histories) from when
+    /// the longer window fits, each id seen by then as on that day, and
+    /// what happened in the days ahead. Dates whose answer would reach
+    /// past the last row, or past today, are left out: what happens then
+    /// isn't known yet.
+    fn make_examples(&self, today: i64, keep: bool) -> Result<Examples, String> {
         let s = &self.spec;
         let end = (self.q_last + 1).min(today + 1) - s.question.ahead;
         let start = self.first + s.look.longer;
@@ -1062,6 +1231,10 @@ impl History {
         header.push(AS_OF.to_owned());
         header.extend(cols.iter().cloned());
         header.push(s.answer_column());
+        let mut table = Csv::default();
+        if keep {
+            table.write(&header);
+        }
         let mut show: HashMap<String, Vec<Vec<String>>> = HashMap::new();
         for k in 0..4 {
             if let Some(id) = self.ids.get(k * self.ids.len() / 4) {
@@ -1093,16 +1266,35 @@ impl History {
                 if a > 0.0 {
                     happened += 1;
                 }
+                let word = if a > 0.0 { "yes" } else { "no" };
+                if keep {
+                    for v in &e.who {
+                        table.cell(v);
+                    }
+                    table.cell(&daysoff::date(day));
+                    for &v in &nums {
+                        if v.is_nan() {
+                            table.cell("");
+                        } else {
+                            table.number(v);
+                        }
+                    }
+                    for v in &texts {
+                        table.cell(v);
+                    }
+                    if yes_no {
+                        table.cell(word);
+                    } else {
+                        table.number(a);
+                    }
+                    table.end();
+                }
                 if let Some(rs) = show.get_mut(id) {
                     let mut row: Vec<String> = e.who.clone();
                     row.push(daysoff::date(day));
                     row.extend(nums.iter().map(|&v| num(v)));
                     row.extend(texts.iter().cloned());
-                    row.push(if yes_no {
-                        if a > 0.0 { "yes" } else { "no" }.to_owned()
-                    } else {
-                        num(a)
-                    });
+                    row.push(if yes_no { word.to_owned() } else { num(a) });
                     rs.push(row);
                 }
                 if yes_no && ex.rows.is_multiple_of(stride) {
@@ -1135,6 +1327,7 @@ impl History {
                 "something happened in only {happened} examples; teaching needs at least {MIN_HAPPENED}"
             ));
         }
+        ex.table = table.into_bytes();
         ex.happened = happened as f64 / ex.rows as f64;
         ex.sample = vec![header];
         let mut ids: Vec<&String> = show.keys().collect();
@@ -1158,6 +1351,70 @@ impl History {
     }
 }
 
+/// Go's `counted`: n rows of words: "1 visit", "3 visits".
+fn counted(n: f64, words: &str) -> String {
+    if n == 1.0 {
+        return format!("1 {}", one(words));
+    }
+    format!("{} {words}", num(n))
+}
+
+/// Go's `condWords`: "where outcome is no order".
+fn cond_words(c: &Cond) -> String {
+    let is = if c.not { "is not" } else { "is" };
+    format!("where {} {is} {}", c.column, c.value)
+}
+
+/// Go's `ago`.
+fn ago(days: i64) -> String {
+    match days {
+        0 => "today".into(),
+        1 => "1 day ago".into(),
+        n => format!("{n} days ago"),
+    }
+}
+
+impl Findings {
+    /// The findings as Go keeps them with a model, with what the last
+    /// examples were (internal/api's `historyFindings`); None before any
+    /// were made.
+    pub fn to_json(&self, ex: Option<&Examples>) -> Value {
+        let mut m = serde_json::Map::new();
+        let mut set = |k: &str, v: Value| m.insert(k.to_owned(), v);
+        set("From", self.from.as_str().into());
+        set("To", self.to.as_str().into());
+        set("Days", self.days.into());
+        set("Entities", self.entities.into());
+        set("Rows", self.rows.clone().into());
+        set("Skipped", self.skipped.clone().into());
+        if self.detail_rows > 0 {
+            set("DetailRows", self.detail_rows.into());
+        }
+        set("NeedDays", self.need_days.into());
+        if !self.ready_on.is_empty() {
+            set("ReadyOn", self.ready_on.as_str().into());
+        }
+        if !self.fixes.is_empty() {
+            let fixes = self.fixes.iter();
+            let fixes = fixes.map(|x| json!({"kind": x.kind, "days": x.days, "dates": x.dates}));
+            set("Fixes", fixes.collect());
+        }
+        set("Problem", self.problem.as_str().into());
+        if let Some(ex) = ex {
+            set("examples", ex.rows.into());
+            set("dates", ex.dates.into());
+            set("step", ex.step.into());
+            if ex.happened != 0.0 {
+                set("happened", float_json(ex.happened));
+            }
+            if !ex.leaks.is_empty() {
+                set("leaks", ex.leaks.clone().into());
+            }
+        }
+        Value::Object(m)
+    }
+}
+
 /// Go's `leaks`: whether column j alone gives the answer almost always.
 fn leaks(xs: &[Vec<f64>], ys: &[bool], j: usize) -> bool {
     if xs
@@ -1170,48 +1427,7 @@ fn leaks(xs: &[Vec<f64>], ys: &[bool], j: usize) -> bool {
         .iter()
         .map(|x| x.get(j).copied().unwrap_or(f64::NAN))
         .collect();
-    cut(&col, ys)
-}
-
-/// internal/leak's `Cut`: whether one cut-off of xs splits ys right for
-/// 99.5% of the rows, while both answers are common.
-pub fn cut(xs: &[f64], ys: &[bool]) -> bool {
-    const MIN_CUT: usize = 200;
-    const CUT_RIGHT: f64 = 0.995;
-    const COMMON: f64 = 0.05;
-    let mut idx: Vec<usize> = Vec::with_capacity(xs.len());
-    let mut yes = 0usize;
-    for (i, &x) in xs.iter().enumerate() {
-        if i >= ys.len() || x.is_nan() {
-            continue;
-        }
-        idx.push(i);
-        if ys[i] {
-            yes += 1;
-        }
-    }
-    let n = idx.len();
-    if n < MIN_CUT || (yes as f64) < COMMON * n as f64 || ((n - yes) as f64) < COMMON * n as f64 {
-        return false;
-    }
-    idx.sort_by(|&a, &b| {
-        xs[a]
-            .partial_cmp(&xs[b])
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let (mut best, mut below_yes) = (0usize, 0usize);
-    for k in 0..n {
-        if ys[idx[k]] {
-            below_yes += 1;
-        }
-        if k + 1 < n && xs[idx[k + 1]] == xs[idx[k]] {
-            continue;
-        }
-        let below = k + 1;
-        let right = (below - below_yes) + (yes - below_yes);
-        best = best.max(right).max(n - right);
-    }
-    best as f64 >= CUT_RIGHT * n as f64
+    table::cut(&col, ys)
 }
 
 #[cfg(test)]
