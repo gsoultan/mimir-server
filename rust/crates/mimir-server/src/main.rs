@@ -10,12 +10,25 @@
 //! passing it every call not ported yet (`--upstream`). The API services
 //! move over one at a time; see docs/rust-port.md.
 
+// Every service adds a layer to the router's type.
+#![recursion_limit = "256"]
+
 use mimir_server::accounts::service::Accounts;
 use mimir_server::auth::Guard;
+use mimir_server::benchmarks::{self, service::Benchmarks};
 use mimir_server::connections::{self, service::Connections};
+use mimir_server::datasets::{self, service::Datasets};
+use mimir_server::documents::{self, service::Documents};
+use mimir_server::models::{self, Models};
+use mimir_server::scorings::{self, service::Scorings};
+use mimir_server::settings::{self, service::Settings};
+use mimir_server::solutions::{self, service::Solutions};
 use mimir_server::templates::{self, service::Templates};
+use mimir_server::visits::{self, service::Visits};
 use mimir_server::webhooks::service::Webhooks;
-use mimir_server::{config, db, front, health, proxies, secret, ui, upstream, webhooks};
+use mimir_server::{
+    config, db, front, health, limits, proxies, secret, ui, uploads, upstream, webhooks,
+};
 
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -96,6 +109,9 @@ fn main() -> ExitCode {
     let web_dir = cfg.web_dir;
     let allow_private_webhooks = cfg.allow_private_webhooks;
     let data = cfg.data.clone();
+    let standalone = cfg.role == "standalone";
+    // One gate for every core, as the Go server has one.
+    let gate = uploads::Gate::new(cfg.max_uploads);
     let result = server.serve(|_core| {
         // Each core keeps its own pool and its own connection to the Go
         // server: a kinetio connection stays on the core that opened it.
@@ -122,12 +138,66 @@ fn main() -> ExitCode {
             data.clone(),
         )
         .service(&guard);
+        let sets = Datasets::new(
+            db.clone(),
+            secrets.clone(),
+            data.clone(),
+            accounts.recorder(),
+        )
+        .service(&guard);
+        let docs = Documents::new(db.clone(), accounts.recorder(), data.clone(), standalone)
+            .service(&guard);
+        let config = Settings::new(
+            db.clone(),
+            accounts.recorder(),
+            secrets.clone(),
+            data.clone(),
+        );
+        let benches =
+            Benchmarks::new(db.clone(), data.clone(), accounts.recorder()).service(&guard);
+        let scores = Scorings::new(
+            db.clone(),
+            secrets.clone(),
+            data.clone(),
+            accounts.recorder(),
+        )
+        .service(&guard);
+        let plans = Visits::new(
+            db.clone(),
+            secrets.clone(),
+            data.clone(),
+            accounts.recorder(),
+        )
+        .service(&guard);
+        let sols = Solutions::new(
+            db.clone(),
+            secrets.clone(),
+            data.clone(),
+            accounts.recorder(),
+        )
+        .service(&guard);
+        let trained = Models::new(db.clone(), data.clone(), accounts.recorder());
+        trained.add_dataset_calls(&sets);
+        let model_calls = trained.service(&guard);
+        let training = trained.training_service(&guard);
         let accounts = accounts.services(&guard);
+        let signin = config.services(&guard, &accounts);
         let mut served = accounts.paths();
+        served.extend(settings::signin::paths(&signin));
         served.extend(webhooks::service::paths(&hooks));
         served.extend(templates::service::paths(&templates));
         served.extend(connections::service::paths(&saved));
-        let local = Routes::new()
+        served.extend(datasets::service::paths(&sets));
+        served.extend(documents::service::paths(&docs));
+        served.extend(benchmarks::service::paths(&benches));
+        served.extend(scorings::service::paths(&scores));
+        served.extend(solutions::service::paths(&sols));
+        served.extend(models::service::paths(&model_calls));
+        served.extend(models::jobs::paths(&training));
+        served.extend(visits::service::paths(&plans));
+        // Each set reads messages up to Go's limit for its services.
+        let small = Routes::new()
+            .max_message_size(limits::SMALL)
             .add_service(health.clone())
             .add_service(accounts.auth)
             .add_service(accounts.users)
@@ -138,10 +208,37 @@ fn main() -> ExitCode {
             .add_service(hooks)
             .add_service(templates)
             .add_service(saved)
+            .add_service(signin)
+            .add_service(training)
             .fallback(health::router(db, upstream.clone()));
+        let large = Routes::new()
+            .max_message_size(limits::LARGE)
+            .add_service(sets)
+            .add_service(benches)
+            .add_service(scores)
+            .add_service(sols)
+            .add_service(model_calls)
+            .add_service(plans);
+        let documents = Routes::new()
+            .max_message_size(limits::DOCUMENTS)
+            .add_service(docs);
+        let local = limits::Split::new(
+            &limits::LARGE_SERVICES,
+            large,
+            limits::Split::new(&limits::DOCUMENT_SERVICES, documents, small),
+        );
         front::Front::new(local, ui::Ui::new(web_dir.clone()), upstream, proxies)
             .serving(served)
             .partly(connections::service::partly())
+            .partly(datasets::service::partly())
+            .partly(settings::service::partly())
+            .partly(documents::service::partly())
+            .partly(benchmarks::service::partly())
+            .partly(models::service::partly())
+            .partly(visits::service::partly())
+            .partly(templates::service::partly())
+            .partly(solutions::service::partly())
+            .uploads(gate.clone())
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,

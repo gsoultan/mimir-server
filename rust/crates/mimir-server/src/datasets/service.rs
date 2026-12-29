@@ -1,0 +1,737 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+//! `DatasetService`, answered as internal/api's training.go answers it:
+//! listing datasets, viewing one, paging through its rows (or those a
+//! finding picks), creating, checking, profiling and fixing tables, and
+//! deleting datasets. A photo
+//! table is still viewed by the Go server, which reads its archive, and
+//! every call not served here is passed to it.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use kakarot::grpcx::{self, Named};
+use kakarot::{Code, Ctx, Endpoint, Error, Result};
+use mimir_api::mimir::v1 as pb;
+use mimir_store as tables;
+use serde_json::Value;
+use stormbreaker::driver::postgres::AsyncPgDb;
+
+use super::archs::{self, Shape, Trait};
+use super::fixes;
+use super::sources;
+use super::store::{self, Use, ORIGIN_FORECAST};
+use crate::accounts::service::{timestamp, valid_id, Recorder};
+use crate::auth::{self, internal, Guard, Principal};
+use crate::connections::service::Connections;
+use crate::csv;
+use crate::db::Database;
+use crate::front::pass_to_go;
+use crate::secret::SecretBox;
+
+kakarot::grpc_service!(pub DatasetService = "mimir.v1.DatasetService");
+
+/// What the dataset calls read from.
+#[derive(Clone)]
+pub struct Datasets {
+    pub(super) db: Database,
+    pub(super) secrets: Option<SecretBox>,
+    /// The Go server's data directory (`-data`): its datasets/ holds each
+    /// table's CSV.
+    pub(super) data: String,
+    pub(super) record: Recorder,
+    /// The saved connections a query names.
+    pub(super) conns: Connections,
+}
+
+/// Go's `maxDeleteDatasets`: how many datasets one DeleteDatasets call
+/// takes.
+const MAX_DELETE: usize = 500;
+
+/// Go's `maxPreviewText`: how much of a text dataset its rows show.
+const MAX_PREVIEW_TEXT: usize = 20000;
+
+impl Datasets {
+    pub fn new(
+        db: Database,
+        secrets: Option<SecretBox>,
+        data: String,
+        record: Recorder,
+    ) -> Datasets {
+        let conns = Connections::new(db.clone(), record.clone(), secrets.clone(), data.clone());
+        Datasets {
+            db,
+            secrets,
+            data,
+            record,
+            conns,
+        }
+    }
+
+    pub(super) async fn db(&self) -> Result<AsyncPgDb> {
+        self.db.get().await.map_err(|e| internal("database", e))
+    }
+
+    /// The service, behind `guard`.
+    pub fn service(&self, guard: &Guard) -> grpcx::Service<DatasetService> {
+        let s = Rc::new(self.clone());
+        let svc = grpcx::Service::<DatasetService>::new(&[]);
+        svc.intercept(guard.interceptor());
+        svc.unary("ListDatasets", endpoint(&s, Datasets::list_datasets));
+        svc.unary("GetDataset", endpoint(&s, Datasets::get_dataset));
+        svc.unary("ListDatasetRows", endpoint(&s, Datasets::list_dataset_rows));
+        svc.unary("DeleteDataset", endpoint(&s, Datasets::delete_dataset));
+        svc.unary("DeleteDatasets", endpoint(&s, Datasets::delete_datasets));
+        svc.unary("TestQuery", endpoint(&s, Datasets::test_query));
+        svc.unary("ListModelData", endpoint(&s, Datasets::list_model_data));
+        svc.unary("FixDataset", endpoint(&s, Datasets::fix_dataset));
+        svc.unary("ProfileDataset", endpoint(&s, Datasets::profile_dataset));
+        svc.unary("ProfileData", endpoint(&s, Datasets::profile_data));
+        svc.unary("CreateDataset", endpoint(&s, Datasets::create_dataset));
+        svc.unary("CheckDataset", endpoint(&s, Datasets::check_dataset));
+        svc.unary("RefreshDataset", endpoint(&s, Datasets::refresh_dataset));
+        svc
+    }
+
+    /// Go's `datasetProto`: the dataset as the API shows it, never its
+    /// connection string.
+    pub(super) fn proto(&self, d: &tables::Dataset, customs: &[Trait]) -> pb::Dataset {
+        let columns = columns_of(&d.columns);
+        let pairs: Vec<(String, String)> = columns
+            .iter()
+            .map(|c| (c.name.clone(), c.kind.clone()))
+            .collect();
+        let architectures = archs::architectures(
+            &Shape {
+                kind: d.kind,
+                labels: &d.labels,
+                columns: &pairs,
+                number_target: d.number_target,
+                skipped: d.skipped,
+                target: &d.target,
+                input_shape: &d.input_shape,
+            },
+            customs,
+        );
+        let mut out = pb::Dataset {
+            id: d.id.clone(),
+            name: d.name.clone(),
+            kind: kind(d.kind),
+            rows: d.rows,
+            features: d.features.clone(),
+            labels: d.labels.clone(),
+            input_shape: d.input_shape.clone(),
+            target: d.target.clone(),
+            size_bytes: d.size_bytes,
+            create_time: Some(timestamp(d.create_time)),
+            architectures,
+            driver: d.driver.clone(),
+            query: d.source_query.clone(),
+            columns,
+            number_target: d.number_target,
+            skipped: d.skipped,
+            made_from: d.made_from.clone(),
+            version_of: d.version_of.clone(),
+            fixes: fixes_of(&d.fixes),
+            refresh_time: d.refresh_time.map(timestamp),
+            sample: sample_of(&d.sample),
+            ..pb::Dataset::default()
+        };
+        if d.driver == "s3" {
+            // The path is in storage, not a query; the keys stay here.
+            out.query = String::new();
+            let dsn = self
+                .secrets
+                .as_ref()
+                .and_then(|b| b.open(&d.dsn, &format!("datasets.dsn:{}", d.id)).ok())
+                .unwrap_or_default();
+            let c: Value = serde_json::from_str(&dsn).unwrap_or_default();
+            let s = |k: &str| c[k].as_str().unwrap_or("").to_owned();
+            out.storage = Some(pb::StorageSource {
+                provider: s("provider"),
+                endpoint: s("endpoint"),
+                bucket: s("bucket"),
+                path: d.source_query.clone(),
+            });
+        }
+        out
+    }
+
+    /// Go's `ListDatasets`: a version shows as the dataset it is a version
+    /// of, and what reads it as reading that dataset, while that one is
+    /// there.
+    async fn list_datasets(
+        &self,
+        ctx: Ctx,
+        _req: pb::ListDatasetsRequest,
+    ) -> Result<pb::ListDatasetsResponse> {
+        let p = caller(&ctx)?;
+        let db = self.db().await?;
+        let ds = store::list(&db, p.team()).await?;
+        let usage = store::uses(&db, p.team(), None).await?;
+        let customs = store::customs(&db).await?;
+        let have: std::collections::HashSet<&str> = ds.iter().map(|d| d.id.as_str()).collect();
+        let mut lead: HashMap<String, String> = HashMap::new();
+        let mut versions: HashMap<String, i32> = HashMap::new();
+        for d in &ds {
+            if !d.version_of.is_empty() && have.contains(d.version_of.as_str()) {
+                lead.insert(d.id.clone(), d.version_of.clone());
+                *versions.entry(d.version_of.clone()).or_default() += 1;
+            }
+        }
+        let mut res = pb::ListDatasetsResponse {
+            uses: uses_proto(&lead_uses(&usage.uses, &lead)),
+            ..pb::ListDatasetsResponse::default()
+        };
+        for d in &ds {
+            if lead.contains_key(&d.id) {
+                continue;
+            }
+            let mut dp = self.proto(d, &customs);
+            dp.versions = versions.get(&d.id).copied().unwrap_or(0);
+            dp.origin = store::origin(d, &usage).to_owned();
+            // The examples an order forecast taught its models with are its
+            // own, not lists people brought: say so, so pickers can leave
+            // them out.
+            if dp.origin == ORIGIN_FORECAST {
+                dp.made_for = "forecast".to_owned();
+            }
+            res.datasets.push(dp);
+        }
+        Ok(res)
+    }
+
+    /// One of the caller's team's datasets, or "No such dataset.".
+    pub(super) async fn owned(
+        &self,
+        db: &AsyncPgDb,
+        p: &Principal,
+        id: &str,
+    ) -> Result<tables::Dataset> {
+        let missing = || Error::new(Code::NOT_FOUND, "No such dataset.");
+        if !valid_id(id) {
+            return Err(missing());
+        }
+        match store::get(db, id).await? {
+            Some(d) if d.team_id.as_deref() == Some(p.team()) => Ok(d),
+            _ => Err(missing()),
+        }
+    }
+
+    /// Go's `GetDataset`, with its first rows, and for a dataset from a
+    /// history or an order forecast what it was made from. A photo table
+    /// goes to the Go server, which reads its archive.
+    async fn get_dataset(
+        &self,
+        ctx: Ctx,
+        req: pb::GetDatasetRequest,
+    ) -> Result<pb::GetDatasetResponse> {
+        let p = caller(&ctx)?;
+        let db = self.db().await?;
+        let d = self.owned(&db, p, &req.id).await?;
+        let usage = store::uses(&db, p.team(), Some(&d.id)).await?;
+        let origin = store::origin(&d, &usage);
+        if d.kind == archs::PHOTO_TABLE {
+            return Err(pass_to_go(&ctx, "A photo table isn't served here yet."));
+        }
+        let customs = store::customs(&db).await?;
+        let mut dataset = self.proto(&d, &customs);
+        dataset.origin = origin.to_owned();
+        let mut res = pb::GetDatasetResponse {
+            uses: uses_proto(&usage.uses),
+            ..pb::GetDatasetResponse::default()
+        };
+        let versions = store::versions(&db, &d.id).await?;
+        for v in &versions {
+            let vu = store::uses(&db, p.team(), Some(&v.id)).await?;
+            res.versions.push(self.proto(v, &customs));
+            res.version_uses.extend(uses_proto(&vu.uses));
+        }
+        dataset.versions = i32::try_from(versions.len()).unwrap_or(i32::MAX);
+        res.dataset = Some(dataset);
+        if !d.forecast_id.is_empty() && d.version_of.is_empty() {
+            sources::history_of_dataset(&db, p, &mut res, &d).await?;
+            // The model it teaches is the one its newest run made, if the
+            // forecast doesn't name it yet.
+            if res.history_model_id.is_empty() {
+                if let Some(u) = res.version_uses.iter().find(|u| u.kind == "model") {
+                    res.history_model_id = u.id.clone();
+                    res.history_model_name = u.name.clone();
+                }
+            }
+        } else if origin == ORIGIN_FORECAST {
+            sources::made_from_queries(&db, p, &mut res, &usage.uses).await?;
+        }
+        if d.kind == archs::TABLE {
+            if let Some(b) = self.read(&d.id) {
+                res.sample = sample(&b, 5)
+                    .into_iter()
+                    .map(|values| pb::Row { values })
+                    .collect();
+            }
+        }
+        Ok(res)
+    }
+
+    /// Go's `ListDatasetRows`: a page of a table's rows, or of those a
+    /// finding picks, or the start of a text. Photos and sounds have none.
+    /// A photo table's rows are paged by the Go server.
+    async fn list_dataset_rows(
+        &self,
+        ctx: Ctx,
+        req: pb::ListDatasetRowsRequest,
+    ) -> Result<pb::ListDatasetRowsResponse> {
+        let p = caller(&ctx)?;
+        let db = self.db().await?;
+        let d = self.owned(&db, p, &req.id).await?;
+        let offset = usize::try_from(req.offset.max(0)).unwrap_or(0);
+        let limit = if req.limit <= 0 {
+            50
+        } else {
+            req.limit.min(200)
+        };
+        let limit = usize::try_from(limit).unwrap_or(50);
+        let mut res = pb::ListDatasetRowsResponse::default();
+        match d.kind {
+            archs::TABLE | archs::TEXT => {}
+            archs::PHOTO_TABLE => {
+                return Err(pass_to_go(
+                    &ctx,
+                    "A photo table's rows aren't served here yet.",
+                ));
+            }
+            _ => return Ok(res), // photos and sounds have no rows to show
+        }
+        let Some(b) = self.read(&d.id) else {
+            return Err(Error::new(
+                Code::NOT_FOUND,
+                format!("The rows of {} are missing from the server.", d.name),
+            ));
+        };
+        if d.kind == archs::TEXT {
+            let (text, cut) = preview_text(&b);
+            res.text = text;
+            res.text_cut = cut;
+            return Ok(res);
+        }
+        let (header, rows, total) = match req.r#match.as_ref().filter(|m| !m.finding.is_empty()) {
+            Some(m) => fixes::matched_rows(&b, m, offset, limit)?,
+            None => page(&b, offset, limit),
+        };
+        res.columns = header;
+        res.total = i64::try_from(total).unwrap_or(i64::MAX);
+        res.rows = rows.into_iter().map(|values| pb::Row { values }).collect();
+        Ok(res)
+    }
+
+    /// Go's `DeleteDataset`.
+    async fn delete_dataset(
+        &self,
+        ctx: Ctx,
+        req: pb::DeleteDatasetRequest,
+    ) -> Result<pb::DeleteDatasetResponse> {
+        let p = caller(&ctx)?;
+        let db = self.db().await?;
+        let d = self.owned(&db, p, &req.id).await?;
+        self.delete(&db, p, &d, req.delete_runs).await?;
+        Ok(pb::DeleteDatasetResponse::default())
+    }
+
+    /// Go's `DeleteDatasets`: each dataset on its own, so one that can't go
+    /// yet doesn't keep the others, saying which stayed and why.
+    async fn delete_datasets(
+        &self,
+        ctx: Ctx,
+        req: pb::DeleteDatasetsRequest,
+    ) -> Result<pb::DeleteDatasetsResponse> {
+        let p = caller(&ctx)?;
+        if req.ids.is_empty() {
+            return Err(Error::new(
+                Code::INVALID,
+                "Pick at least one dataset to delete.",
+            ));
+        }
+        if req.ids.len() > MAX_DELETE {
+            return Err(Error::new(
+                Code::INVALID,
+                format!("Delete at most {MAX_DELETE} datasets at once."),
+            ));
+        }
+        let db = self.db().await?;
+        let mut res = pb::DeleteDatasetsResponse::default();
+        let mut seen = std::collections::HashSet::new();
+        for id in &req.ids {
+            if !seen.insert(id.as_str()) {
+                continue;
+            }
+            let (name, done) = match self.owned(&db, p, id).await {
+                Ok(d) => {
+                    let done = self.delete(&db, p, &d, req.delete_runs).await;
+                    (d.name, done)
+                }
+                Err(e) => (String::new(), Err(e)),
+            };
+            match done {
+                Ok(()) => res.deleted_ids.push(id.clone()),
+                // Every failure is reported, a server one too, so the
+                // datasets already deleted are still listed as deleted.
+                Err(e) => res.failed.push(pb::DatasetDeleteFailure {
+                    id: id.clone(),
+                    name,
+                    reason: e.message,
+                }),
+            }
+        }
+        Ok(res)
+    }
+
+    /// Go's `deleteDataset`: d's versions, then d, with their training runs
+    /// when `with_runs` is set, recorded in the audit log.
+    async fn delete(
+        &self,
+        db: &AsyncPgDb,
+        p: &Principal,
+        d: &tables::Dataset,
+        with_runs: bool,
+    ) -> Result<()> {
+        let mut runs = 0;
+        for v in store::versions(db, &d.id).await? {
+            match self.delete_one(db, &v.id, with_runs).await {
+                Err(e) if e.is(Code::NOT_FOUND) => continue, // gone since the list was read
+                r => runs += r?,
+            }
+        }
+        runs += self.delete_one(db, &d.id, with_runs).await?;
+        let detail = if runs > 0 {
+            format!("with {runs} training runs")
+        } else {
+            String::new()
+        };
+        self.record
+            .audit(p, "dataset.delete", &d.name, &detail)
+            .await;
+        Ok(())
+    }
+
+    /// Go's `deleteRows`: one dataset, and its runs when `with_runs` is
+    /// set; how many runs went.
+    async fn delete_one(&self, db: &AsyncPgDb, id: &str, with_runs: bool) -> Result<usize> {
+        let done = if with_runs {
+            store::delete_with_runs(db, &self.data, id).await?
+        } else {
+            store::delete(db, &self.data, id).await?
+        };
+        match done {
+            store::Delete::Done(n) => Ok(n),
+            store::Delete::Missing => Err(Error::new(Code::NOT_FOUND, "No such dataset.")),
+            store::Delete::InUse if with_runs => Err(Error::new(
+                auth::failed_precondition(),
+                "A training run is still learning from these examples, or an order forecast's latest teaching needs them. Try again once it is done.",
+            )),
+            store::Delete::InUse => Err(Error::new(
+                auth::failed_precondition(),
+                "Training runs still use these examples. Delete those runs first.",
+            )),
+        }
+    }
+
+    /// Go's `ReadDataset`: a table's CSV, else a photo ZIP.
+    pub(super) fn read(&self, id: &str) -> Option<Vec<u8>> {
+        let dir = PathBuf::from(&self.data).join("datasets");
+        std::fs::read(dir.join(format!("{id}.csv")))
+            .or_else(|_| std::fs::read(dir.join(format!("{id}.zip"))))
+            .ok()
+    }
+}
+
+/// Go's `training.Sample`: the header and up to n rows, each cell
+/// trimmed, until the first broken record.
+pub(super) fn sample(b: &[u8], n: usize) -> Vec<Vec<String>> {
+    let mut r = csv::Reader::new(b);
+    r.trim_leading_space = true;
+    let mut out = Vec::new();
+    while out.len() < n + 1 {
+        match r.read() {
+            csv::Read::Record(rec) => {
+                out.push(rec.into_iter().map(|c| c.trim().to_owned()).collect());
+            }
+            _ => break,
+        }
+    }
+    out
+}
+
+/// Go's `training.Page`: the header and the rows from offset, at most
+/// limit of them, each cell trimmed, and how many rows there are; a
+/// broken record is skipped.
+pub(super) fn page(
+    b: &[u8],
+    offset: usize,
+    limit: usize,
+) -> (Vec<String>, Vec<Vec<String>>, usize) {
+    let mut r = csv::Reader::new(b);
+    r.trim_leading_space = true;
+    let mut header: Option<Vec<String>> = None;
+    let mut rows = Vec::new();
+    let mut total = 0;
+    loop {
+        let rec = match r.read() {
+            csv::Read::Record(rec) => rec,
+            csv::Read::Broken(_) => continue,
+            csv::Read::End => break,
+        };
+        let rec: Vec<String> = rec.into_iter().map(|c| c.trim().to_owned()).collect();
+        if header.is_none() {
+            header = Some(rec);
+            continue;
+        }
+        if total >= offset && rows.len() < limit {
+            rows.push(rec);
+        }
+        total += 1;
+    }
+    (header.unwrap_or_default(), rows, total)
+}
+
+/// The start of a text dataset, cut at [`MAX_PREVIEW_TEXT`] bytes back to
+/// whole characters, and whether it was cut.
+fn preview_text(b: &[u8]) -> (String, bool) {
+    if b.len() <= MAX_PREVIEW_TEXT {
+        return (String::from_utf8_lossy(b).into_owned(), false);
+    }
+    let head = b.get(..MAX_PREVIEW_TEXT).unwrap_or(b);
+    let good = match std::str::from_utf8(head) {
+        Ok(s) => s,
+        // Go drops bytes from the end until what is left reads whole.
+        Err(e) => std::str::from_utf8(head.get(..e.valid_up_to()).unwrap_or(&[])).unwrap_or(""),
+    };
+    (good.to_owned(), true)
+}
+
+/// Go's `leadUses`: the uses of each version moved onto the dataset it is
+/// a version of, once each.
+fn lead_uses(us: &[Use], lead: &HashMap<String, String>) -> Vec<Use> {
+    let mut out: Vec<Use> = Vec::with_capacity(us.len());
+    let mut seen: HashMap<(String, &'static str, String), usize> = HashMap::new();
+    for u in us {
+        let mut u = u.clone();
+        if let Some(l) = lead.get(&u.dataset_id) {
+            u.dataset_id = l.clone();
+        }
+        let k = (u.dataset_id.clone(), u.kind, u.id.clone());
+        if let Some(&i) = seen.get(&k) {
+            if let Some(o) = out.get_mut(i) {
+                o.busy = o.busy || u.busy;
+            }
+            continue;
+        }
+        seen.insert(k, out.len());
+        out.push(u);
+    }
+    out
+}
+
+fn uses_proto(us: &[Use]) -> Vec<pb::DatasetUse> {
+    us.iter()
+        .map(|u| pb::DatasetUse {
+            dataset_id: u.dataset_id.clone(),
+            kind: u.kind.to_owned(),
+            id: u.id.clone(),
+            name: u.name.clone(),
+            busy: u.busy,
+        })
+        .collect()
+}
+
+fn kind(k: i32) -> pb::DatasetKind {
+    match k {
+        1 => pb::DatasetKind::Table,
+        2 => pb::DatasetKind::Mnist,
+        3 => pb::DatasetKind::Photos,
+        4 => pb::DatasetKind::PhotoTable,
+        5 => pb::DatasetKind::Text,
+        6 => pb::DatasetKind::Sounds,
+        7 => pb::DatasetKind::Boxes,
+        _ => pb::DatasetKind::Unspecified,
+    }
+}
+
+fn str_of(v: &Value, k: &str) -> String {
+    v[k].as_str().unwrap_or("").to_owned()
+}
+
+fn strs_of(v: &Value, k: &str) -> Vec<String> {
+    v[k].as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Go's `fromDoc[schema.Column]` and `columnsProto`.
+fn columns_of(v: &Value) -> Vec<pb::Column> {
+    let Some(a) = v.as_array() else {
+        return Vec::new();
+    };
+    a.iter()
+        .map(|c| pb::Column {
+            name: str_of(c, "name"),
+            kind: str_of(c, "kind"),
+            values: strs_of(c, "values"),
+            fill: c["fill"].as_f64().unwrap_or(0.0),
+            min: c["min"].as_f64().unwrap_or(0.0),
+            max: c["max"].as_f64().unwrap_or(0.0),
+            reads: str_of(c, "reads"),
+            blank: c["blank"].as_bool().unwrap_or(false),
+            dims: c["dims"]
+                .as_i64()
+                .and_then(|n| i32::try_from(n).ok())
+                .unwrap_or(0),
+            when: c["when"].as_bool().unwrap_or(false),
+        })
+        .collect()
+}
+
+/// Go's `fromDoc[cleanup.Fix]` and `fixesProto`.
+fn fixes_of(v: &Value) -> Vec<pb::DatasetFix> {
+    let Some(a) = v.as_array() else {
+        return Vec::new();
+    };
+    a.iter()
+        .map(|f| pb::DatasetFix {
+            kind: str_of(f, "kind"),
+            column: str_of(f, "column"),
+            values: strs_of(f, "values"),
+            changed: f["changed"].as_i64().unwrap_or(0),
+        })
+        .collect()
+}
+
+/// Go's `sampleOf`: how a query's rows were picked, when they were.
+fn sample_of(v: &Value) -> Option<pb::SampleReport> {
+    let method = str_of(v, "method");
+    if method.is_empty() {
+        return None;
+    }
+    let n = |k: &str| v[k].as_i64().unwrap_or(0);
+    Some(pb::SampleReport {
+        method,
+        seen: n("seen"),
+        kept: n("kept"),
+        groups: n("groups"),
+        groups_kept: n("groups_kept"),
+        who: str_of(v, "who"),
+        answer: str_of(v, "answer"),
+        from: str_of(v, "from"),
+        capped: v["capped"].as_bool().unwrap_or(false),
+        ..pb::SampleReport::default()
+    })
+}
+
+/// The paths of the methods served, for the front.
+pub fn paths(svc: &grpcx::Service<DatasetService>) -> Vec<String> {
+    svc.methods()
+        .into_iter()
+        .map(|m| format!("/{}/{m}", DatasetService::NAME))
+        .collect()
+}
+
+/// The methods served here for some requests only (see
+/// [`crate::front::Front::partly`]).
+pub fn partly() -> Vec<String> {
+    [
+        "GetDataset",
+        "ListDatasetRows",
+        "TestQuery",
+        "ProfileDataset",
+        "ProfileData",
+        "CreateDataset",
+        "CheckDataset",
+        "RefreshDataset",
+    ]
+    .iter()
+    .map(|m| format!("/{}/{m}", DatasetService::NAME))
+    .collect()
+}
+
+pub(super) fn endpoint<Req, Resp, F>(s: &Rc<Datasets>, f: F) -> Endpoint<Req, Resp>
+where
+    Req: 'static,
+    Resp: 'static,
+    F: AsyncFn(&Datasets, Ctx, Req) -> Result<Resp> + 'static,
+{
+    let s = s.clone();
+    let f = Rc::new(f);
+    Endpoint::new(async move |ctx: Ctx, req: Req| f(&s, ctx, req).await)
+}
+
+pub(super) fn caller(ctx: &Ctx) -> Result<&Principal> {
+    auth::principal(ctx).ok_or_else(|| Error::new(Code::UNAUTHORIZED, "Sign in to continue."))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn samples_as_go_takes_them() {
+        let rows = sample(b"a, b\n1, x \n\n2,y\n3,\"z\"\"\"\n4,w\n5,v\n6,u\n", 5);
+        assert_eq!(rows.len(), 6);
+        assert_eq!(rows[0], vec!["a", "b"]);
+        assert_eq!(rows[1], vec!["1", "x"]);
+        assert_eq!(rows[3], vec!["3", "z\""]);
+        assert_eq!(sample(b"a\nb\"c\nd\n", 5), vec![vec!["a".to_owned()]]);
+    }
+
+    #[test]
+    fn pages_as_go_pages() {
+        let (h, rows, total) = page(b"a, b\n1,x\n\"broken\n", 0, 5);
+        assert_eq!(h, vec!["a", "b"]);
+        assert_eq!(rows, vec![vec!["1", "x"]]);
+        assert_eq!(total, 1);
+        let (_, rows, total) = page(b"a\n1\n2\n3\n4\n", 1, 2);
+        assert_eq!(rows, vec![vec!["2"], vec!["3"]]);
+        assert_eq!(total, 4);
+        let (_, rows, _) = page(b"a\n1\n", 9, 2);
+        assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn text_is_cut_on_whole_characters() {
+        let mut b = vec![b'x'; MAX_PREVIEW_TEXT - 1];
+        b.extend("é and more".as_bytes());
+        let (t, cut) = preview_text(&b);
+        assert!(cut);
+        assert_eq!(t.len(), MAX_PREVIEW_TEXT - 1);
+        assert_eq!(preview_text(b"short"), ("short".to_owned(), false));
+    }
+
+    #[test]
+    fn versions_lend_their_uses() {
+        let u = |d: &str, id: &str, busy| Use {
+            dataset_id: d.into(),
+            kind: "training_run",
+            id: id.into(),
+            name: "r".into(),
+            busy,
+        };
+        let lead = HashMap::from([("v1".to_owned(), "d".to_owned())]);
+        let out = lead_uses(
+            &[
+                u("d", "r1", false),
+                u("v1", "r1", true),
+                u("v1", "r2", false),
+            ],
+            &lead,
+        );
+        assert_eq!(out, vec![u("d", "r1", true), u("d", "r2", false)]);
+    }
+}

@@ -35,6 +35,11 @@ usage: mimir-server-rs [flags]
                         itself, comes first
   --allow-private-webhooks
                         let webhooks point at local and private addresses (for development)
+  --role ROLE           the Go server's -role: standalone (the default), console or worker;
+                        some calls go to the Go server when it leaves models to workers
+  --max-uploads N       how many dataset and model uploads to read at once; each is held in
+                        memory, so more are refused until one finishes ($MIMIR_MAX_UPLOADS;
+                        default 4)
   --help                show this
 ";
 
@@ -60,6 +65,10 @@ pub struct Config {
     pub secret_key_file: Option<String>,
     /// Whether webhooks may point at local and private addresses.
     pub allow_private_webhooks: bool,
+    /// The Go server's `-role`.
+    pub role: String,
+    /// How many uploads are read at once: Go's `-max-uploads`.
+    pub max_uploads: usize,
 }
 
 /// Why the settings could not be read.
@@ -71,6 +80,8 @@ pub enum Error {
     Unknown(String),
     /// A flag given without its value.
     Missing(String),
+    /// A flag whose value isn't of its kind, such as a number.
+    Invalid(String, String),
 }
 
 impl fmt::Display for Error {
@@ -79,6 +90,7 @@ impl fmt::Display for Error {
             Error::Help => f.write_str("help asked for"),
             Error::Unknown(flag) => write!(f, "unknown flag {flag}"),
             Error::Missing(flag) => write!(f, "{flag} needs a value"),
+            Error::Invalid(flag, value) => write!(f, "invalid value {value:?} for {flag}"),
         }
     }
 }
@@ -102,6 +114,8 @@ impl Config {
         let mut data = None;
         let mut secret_key_file = None;
         let mut allow_private_webhooks = false;
+        let mut role = None;
+        let mut max_uploads = None;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             // Go's flag package takes -flag and --flag, and -flag=value.
@@ -132,6 +146,8 @@ impl Config {
                 "trusted-proxies" => &mut trusted_proxies,
                 "data" => &mut data,
                 "secret-key-file" => &mut secret_key_file,
+                "role" => &mut role,
+                "max-uploads" => &mut max_uploads,
                 _ => return Err(Error::Unknown(arg)),
             };
             let value = match inline {
@@ -162,6 +178,23 @@ impl Config {
         let secret_key_file = secret_key_file
             .or_else(|| env("MIMIR_SECRET_KEY_FILE"))
             .filter(|v| !v.is_empty());
+        // Go's flag.Int, else its env.int (a whole number, not negative);
+        // the gate takes zero or less as its default.
+        let max_uploads = match (max_uploads, env("MIMIR_MAX_UPLOADS")) {
+            (Some(v), _) => match v.parse::<i64>() {
+                Ok(n) => n,
+                Err(_) => return Err(Error::Invalid("-max-uploads".to_owned(), v)),
+            },
+            (None, Some(v)) if !v.is_empty() => match v.parse::<i64>() {
+                Ok(n) if n >= 0 => n,
+                _ => return Err(Error::Invalid("$MIMIR_MAX_UPLOADS".to_owned(), v)),
+            },
+            _ => 0,
+        };
+        let max_uploads = match usize::try_from(max_uploads) {
+            Ok(n) if n > 0 => n,
+            _ => crate::uploads::DEFAULT_MAX_UPLOADS,
+        };
         Ok(Config {
             addr: socket_addr(&addr),
             database_url,
@@ -172,6 +205,8 @@ impl Config {
             data,
             secret_key_file,
             allow_private_webhooks,
+            role: role.unwrap_or_else(|| "standalone".to_owned()),
+            max_uploads,
         })
     }
 }
@@ -207,6 +242,8 @@ mod tests {
                 data: "./data".into(),
                 secret_key_file: None,
                 allow_private_webhooks: false,
+                role: "standalone".into(),
+                max_uploads: 4,
             })
         );
     }
@@ -236,6 +273,8 @@ mod tests {
                 data: "./data".into(),
                 secret_key_file: Some("/etc/mimir/key".into()),
                 allow_private_webhooks: false,
+                role: "standalone".into(),
+                max_uploads: 4,
             })
         );
         let cfg = Config::parse(args(&["--database-url=postgres://flag/db"]), env);
@@ -251,6 +290,8 @@ mod tests {
                 data: "./data".into(),
                 secret_key_file: Some("/etc/mimir/key".into()),
                 allow_private_webhooks: false,
+                role: "standalone".into(),
+                max_uploads: 4,
             })
         );
     }
@@ -288,6 +329,34 @@ mod tests {
         assert_eq!(
             on(&["-allow-private-webhooks=maybe"]),
             Err(Error::Unknown("-allow-private-webhooks=maybe".into()))
+        );
+    }
+
+    #[test]
+    fn max_uploads_as_go_reads_it() {
+        let none = |_: &str| None;
+        let of = |a: &[&str]| Config::parse(args(a), none).map(|c| c.max_uploads);
+        assert_eq!(of(&[]), Ok(4));
+        assert_eq!(of(&["-max-uploads", "9"]), Ok(9));
+        assert_eq!(of(&["-max-uploads=0"]), Ok(4));
+        assert_eq!(of(&["-max-uploads=-2"]), Ok(4));
+        assert_eq!(
+            of(&["-max-uploads=x"]),
+            Err(Error::Invalid("-max-uploads".into(), "x".into()))
+        );
+        let env =
+            |v: &'static str| move |name: &str| (name == "MIMIR_MAX_UPLOADS").then(|| v.to_owned());
+        assert_eq!(
+            Config::parse(args(&[]), env("7")).map(|c| c.max_uploads),
+            Ok(7)
+        );
+        assert_eq!(
+            Config::parse(args(&[]), env("-1")).map(|c| c.max_uploads),
+            Err(Error::Invalid("$MIMIR_MAX_UPLOADS".into(), "-1".into()))
+        );
+        assert_eq!(
+            Config::parse(args(&["-max-uploads", "2"]), env("x")).map(|c| c.max_uploads),
+            Ok(2)
         );
     }
 }

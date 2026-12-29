@@ -157,7 +157,14 @@ jobs:
           ! grep -q 'kind: HorizontalPodAutoscaler' "$RUNNER_TEMP/standalone.yaml"
           grep -q -- '-role=console' "$RUNNER_TEMP/workers.yaml"
           grep -q 'kind: HorizontalPodAutoscaler' "$RUNNER_TEMP/workers.yaml"
+          ! grep -q 'mimir-server-rs' "$RUNNER_TEMP/standalone.yaml"
+          # The Rust server in front of the Go one.
+          helm lint deploy/helm/mimir --set database.url=postgres://x --set console.rust.enabled=true --set workers.token=mimirw_x
+          helm template mimir deploy/helm/mimir --set database.url=postgres://x --set console.rust.enabled=true --set workers.token=mimirw_x > "$RUNNER_TEMP/rust.yaml"
+          grep -q -- '--upstream=http://127.0.0.1:8081' "$RUNNER_TEMP/rust.yaml"
+          grep -q -- '-addr=:8081' "$RUNNER_TEMP/rust.yaml"
+          grep -q -- '--role=console' "$RUNNER_TEMP/rust.yaml"
       - name: Check the rendered objects against Kubernetes' schemas
         run: |
           curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
-          ./kubeconform -strict -summary "$RUNNER_TEMP/standalone.yaml" "$RUNNER_TEMP/workers.yaml"
+          ./kubeconform -strict -summary "$RUNNER_TEMP/standalone.yaml" "$RUNNER_TEMP/workers.yaml" "$RUNNER_TEMP/rust.yaml"

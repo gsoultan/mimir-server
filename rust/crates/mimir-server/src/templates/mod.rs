@@ -10,8 +10,13 @@
 //! The catalog is the Go server's own `catalog.json`, read from its place
 //! in the Go tree until the switch, so the two servers list the same ones.
 
+mod draft;
+pub mod example;
+mod flate;
+mod jpeg;
 pub mod service;
 pub mod store;
+mod zip;
 
 use std::sync::OnceLock;
 

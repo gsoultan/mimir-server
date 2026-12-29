@@ -13,236 +13,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::net::SocketAddr;
-use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc;
-use std::thread::JoinHandle;
-use std::time::Duration;
+mod common;
 
-use chrono::{DateTime, Utc};
-use kinetio_http::client::Client;
-use kinetio_http::grpc::Routes;
-use kinetio_http::{serve_on, Config, Shutdown, StatusCode};
-use mimir_server::accounts::service::Accounts;
-use mimir_server::auth::{agent_hash, device, hash_token, Guard};
-use mimir_server::connections::{self, service::Connections};
-use mimir_server::db::Database;
-use mimir_server::front::Front;
-use mimir_server::health;
-use mimir_server::proxies::Proxies;
-use mimir_server::secret::SecretBox;
-use mimir_server::templates::{self, service::Templates};
-use mimir_server::ui::Ui;
-use mimir_server::webhooks::{self, service::Webhooks};
-use mimir_server::{password, totp};
-use mimir_store as tables;
-use stormbreaker::driver::postgres::PgDb;
-use stormbreaker::{Crud, Model};
-
-/// The key the server under test seals authenticator keys with.
-const KEY: [u8; 32] = [5; 32];
-
-const CHROME: &str =
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36";
-
-struct Running {
-    addr: SocketAddr,
-    shutdown: Shutdown,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.shutdown.shutdown();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
-/// The database the tests run against.
-fn url_of_test() -> String {
-    std::env::var("MIMIR_TEST_DATABASE_URL").unwrap_or_default()
-}
-
-/// The Rust server with nothing behind it: only what it serves answers.
-fn server(url: String) -> Running {
-    let shutdown = Shutdown::new();
-    let handle = shutdown.clone();
-    let (tx, rx) = mpsc::channel();
-    let thread = std::thread::spawn(move || {
-        kinetio::Runtime::new().unwrap().block_on(async move {
-            let listener = kinetio::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            tx.send(listener.local_addr().unwrap()).unwrap();
-            let db = Database::new(Some(url));
-            let proxies = Rc::new(Proxies::parse("").unwrap());
-            let guard = Guard::new(db.clone(), proxies.clone());
-            let accounts = Accounts::new(db.clone(), db.clone(), Some(SecretBox::new(&KEY)));
-            let hooks = Webhooks::new(
-                db.clone(),
-                accounts.recorder(),
-                Some(SecretBox::new(&KEY)),
-                false,
-            )
-            .service(&guard);
-            let templates = Templates::new(db.clone(), accounts.recorder()).service(&guard);
-            let saved = Connections::new(
-                db.clone(),
-                accounts.recorder(),
-                Some(SecretBox::new(&KEY)),
-                std::env::temp_dir()
-                    .join("mimir-rs-data")
-                    .display()
-                    .to_string(),
-            )
-            .service(&guard);
-            let accounts = accounts.services(&guard);
-            let mut served = accounts.paths();
-            served.extend(webhooks::service::paths(&hooks));
-            served.extend(templates::service::paths(&templates));
-            served.extend(connections::service::paths(&saved));
-            let local = Routes::new()
-                .add_service(accounts.auth)
-                .add_service(accounts.users)
-                .add_service(accounts.api_keys)
-                .add_service(accounts.audit)
-                .add_service(accounts.teams)
-                .add_service(accounts.settings)
-                .add_service(hooks)
-                .add_service(templates)
-                .add_service(saved)
-                .fallback(health::router(db, None));
-            let front = Front::new(local, Ui::new("/nonexistent"), None, proxies).serving(served);
-            serve_on(listener, front, Config::default(), Some(handle))
-                .await
-                .unwrap();
-        });
-    });
-    let addr = rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    Running {
-        addr,
-        shutdown,
-        thread: Some(thread),
-    }
-}
-
-/// A Connect JSON call: the status and the body.
-fn call(
-    addr: SocketAddr,
-    method: &str,
-    body: &str,
-    headers: &[(&str, &str)],
-) -> (StatusCode, String) {
-    let (status, body, _) = call_full(addr, method, body, headers);
-    (status, body)
-}
-
-/// A Connect JSON call: the status, the body and the cookies set.
-fn call_full(
-    addr: SocketAddr,
-    method: &str,
-    body: &str,
-    headers: &[(&str, &str)],
-) -> (StatusCode, String, Vec<String>) {
-    let url = format!("http://{addr}/mimir.v1.{method}");
-    let body = body.to_owned();
-    let headers: Vec<(String, String)> = headers
-        .iter()
-        .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
-        .collect();
-    kinetio::Runtime::new().unwrap().block_on(async move {
-        let mut req = Client::new()
-            .post(&url)
-            .header("content-type", "application/json")
-            .body(body.into_bytes());
-        for (n, v) in &headers {
-            req = req.header(n, v);
-        }
-        let res = req.send().await.unwrap();
-        let cookies = res
-            .headers()
-            .iter()
-            .filter(|(n, _)| n.eq_ignore_ascii_case("set-cookie"))
-            .map(|(_, v)| v.to_owned())
-            .collect();
-        (
-            res.status(),
-            res.text().unwrap_or_default().to_owned(),
-            cookies,
-        )
-    })
-}
-
-static NEXT: AtomicU64 = AtomicU64::new(1);
-
-/// One test at a time: one of them changes the server-wide two-step
-/// policy for a moment, which would trip the others.
-static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn serial() -> std::sync::MutexGuard<'static, ()> {
-    SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// A fresh UUID-shaped id, so runs and tests never meet.
-fn id() -> String {
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let t = u64::try_from(Utc::now().timestamp_nanos_opt().unwrap()).unwrap();
-    format!(
-        "{:08x}-{:04x}-7{:03x}-8{:03x}-{:012x}",
-        (t >> 32) as u32,
-        (t >> 16) & 0xffff,
-        t & 0xfff,
-        n & 0xfff,
-        std::process::id() as u64 * 4096 + n
-    )
-}
-
-fn at(s: &str) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
-}
-
-fn user(db: &PgDb, team: &str, email: &str, role: i32, totp: &str) -> tables::User {
-    let mut u = tables::User {
-        id: id(),
-        email: email.into(),
-        name: email.split('@').next().unwrap().into(),
-        password_hash: "x".into(),
-        role,
-        all_models: role >= 3,
-        disabled: false,
-        create_time: at("2026-01-02T03:04:05.678Z"),
-        last_sign_in: None,
-        totp_secret: totp.into(),
-        totp_pending: String::new(),
-        totp_last_step: 0,
-        team_id: Some(team.into()),
-    };
-    u.insert(db).unwrap();
-    u
-}
-
-/// A session for `u` from Chrome, and its cookie.
-fn session(db: &PgDb, u: &tables::User) -> (tables::Session, String) {
-    let token = format!("tok-{}", id());
-    let now = Utc::now();
-    let mut s = tables::Session {
-        id: id(),
-        token_hash: hash_token(&token),
-        user_id: u.id.clone(),
-        agent_hash: agent_hash(&device(CHROME)),
-        device: device(CHROME),
-        ip: "127.0.0.1".into(),
-        pending: false,
-        create_time: now,
-        last_seen: now - chrono::Duration::minutes(5),
-        expire_time: now + chrono::Duration::days(30),
-    };
-    s.insert(db).unwrap();
-    (s, format!("mimir_session={token}"))
-}
+use common::*;
 
 #[test]
 fn accounts_answer_as_go_does() {
@@ -477,29 +250,6 @@ fn accounts_answer_as_go_does() {
         .delete(&db)
         .unwrap();
     team.delete(&db).unwrap();
-}
-
-/// The `name=value` of the session cookie a response set.
-fn session_cookie(cookies: &[String]) -> String {
-    let c = cookies
-        .iter()
-        .find(|c| c.starts_with("mimir_session=") && !c.starts_with("mimir_session=;"))
-        .unwrap_or_else(|| panic!("no session cookie in {cookies:?}"));
-    c.split(';').next().unwrap().to_owned()
-}
-
-/// A JSON string field of a body, crudely.
-fn field<'a>(body: &'a str, name: &str) -> &'a str {
-    let key = format!(r#""{name}":""#);
-    let i = body
-        .find(&key)
-        .unwrap_or_else(|| panic!("no {name} in {body}"))
-        + key.len();
-    &body[i..i + body[i..].find('"').unwrap()]
-}
-
-fn now_code(secret: &str) -> String {
-    totp::code(secret, totp::step_of(Utc::now().timestamp())).unwrap()
 }
 
 #[test]
@@ -2167,17 +1917,6 @@ fn saved_connections_as_go_keeps_them() {
     other.delete(&db).unwrap();
 }
 
-/// `url` with another database name.
-fn with_database(url: &str, name: &str) -> String {
-    let (base, query) = url.split_once('?').unwrap_or((url, ""));
-    let (server, _) = base.rsplit_once('/').unwrap();
-    if query.is_empty() {
-        format!("{server}/{name}")
-    } else {
-        format!("{server}/{name}?{query}")
-    }
-}
-
 #[test]
 fn outside_databases_are_read_as_go_reads_them() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
@@ -2437,4 +2176,291 @@ fn outside_databases_are_read_as_go_reads_them() {
     let (status, body) = check("delete from customers", "");
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.contains("Only a SELECT can be checked."), "{body}");
+}
+
+#[test]
+fn datasets_are_listed_as_go_lists_them() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut home = tables::Team {
+        id: id(),
+        name: format!("Datasets {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    home.insert(&db).unwrap();
+    let admin = user(&db, &home.id, &format!("ds-{suffix}@example.com"), 3, "");
+    let (_, cookie) = session(&db, &admin);
+
+    // An upload, a version of it a run learned from, rows from storage,
+    // and the examples of a history.
+    let mut churn = dataset(&home.id, "churn", 1, "2026-02-01T00:00:00Z");
+    churn.insert(&db).unwrap();
+    let mut kept = dataset(&home.id, "churn", 1, "2026-02-02T00:00:00Z");
+    kept.version_of = churn.id.clone();
+    kept.insert(&db).unwrap();
+    let mut stored = dataset(&home.id, "stored", 1, "2026-02-03T00:00:00Z");
+    stored.driver = "s3".into();
+    stored.source_query = "exports/churn.csv".into();
+    stored.dsn = SecretBox::new(&KEY)
+        .seal(
+            r#"{"provider":"r2","endpoint":"https://acct.r2.cloudflarestorage.com","region":"auto","bucket":"exports","access_key_id":"k","secret_access_key":"s"}"#,
+            &format!("datasets.dsn:{}", stored.id),
+        )
+        .unwrap();
+    stored.insert(&db).unwrap();
+    let mut history = dataset(&home.id, "history", 1, "2026-02-04T00:00:00Z");
+    history.forecast_id = id();
+    history.insert(&db).unwrap();
+    run_on(&home.id, &kept.id, 1).insert(&db).unwrap();
+    let dir = test_data().join("datasets");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!("{}.csv", churn.id)),
+        "age, churned\n31, yes\n\n45,\"no\"\n",
+    )
+    .unwrap();
+
+    let rust = server(url.clone());
+    let a = rust.addr;
+    let as_admin = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let (status, body) = call(a, "DatasetService/ListDatasets", "{}", &as_admin);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let names: Vec<&str> = v["datasets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["name"].as_str().unwrap())
+        .collect();
+    // Newest first; the version shows as the dataset it is a version of.
+    assert_eq!(names, ["history", "stored", "churn"]);
+    let d = &v["datasets"][2];
+    assert_eq!(d["versions"], 1);
+    assert_eq!(d["origin"], "upload");
+    assert!(d["architectures"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("table-forest")));
+    assert_eq!(
+        d["columns"],
+        serde_json::json!([{"name":"age","kind":"number","fill":40.5,"max":60,"reads":"usual"}])
+    );
+    assert_eq!(v["datasets"][0]["origin"], "history");
+    assert_eq!(
+        v["datasets"][1]["storage"],
+        serde_json::json!({"provider":"r2","endpoint":"https://acct.r2.cloudflarestorage.com","bucket":"exports","path":"exports/churn.csv"})
+    );
+    assert!(v["datasets"][1].get("query").is_none(), "{body}");
+    assert_eq!(v["datasets"][1]["origin"], "storage");
+    // The run on the version reads the dataset, and holds it.
+    assert_eq!(
+        v["uses"],
+        serde_json::json!([{"datasetId": churn.id, "kind": "training_run", "id": v["uses"][0]["id"], "name": "nightly", "busy": true}])
+    );
+
+    let get = |id: &str| {
+        call(
+            a,
+            "DatasetService/GetDataset",
+            &format!(r#"{{"id":"{id}"}}"#),
+            &as_admin,
+        )
+    };
+    let (status, body) = get(&churn.id);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        v["sample"],
+        serde_json::json!([{"values":["age","churned"]},{"values":["31","yes"]},{"values":["45","no"]}])
+    );
+    assert_eq!(v["versions"][0]["id"], kept.id.as_str());
+    assert_eq!(v["versionUses"][0]["busy"], true);
+    assert!(v.get("uses").is_none(), "{body}");
+    assert_eq!(v["dataset"]["versions"], 1);
+    // A history's examples are served too; this one's forecast is gone.
+    let (status, body) = get(&history.id);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["dataset"]["origin"],
+        "history"
+    );
+    let (status, _) = get("nope");
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[test]
+fn dataset_rows_are_paged_and_datasets_deleted_as_go_does() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut home = tables::Team {
+        id: id(),
+        name: format!("Dataset rows {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    home.insert(&db).unwrap();
+    let admin = user(&db, &home.id, &format!("rows-{suffix}@example.com"), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let dir = test_data().join("datasets");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let mut table = dataset(&home.id, "table", 1, "2026-02-01T00:00:00Z");
+    table.insert(&db).unwrap();
+    let csv: String = std::iter::once("n, half\n".to_owned())
+        .chain((1..=60).map(|i| format!("{i}, {}\n", i / 2)))
+        .chain(std::iter::once("\"broken\n".to_owned()))
+        .collect();
+    std::fs::write(dir.join(format!("{}.csv", table.id)), csv).unwrap();
+    let mut text = dataset(&home.id, "text", 5, "2026-02-02T00:00:00Z");
+    text.insert(&db).unwrap();
+    std::fs::write(dir.join(format!("{}.csv", text.id)), "Hello there.").unwrap();
+    let mut photos = dataset(&home.id, "photos", 3, "2026-02-03T00:00:00Z");
+    photos.insert(&db).unwrap();
+    let mut lost = dataset(&home.id, "lost", 1, "2026-02-04T00:00:00Z");
+    lost.insert(&db).unwrap();
+    // One a waiting run holds, one a finished run learned from (and a
+    // version of it), and one nothing reads.
+    let mut held = dataset(&home.id, "held", 1, "2026-02-05T00:00:00Z");
+    held.insert(&db).unwrap();
+    run_on(&home.id, &held.id, 1).insert(&db).unwrap();
+    let mut taught = dataset(&home.id, "taught", 1, "2026-02-06T00:00:00Z");
+    taught.insert(&db).unwrap();
+    let mut version = dataset(&home.id, "taught", 1, "2026-02-07T00:00:00Z");
+    version.version_of = taught.id.clone();
+    version.insert(&db).unwrap();
+    let mut done = run_on(&home.id, &taught.id, 4);
+    done.insert(&db).unwrap();
+    std::fs::write(dir.join(format!("{}.csv", taught.id)), "a\n1\n").unwrap();
+    let job_dir = test_data().join("training").join(&done.id);
+    std::fs::create_dir_all(&job_dir).unwrap();
+
+    let rust = server(url.clone());
+    let a = rust.addr;
+    let as_admin = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let rows = |body: &str| call(a, "DatasetService/ListDatasetRows", body, &as_admin);
+
+    let (status, body) = rows(&format!(r#"{{"id":"{}"}}"#, table.id));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["columns"], serde_json::json!(["n", "half"]));
+    assert_eq!(v["total"], "60");
+    assert_eq!(v["rows"].as_array().unwrap().len(), 50);
+    assert_eq!(v["rows"][0], serde_json::json!({"values":["1","0"]}));
+    let (_, body) = rows(&format!(r#"{{"id":"{}","offset":58,"limit":5}}"#, table.id));
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        v["rows"],
+        serde_json::json!([{"values":["59","29"]},{"values":["60","30"]}])
+    );
+    let (_, body) = rows(&format!(r#"{{"id":"{}"}}"#, text.id));
+    assert_eq!(body, r#"{"text":"Hello there."}"#);
+    let (status, body) = rows(&format!(r#"{{"id":"{}"}}"#, photos.id));
+    assert_eq!((status, body.as_str()), (StatusCode::OK, "{}"));
+    let (status, body) = rows(&format!(r#"{{"id":"{}"}}"#, lost.id));
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(
+        body.contains("The rows of lost are missing from the server."),
+        "{body}"
+    );
+    // Rows a finding picks are served too (tests/datasets.rs).
+    let (status, body) = rows(&format!(
+        r#"{{"id":"{}","match":{{"finding":"blank","column":"n"}}}}"#,
+        table.id
+    ));
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains(r#"Mimir can't pick the rows for \"blank\"."#),
+        "{body}"
+    );
+
+    let delete = |id: &str, runs: bool| {
+        call(
+            a,
+            "DatasetService/DeleteDataset",
+            &format!(r#"{{"id":"{id}","deleteRuns":{runs}}}"#),
+            &as_admin,
+        )
+    };
+    let (status, body) = delete(&taught.id, false);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("Training runs still use these examples. Delete those runs first."),
+        "{body}"
+    );
+    let (status, body) = delete(&held.id, true);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("A training run is still learning"), "{body}");
+    let (status, body) = delete(&taught.id, true);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!dir.join(format!("{}.csv", taught.id)).exists());
+    assert!(!job_dir.exists());
+    for gone in [&taught.id, &version.id] {
+        assert!(tables::Dataset::query()
+            .filter(tables::Dataset::ID.eq(gone.clone()))
+            .first(&db)
+            .unwrap()
+            .is_none());
+    }
+    let (status, _) = delete(&taught.id, true);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, body) = call(
+        a,
+        "DatasetService/DeleteDatasets",
+        &format!(
+            r#"{{"ids":["{}","{}","{}","nope"]}}"#,
+            photos.id, held.id, photos.id
+        ),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["deletedIds"], serde_json::json!([photos.id]));
+    assert_eq!(
+        v["failed"],
+        serde_json::json!([
+            {"id": held.id, "name": "held", "reason": "Training runs still use these examples. Delete those runs first."},
+            {"id": "nope", "reason": "No such dataset."}
+        ])
+    );
+    let (status, body) = call(a, "DatasetService/DeleteDatasets", "{}", &as_admin);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("Pick at least one dataset to delete."),
+        "{body}"
+    );
+
+    let events = tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
+        .all(&db)
+        .unwrap();
+    let mut seen: Vec<(String, String, String)> = events
+        .into_iter()
+        .map(|e| (e.action, e.target, e.detail))
+        .collect();
+    seen.sort();
+    assert_eq!(
+        seen,
+        [
+            (
+                "dataset.delete".to_owned(),
+                "photos".to_owned(),
+                String::new()
+            ),
+            (
+                "dataset.delete".to_owned(),
+                "taught".to_owned(),
+                "with 1 training runs".to_owned()
+            ),
+        ]
+    );
 }

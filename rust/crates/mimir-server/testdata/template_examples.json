@@ -1,0 +1,1681 @@
+{
+ "about": "Go 1.27.5's own example data (internal/templates/example.go) and math (math, math/rand/v2) on amd64, with the FMA path of math.Exp and with GODEBUG=cpu.fma=off. Made by a temporary Go test, since deleted.",
+ "fma": {
+  "erf": "08e3df5c41d6f3626f750289f3adaa45b28e4f2ff50f6ef4c9c407f6f7f98182",
+  "examples": {
+   "absence-risk": {
+    "len": 49219,
+    "name": "employees-example.csv",
+    "sha256": "14e920452f9f645d7a4e320a2f7f0513452fcb34643a2949041ce90ac67193e1",
+    "type": "text/csv"
+   },
+   "account-churn": {
+    "len": 94603,
+    "name": "accounts-example.csv",
+    "sha256": "a07147b1e7c0ffb62020404fe135165057c56d5a461da8251d7a1071f59fd633",
+    "type": "text/csv"
+   },
+   "account-revenue": {
+    "len": 107630,
+    "name": "account_quarters-example.csv",
+    "sha256": "ca65824cb6669cee6b22320680a1a9abacf5a7d4947a822549ca9da53a4ee978",
+    "type": "text/csv"
+   },
+   "attrition": {
+    "len": 95161,
+    "name": "employees-example.csv",
+    "sha256": "c4ac46f18668d154e13dd9cf62903126da86bf555007c0059c6854335659e7be",
+    "type": "text/csv"
+   },
+   "basket-pairs": {
+    "len": 36097,
+    "name": "receipt_lines-example.csv",
+    "sha256": "fa14b149fe7453440ca86ec99f74956ed83b426027c5536069a9b2a1c8032f4c",
+    "type": "text/csv"
+   },
+   "batch-yield": {
+    "len": 94617,
+    "name": "batches-example.csv",
+    "sha256": "936009c080c1dc372e436166076a1512999addc880cd738dfbe3d7bb3626f325",
+    "type": "text/csv"
+   },
+   "best-carrier": {
+    "len": 60221,
+    "name": "shipments-example.csv",
+    "sha256": "6aee095e837ba11f9eb521da987f50783c99f47367d684789c8b00bec0fc3a65",
+    "type": "text/csv"
+   },
+   "best-channel": {
+    "len": 101353,
+    "name": "contacts-example.csv",
+    "sha256": "9453894e3e7d0e330f0e761557c52683157b65250270e61b833426280f411c0f",
+    "type": "text/csv"
+   },
+   "breakdown-within": {
+    "len": 81823,
+    "name": "machine_services-example.csv",
+    "sha256": "9cccabf66ddbfd6bf6ec6a368eac2f4fbf5c331900c390001a69d88ffec7d6a4",
+    "type": "text/csv"
+   },
+   "buy-again": {
+    "len": 78986,
+    "name": "orders-example.csv",
+    "sha256": "9c88e931f160c9bb275bc419e70b4fbd68c220aa9e98a7f2885db35a9f14cb9d",
+    "type": "text/csv"
+   },
+   "campaign-response": {
+    "len": 108633,
+    "name": "campaign_contacts-example.csv",
+    "sha256": "e261797d7b46acc73eb66764e5b3230d54ea7d17589882c202618d4f5f96922a",
+    "type": "text/csv"
+   },
+   "card-fraud": {
+    "len": 107710,
+    "name": "payments-example.csv",
+    "sha256": "c066a33ee529f9876151d9dd9f54b00895121e161f8f7c66e64d63b11c6ffa56",
+    "type": "text/csv"
+   },
+   "cart-abandon": {
+    "len": 62088,
+    "name": "cart_sessions-example.csv",
+    "sha256": "40cdb9fa0eb0b2ff78dd5558b22c88568410acb2036de7c8c1146f4aa6a906bf",
+    "type": "text/csv"
+   },
+   "churn-after-ticket": {
+    "len": 48130,
+    "name": "support_contacts-example.csv",
+    "sha256": "42287750e1ac61414ab34adfcbfae27867e06a500b7369c8aa4673e7c1d07ce9",
+    "type": "text/csv"
+   },
+   "coating-check": {
+    "len": 489082,
+    "name": "coating-check-example.zip",
+    "sha256": "fb7868e9be3ff6c0701ee88519f7eac70f430514805f9a35ab27157e9c92a4ca",
+    "type": "application/zip"
+   },
+   "coupon-who-to-send": {
+    "len": 109741,
+    "name": "campaign_customers-example.csv",
+    "sha256": "b4283250e4b09b97e842bf90edb46d223a2e7434dcd613e7d0a4a9f9b38543f2",
+    "type": "text/csv"
+   },
+   "course-recommend": {
+    "len": 36025,
+    "name": "course_completions-example.csv",
+    "sha256": "5deaa666d8a13a4b4740cbe3f3167e48f5e2cce86d50edfa5dbdb688b2856a7e",
+    "type": "text/csv"
+   },
+   "customer-value": {
+    "len": 61272,
+    "name": "customers-example.csv",
+    "sha256": "618f548786f3c3e547072a92386480cbbb4ec26b2c011ea6f3552e7c4eb72daa",
+    "type": "text/csv"
+   },
+   "cycle-time": {
+    "len": 65369,
+    "name": "production_jobs-example.csv",
+    "sha256": "51e26eec189c8c8e8a957b4a55290c5136c68338478902f7e90b80a2fcede5d5",
+    "type": "text/csv"
+   },
+   "damaged-parcel": {
+    "len": 237258,
+    "name": "damaged-parcel-example.zip",
+    "sha256": "2c08acf6f3cb02294628c102989fb6d0ca8e064df1f881b20c9e6947e4382bf1",
+    "type": "application/zip"
+   },
+   "days-late": {
+    "len": 53813,
+    "name": "invoices-example.csv",
+    "sha256": "39e84ba4a9b66633c0b32681f689d329679dda6d19b9f8c95d3376eedc48ebfd",
+    "type": "text/csv"
+   },
+   "days-to-close": {
+    "len": 75440,
+    "name": "deals-example.csv",
+    "sha256": "f9900b28ce5311092313a7e8e1e4359a89c46205f56c002ab0222ffc2777645f",
+    "type": "text/csv"
+   },
+   "deal-win": {
+    "len": 118598,
+    "name": "deals-example.csv",
+    "sha256": "ea68a7ed6cc47db26361596db58ef468d84434c44ec664b199d826c62501656f",
+    "type": "text/csv"
+   },
+   "defect-with-details": {
+    "len": 1229693,
+    "name": "defect-with-details-example.zip",
+    "sha256": "0247bdd68618e49771748bf8015075bd8e95435f3a12c9d2984b83381cc6a417",
+    "type": "application/zip"
+   },
+   "delivery-time-range": {
+    "len": 63437,
+    "name": "deliveries-example.csv",
+    "sha256": "fa1bb8c1180dc1b45fe67f3bf58d8cb3bb0a8404c26269233e40bd564f5f8fd2",
+    "type": "text/csv"
+   },
+   "discount-to-close": {
+    "len": 90775,
+    "name": "quotes-example.csv",
+    "sha256": "fbe85defc5a3f470ab3496348a3c7cc359b3aa57a5d639cd06c2216c7429130e",
+    "type": "text/csv"
+   },
+   "doc-sorting": {
+    "len": 491277,
+    "name": "doc-sorting-example.zip",
+    "sha256": "9efaec0d224c8b2861adacae2bf2b93c14311a1836889ea80416b913a9400b61",
+    "type": "application/zip"
+   },
+   "downtime-cause": {
+    "len": 124563,
+    "name": "downtime_events-example.csv",
+    "sha256": "98460a9d4f51afc1d771cfff6da43e366b905fec7b2883276cafafd23f594fa6",
+    "type": "text/csv"
+   },
+   "duplicate-accounts": {
+    "len": 46068,
+    "name": "customers-example.csv",
+    "sha256": "94b25d986d11b7728c68fa50b5833dd225d665b65dd4357cdead128a506b0bf5",
+    "type": "text/csv"
+   },
+   "energy-use": {
+    "len": 81347,
+    "name": "shifts-example.csv",
+    "sha256": "95f3adb81b148f26a629e9edeab1eaa004d6d744d04172ecbd1ed4fc0f185a31",
+    "type": "text/csv"
+   },
+   "exit-reason": {
+    "len": 100730,
+    "name": "exit_interviews-example.csv",
+    "sha256": "63507a67c72d84981783c42a7da83a8f7fa8fb203e1da9389c512df70610c9aa",
+    "type": "text/csv"
+   },
+   "expense-check": {
+    "len": 63881,
+    "name": "expense_claims-example.csv",
+    "sha256": "3b3c46f9dcf532c57480390201c0c4c725467fb8643d281f82b256aa4c6095fb",
+    "type": "text/csv"
+   },
+   "failed-delivery": {
+    "len": 118623,
+    "name": "failed_deliveries-example.csv",
+    "sha256": "666432884d11c8815cc4e37b2caa77ca3e8921d6a62753a56b8831641a94b220",
+    "type": "text/csv"
+   },
+   "fake-listing": {
+    "len": 85399,
+    "name": "listings-example.csv",
+    "sha256": "e27751a9070f4fb828ff13d9419bcf50ae6c2bdecb685f3e7e5124ccce561c7e",
+    "type": "text/csv"
+   },
+   "feedback-topic": {
+    "len": 134067,
+    "name": "survey_comments-example.csv",
+    "sha256": "655372b7f35263e05cb0093e6d78e9097bc013b01463d7bc2ac37934b5c3a667",
+    "type": "text/csv"
+   },
+   "fill-level": {
+    "len": 488888,
+    "name": "fill-level-example.zip",
+    "sha256": "28874094e59aa10a042722bb57f3b597bfe7a077e1d5b873ca345a704a905ad7",
+    "type": "application/zip"
+   },
+   "inspection-notes": {
+    "len": 121391,
+    "name": "inspection_notes-example.csv",
+    "sha256": "4f95b82e079afd4ee829ed19e9cd2e491a1fe1e9ce417b24309e3d9d4830224b",
+    "type": "text/csv"
+   },
+   "late-delivery": {
+    "len": 109382,
+    "name": "shipments-example.csv",
+    "sha256": "fd31b28ac985b120e471486fec1ba9918ea089c74fda929c498dda66325aa601",
+    "type": "text/csv"
+   },
+   "late-invoice": {
+    "len": 94272,
+    "name": "invoices-example.csv",
+    "sha256": "aaecb7a0d85a0faa01034e0fac91ab814d365cfd65bab89ee05b30d9626d8e04",
+    "type": "text/csv"
+   },
+   "lead-first-product": {
+    "len": 151492,
+    "name": "customers-example.csv",
+    "sha256": "d215958475d645a5ecc738c226120d858732167ced12902738d6c61ef8220b67",
+    "type": "text/csv"
+   },
+   "lead-next-step": {
+    "len": 107984,
+    "name": "sales_activities-example.csv",
+    "sha256": "f544a693deea2403763d5334859ba5f24e68ed498697423c29af70d4b0f964a4",
+    "type": "text/csv"
+   },
+   "lead-notes": {
+    "len": 174229,
+    "name": "leads-example.csv",
+    "sha256": "12d68104d0ca5a64f2e3b3b9b132f000333387d0202e703d53aff420e62185c5",
+    "type": "text/csv"
+   },
+   "lead-score": {
+    "len": 119328,
+    "name": "leads-example.csv",
+    "sha256": "2cfa4ae2d0b1ad730e73463f33934b768afe5c79ef1825f9a276bbba46ae16b3",
+    "type": "text/csv"
+   },
+   "leave-within": {
+    "len": 57938,
+    "name": "employees-example.csv",
+    "sha256": "e2fda20fa8375192e88a5421b63bed63dbd0f7427cf2941c8073be339529b238",
+    "type": "text/csv"
+   },
+   "listing-photo-check": {
+    "len": 1198864,
+    "name": "listing-photo-check-example.zip",
+    "sha256": "8f329fe11b05d51fc9ada16511b18111f5690ae34c8a91f3ba244d76d7ce0770",
+    "type": "application/zip"
+   },
+   "loan-default": {
+    "len": 138270,
+    "name": "loans-example.csv",
+    "sha256": "e8953d762c5a1fad9d10a112801a4cc109b8cb6658eb9b60e802a29986ffa0c3",
+    "type": "text/csv"
+   },
+   "lookalike-leads": {
+    "len": 92960,
+    "name": "accounts-example.csv",
+    "sha256": "86dd1ade73bb6beffff24d2b3d290019a64559a9b5933f10dca0338452fde23e",
+    "type": "text/csv"
+   },
+   "lot-complaint": {
+    "len": 62078,
+    "name": "lots-example.csv",
+    "sha256": "896125f0c68a38a84295a1f41fc88d0c868fa790a748edf23c03f66c54fe344e",
+    "type": "text/csv"
+   },
+   "low-satisfaction": {
+    "len": 57813,
+    "name": "tickets-example.csv",
+    "sha256": "185735c6bba836daedcc5cf73e15d139cd16183bfac0617e220b9fc64f34961d",
+    "type": "text/csv"
+   },
+   "machine-failure": {
+    "len": 108469,
+    "name": "machine_daily-example.csv",
+    "sha256": "0735dc5a7debbe3241e8fffb2bc2841c97e662bace9708949703b82313903577",
+    "type": "text/csv"
+   },
+   "maintenance-request": {
+    "len": 132013,
+    "name": "work_orders-example.csv",
+    "sha256": "c3cc9fc3b22395b29ece55e715c16ca003afc9ce5a51aa3a84a8d75380415c60",
+    "type": "text/csv"
+   },
+   "nearby-products": {
+    "len": 75348,
+    "name": "order_lines-example.csv",
+    "sha256": "07f6dcbe5215b816fa070e35464d00f2a092b64feea1df667c7747fcd6ea01a7",
+    "type": "text/csv"
+   },
+   "offer-accept": {
+    "len": 89839,
+    "name": "offers-example.csv",
+    "sha256": "62a6876f07034fec11ca4585f338762ff3cdf73bbfacbe42f99907f9b8f89a43",
+    "type": "text/csv"
+   },
+   "order-details-from-messages": {
+    "len": 329095,
+    "name": "messages-example.csv",
+    "sha256": "e064dce3cb6a1c4322950c31d1561bf2533c404a2158707e7577632fca021ae4",
+    "type": "text/csv"
+   },
+   "order-range": {
+    "len": 65175,
+    "name": "orders-example.csv",
+    "sha256": "186039501e3ad666a465e3fb71ae252022c38783d34f790e49d1160cb152e22c",
+    "type": "text/csv"
+   },
+   "out-of-tolerance": {
+    "len": 110699,
+    "name": "parts-example.csv",
+    "sha256": "0cc6238cda216dded6023b1e18e040031259e263e53f161d562d539aa66cccf7",
+    "type": "text/csv"
+   },
+   "package-label": {
+    "len": 490269,
+    "name": "package-label-example.zip",
+    "sha256": "3133caae60bb89bda68831b7f2714fd067d1fcc63e51b0d9a3f8f6f681d6524d",
+    "type": "application/zip"
+   },
+   "paid-within": {
+    "len": 67785,
+    "name": "invoices-example.csv",
+    "sha256": "649c3adcdcbad34912e763e701aa69fd90f78bd903b5ccec42177a67acfa95c3",
+    "type": "text/csv"
+   },
+   "pallet-check": {
+    "len": 373641,
+    "name": "pallet-check-example.zip",
+    "sha256": "a1c143c740ffa706b8d1135a495510f11f100e261f10583aa7e86ee4cb51564a",
+    "type": "application/zip"
+   },
+   "pcb-solder": {
+    "len": 490042,
+    "name": "pcb-solder-example.zip",
+    "sha256": "edb2efe377db4c095bf0d9f818cb7888170be2ef9cd98630fc54e90e6b0e4a75",
+    "type": "application/zip"
+   },
+   "ppe-check": {
+    "len": 376341,
+    "name": "ppe-check-example.zip",
+    "sha256": "a3ac70eef3480a85d48462e5a0232712f6532ef7302971664027d29e55298c7f",
+    "type": "application/zip"
+   },
+   "produce-grade": {
+    "len": 376408,
+    "name": "produce-grade-example.zip",
+    "sha256": "6c86e9684c5f0141fda17b75418a60673e7035f4f4bf382940ff48684ef8217e",
+    "type": "application/zip"
+   },
+   "product-lines-next-quarter": {
+    "len": 83932,
+    "name": "customer_quarters-example.csv",
+    "sha256": "eb07963cb7f8ed90017c6d6caf826487028fa2e886c2b32fcec5a17fa07f2031",
+    "type": "text/csv"
+   },
+   "product-photo": {
+    "len": 489418,
+    "name": "product-photo-example.zip",
+    "sha256": "28805d384a66fa1dab542ffc703cb4f338f5ebbb4b711611e372170080e057bb",
+    "type": "application/zip"
+   },
+   "product-recommend": {
+    "len": 37724,
+    "name": "order_lines-example.csv",
+    "sha256": "26f1f4ec414dd141e42e381291daf00b544e9c0515b1120f5a9e7282d5d49cec",
+    "type": "text/csv"
+   },
+   "products-bought-together": {
+    "len": 37684,
+    "name": "order_lines-example.csv",
+    "sha256": "9438e3198bbf30e8eea5a3d5132a34e4b876e014946e7f8a549b68d6a88e5952",
+    "type": "text/csv"
+   },
+   "quality-check": {
+    "len": 102166,
+    "name": "batches-example.csv",
+    "sha256": "20a0f89c2f040d48e18061e0452a8fcbece292a48e57b8df04c7fc97b01e8e01",
+    "type": "text/csv"
+   },
+   "reorder-days": {
+    "len": 104998,
+    "name": "customer_orders-example.csv",
+    "sha256": "150d7dc2479e49955b843f73c251b0a1dcffe7d0683e14d35c802c4ca70247cd",
+    "type": "text/csv"
+   },
+   "reorder-within": {
+    "len": 105392,
+    "name": "customer_orders-example.csv",
+    "sha256": "8c23cfd2198842fb556820a22adbad3a2c15d4e9cc19549227ded268b4084eea",
+    "type": "text/csv"
+   },
+   "repair-type": {
+    "len": 68785,
+    "name": "machine_stops-example.csv",
+    "sha256": "69fd3d86318c71c6203f6d6fb2bcd37f4a9bb3f0b7d8414b0e6c48bb4e866ad8",
+    "type": "text/csv"
+   },
+   "resolve-time": {
+    "len": 69268,
+    "name": "tickets-example.csv",
+    "sha256": "5c33f62c4c40359e4676ca155651f913762b4e49f25d3edcdf298b259b734981",
+    "type": "text/csv"
+   },
+   "return-risk": {
+    "len": 71659,
+    "name": "orders-example.csv",
+    "sha256": "4985c434cfbe4b119952695376cee7d31895305fe3efd2323f07e443d865d2c2",
+    "type": "text/csv"
+   },
+   "review-mood": {
+    "len": 132368,
+    "name": "reviews-example.csv",
+    "sha256": "7b5ea5101b503f0def88e8b2d83afdbdb069b6edff938f62ae201717d0b5234e",
+    "type": "text/csv"
+   },
+   "review-stars": {
+    "len": 55059,
+    "name": "reviewed_orders-example.csv",
+    "sha256": "7a3f9016111336d00d34bda076ab05ce0493c2013dd8dd9c25855602a4a76f75",
+    "type": "text/csv"
+   },
+   "review-topic": {
+    "len": 107066,
+    "name": "reviews-example.csv",
+    "sha256": "840312445b08e074ca10d0d9c36c3753d52d3663bd36e1c4fbc48260fdc4ba76",
+    "type": "text/csv"
+   },
+   "safety-incident": {
+    "len": 78667,
+    "name": "team_months-example.csv",
+    "sha256": "b4394f1ad84a95c7ae666244e610409bc3cada51b691a6efff366059c8f1669a",
+    "type": "text/csv"
+   },
+   "salary-range": {
+    "len": 71176,
+    "name": "employees-example.csv",
+    "sha256": "aa80b4cbcd1912ef10ba72e8960534416cbe44bc34af84d9e69ac0d9ea035061",
+    "type": "text/csv"
+   },
+   "scrap-range": {
+    "len": 51117,
+    "name": "batches-example.csv",
+    "sha256": "eaaa7d5bcc07311a1ad62e682233d07423a7dd3c357fcfe27b2a296f2de316c4",
+    "type": "text/csv"
+   },
+   "search-results-order": {
+    "len": 76009,
+    "name": "search_results-example.csv",
+    "sha256": "ae5d359c43fb7b00e36ec2aed1a11c48630119806c6379e776b5d50dade86483",
+    "type": "text/csv"
+   },
+   "shipment-cost-and-time": {
+    "len": 65043,
+    "name": "shipments-example.csv",
+    "sha256": "9e6b8fa4c239541830ba401b73333c714f283c0af789c9f1174b7efbd643d564",
+    "type": "text/csv"
+   },
+   "shopper-recommend": {
+    "len": 36028,
+    "name": "purchases-example.csv",
+    "sha256": "319c708bb226ba708f25ce4c34a2558f7716b908f3b01b47c28bb99be4befb7c",
+    "type": "text/csv"
+   },
+   "stock-demand": {
+    "len": 94953,
+    "name": "weekly_sales-example.csv",
+    "sha256": "80e6776fe407707fd98734f48e238136f3d32d0302841be1a1a41828f8e08f4c",
+    "type": "text/csv"
+   },
+   "stockout": {
+    "len": 51746,
+    "name": "stock_weeks-example.csv",
+    "sha256": "426ede1b52393efb2543a6c6bc8d57e0f8885f3698f958ac84a721539aef5780",
+    "type": "text/csv"
+   },
+   "sub-churn": {
+    "len": 85170,
+    "name": "subscriber_months-example.csv",
+    "sha256": "b61e6ebf0a68c07664202bd67ffbbb06bd9aca63af912a1d3f3e802df94c026f",
+    "type": "text/csv"
+   },
+   "subscriber-next-step": {
+    "len": 77482,
+    "name": "subscriber_months-example.csv",
+    "sha256": "062f13668b73387b329de921e9546fc398a89b6956a17bde17c1e0e08b70a19f",
+    "type": "text/csv"
+   },
+   "surface-defect": {
+    "len": 488667,
+    "name": "surface-defect-example.zip",
+    "sha256": "776fafbcbf81b2433be647885285f17ac991205b74af54b98a2f294512421cf6",
+    "type": "application/zip"
+   },
+   "ticket-escalation": {
+    "len": 76224,
+    "name": "tickets-example.csv",
+    "sha256": "9669a6497607bca4a3a64bfa30d4f16098cd8c189fa76d419e5430bb0c834b2e",
+    "type": "text/csv"
+   },
+   "ticket-message": {
+    "len": 184627,
+    "name": "tickets-example.csv",
+    "sha256": "d58c4fe7693056a355f99976876ae1b7c1ccf92e6669e5410d3b15c76ce95815",
+    "type": "text/csv"
+   },
+   "ticket-topic": {
+    "len": 78199,
+    "name": "tickets-example.csv",
+    "sha256": "207451838cd79a8da07b3632a37ddf4ee1d5566f521150911386f69f65a8e491",
+    "type": "text/csv"
+   },
+   "ticket-urgency": {
+    "len": 131901,
+    "name": "tickets-example.csv",
+    "sha256": "8c4ca6ee3025179d5a1abe5d1131a2e655da27834ff0f342cfaf6c7ec697b6e0",
+    "type": "text/csv"
+   },
+   "tickets-from-a-few": {
+    "len": 108220,
+    "name": "tickets-example.csv",
+    "sha256": "2a866bd552f289729632da8b08b07c438b35e7eb938bb13bf2fac8d4b866fc81",
+    "type": "text/csv"
+   },
+   "time-to-fill": {
+    "len": 100878,
+    "name": "job_openings-example.csv",
+    "sha256": "396c412f739b245c2f7601a84df7722a01dea495965a01c833f031092c769232",
+    "type": "text/csv"
+   },
+   "tool-change": {
+    "len": 99985,
+    "name": "tool_checks-example.csv",
+    "sha256": "2dcbd1d2c34c94f60aec3345b38fc0f197639db3f27b921c479ccdd9f301e6c0",
+    "type": "text/csv"
+   },
+   "training-complete": {
+    "len": 82608,
+    "name": "course_assignments-example.csv",
+    "sha256": "1ba54a944db80ad6bea2533d1a0a749e8652662a45242879f620cf08ba777171",
+    "type": "text/csv"
+   },
+   "transaction-category": {
+    "len": 99788,
+    "name": "transactions-example.csv",
+    "sha256": "298e9ed4f867815299cfd9c2a0aa7f03224fd56b5b99112e420887b9d7f33f59",
+    "type": "text/csv"
+   },
+   "trial-convert": {
+    "len": 70796,
+    "name": "trials-example.csv",
+    "sha256": "0d5d3829383f839bb1ae013cf0ec812b0564e4e68f04e19a9383dd3cc1848439",
+    "type": "text/csv"
+   },
+   "upsell": {
+    "len": 92771,
+    "name": "accounts-example.csv",
+    "sha256": "747fc07b2c718fc84005dd32709b852e5ceffe4beab002d6de25c29890b4cde6",
+    "type": "text/csv"
+   },
+   "visit-plan": {
+    "len": 117555,
+    "name": "account_days-example.csv",
+    "sha256": "d5f69762f17a5234349ae147dfcb659df2155419356be0409f04a7702c5c9cb9",
+    "type": "text/csv"
+   },
+   "warranty-claim": {
+    "len": 1196767,
+    "name": "warranty-claim-example.zip",
+    "sha256": "dd54105eaf22fe2b96f8ce4f1c5acb8238c82174526e64d59e177cf25b83c77b",
+    "type": "application/zip"
+   },
+   "weld-seam": {
+    "len": 487317,
+    "name": "weld-seam-example.zip",
+    "sha256": "8e8133d743519d752270894e718784c2e2a14122adf0d8511329653255b3d31e",
+    "type": "application/zip"
+   }
+  },
+  "exp": "6009d65ba194b7136f197ac387085cce116e21ea7c31998c93f720133db41137",
+  "exp_small": "996a459165fc0f84a8daf91b49b351f6a39fcc2c7496ff5f69b9a7f7b01d9fc7",
+  "expfloat": "eaf8a1b657ecebeebeb8875f8d557bd6889d95e3aed1e6eca3e3fc0053a18097",
+  "fnv": 13427962528354238376,
+  "log": "9768b19daa0e2f0f86de7abccfbbb1dd873bfacc4a327bf2e28426669805a646",
+  "norm": "9c0da16de1cc1747ce4009269c3a0fb10cb6bd1cbdba0ea6e19749a56cebc5a6",
+  "perm": "2ba4db2451b4dea454c6e991b04c12dafaef157000d499cdc478fed7dca6ef26",
+  "pow": "c360fd3716c8ee26b3da15f9190ea758bf9a1e45f20799b059292ec90d1a70fb",
+  "samples": {
+   "erf": [
+    "0000000000000000",
+    "0000000000000000",
+    "3ff0000000000000",
+    "3feaf767a741088b",
+    "bff0000000000000",
+    "bfeaf767a741088b",
+    "3fe0000000000000",
+    "3fe0a7ef5c18edd2",
+    "4004000000000000",
+    "3feffcaa8f4c9bea",
+    "c004000000000000",
+    "bfeffcaa8f4c9bea",
+    "01a56e1fc2f8f359",
+    "01a82e6d98711d3a",
+    "c08749999999999a",
+    "bff0000000000000",
+    "c086240000000000",
+    "bff0000000000000",
+    "40862d999999999a",
+    "3ff0000000000000",
+    "3fe62e429e0a41a2",
+    "3fe5898d9f62709d",
+    "400a666666666666",
+    "3feffff9966790c8",
+    "3fd5555555555555",
+    "3fd735a06cff72fc"
+   ],
+   "exp": [
+    "0000000000000000",
+    "3ff0000000000000",
+    "3ff0000000000000",
+    "4005bf0a8b145769",
+    "bff0000000000000",
+    "3fd78b56362cef38",
+    "3fe0000000000000",
+    "3ffa61298e1e069c",
+    "4004000000000000",
+    "40285d6fd931e0bb",
+    "c004000000000000",
+    "3fb50385c094f425",
+    "01a56e1fc2f8f359",
+    "3ff0000000000000",
+    "c08749999999999a",
+    "0000000000000000",
+    "c086240000000000",
+    "000e6cf6d08897ac",
+    "40862d999999999a",
+    "7ff0000000000000",
+    "3fe62e429e0a41a2",
+    "3fffffff9f100846",
+    "400a666666666666",
+    "403b1cd5e7807b7b",
+    "3fd5555555555555",
+    "3ff6546db1ba2d13"
+   ],
+   "tanh": [
+    "0000000000000000",
+    "0000000000000000",
+    "3ff0000000000000",
+    "3fe85efab514f394",
+    "bff0000000000000",
+    "bfe85efab514f394",
+    "3fe0000000000000",
+    "3fdd9353d7568af3",
+    "4004000000000000",
+    "3fef9258260a71c2",
+    "c004000000000000",
+    "bfef9258260a71c2",
+    "01a56e1fc2f8f359",
+    "01a56e1fc2f8f359",
+    "c08749999999999a",
+    "bff0000000000000",
+    "c086240000000000",
+    "bff0000000000000",
+    "40862d999999999a",
+    "3ff0000000000000",
+    "3fe62e429e0a41a2",
+    "3fe33332f528fa3f",
+    "400a666666666666",
+    "3fefe9bdf44f7c03",
+    "3fd5555555555555",
+    "3fd493aa293c8802"
+   ]
+  },
+  "seeds": {
+   "1": {
+    "absence-risk": "63614015518e70b6ed8022707e1f39543f57c74b6f58a6b421d814c847507b5b",
+    "account-churn": "2f818041fa022d2b979e0ddc6605bb6aa8125a0854524e25756c0d9d46a53c7a",
+    "account-revenue": "a1a7910e266da2626791088e1eb60d07520a068076215e51bab118524b66949d",
+    "attrition": "00704f67d3ccdbcf69c0741fed6ce34450a2b712583f85830fab253a7342f406",
+    "basket-pairs": "144cb19aedd57bdda15eb7b1640ab0e709306796c08d7c44071ae302743f4ae3",
+    "batch-yield": "ca497fa4774f8b5a3de6ee302688261db7bd915ace399c982f743d059927659a",
+    "best-carrier": "c0c05ed18b07bea52f0772fed28b5bd767472b6196c02a0fb850c24cd1b592ee",
+    "best-channel": "d68f4fdab907f951da17d6bfe9a5c41b590fcb206f0cfa4f51472302b198539d",
+    "breakdown-within": "ccd9cc43abf25d6054bcd25d62412af8f111ab17f2dc3e8226de2e61e2cddb6b",
+    "buy-again": "41cc89626f5d5ae19eb0c4eee081807790d8e3495e549dae6f0ab1c1deeccc57",
+    "campaign-response": "bc4ab3703885cffad7f8c5b8a981f3f8321cf69030ba62670c0438e7c6f6fefe",
+    "card-fraud": "e7f12fff192fd136955fbb9a68ec72eb9c545428bb483d6c0100df11ea5e8b60",
+    "cart-abandon": "ae23053c0794bfebe4dcb2862c1649cd0652d3ce9560e5a041cca781c7ef577c",
+    "churn-after-ticket": "814120f079738c30972f1e36a4369d8ccec0f7c56a5df6d49dd340623d1cf1ef",
+    "coating-check": "72639d0e4fd863090767d4b518d7bfa3c657282a331bacc81563688436e4d7e9",
+    "coupon-who-to-send": "6ca797443f087e2497024937347760ba0c80746259b9d7a651463628b6f7afb7",
+    "course-recommend": "471246531323de8c90ce9a9b7fc2509f1294508a8bb321eb35e0cdd166f735e6",
+    "customer-value": "2681b686aa597076a1e0faceb6a89cfa7a4f5167a5d99bd36ff236efa535c612",
+    "cycle-time": "e4a515f76c6acb85553e0089eeb4965ea87f6e88f21c3c199e27aa7d31914814",
+    "damaged-parcel": "a5cfc5617c5fe7813c5624739bb699eff74039076e0960cc23793495a28ccf82",
+    "days-late": "54a6cf746d51c9e9ddbbfa8640930d9a7eef2a4f1b66a5d9ae5e9fbf69638a0b",
+    "days-to-close": "f0bfd0e8b0dc4b0ce4b88f51b04d0a46d0c7feb5e33d6a115d7b2d03f66a3945",
+    "deal-win": "fd97691aaa7460e196609f2ad107ceb1ea738c5808757161e87d67ccf5b371bc",
+    "defect-with-details": "85ee731e78bce7ae09f9fb71f82bf48aadad7a89bed1c5794e10df9deafe5100",
+    "delivery-time-range": "3569275a09e80d215a5be0a2eb873ae5ce1f41162aace8f1ea2f5f9c2e8cac6f",
+    "discount-to-close": "9292afbe480a17f44921a3aabf45f48c78662f6deb912245f2498f96c5dfeb0b",
+    "doc-sorting": "6af1b0d14fc5bab86a8e7e67cf48667988cd7a45a9af9f653ea9573d06838a9a",
+    "downtime-cause": "f4d30f16d048c8173f96581715c4ecebd623f740634d9d56a4db550fa4e8797a",
+    "duplicate-accounts": "21551c00a4702db3687272d44c6729c8f6519de69b4725891825d3cd77dae60d",
+    "energy-use": "11f1fbc806bc1f96f5d15f011687a9a892f89f8241fd22bc0d8f7afd53ad0248",
+    "exit-reason": "62601c337207fefc318986293f7f8a7cb81a6ab6595247588d80429e46b377a3",
+    "expense-check": "83a14887cce9e0e47ca9be5da83ef5090db0016ebd0171ec6a51c0ab780e3584",
+    "failed-delivery": "df2a7a89a1a972b460122c214dc6dcb8fb5e7816cef4bb42631fc3a3825b685c",
+    "fake-listing": "eb126427ca8622dd019cf78dc4c281ddd4a3fb185020b09368d7b2f45190e60b",
+    "feedback-topic": "8b6939f63a0b7e532b13329e203dd030a6af53239d5e615e0879ad0b0fdb96cb",
+    "fill-level": "5e3061566e089a8974fee285d337cd54b705968839f224af0ebefdbf45d3f6fc",
+    "inspection-notes": "68415998e363b14c3c11c7c932b169588a6a5c1b90ec5533e9fa57e54cfa21be",
+    "late-delivery": "81628a63b9fad66614602c3586e3965dd90b91d5bf472ede830cacce66966d3b",
+    "late-invoice": "a448010854387f3ab9174f22058e7ae944d7258afda02dec7e3ce47288cfc50c",
+    "lead-first-product": "dd817e5260fa7a92b2843bacf9f08dded2b546ff7debe0042339afd4d359d6f5",
+    "lead-next-step": "9f49f1bb11e0c19aab6c4a4ac529314f821fd04828f7dde5936c6966aa21ac61",
+    "lead-notes": "b79dfe3b7d46814829e57dfd98fe1f6ddeee66f2945cd4527aed4c15e2ecc0ac",
+    "lead-score": "e52a3adc2386f726fa648c613d1a0989ce588c62f9d70d41fdd25b1977f663d0",
+    "leave-within": "c3097ae24493a6de6de70427a7a5808a94a0505df54252b39933c12e4e90f30d",
+    "listing-photo-check": "b84d3a37d62fd3fe024333b96d0ac91dcaecca55504a538896debf95c7ee1fd0",
+    "loan-default": "85a5ca8060bb0a05de8b9cb8b8f05283f0935d6848e85e6a61abb3525a85e0f7",
+    "lookalike-leads": "ee50b007377b6a1513ae8904e2b155311a2730a601f2d4eaa3586e179923ba0c",
+    "lot-complaint": "0a47818760b1fe62279c722cf63d5f3752fd1b778702193aac89db86e7584b09",
+    "low-satisfaction": "4dc7fbcd5bd1308c93b8512ada0addf73f7de067690d666ab1292f69c2af97e3",
+    "machine-failure": "66d2d3078a10098503e2bd31aa321abcfa9c57f881c2d9b850396ebf9907edfd",
+    "maintenance-request": "5fcc0057e492517aa067064ebc696447b67ca01b0c9161e226665c2e65bbd316",
+    "nearby-products": "3932e4f9b3d1061cf94bc7ad7e7f26af67faf4805843a92e4b69e9cee47bd0c4",
+    "offer-accept": "609d4f103d3abf9991356bb845edea189a35def07c79d8f562dcb3614caeeb25",
+    "order-details-from-messages": "4647df89f290748d28bb2eb615edd3e0aaa1997d061fa8c684f93f3e6fcee624",
+    "order-range": "3df6749f5dc05735b18794718a28b3522ca78322c6eefac556d40e29d926f4ce",
+    "out-of-tolerance": "3c8f40d45f40138bb75189772310c93dafd8bc447815a55e57a29a488caa61bd",
+    "package-label": "e037d4635a81569b0faf45a48debb522644ee24b3f8ff7b049b6187b8ef1920f",
+    "paid-within": "940383cdb0ca4cac8826f1911df470d08204f9dcbf1ec067d9fb87e1fea3e1fa",
+    "pallet-check": "a6a8b37753f28631b18e4d965bd282e8358d14aa170ac9956499691309d401f4",
+    "pcb-solder": "90e59563dbe1271deb8a8c6e0542dc771b8b356acff1e7ca12cd86a55a3807bb",
+    "ppe-check": "ea302dffc7c7370b6139d4fcb928f982370d7d50c1c5a50f575e24875892e38b",
+    "produce-grade": "234a36dc76db0903eba73f19530c7629f497763ab81f1cecfad9e3b235e7fff0",
+    "product-lines-next-quarter": "35317b2785f271d87f5274064373210bd9ca888d76b480d17ca67ddc34e95461",
+    "product-photo": "ab8ca0310dc912b410a9a49c7fcad214542daef677009ff56e5852ba02322123",
+    "product-recommend": "0024f6ea8e948554e153b958f452c82f7a9a12138316868b4fbe154632f340c0",
+    "products-bought-together": "212f53daa9e2de0caee4a3c518d4cc9171fad7fa651c13911e7dce87eead684e",
+    "quality-check": "e3d78d9364e3f3b22ef26dfb57b4222b1985c143738d47e82bcfd553beba77f2",
+    "reorder-days": "656445807ffaaecbbe3b3802347bea585d874f7e262896f2cd596538caa04bbf",
+    "reorder-within": "d724f50b8b2932dafd4fcb793095b33c00ff5050ec156b18099c5eeedac08d4c",
+    "repair-type": "a8da5d4f0276e458175de84e86df8548ecdea44163409db7fee773cc9fb39aa4",
+    "resolve-time": "db8c5ac3da7dc7c63a952e7760ee3392aecebdebcb4318ac3afbb37c393ebd51",
+    "return-risk": "8d6485e6362a38021b94dbc290c2d35e04ee49b7f4beb1ec5153d43816e5a8aa",
+    "review-mood": "60a5e28717733271979199e77498ccf59a6b6da3fd4824c9cf9351ad39359a4b",
+    "review-stars": "ebb5bb8f9664d99d67059685bc4365b43a5f2efcfd40a4e4bc2fbc2160d3a1d7",
+    "review-topic": "c7245e2678901f1fe404f94c994f86813ee2e70c347783e176778f399b3477f0",
+    "safety-incident": "9d52d530eb0779709f18d2d59763876bef081640ee466e90d61ec7d1e0625ad4",
+    "salary-range": "a018cde36957cbcbe90a6eb0a0bfcce075933416a0bad2448c234e2184fa6349",
+    "scrap-range": "0eea219bcbc43615173d7eb55db189970556cd170e270c24556e730e01296fc5",
+    "search-results-order": "70a56167f63f6a24d0bbc4095857d1b4149b942489c1b8a54cc952f4f06b2538",
+    "shipment-cost-and-time": "182534d38693c36f22a4f127c382836eb05da5f96dde9f71e35e857142a00d53",
+    "shopper-recommend": "0bf00443434bde8c476057ae04f96dad84fd4e9fb71a2150e8bc2b21c09e892d",
+    "stock-demand": "ca150a74d50d1c05b07a8b186f116e82baab0cb4fcab367e22155b628fe5eda6",
+    "stockout": "06241c199ef1a3fa4cbb58ff605b5a602cd99e866ce3e4f26c6a58e1d9dc2931",
+    "sub-churn": "7a0bc42738e5c2830e9b8a501cc8fbcabf82ca903648992524cf0794ff7d97f5",
+    "subscriber-next-step": "7b17559a8587a1fd2d413b601c2cefaf3e762e40c5425553c17f19bff5f4f74b",
+    "surface-defect": "75a8af9aaf7300205d8a6b7cd2fe622aca23daff810757685aa6b1dfecceb0c4",
+    "ticket-escalation": "dacefce0d0e8025431238c12ae0dd63afb9b8613d06ae490138003cc533b0eee",
+    "ticket-message": "46c810839c14ae9816ff392f50b8ddc1cd50228cf9ce9349d9713b6242716fa2",
+    "ticket-topic": "5260c59e9f01e91bad0775b5c28a9e1a6049b87098dfae0de7f1beec70c72d0f",
+    "ticket-urgency": "923c14fcc0db057aabe26ed306fddb954492e135a4a5c5c0ce91c9310287fdda",
+    "tickets-from-a-few": "45d0e35a7523b4201a6a206535671396e82ae81b68f49153a08e368e3d1d415c",
+    "time-to-fill": "ab6ee6856430bcaa59f7fed2e3f44895d759c4993f10bfb19b18c5ea170215c6",
+    "tool-change": "cca5478c5ce198eff7a60e0675dc89b356989327907462dae95f8b0de41a1364",
+    "training-complete": "951e228056de8ba7d7e1e4e351ff854a8c665abdec721445bfac40c54a24edc2",
+    "transaction-category": "388a1a64bcd42b096037d2cc7e4bc12dfe7b8855d3a4868e7f38e0b9b5019cc1",
+    "trial-convert": "e3bfc23af0cbf7d5f2bd21369ed7b68c8179bf69209d015e1a392899a67adaf7",
+    "upsell": "6cfe51deacb09f27789a7a7998d8c9e6e8a9be4b85e4c946921edbd94d1dd9e3",
+    "visit-plan": "d11dbf155dc7ff728070c97e7ffed7e9715276c1b549d8b648d396b50088626c",
+    "warranty-claim": "5b4ac4450ab22117318eb96d5846a9ea34c490b5850cffd98b496ca01a1cb850",
+    "weld-seam": "96881e4a61663c2f1ceb5a9dd0b54c3aa73c5258f924a5e1346c2b7e78ecd1c9"
+   },
+   "12345": {
+    "absence-risk": "aadec717f5ad29013b84f919d646a7fba1a03464b61628a4724e5eb970c57741",
+    "account-churn": "43fffbf5cf8d998845314782ce127522f8cd8990225b85c5e1e18529883986e9",
+    "account-revenue": "a0549aef2510041635df260f7b155ce682c27ef24142f1d97f07aac1ce5ac49a",
+    "attrition": "22b4a62a7353efdcfe9e4e6090bf89962f0da827417dc263d763350579380142",
+    "basket-pairs": "6801b8809519b0c0068ae8b1d1d8678c2fcb6fec3ee922ed0fe97d6dc275787f",
+    "batch-yield": "b11783b6db63f3f453282ce519891a3118087b3da69ec78bbb8d99231e8311e4",
+    "best-carrier": "98b7cce92fc0f35e31685b46d5f5762b1d9a48d0c54fb13be330aac4933ae444",
+    "best-channel": "f07573bf3ed9c188cf712aeb335dd64c82345b367463a5c4cd457caeb699ab63",
+    "breakdown-within": "41e23bdaa81f42db97ed15125896e0ea3baf947285ad60a04fc60f72a5017acb",
+    "buy-again": "afc53b60f6c7e75c1b9c5a66cdb3562399339aac356c10ab0b1c679e8506818a",
+    "campaign-response": "74087eca9d0a04db2bc51d03b32da1060216f23f1f83b5b858353723db666747",
+    "card-fraud": "3fbcd9cf741c84b7bb30a33853f45d1f2bf86f35d075f4ba282eb74c1fe6ceb5",
+    "cart-abandon": "6361184e54d5a46664ce41f5ad19e1e54bdfafcaec6041f268a0c769b41bf66a",
+    "churn-after-ticket": "3465bf88fca196ebc1d132327c5c3d6ed2aa0ac57afd0993ba3dbcbbd46aeee8",
+    "coupon-who-to-send": "1e056f4bc81acf513a9690b4b58f2b576187dfd320f4dfb69ff2422cc5409ce7",
+    "course-recommend": "61fbc9605628909f6b9179a0bd3b1488d6a7829fa48cca8e8f54138f63f4d53d",
+    "customer-value": "72139198eab6b173370286a4d7f01fe51157c6a543835c6dffe8b916467dd905",
+    "cycle-time": "c466522e0781c5fae887441bdd2ab9ba5211366012d2a13cc4239aed2d0b3b3b",
+    "days-late": "d98aae1a7970bb9e5692843da8780c3527250c79397c16b740cf5ffbbec5caeb",
+    "days-to-close": "3755a593e07e4085d377f63753936552be3a9402f948892a7487c8ab6fe2dba1",
+    "deal-win": "22b7f65730e6f140de742cdf13188f296ee787f332e8771d2ac38e205e69b0a0",
+    "delivery-time-range": "557d3fbac3b3dde8b1a64397d9925a396241af89394d58d1825686b1244f5afb",
+    "discount-to-close": "92ec0dd890d4599d7970081e7f42c96b70dce4c813fd51189ad27442fce93f26",
+    "downtime-cause": "60b5a92292a12e12c6a765ee1f45b0008efd2ea3e1efcd9bf717158b423db6f9",
+    "duplicate-accounts": "d047c1e9fb36044a01730494488f642665fc1205209330d43196c84b21a267d0",
+    "energy-use": "6663dc81c478aa2b54eed40b47699ee81096dd19728cfa194bdea14121189a83",
+    "exit-reason": "bf1a435e0ea218801fc8a1f2c090b351c20edf021ab1b8d82518b07366e260b2",
+    "expense-check": "48b39cd7a2e7fb5535143efd4470448939043bdc98c79f3e48385f465c4eaea7",
+    "failed-delivery": "19c934c4a29b3ceade995c481392e5b7b3358289b79b0c7d582cf7df6cce9054",
+    "fake-listing": "9dadcba992397d00262e27ea728983424e175554011ff57d81cd9374843d1bb6",
+    "feedback-topic": "aa9aa4a1eb99d9823276b2940061d7c1396281f463ff1392b0c6ddb9d5a2da15",
+    "inspection-notes": "5abffa44bf5a5e640530e9382f5908de733054fc87259050bf11e9fcaec16147",
+    "late-delivery": "b1013f61bc68437fa707e00af5556ea76a9f7933910093972a197ee580c27901",
+    "late-invoice": "f0d389af540a45f48a799afd815694fe352503748e3d49ff7b968cc5e8c0c9b3",
+    "lead-first-product": "be45e8b4716c2dd003fbf52fe49ce94453a9c08dba4e86a0dbf4b7b767aba981",
+    "lead-next-step": "0dd4e14f69bf96cb89adffc19a131c3c30d75549bc857ce4e058ed82e314b12f",
+    "lead-notes": "30e057baea5ab493f6765b6108676fe49e6c0a40fe05351900967741b755945a",
+    "lead-score": "c454f924bbf5d79613c329f40af97c85f33bec1ae3fb843bad4588b096ac3271",
+    "leave-within": "aa009a3e3a7b23d8dee3e28502c4cb72511143711e08822cdc75844ee326bcc5",
+    "loan-default": "d4795ff06548bb227db81bce9615348c30c78df28061831186dd93f08e033826",
+    "lookalike-leads": "fc8288f2cd409282efdba96299c351196f888aea33cec43b60a8654f6f4fdb36",
+    "lot-complaint": "88620fdacaceb7ffe4a25265d88b6c3f7fc9319a01d7ff0da35ce10b8e90a4e2",
+    "low-satisfaction": "0ebb55ec5ce1eef4063eb22e10b7a48a6a250bdb2c734e3b13f52d7b002dc040",
+    "machine-failure": "f48856b87f1b707a949824034318ab85fe2e8c70dc2a26a1a054c6fbae8078e2",
+    "maintenance-request": "46669864b21aa624bbd39f358c391872fd77e2dd8cf22ba7d86e61d898ea533b",
+    "nearby-products": "7e0a58edd02db83da9f2cda9617b54bf97bf307f3c8ed460e20a32da51ff3775",
+    "offer-accept": "556de8b108e043afb6811aaa1b6909cfa277e2d45da794fd3ff1bac405980457",
+    "order-details-from-messages": "022d3084eade5cf690cbb11f556e98e8e47df99f4d98a34d3a83ca609c0a581c",
+    "order-range": "b31c2214a60c106f08c986ff35c81cc661e22e59a4c5f5b51f2b40143a6ce1e8",
+    "out-of-tolerance": "407fb837d5bb00bca2b5c77baf15e61f7db251b113915445cab522be32a5865a",
+    "paid-within": "aa334dc84197c9caecd609d26b5397e27490c68cf58208c0bfb3531c3c211612",
+    "product-lines-next-quarter": "aa78e120676e6369abef09f99c70482ea86b34dba4e56f9479e2b2b5a46e0259",
+    "product-recommend": "62ad2f2046644b0f58c439f95380cb051ad2fd5cbc4ab1e120080bae3dc65a9c",
+    "products-bought-together": "a94edfb77d92585a5640daf8064f414bdc35d0d1fd103312eb92837e09f792b8",
+    "quality-check": "a1c076608a572294e10b9fad61b311b8ec88580d93475476b2cc2a34cbfad894",
+    "reorder-days": "abd6506913478a02287dbda01f13b40ce41315f79ab5e9d412af2749e19c5de6",
+    "reorder-within": "8f8a22b7bd2a61754e6539a88471b00a7e109544cce445bc683da17859d48ddb",
+    "repair-type": "716a3d68605bce669c886f6c065ecfcbad798036f5388b37ab7ba04d7121da0f",
+    "resolve-time": "311baea92695c9b38b65004d294e6c024a22c567622c3ddbdd2ac073c9fdbaa7",
+    "return-risk": "0b8bf49641ceb5810e10f499f761aa512543416de60a2fa08040652267b3b9fa",
+    "review-mood": "7f70817cff14d8ffea43d44f8eb11475eee29d26423fc7234234d052b51206d0",
+    "review-stars": "37b521ae5c8ed8b50b622871880c53d34b86bc7b29aa011676b50bdd3d177807",
+    "review-topic": "e42166a7066fbf8867010f801eefb8595658ffcacccbc050b0b0ff02985ac4a3",
+    "safety-incident": "3f57ab739281cdc50c9a7c2ce7ec32a599809ec7c966de971b6d55398a1a9097",
+    "salary-range": "95743ebe5283c97ec8e2c89359aa05516d3f4a794ab191c4e6822e78f022d3d4",
+    "scrap-range": "1c9e61cd4cba6821037f75d172ef321bf316415f0b9424b7d858f8ff54104d99",
+    "search-results-order": "f58651d1d5d03e2975eac32c4add891a19993d81b744ccc17a9b8cf2cf6033ee",
+    "shipment-cost-and-time": "8e8577f6af257fab1d1f95f66842008b4784d7a897dd7a37e470e5b2cf17a1b7",
+    "shopper-recommend": "a155b944df5eeedc5ee7f34e6f699b4030148226013f0476aefcbc89b9564811",
+    "stock-demand": "224a251dbd34a4f04cfdd0699c8c3a4c80017c2cf657821ee404e21484d55c43",
+    "stockout": "113b53ffb7706a130b836fbec98df8aa36fa748e908aa5bb8b1fe1308812a340",
+    "sub-churn": "a5b912086d190c52d023a286268aeb208daccd39c7c44cc5ebf978f59d0d097b",
+    "subscriber-next-step": "4332078d568b85a3bcf7e77509698cb913b4de0a07ee669382d6fab40664daf1",
+    "ticket-escalation": "e78111affa2fdadda14fe40129c078d9d929ab49fc70ec948bcc4a051ffa223c",
+    "ticket-message": "6b37f7631cf02044c7339ae2ac4975c7d91c0f281ab956109e01a2161e9a9fb8",
+    "ticket-topic": "458af2f7818553ca6a3eefe41f107a918126688fa39d8ab9bd2d671a57155949",
+    "ticket-urgency": "1132c6dea175f8d2dab1cebede8ff4b33e2b50e760a785515392081de1873ba9",
+    "tickets-from-a-few": "0b8e544d816ba0594fb5ef4366436fcd510f249183525c0a30e0b943d89541f8",
+    "time-to-fill": "89a1ea2298608d84d66d2e12a540d11809296c898ce4c31a832eed3b04c76a08",
+    "tool-change": "0da21248c9824b0663669b045b667a48cc79ae1c16032a082c848274be9503fc",
+    "training-complete": "c18c57e1d2db62b6d542a000c6d52e65ce91c05b20ebaf947257fc9f97e77179",
+    "transaction-category": "3a49adb785143f9be81d8eda27fb8ecf6af3c628ad43bcec3e48657a25fc7c28",
+    "trial-convert": "3aadf0168bb791a7c217b9e4e83695d8432481818339140e7ca12cbeb2d38fe0",
+    "upsell": "89b944e245d266f3bc62469bffbd2531c991ee820768441b79a48fcb91f2f1b6",
+    "visit-plan": "fc364d31d77dfeceeccfae1a32d4e4bb7f698b2060baa59b3163a9ec1285b5bc"
+   },
+   "2": {
+    "absence-risk": "fca5f53ed3653b941b84cb379191a25339abd8c15b93923230680840ed34b14c",
+    "account-churn": "1a771688d06bb91109b58fc996253fdf2e4037eb827f2dedaf79e43130fa9d06",
+    "account-revenue": "6b0f3d3a0ce0d2e676ffbb86b0af56a1f2fcc0379aff37c22fd943e1c2001fef",
+    "attrition": "ff171e140423bab52b7b0108bb0b3c0263b6dba2b8897d32ed2d812eb86c4943",
+    "basket-pairs": "1bbfc6db792ef36729ee9bfe304bb9c0461cfb17740d019f5b17ae298a7ab9bb",
+    "batch-yield": "c95a46194cb2f44bd003789e171b1ddcda8c213e6684e34ad4111595f66b7a22",
+    "best-carrier": "d657d783081444ed58076650d23db267f45224fda7590628891de7020933e92f",
+    "best-channel": "79e0ae620d9b46785aa97b2ef3eb511153005f0a07190b0e1086bb098bd5166a",
+    "breakdown-within": "56503da0037509386184f3d7e3ae62dc2e7d6fb03993368c5aba3351306a800e",
+    "buy-again": "0603b994e36a7444f7d9f39618fec93b94f6881d659d91b455d11fbeff996a21",
+    "campaign-response": "3d854b353e34bb7698f2e6d83eb6448c1cf17a0c19a0f797fe24d258822052cd",
+    "card-fraud": "68f509aa11e3e9a4eeee98367e780373adf47ad763fa8dd476ca50c223fe17dc",
+    "cart-abandon": "bbd329dd64f00c51977bc8378001c80bb5cac26edde65e0fdef2529ebb4b6019",
+    "churn-after-ticket": "9eb49b944491e2851c2715c1caaaf1794ef1b959ec75e0b0f02579ee60215b18",
+    "coupon-who-to-send": "7134ef3be3882c49f12788d6c63c7e10db1341a6a55f1d310584484b254e5ad6",
+    "course-recommend": "fbabe8f41e524dde961cc52701cab7a0244d9b25ab19585ccae9a066343835d5",
+    "customer-value": "dc4f619a104630f8d6eac94ff51d79df97946f66d60e38e70c4056128ad6da58",
+    "cycle-time": "6f516e2b290cdf5b75130227793d9a043d40912f7d7e823f0e3d5ab68c4b46c7",
+    "days-late": "32f0557f99a4be11546954a10d4271166359d4bc6dd55d13d64e388566e10f5c",
+    "days-to-close": "e2edbf4528fdb3e8d7210714fe6be01ac81bfd3c86481fb642aeb76a26b7e472",
+    "deal-win": "1fab6938780618e83c009bafc85d2e9224f1c7f844f05f4905a3c40b31cfc4ef",
+    "delivery-time-range": "d4c3214057f78158525275502c1ee668a41c6a54d3e0bed24f337dcbd380b44b",
+    "discount-to-close": "ebd9c8aa0d85360bf463b72fc91baf7236a19e7d81cf0e374f421c43955f2782",
+    "downtime-cause": "ee844d143013827d2d68e5a21dac59670e96491e46ab60895493f680e97ec7f0",
+    "duplicate-accounts": "7e3e732119dcf44d9b3ddc20824a6cb379e747037564f494c81b5f2dd3b07b11",
+    "energy-use": "f0c21c8ddcd39327ab64a3edd9556c6fe629317d9a80e981a2b7c2145721f840",
+    "exit-reason": "c79086a9409c65d40012a6cf22c7e8797d684f2f24ee2238ae29074901e24b31",
+    "expense-check": "e776b930f678e8a001c84a8bdaa379b0d68883dbf2e2def83c0134bc9ed94dd8",
+    "failed-delivery": "d7d51a841aef51e1fb4803ce793999ccbfde76e75e399374c4d92cd5286780ae",
+    "fake-listing": "5092dffe6eee7db7259a4d349954a9747283764a744ebf08414d1a0bd9dc315b",
+    "feedback-topic": "c65b1381cdf8a660da7000e41d2f8e03f0197acb7d7517e9d42097a5328e9b31",
+    "inspection-notes": "b2cc889daae2a29b8f7cf6767343b7941f29014f65f283d1150dc602c9706801",
+    "late-delivery": "3e3cad8de57a244933d0703a9f7d50712813fdcfb351b5eede1957ca979ab948",
+    "late-invoice": "ad0e52623f10740b1d2873c471eeb1a52ba6a4d36454b19178f5edadaa2a2ff7",
+    "lead-first-product": "379b76eff6fcd5a090fa13fe105a3f5ded2b01b8aabb353971aa587325901acb",
+    "lead-next-step": "9a898fa693e4723029d8dd67af9cab461d6afa7bd00b0b6db3dd129a500a8e06",
+    "lead-notes": "149776553487e9adfc75d26f186d38d37235361c93055ed9fefa33c7e537dde9",
+    "lead-score": "e72ce935bb33ef5c6c9fe25fb927ed39a5330ef5574d2d26ccd46ddfc8fd1e85",
+    "leave-within": "19c75ffc48d0a4f72cd6fdcaeaf6557ad2e9164e4b6d5494eee2e249125f451b",
+    "loan-default": "da23ad5dc6d0ac27d7a3655523eef288276d556d4ee9ab83b5a32685f60560e6",
+    "lookalike-leads": "2ebbf825d993bca0c6e2d67378fbabfe7164215f81bc96556fe21110c194afec",
+    "lot-complaint": "ab22bcd1b1ba00df4b868cd3c7a0092cbb61bea8c45713bfbf225d03c26d3878",
+    "low-satisfaction": "bf893977cd821952f1045f58ea925e59ab31960d1cb843a4cc1db965e8d6706b",
+    "machine-failure": "1fc6694dca8c86e5a86c39b97b52211bada7d86d10c16cfbe77ebfc512ad30c3",
+    "maintenance-request": "ce6bed354bfa6afb9b86947c04d8a77f71df249f0ce200a5bd5ab1286a768f66",
+    "nearby-products": "62496e8e0dbfdac125aaa6e0380d712253339a57ef05eca085fa3c00db59b436",
+    "offer-accept": "79b5004e49c6fca2a3f13a8a0992f41f617dc92dc59fda7d1ac822d858180337",
+    "order-details-from-messages": "055a8e767be449017e304aa5bc6f0f1abc11212f2ea5aba63ea618aeae8a0ece",
+    "order-range": "a31e5688f07c8b38da908e52ac7cfddb46df96955f02abd62280458a9cb9f408",
+    "out-of-tolerance": "124e3fd97eb5ee36c1e774048b0c2a337aa3be6338827679e4d3fd7f580d6da2",
+    "paid-within": "bb8e59685ab48a7d006badb7cbce1448f901c320dc48ece6d8eba1319f174618",
+    "product-lines-next-quarter": "046b9c858ca8082569d1a705c9d2cad2fbf042b6f2043b3d2751649f7b2e8ec6",
+    "product-recommend": "b59e9e5f56563f498a3ff7ce598d0066a9bfd3ae4d3c6bf4d6917c5c65b6e1f5",
+    "products-bought-together": "b433831a86c487b4598e9cb10f3018da5660576c892022e680afa882371d143f",
+    "quality-check": "04d1c47b5f747c0d1c027a88a465eedf5dfadc9d14fa8dffdfc2805fe7db7b22",
+    "reorder-days": "e0bd11589a6069343bcf00ff030dc128f8597e003d8b22b6d952a996d9d989c5",
+    "reorder-within": "a0c0c2d41ddf4fc44cf0d14726de773321e6fcf79894e03b17f4a43f2c9c1a81",
+    "repair-type": "db40cd0438d0264dd5ef2a6d44cc8b1a0f2abb05e65a2aa08eef2dd8c45101c3",
+    "resolve-time": "afe48c4407638e623f77ad1863d77586168e2bef07ed600b01fe6d4b87542208",
+    "return-risk": "5767914e4da86c6ec1e9058016afbe78853bcf14103dd8bad6199527a3487b0d",
+    "review-mood": "406674ee800237118a00b47e313dcfcfa84aa196ed96166896832432a973f24a",
+    "review-stars": "7f744a03defec4df4b01c1db7646d57de0863dbe11bc7a962050aab818c0fade",
+    "review-topic": "6d8cdb9a1ab73a60f1f10f7905e3d11b6cc156db35188ad7afe6dfe211893cc0",
+    "safety-incident": "9470e251abbb3ccfd70cc360116f1292cf7bf8a6b934c7895e05dee53c6c52e9",
+    "salary-range": "373b832839d641ead1296e7caf67a18b9635a1adf6242efe0ddd22be6b900b19",
+    "scrap-range": "bcac39e6c23f4735c92a824c4b73565f0675c41346edcf285d793931541f8a9b",
+    "search-results-order": "8ddd33963a308d724bbacbae25e3dd37667846bf87ced7b76bba9c7978c6d5e7",
+    "shipment-cost-and-time": "7f2e1117a653ed01d88e697bc3818b5f2f445a3b35d92511d689802da331093d",
+    "shopper-recommend": "c9beaf7d54434bf0483a267716fcb9203182a6ab0524f85510c8abdadc161be9",
+    "stock-demand": "9e5ff8ee78ed65262a5ce4c6088393919d1b24778e252e691de1d617f2cc52b5",
+    "stockout": "911c9168601cba28dfb8bff72465c0d1a956614c4a84057e44d2607ea50ef169",
+    "sub-churn": "9dcc6a1ff3a77f7a254f9a6a3ebe42e2e3f69fadc04a853e97baa9f403f682bf",
+    "subscriber-next-step": "28f84c20f622d27cba5900828d9350b0d5b53b842edf388b48b3d09a7c7515b3",
+    "ticket-escalation": "736162309532d46fc5f39bf36ebb4b31c5f5a263d2562b3d5850c2b913112842",
+    "ticket-message": "bfe78388a879dbc5d70c4c84e680e8b3b2db974a676ea0d6d46d58f0880d80c6",
+    "ticket-topic": "00650ed96ff20a90bf511e81f91807ca06a2d74db05971793de228469396a633",
+    "ticket-urgency": "a97559488b3bd28a8725100f47fee74c3c5896ad367b1015ebaa0e21d119989e",
+    "tickets-from-a-few": "97a879bc392671b330a8849617bca9bf8110af0197da5f19e458a7dc623a1ce4",
+    "time-to-fill": "bb5a9d0885af87d0086e29259f63b43b3702b24563503c8defecece9e5aa8fe4",
+    "tool-change": "c9725f1a2f4bf0755c529fb1d22cb7f2c7574ba03d1eb77db2d1acdf43dead0c",
+    "training-complete": "2e6d14e9fe8f02ac37001d866fd648885edb838c1d50d26b75ed19fe5b77299c",
+    "transaction-category": "7854f0a138c77f8993ee29a1f0d8fda133cb12e13dee6d9b7990cd60706ae7e0",
+    "trial-convert": "ab1715092f29e7c044b6585e50c73351671f00ecc53c94f9b913399cef7965bc",
+    "upsell": "87ba200bc5e9e47378b59d71b60e1b935b3ca18ddf9f1dce44ee8cbc98fca6b9",
+    "visit-plan": "dd1651a976342f864a53337181c7b31917ff43ea5bd8a70d1e04d02940d7a4c8"
+   }
+  },
+  "tanh": "77c32375177a35237d86212819b8955c731d1f7fbe480ecdc1fdf2b67de4dd77"
+ },
+ "nofma": {
+  "erf": "107e9d8e22a745f5868e4e845b8a122b17e9d4e1005e06c6a93791cbf80f599a",
+  "examples": {
+   "absence-risk": {
+    "len": 49219,
+    "name": "employees-example.csv",
+    "sha256": "14e920452f9f645d7a4e320a2f7f0513452fcb34643a2949041ce90ac67193e1",
+    "type": "text/csv"
+   },
+   "account-churn": {
+    "len": 94603,
+    "name": "accounts-example.csv",
+    "sha256": "a07147b1e7c0ffb62020404fe135165057c56d5a461da8251d7a1071f59fd633",
+    "type": "text/csv"
+   },
+   "account-revenue": {
+    "len": 107630,
+    "name": "account_quarters-example.csv",
+    "sha256": "ca65824cb6669cee6b22320680a1a9abacf5a7d4947a822549ca9da53a4ee978",
+    "type": "text/csv"
+   },
+   "attrition": {
+    "len": 95161,
+    "name": "employees-example.csv",
+    "sha256": "c4ac46f18668d154e13dd9cf62903126da86bf555007c0059c6854335659e7be",
+    "type": "text/csv"
+   },
+   "basket-pairs": {
+    "len": 36097,
+    "name": "receipt_lines-example.csv",
+    "sha256": "fa14b149fe7453440ca86ec99f74956ed83b426027c5536069a9b2a1c8032f4c",
+    "type": "text/csv"
+   },
+   "batch-yield": {
+    "len": 94617,
+    "name": "batches-example.csv",
+    "sha256": "936009c080c1dc372e436166076a1512999addc880cd738dfbe3d7bb3626f325",
+    "type": "text/csv"
+   },
+   "best-carrier": {
+    "len": 60221,
+    "name": "shipments-example.csv",
+    "sha256": "6aee095e837ba11f9eb521da987f50783c99f47367d684789c8b00bec0fc3a65",
+    "type": "text/csv"
+   },
+   "best-channel": {
+    "len": 101353,
+    "name": "contacts-example.csv",
+    "sha256": "9453894e3e7d0e330f0e761557c52683157b65250270e61b833426280f411c0f",
+    "type": "text/csv"
+   },
+   "breakdown-within": {
+    "len": 81823,
+    "name": "machine_services-example.csv",
+    "sha256": "9cccabf66ddbfd6bf6ec6a368eac2f4fbf5c331900c390001a69d88ffec7d6a4",
+    "type": "text/csv"
+   },
+   "buy-again": {
+    "len": 78986,
+    "name": "orders-example.csv",
+    "sha256": "9c88e931f160c9bb275bc419e70b4fbd68c220aa9e98a7f2885db35a9f14cb9d",
+    "type": "text/csv"
+   },
+   "campaign-response": {
+    "len": 108633,
+    "name": "campaign_contacts-example.csv",
+    "sha256": "e261797d7b46acc73eb66764e5b3230d54ea7d17589882c202618d4f5f96922a",
+    "type": "text/csv"
+   },
+   "card-fraud": {
+    "len": 107710,
+    "name": "payments-example.csv",
+    "sha256": "c066a33ee529f9876151d9dd9f54b00895121e161f8f7c66e64d63b11c6ffa56",
+    "type": "text/csv"
+   },
+   "cart-abandon": {
+    "len": 62088,
+    "name": "cart_sessions-example.csv",
+    "sha256": "40cdb9fa0eb0b2ff78dd5558b22c88568410acb2036de7c8c1146f4aa6a906bf",
+    "type": "text/csv"
+   },
+   "churn-after-ticket": {
+    "len": 48130,
+    "name": "support_contacts-example.csv",
+    "sha256": "42287750e1ac61414ab34adfcbfae27867e06a500b7369c8aa4673e7c1d07ce9",
+    "type": "text/csv"
+   },
+   "coating-check": {
+    "len": 489082,
+    "name": "coating-check-example.zip",
+    "sha256": "fb7868e9be3ff6c0701ee88519f7eac70f430514805f9a35ab27157e9c92a4ca",
+    "type": "application/zip"
+   },
+   "coupon-who-to-send": {
+    "len": 109741,
+    "name": "campaign_customers-example.csv",
+    "sha256": "b4283250e4b09b97e842bf90edb46d223a2e7434dcd613e7d0a4a9f9b38543f2",
+    "type": "text/csv"
+   },
+   "course-recommend": {
+    "len": 36025,
+    "name": "course_completions-example.csv",
+    "sha256": "5deaa666d8a13a4b4740cbe3f3167e48f5e2cce86d50edfa5dbdb688b2856a7e",
+    "type": "text/csv"
+   },
+   "customer-value": {
+    "len": 61272,
+    "name": "customers-example.csv",
+    "sha256": "618f548786f3c3e547072a92386480cbbb4ec26b2c011ea6f3552e7c4eb72daa",
+    "type": "text/csv"
+   },
+   "cycle-time": {
+    "len": 65369,
+    "name": "production_jobs-example.csv",
+    "sha256": "51e26eec189c8c8e8a957b4a55290c5136c68338478902f7e90b80a2fcede5d5",
+    "type": "text/csv"
+   },
+   "damaged-parcel": {
+    "len": 237258,
+    "name": "damaged-parcel-example.zip",
+    "sha256": "2c08acf6f3cb02294628c102989fb6d0ca8e064df1f881b20c9e6947e4382bf1",
+    "type": "application/zip"
+   },
+   "days-late": {
+    "len": 53813,
+    "name": "invoices-example.csv",
+    "sha256": "39e84ba4a9b66633c0b32681f689d329679dda6d19b9f8c95d3376eedc48ebfd",
+    "type": "text/csv"
+   },
+   "days-to-close": {
+    "len": 75440,
+    "name": "deals-example.csv",
+    "sha256": "f9900b28ce5311092313a7e8e1e4359a89c46205f56c002ab0222ffc2777645f",
+    "type": "text/csv"
+   },
+   "deal-win": {
+    "len": 118598,
+    "name": "deals-example.csv",
+    "sha256": "ea68a7ed6cc47db26361596db58ef468d84434c44ec664b199d826c62501656f",
+    "type": "text/csv"
+   },
+   "defect-with-details": {
+    "len": 1229693,
+    "name": "defect-with-details-example.zip",
+    "sha256": "0247bdd68618e49771748bf8015075bd8e95435f3a12c9d2984b83381cc6a417",
+    "type": "application/zip"
+   },
+   "delivery-time-range": {
+    "len": 63437,
+    "name": "deliveries-example.csv",
+    "sha256": "fa1bb8c1180dc1b45fe67f3bf58d8cb3bb0a8404c26269233e40bd564f5f8fd2",
+    "type": "text/csv"
+   },
+   "discount-to-close": {
+    "len": 90775,
+    "name": "quotes-example.csv",
+    "sha256": "fbe85defc5a3f470ab3496348a3c7cc359b3aa57a5d639cd06c2216c7429130e",
+    "type": "text/csv"
+   },
+   "doc-sorting": {
+    "len": 491277,
+    "name": "doc-sorting-example.zip",
+    "sha256": "9efaec0d224c8b2861adacae2bf2b93c14311a1836889ea80416b913a9400b61",
+    "type": "application/zip"
+   },
+   "downtime-cause": {
+    "len": 124563,
+    "name": "downtime_events-example.csv",
+    "sha256": "98460a9d4f51afc1d771cfff6da43e366b905fec7b2883276cafafd23f594fa6",
+    "type": "text/csv"
+   },
+   "duplicate-accounts": {
+    "len": 46068,
+    "name": "customers-example.csv",
+    "sha256": "94b25d986d11b7728c68fa50b5833dd225d665b65dd4357cdead128a506b0bf5",
+    "type": "text/csv"
+   },
+   "energy-use": {
+    "len": 81347,
+    "name": "shifts-example.csv",
+    "sha256": "95f3adb81b148f26a629e9edeab1eaa004d6d744d04172ecbd1ed4fc0f185a31",
+    "type": "text/csv"
+   },
+   "exit-reason": {
+    "len": 100730,
+    "name": "exit_interviews-example.csv",
+    "sha256": "63507a67c72d84981783c42a7da83a8f7fa8fb203e1da9389c512df70610c9aa",
+    "type": "text/csv"
+   },
+   "expense-check": {
+    "len": 63881,
+    "name": "expense_claims-example.csv",
+    "sha256": "3b3c46f9dcf532c57480390201c0c4c725467fb8643d281f82b256aa4c6095fb",
+    "type": "text/csv"
+   },
+   "failed-delivery": {
+    "len": 118623,
+    "name": "failed_deliveries-example.csv",
+    "sha256": "666432884d11c8815cc4e37b2caa77ca3e8921d6a62753a56b8831641a94b220",
+    "type": "text/csv"
+   },
+   "fake-listing": {
+    "len": 85399,
+    "name": "listings-example.csv",
+    "sha256": "e27751a9070f4fb828ff13d9419bcf50ae6c2bdecb685f3e7e5124ccce561c7e",
+    "type": "text/csv"
+   },
+   "feedback-topic": {
+    "len": 134067,
+    "name": "survey_comments-example.csv",
+    "sha256": "655372b7f35263e05cb0093e6d78e9097bc013b01463d7bc2ac37934b5c3a667",
+    "type": "text/csv"
+   },
+   "fill-level": {
+    "len": 488888,
+    "name": "fill-level-example.zip",
+    "sha256": "28874094e59aa10a042722bb57f3b597bfe7a077e1d5b873ca345a704a905ad7",
+    "type": "application/zip"
+   },
+   "inspection-notes": {
+    "len": 121391,
+    "name": "inspection_notes-example.csv",
+    "sha256": "4f95b82e079afd4ee829ed19e9cd2e491a1fe1e9ce417b24309e3d9d4830224b",
+    "type": "text/csv"
+   },
+   "late-delivery": {
+    "len": 109382,
+    "name": "shipments-example.csv",
+    "sha256": "fd31b28ac985b120e471486fec1ba9918ea089c74fda929c498dda66325aa601",
+    "type": "text/csv"
+   },
+   "late-invoice": {
+    "len": 94272,
+    "name": "invoices-example.csv",
+    "sha256": "aaecb7a0d85a0faa01034e0fac91ab814d365cfd65bab89ee05b30d9626d8e04",
+    "type": "text/csv"
+   },
+   "lead-first-product": {
+    "len": 151492,
+    "name": "customers-example.csv",
+    "sha256": "d215958475d645a5ecc738c226120d858732167ced12902738d6c61ef8220b67",
+    "type": "text/csv"
+   },
+   "lead-next-step": {
+    "len": 107984,
+    "name": "sales_activities-example.csv",
+    "sha256": "f544a693deea2403763d5334859ba5f24e68ed498697423c29af70d4b0f964a4",
+    "type": "text/csv"
+   },
+   "lead-notes": {
+    "len": 174229,
+    "name": "leads-example.csv",
+    "sha256": "12d68104d0ca5a64f2e3b3b9b132f000333387d0202e703d53aff420e62185c5",
+    "type": "text/csv"
+   },
+   "lead-score": {
+    "len": 119328,
+    "name": "leads-example.csv",
+    "sha256": "2cfa4ae2d0b1ad730e73463f33934b768afe5c79ef1825f9a276bbba46ae16b3",
+    "type": "text/csv"
+   },
+   "leave-within": {
+    "len": 57938,
+    "name": "employees-example.csv",
+    "sha256": "e2fda20fa8375192e88a5421b63bed63dbd0f7427cf2941c8073be339529b238",
+    "type": "text/csv"
+   },
+   "listing-photo-check": {
+    "len": 1198864,
+    "name": "listing-photo-check-example.zip",
+    "sha256": "8f329fe11b05d51fc9ada16511b18111f5690ae34c8a91f3ba244d76d7ce0770",
+    "type": "application/zip"
+   },
+   "loan-default": {
+    "len": 138270,
+    "name": "loans-example.csv",
+    "sha256": "e8953d762c5a1fad9d10a112801a4cc109b8cb6658eb9b60e802a29986ffa0c3",
+    "type": "text/csv"
+   },
+   "lookalike-leads": {
+    "len": 92960,
+    "name": "accounts-example.csv",
+    "sha256": "86dd1ade73bb6beffff24d2b3d290019a64559a9b5933f10dca0338452fde23e",
+    "type": "text/csv"
+   },
+   "lot-complaint": {
+    "len": 62078,
+    "name": "lots-example.csv",
+    "sha256": "896125f0c68a38a84295a1f41fc88d0c868fa790a748edf23c03f66c54fe344e",
+    "type": "text/csv"
+   },
+   "low-satisfaction": {
+    "len": 57813,
+    "name": "tickets-example.csv",
+    "sha256": "185735c6bba836daedcc5cf73e15d139cd16183bfac0617e220b9fc64f34961d",
+    "type": "text/csv"
+   },
+   "machine-failure": {
+    "len": 108469,
+    "name": "machine_daily-example.csv",
+    "sha256": "0735dc5a7debbe3241e8fffb2bc2841c97e662bace9708949703b82313903577",
+    "type": "text/csv"
+   },
+   "maintenance-request": {
+    "len": 132013,
+    "name": "work_orders-example.csv",
+    "sha256": "c3cc9fc3b22395b29ece55e715c16ca003afc9ce5a51aa3a84a8d75380415c60",
+    "type": "text/csv"
+   },
+   "nearby-products": {
+    "len": 75348,
+    "name": "order_lines-example.csv",
+    "sha256": "07f6dcbe5215b816fa070e35464d00f2a092b64feea1df667c7747fcd6ea01a7",
+    "type": "text/csv"
+   },
+   "offer-accept": {
+    "len": 89839,
+    "name": "offers-example.csv",
+    "sha256": "62a6876f07034fec11ca4585f338762ff3cdf73bbfacbe42f99907f9b8f89a43",
+    "type": "text/csv"
+   },
+   "order-details-from-messages": {
+    "len": 329095,
+    "name": "messages-example.csv",
+    "sha256": "e064dce3cb6a1c4322950c31d1561bf2533c404a2158707e7577632fca021ae4",
+    "type": "text/csv"
+   },
+   "order-range": {
+    "len": 65175,
+    "name": "orders-example.csv",
+    "sha256": "186039501e3ad666a465e3fb71ae252022c38783d34f790e49d1160cb152e22c",
+    "type": "text/csv"
+   },
+   "out-of-tolerance": {
+    "len": 110699,
+    "name": "parts-example.csv",
+    "sha256": "0cc6238cda216dded6023b1e18e040031259e263e53f161d562d539aa66cccf7",
+    "type": "text/csv"
+   },
+   "package-label": {
+    "len": 490269,
+    "name": "package-label-example.zip",
+    "sha256": "3133caae60bb89bda68831b7f2714fd067d1fcc63e51b0d9a3f8f6f681d6524d",
+    "type": "application/zip"
+   },
+   "paid-within": {
+    "len": 67785,
+    "name": "invoices-example.csv",
+    "sha256": "649c3adcdcbad34912e763e701aa69fd90f78bd903b5ccec42177a67acfa95c3",
+    "type": "text/csv"
+   },
+   "pallet-check": {
+    "len": 373641,
+    "name": "pallet-check-example.zip",
+    "sha256": "a1c143c740ffa706b8d1135a495510f11f100e261f10583aa7e86ee4cb51564a",
+    "type": "application/zip"
+   },
+   "pcb-solder": {
+    "len": 490042,
+    "name": "pcb-solder-example.zip",
+    "sha256": "edb2efe377db4c095bf0d9f818cb7888170be2ef9cd98630fc54e90e6b0e4a75",
+    "type": "application/zip"
+   },
+   "ppe-check": {
+    "len": 376341,
+    "name": "ppe-check-example.zip",
+    "sha256": "a3ac70eef3480a85d48462e5a0232712f6532ef7302971664027d29e55298c7f",
+    "type": "application/zip"
+   },
+   "produce-grade": {
+    "len": 376408,
+    "name": "produce-grade-example.zip",
+    "sha256": "6c86e9684c5f0141fda17b75418a60673e7035f4f4bf382940ff48684ef8217e",
+    "type": "application/zip"
+   },
+   "product-lines-next-quarter": {
+    "len": 83932,
+    "name": "customer_quarters-example.csv",
+    "sha256": "eb07963cb7f8ed90017c6d6caf826487028fa2e886c2b32fcec5a17fa07f2031",
+    "type": "text/csv"
+   },
+   "product-photo": {
+    "len": 489418,
+    "name": "product-photo-example.zip",
+    "sha256": "28805d384a66fa1dab542ffc703cb4f338f5ebbb4b711611e372170080e057bb",
+    "type": "application/zip"
+   },
+   "product-recommend": {
+    "len": 37724,
+    "name": "order_lines-example.csv",
+    "sha256": "26f1f4ec414dd141e42e381291daf00b544e9c0515b1120f5a9e7282d5d49cec",
+    "type": "text/csv"
+   },
+   "products-bought-together": {
+    "len": 37684,
+    "name": "order_lines-example.csv",
+    "sha256": "9438e3198bbf30e8eea5a3d5132a34e4b876e014946e7f8a549b68d6a88e5952",
+    "type": "text/csv"
+   },
+   "quality-check": {
+    "len": 102166,
+    "name": "batches-example.csv",
+    "sha256": "20a0f89c2f040d48e18061e0452a8fcbece292a48e57b8df04c7fc97b01e8e01",
+    "type": "text/csv"
+   },
+   "reorder-days": {
+    "len": 104998,
+    "name": "customer_orders-example.csv",
+    "sha256": "150d7dc2479e49955b843f73c251b0a1dcffe7d0683e14d35c802c4ca70247cd",
+    "type": "text/csv"
+   },
+   "reorder-within": {
+    "len": 105392,
+    "name": "customer_orders-example.csv",
+    "sha256": "8c23cfd2198842fb556820a22adbad3a2c15d4e9cc19549227ded268b4084eea",
+    "type": "text/csv"
+   },
+   "repair-type": {
+    "len": 68785,
+    "name": "machine_stops-example.csv",
+    "sha256": "69fd3d86318c71c6203f6d6fb2bcd37f4a9bb3f0b7d8414b0e6c48bb4e866ad8",
+    "type": "text/csv"
+   },
+   "resolve-time": {
+    "len": 69268,
+    "name": "tickets-example.csv",
+    "sha256": "5c33f62c4c40359e4676ca155651f913762b4e49f25d3edcdf298b259b734981",
+    "type": "text/csv"
+   },
+   "return-risk": {
+    "len": 71659,
+    "name": "orders-example.csv",
+    "sha256": "4985c434cfbe4b119952695376cee7d31895305fe3efd2323f07e443d865d2c2",
+    "type": "text/csv"
+   },
+   "review-mood": {
+    "len": 132368,
+    "name": "reviews-example.csv",
+    "sha256": "7b5ea5101b503f0def88e8b2d83afdbdb069b6edff938f62ae201717d0b5234e",
+    "type": "text/csv"
+   },
+   "review-stars": {
+    "len": 55059,
+    "name": "reviewed_orders-example.csv",
+    "sha256": "7a3f9016111336d00d34bda076ab05ce0493c2013dd8dd9c25855602a4a76f75",
+    "type": "text/csv"
+   },
+   "review-topic": {
+    "len": 107066,
+    "name": "reviews-example.csv",
+    "sha256": "840312445b08e074ca10d0d9c36c3753d52d3663bd36e1c4fbc48260fdc4ba76",
+    "type": "text/csv"
+   },
+   "safety-incident": {
+    "len": 78667,
+    "name": "team_months-example.csv",
+    "sha256": "b4394f1ad84a95c7ae666244e610409bc3cada51b691a6efff366059c8f1669a",
+    "type": "text/csv"
+   },
+   "salary-range": {
+    "len": 71176,
+    "name": "employees-example.csv",
+    "sha256": "aa80b4cbcd1912ef10ba72e8960534416cbe44bc34af84d9e69ac0d9ea035061",
+    "type": "text/csv"
+   },
+   "scrap-range": {
+    "len": 51117,
+    "name": "batches-example.csv",
+    "sha256": "eaaa7d5bcc07311a1ad62e682233d07423a7dd3c357fcfe27b2a296f2de316c4",
+    "type": "text/csv"
+   },
+   "search-results-order": {
+    "len": 76009,
+    "name": "search_results-example.csv",
+    "sha256": "ae5d359c43fb7b00e36ec2aed1a11c48630119806c6379e776b5d50dade86483",
+    "type": "text/csv"
+   },
+   "shipment-cost-and-time": {
+    "len": 65043,
+    "name": "shipments-example.csv",
+    "sha256": "9e6b8fa4c239541830ba401b73333c714f283c0af789c9f1174b7efbd643d564",
+    "type": "text/csv"
+   },
+   "shopper-recommend": {
+    "len": 36028,
+    "name": "purchases-example.csv",
+    "sha256": "319c708bb226ba708f25ce4c34a2558f7716b908f3b01b47c28bb99be4befb7c",
+    "type": "text/csv"
+   },
+   "stock-demand": {
+    "len": 94953,
+    "name": "weekly_sales-example.csv",
+    "sha256": "80e6776fe407707fd98734f48e238136f3d32d0302841be1a1a41828f8e08f4c",
+    "type": "text/csv"
+   },
+   "stockout": {
+    "len": 51746,
+    "name": "stock_weeks-example.csv",
+    "sha256": "426ede1b52393efb2543a6c6bc8d57e0f8885f3698f958ac84a721539aef5780",
+    "type": "text/csv"
+   },
+   "sub-churn": {
+    "len": 85170,
+    "name": "subscriber_months-example.csv",
+    "sha256": "b61e6ebf0a68c07664202bd67ffbbb06bd9aca63af912a1d3f3e802df94c026f",
+    "type": "text/csv"
+   },
+   "subscriber-next-step": {
+    "len": 77482,
+    "name": "subscriber_months-example.csv",
+    "sha256": "062f13668b73387b329de921e9546fc398a89b6956a17bde17c1e0e08b70a19f",
+    "type": "text/csv"
+   },
+   "surface-defect": {
+    "len": 488667,
+    "name": "surface-defect-example.zip",
+    "sha256": "776fafbcbf81b2433be647885285f17ac991205b74af54b98a2f294512421cf6",
+    "type": "application/zip"
+   },
+   "ticket-escalation": {
+    "len": 76224,
+    "name": "tickets-example.csv",
+    "sha256": "9669a6497607bca4a3a64bfa30d4f16098cd8c189fa76d419e5430bb0c834b2e",
+    "type": "text/csv"
+   },
+   "ticket-message": {
+    "len": 184627,
+    "name": "tickets-example.csv",
+    "sha256": "d58c4fe7693056a355f99976876ae1b7c1ccf92e6669e5410d3b15c76ce95815",
+    "type": "text/csv"
+   },
+   "ticket-topic": {
+    "len": 78199,
+    "name": "tickets-example.csv",
+    "sha256": "207451838cd79a8da07b3632a37ddf4ee1d5566f521150911386f69f65a8e491",
+    "type": "text/csv"
+   },
+   "ticket-urgency": {
+    "len": 131901,
+    "name": "tickets-example.csv",
+    "sha256": "8c4ca6ee3025179d5a1abe5d1131a2e655da27834ff0f342cfaf6c7ec697b6e0",
+    "type": "text/csv"
+   },
+   "tickets-from-a-few": {
+    "len": 108220,
+    "name": "tickets-example.csv",
+    "sha256": "2a866bd552f289729632da8b08b07c438b35e7eb938bb13bf2fac8d4b866fc81",
+    "type": "text/csv"
+   },
+   "time-to-fill": {
+    "len": 100878,
+    "name": "job_openings-example.csv",
+    "sha256": "396c412f739b245c2f7601a84df7722a01dea495965a01c833f031092c769232",
+    "type": "text/csv"
+   },
+   "tool-change": {
+    "len": 99985,
+    "name": "tool_checks-example.csv",
+    "sha256": "2dcbd1d2c34c94f60aec3345b38fc0f197639db3f27b921c479ccdd9f301e6c0",
+    "type": "text/csv"
+   },
+   "training-complete": {
+    "len": 82608,
+    "name": "course_assignments-example.csv",
+    "sha256": "1ba54a944db80ad6bea2533d1a0a749e8652662a45242879f620cf08ba777171",
+    "type": "text/csv"
+   },
+   "transaction-category": {
+    "len": 99788,
+    "name": "transactions-example.csv",
+    "sha256": "298e9ed4f867815299cfd9c2a0aa7f03224fd56b5b99112e420887b9d7f33f59",
+    "type": "text/csv"
+   },
+   "trial-convert": {
+    "len": 70796,
+    "name": "trials-example.csv",
+    "sha256": "0d5d3829383f839bb1ae013cf0ec812b0564e4e68f04e19a9383dd3cc1848439",
+    "type": "text/csv"
+   },
+   "upsell": {
+    "len": 92771,
+    "name": "accounts-example.csv",
+    "sha256": "747fc07b2c718fc84005dd32709b852e5ceffe4beab002d6de25c29890b4cde6",
+    "type": "text/csv"
+   },
+   "visit-plan": {
+    "len": 117555,
+    "name": "account_days-example.csv",
+    "sha256": "d5f69762f17a5234349ae147dfcb659df2155419356be0409f04a7702c5c9cb9",
+    "type": "text/csv"
+   },
+   "warranty-claim": {
+    "len": 1196767,
+    "name": "warranty-claim-example.zip",
+    "sha256": "dd54105eaf22fe2b96f8ce4f1c5acb8238c82174526e64d59e177cf25b83c77b",
+    "type": "application/zip"
+   },
+   "weld-seam": {
+    "len": 487317,
+    "name": "weld-seam-example.zip",
+    "sha256": "8e8133d743519d752270894e718784c2e2a14122adf0d8511329653255b3d31e",
+    "type": "application/zip"
+   }
+  },
+  "exp": "c54ad835fa94ec9035e60502bebfcbde909ac0aba0dcb31a8733135deb3f8898",
+  "exp_small": "d792c8b256a188c9e4a02fd59210454c8bcd19ed0b614bdd0e550b18b3161d4e",
+  "expfloat": "eaf8a1b657ecebeebeb8875f8d557bd6889d95e3aed1e6eca3e3fc0053a18097",
+  "fnv": 13427962528354238376,
+  "log": "9768b19daa0e2f0f86de7abccfbbb1dd873bfacc4a327bf2e28426669805a646",
+  "norm": "9c0da16de1cc1747ce4009269c3a0fb10cb6bd1cbdba0ea6e19749a56cebc5a6",
+  "perm": "2ba4db2451b4dea454c6e991b04c12dafaef157000d499cdc478fed7dca6ef26",
+  "pow": "140d0bd2afcab55db587471ed50e00ec4ddfc596bdbd7112898a2855e8226749",
+  "samples": {
+   "erf": [
+    "0000000000000000",
+    "0000000000000000",
+    "3ff0000000000000",
+    "3feaf767a741088b",
+    "bff0000000000000",
+    "bfeaf767a741088b",
+    "3fe0000000000000",
+    "3fe0a7ef5c18edd2",
+    "4004000000000000",
+    "3feffcaa8f4c9bea",
+    "c004000000000000",
+    "bfeffcaa8f4c9bea",
+    "01a56e1fc2f8f359",
+    "01a82e6d98711d3a",
+    "c08749999999999a",
+    "bff0000000000000",
+    "c086240000000000",
+    "bff0000000000000",
+    "40862d999999999a",
+    "3ff0000000000000",
+    "3fe62e429e0a41a2",
+    "3fe5898d9f62709d",
+    "400a666666666666",
+    "3feffff9966790c8",
+    "3fd5555555555555",
+    "3fd735a06cff72fc"
+   ],
+   "exp": [
+    "0000000000000000",
+    "3ff0000000000000",
+    "3ff0000000000000",
+    "4005bf0a8b145769",
+    "bff0000000000000",
+    "3fd78b56362cef38",
+    "3fe0000000000000",
+    "3ffa61298e1e069c",
+    "4004000000000000",
+    "40285d6fd931e0bb",
+    "c004000000000000",
+    "3fb50385c094f425",
+    "01a56e1fc2f8f359",
+    "3ff0000000000000",
+    "c08749999999999a",
+    "0000000000000000",
+    "c086240000000000",
+    "000e6cf6d08897ac",
+    "40862d999999999a",
+    "7ff0000000000000",
+    "3fe62e429e0a41a2",
+    "3fffffff9f100846",
+    "400a666666666666",
+    "403b1cd5e7807b7b",
+    "3fd5555555555555",
+    "3ff6546db1ba2d12"
+   ],
+   "tanh": [
+    "0000000000000000",
+    "0000000000000000",
+    "3ff0000000000000",
+    "3fe85efab514f394",
+    "bff0000000000000",
+    "bfe85efab514f394",
+    "3fe0000000000000",
+    "3fdd9353d7568af3",
+    "4004000000000000",
+    "3fef9258260a71c2",
+    "c004000000000000",
+    "bfef9258260a71c2",
+    "01a56e1fc2f8f359",
+    "01a56e1fc2f8f359",
+    "c08749999999999a",
+    "bff0000000000000",
+    "c086240000000000",
+    "bff0000000000000",
+    "40862d999999999a",
+    "3ff0000000000000",
+    "3fe62e429e0a41a2",
+    "3fe33332f528fa3f",
+    "400a666666666666",
+    "3fefe9bdf44f7c03",
+    "3fd5555555555555",
+    "3fd493aa293c8802"
+   ]
+  },
+  "tanh": "803d8f80d146734053da523bdffce79c1267b2d0dd6f2e175f43dd9ce5498571"
+ }
+}

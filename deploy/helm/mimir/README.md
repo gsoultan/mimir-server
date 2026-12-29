@@ -45,6 +45,26 @@ For GPU training, give the `train` pool `nvidia.com/gpu` limits and a
 node selector, and an image built with the GPU backends: the
 repository's Dockerfile builds one without them.
 
+## The Rust server
+
+The server is moving from Go to Rust a call at a time
+(docs/rust-port.md). The image holds both, and with
+
+```sh
+helm upgrade mimir deploy/helm/mimir --reuse-values --set console.rust.enabled=true
+```
+
+the console pod runs the Rust server (`mimir-server-rs`) in front of the
+Go one. Rust takes the service's port and serves the web app and the
+calls moved to it. Every other request, including the worker link, goes
+on to the Go server, which then listens on port 8081 and trusts only the
+Rust server's forwarding headers. Both read and write the same data
+volume. The Rust server is ready once the database and the Go server
+answer. It reads at most `console.rust.maxUploads` uploads at once (4)
+and holds each in memory up to 256 MiB, so its memory limit is 2Gi.
+Setting it back to `false` returns to the Go server alone; nothing is
+stored differently.
+
 ## Keys and data
 
 - `MIMIR_SECRET_KEY` encrypts the connection passwords and webhook

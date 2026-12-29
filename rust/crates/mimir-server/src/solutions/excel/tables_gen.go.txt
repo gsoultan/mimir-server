@@ -1,0 +1,306 @@
+package excelize
+
+// Dumps, as a Rust table, how encoding/xml decodes the structs excelize
+// reads a workbook with: for each struct, its element name check and
+// its fields (mode, name space, name, parents, kind), the way
+// encoding/xml's getTypeInfo builds them.
+
+import (
+	"encoding"
+	"encoding/xml"
+	"fmt"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+type zzField struct {
+	goName  string
+	mode    string
+	ns      string
+	name    string
+	parents []string
+	kind    string
+	many    bool
+}
+
+type zzType struct {
+	name    string
+	xmlNS   string
+	xmlName string
+	hasName bool
+	fields  []zzField
+}
+
+var (
+	zzTypes   []*zzType
+	zzIndex   = map[reflect.Type]int{}
+	zzUnm     = reflect.TypeFor[xml.Unmarshaler]()
+	zzUnmAttr = reflect.TypeFor[xml.UnmarshalerAttr]()
+	zzText    = reflect.TypeFor[encoding.TextUnmarshaler]()
+	zzName    = reflect.TypeFor[xml.Name]()
+	zzAttr    = reflect.TypeFor[xml.Attr]()
+)
+
+func zzCustom(t reflect.Type) string {
+	if t.Implements(zzUnm) || reflect.PointerTo(t).Implements(zzUnm) {
+		switch t.Name() {
+		case "attrValBool":
+			return "AttrValBool"
+		case "xlsxExt":
+			return "Ext"
+		}
+		panic("custom UnmarshalXML: " + t.String())
+	}
+	if t.Implements(zzText) || reflect.PointerTo(t).Implements(zzText) ||
+		t.Implements(zzUnmAttr) || reflect.PointerTo(t).Implements(zzUnmAttr) {
+		panic("custom text or attr unmarshaler: " + t.String())
+	}
+	return ""
+}
+
+// zzKind is how a value of type t decodes; many when t is a slice of
+// elements (not []byte).
+func zzKind(t reflect.Type) (string, bool) {
+	many := false
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() == reflect.Slice && t.Elem().Kind() != reflect.Uint8 {
+		many = true
+		t = t.Elem()
+		for t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+	}
+	if c := zzCustom(t); c != "" {
+		return c, many
+	}
+	if t == zzAttr {
+		return "Attr", many
+	}
+	switch t.Kind() {
+	case reflect.Bool:
+		return "Bool", many
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return fmt.Sprintf("Int(%d)", t.Bits()), many
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return fmt.Sprintf("Uint(%d)", t.Bits()), many
+	case reflect.Float32, reflect.Float64:
+		return fmt.Sprintf("Float(%d)", t.Bits()), many
+	case reflect.String:
+		return "Str", many
+	case reflect.Slice:
+		return "Bytes", many
+	case reflect.Interface:
+		return "Skip", many
+	case reflect.Struct:
+		if t == zzName {
+			return "Name", many
+		}
+		return fmt.Sprintf("Struct(%d)", zzType_(t)), many
+	}
+	panic("unknown type " + t.String())
+}
+
+func zzXMLName(t reflect.Type) (ns, name string, ok bool) {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct {
+		return
+	}
+	f, found := t.FieldByName("XMLName")
+	if !found || len(f.Index) != 1 {
+		// encoding/xml looks at direct fields only.
+		for i := 0; i < t.NumField(); i++ {
+			if t.Field(i).Name == "XMLName" {
+				f, found = t.Field(i), true
+			}
+		}
+		if !found {
+			return
+		}
+	}
+	tag := f.Tag.Get("xml")
+	if tag == "" || tag == "-" {
+		return
+	}
+	if a, b, cut := strings.Cut(tag, " "); cut {
+		ns, tag = a, b
+	}
+	name, _, _ = strings.Cut(tag, ",")
+	return ns, name, name != ""
+}
+
+func zzFields(t reflect.Type, out *zzType) {
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if (!f.IsExported() && !f.Anonymous) || f.Tag.Get("xml") == "-" {
+			continue
+		}
+		if f.Anonymous {
+			et := f.Type
+			if et.Kind() == reflect.Pointer {
+				et = et.Elem()
+			}
+			if et.Kind() == reflect.Struct {
+				panic("embedded struct in " + t.String())
+			}
+		}
+		tag := f.Tag.Get("xml")
+		var ns string
+		if a, b, cut := strings.Cut(tag, " "); cut {
+			ns, tag = a, b
+		}
+		tokens := strings.Split(tag, ",")
+		mode := "Elem"
+		var attr, chardata, innerxml, comment, anyf bool
+		if len(tokens) > 1 {
+			tag = tokens[0]
+			for _, fl := range tokens[1:] {
+				switch fl {
+				case "attr":
+					attr = true
+				case "cdata", "chardata":
+					chardata = true
+				case "innerxml":
+					innerxml = true
+				case "comment":
+					comment = true
+				case "any":
+					anyf = true
+				}
+			}
+			switch {
+			case anyf && attr:
+				mode = "AnyAttr"
+			case attr:
+				mode = "Attr"
+			case chardata:
+				mode = "CharData"
+			case innerxml:
+				mode = "InnerXml"
+			case comment:
+				mode = "Comment"
+			case anyf:
+				mode = "Any"
+			}
+		}
+		if f.Name == "XMLName" {
+			out.hasName = true
+			out.xmlNS, out.xmlName = ns, tag
+			continue
+		}
+		var parents []string
+		name := tag
+		if tag == "" {
+			if xns, xn, ok := zzXMLName(f.Type); ok {
+				ns, name = xns, xn
+			} else {
+				name = f.Name
+			}
+		} else {
+			ps := strings.Split(tag, ">")
+			if ps[0] == "" {
+				ps[0] = f.Name
+			}
+			name = ps[len(ps)-1]
+			parents = ps[:len(ps)-1]
+		}
+		kind, many := zzKind(f.Type)
+		out.fields = append(out.fields, zzField{f.Name, mode, ns, name, parents, kind, many})
+	}
+	// encoding/xml refuses two fields with the same path; excelize has
+	// none, but make sure.
+	seen := map[string]bool{}
+	for _, fi := range out.fields {
+		if fi.mode != "Elem" && fi.mode != "Attr" && fi.mode != "Any" {
+			continue
+		}
+		k := fi.mode + " " + fi.ns + " " + strings.Join(fi.parents, ">") + ">" + fi.name
+		if seen[k] {
+			panic("duplicate field path in " + t.String() + ": " + k)
+		}
+		seen[k] = true
+	}
+}
+
+func zzType_(t reflect.Type) int {
+	if i, ok := zzIndex[t]; ok {
+		return i
+	}
+	i := len(zzTypes)
+	zt := &zzType{name: t.Name()}
+	zzTypes = append(zzTypes, zt)
+	zzIndex[t] = i
+	zzFields(t, zt)
+	return i
+}
+
+func zzStr(s string) string { return fmt.Sprintf("%q", s) }
+
+func TestZZSchema(t *testing.T) {
+	roots := []struct {
+		konst string
+		typ   reflect.Type
+	}{
+		{"SST", reflect.TypeFor[xlsxSST]()},
+		{"SI", reflect.TypeFor[xlsxSI]()},
+		{"F", reflect.TypeFor[xlsxF]()},
+		{"WORKBOOK", reflect.TypeFor[xlsxWorkbook]()},
+		{"RELATIONSHIPS", reflect.TypeFor[xlsxRelationships]()},
+		{"STYLES", reflect.TypeFor[xlsxStyleSheet]()},
+		{"THEME", reflect.TypeFor[decodeTheme]()},
+		{"CALC_CHAIN", reflect.TypeFor[xlsxCalcChain]()},
+		{"CONTENT_TYPES", reflect.TypeFor[xlsxTypes]()},
+		{"EXT", reflect.TypeFor[decodeExt]()},
+	}
+	var consts []string
+	for _, r := range roots {
+		consts = append(consts, fmt.Sprintf("pub const %s: usize = %d;", r.konst, zzType_(r.typ)))
+	}
+	var b strings.Builder
+	b.WriteString("// Copyright (c) 2026 Gembit Soultan Shirazi\n")
+	b.WriteString("// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial\n")
+	b.WriteString("//\n")
+	b.WriteString("// This file is part of mimir-server. See the LICENSE and LICENSING.md files\n")
+	b.WriteString("// at the root of this repository.\n")
+	b.WriteString("\n")
+	b.WriteString("//! How Go's encoding/xml reads the structs excelize v2.11.1 decodes a\n")
+	b.WriteString("//! workbook with: one entry per struct, dumped from those structs by\n")
+	b.WriteString("//! reflection, following encoding/xml's getTypeInfo. Not edited by hand.\n")
+	b.WriteString("//!\n")
+	b.WriteString("//! To write it again, copy `tables_gen.go.txt` as `zz_schema_test.go`\n")
+	b.WriteString("//! into a copy of the excelize v2.11.1 package (it reads the package's\n")
+	b.WriteString("//! own unexported structs) and run\n")
+	b.WriteString("//! `ZZ_OUT=tables.rs GOFLAGS=-mod=mod go test -run TestZZSchema` there;\n")
+	b.WriteString("//! then `cargo fmt` leaves the table as it is.\n")
+	b.WriteString("\n")
+	b.WriteString("use super::schema::{Field, Kind as K, Mode as M, Ty};\n\n")
+	for _, c := range consts {
+		b.WriteString(c + "\n")
+	}
+	b.WriteString("\n#[rustfmt::skip]\npub static TYPES: &[Ty] = &[\n")
+	for i, zt := range zzTypes {
+		xn := "None"
+		if zt.hasName {
+			xn = fmt.Sprintf("Some((%s, %s))", zzStr(zt.xmlNS), zzStr(zt.xmlName))
+		}
+		fmt.Fprintf(&b, "    // %d\n    Ty { name: %s, xml_name: %s, fields: &[\n", i, zzStr(zt.name), xn)
+		for _, f := range zt.fields {
+			ps := make([]string, len(f.parents))
+			for j, p := range f.parents {
+				ps[j] = zzStr(p)
+			}
+			fmt.Fprintf(&b, "        Field { go: %s, mode: M::%s, ns: %s, name: %s, parents: &[%s], kind: K::%s, many: %v },\n",
+				zzStr(f.goName), f.mode, zzStr(f.ns), zzStr(f.name), strings.Join(ps, ", "), f.kind, f.many)
+		}
+		b.WriteString("    ] },\n")
+	}
+	b.WriteString("];\n")
+	if err := os.WriteFile(os.Getenv("ZZ_OUT"), []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

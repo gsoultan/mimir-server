@@ -109,7 +109,12 @@ impl Connections {
     }
 
     /// One of the caller's team's connections, or "No such connection.".
-    async fn owned(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<Connection> {
+    pub(crate) async fn owned(
+        &self,
+        db: &AsyncPgDb,
+        p: &Principal,
+        id: &str,
+    ) -> Result<Connection> {
         let missing = || Error::new(Code::NOT_FOUND, "No such connection.");
         if !valid_id(id) {
             return Err(missing());
@@ -256,7 +261,7 @@ impl Connections {
     }
 
     /// Go's `checkSource`: never the server's own database or files.
-    fn check_source(&self, driver: &str, dsn: &str) -> Result<()> {
+    pub(crate) fn check_source(&self, driver: &str, dsn: &str) -> Result<()> {
         let mut driver = driver.to_owned();
         let mut dsn = dsn.trim().to_owned();
         if driver == REMOTE {
@@ -398,7 +403,7 @@ impl Connections {
 
     /// Go's `databaseSource`: the driver and DSN of a saved database
     /// connection, checked against the server's own data.
-    async fn database_source(&self, ctx: &Ctx, id: &str) -> Result<(String, String)> {
+    pub async fn database_source(&self, ctx: &Ctx, id: &str) -> Result<(String, String)> {
         let p = caller(ctx)?;
         let db = self.db().await?;
         let c = self.owned(&db, p, id).await?;
