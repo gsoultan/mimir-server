@@ -191,7 +191,8 @@ impl Fleet {
     pub async fn stop(&self, http: &Client, own: &Caller) {
         for w in &self.workers {
             if let Some(child) = &lock(&w.now).child {
-                interrupt(child);
+                // Where it can't be asked, the wait after this ends in a kill.
+                mimir_os::programs::interrupt(child);
             }
         }
         let until = Instant::now() + Duration::from_secs(15);
@@ -229,19 +230,6 @@ impl Fleet {
         self.workers.iter().map(line).collect()
     }
 }
-
-/// Asks a program to stop, as Ctrl-C does.
-#[cfg(unix)]
-fn interrupt(child: &Child) {
-    use rustix::process::{kill_process, Pid, Signal};
-    if let Some(id) = Pid::from_raw(child.id() as i32) {
-        let _ = kill_process(id, Signal::INT);
-    }
-}
-
-/// Windows has no such way; the wait after it ends in a kill.
-#[cfg(not(unix))]
-fn interrupt(_: &Child) {}
 
 /// The memory /proc/<id>/status says a program has, in bytes.
 fn resident(status: &str) -> Option<f64> {

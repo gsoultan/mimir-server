@@ -37,6 +37,7 @@ mimir-device.workspace = true
 mimir-one.workspace = true
 mimir-trace.workspace = true
 mimir-log.workspace = true
+mimir-os = { workspace = true, features = ["tls"] }
 mimir-visits.workspace = true
 mimir-docs.workspace = true
 mimir-api = { path = "../mimir-api" }
@@ -67,6 +68,10 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 # Backups and releases are tar.gz files.
 flate2 = "1"
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+
+# Windows keeps the roots it trusts where no file has them.
+[target.'cfg(windows)'.dependencies]
+webpki-roots = "1"
 
 [dev-dependencies]
 mimir-worker.workspace = true

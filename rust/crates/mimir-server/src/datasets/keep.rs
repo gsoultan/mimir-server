@@ -7,7 +7,6 @@
 //! Dataset rows with their files as they are written: a new dataset, one read
 //! again, and the versions runs learn from.
 
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, DurationRound, Utc};
@@ -84,10 +83,7 @@ pub fn blank(kind: i32) -> Dataset {
 async fn write(path: PathBuf, file: Vec<u8>) -> Result<(), Error> {
     files::aside(move || {
         if let Some(dir) = path.parent() {
-            std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o750)
-                .create(dir)?;
+            mimir_os::files::group_folder(dir)?;
         }
         write_file_atomic(&path, &file)
     })

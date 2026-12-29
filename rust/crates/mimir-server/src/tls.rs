@@ -17,6 +17,7 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use chrono::{DateTime, Datelike, Duration, Months, Utc};
 use kinetio_http::tls::ServerConfig;
+use kinetio_http_tls::ClientConfig;
 use rustls::client::verify_server_cert_signed_by_trust_anchor;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, UnixTime};
@@ -98,7 +99,7 @@ fn trusted(leaf: &CertificateDer<'_>, rest: &[CertificateDer<'_>]) -> bool {
 }
 
 /// The file of roots this machine trusts: `$SSL_CERT_FILE`, or the first of
-/// the places Linux systems keep them.
+/// the places Linux and macOS keep them.
 pub fn system_bundle() -> Option<String> {
     const BUNDLES: [&str; 5] = [
         "/etc/ssl/certs/ca-certificates.crt",
@@ -113,12 +114,37 @@ pub fn system_bundle() -> Option<String> {
         .find(|path| std::fs::File::open(path).is_ok())
 }
 
-/// The roots kinetio-http's client trusts.
+/// The roots calls out of the server trust: the [`system_bundle`], or the
+/// [`built_in`] ones where there is none.
 fn system_roots() -> Option<RootCertStore> {
-    let pem = std::fs::read(system_bundle()?).ok()?;
+    let Some(file) = system_bundle() else {
+        return built_in();
+    };
+    let pem = std::fs::read(file).ok()?;
     let mut roots = RootCertStore::empty();
     roots.add_parsable_certificates(CertificateDer::pem_slice_iter(&pem).filter_map(Result::ok));
     Some(roots)
+}
+
+/// The roots Mozilla trusts, for Windows, which keeps its own where no file
+/// has them. A company's own root is named with `$SSL_CERT_FILE`.
+fn built_in() -> Option<RootCertStore> {
+    #[cfg(windows)]
+    return Some(webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect());
+    #[cfg(not(windows))]
+    None
+}
+
+/// What the server's own calls trust when the system has no file of roots.
+pub fn trusting_built_in() -> Option<ClientConfig> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .ok()?
+        .with_root_certificates(built_in()?)
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Some(ClientConfig::from_rustls(config))
 }
 
 /// Makes a long-lived certificate for this machine. Workers check its key
@@ -129,7 +155,12 @@ fn make(dir: &str, cert: &str, key: &str) -> Result<(), String> {
         .map_err(failed)?;
     let mut serial = [0u8; 16];
     getrandom::fill(&mut serial).map_err(|e| format!("make a TLS certificate: {e}"))?;
-    let der = self_signed(pkcs8.as_ref(), serial, &host_name(), Utc::now())?;
+    let der = self_signed(
+        pkcs8.as_ref(),
+        serial,
+        &mimir_os::machine::name(),
+        Utc::now(),
+    )?;
 
     let io = |path: &str| {
         let path = path.to_owned();
@@ -147,15 +178,6 @@ fn make(dir: &str, cert: &str, key: &str) -> Result<(), String> {
     )
     .map_err(io(key))?;
     std::fs::write(cert, pem("CERTIFICATE", &der)).map_err(io(cert))
-}
-
-/// This machine's name, as Go's `os.Hostname` tells it on Linux.
-pub fn host_name() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .ok()
-        .or_else(|| std::env::var("HOSTNAME").ok())
-        .map(|h| h.trim().to_owned())
-        .unwrap_or_default()
 }
 
 fn pem(label: &str, der: &[u8]) -> String {
@@ -332,7 +354,6 @@ fn extensions(host: &str) -> Vec<u8> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn folder(name: &str) -> String {
         let dir = std::env::temp_dir().join(format!("mimir-tls-{name}-{}", std::process::id()));
@@ -345,12 +366,10 @@ mod tests {
         let data = folder("auto");
         let first = load("", "", true, &data).unwrap().unwrap();
         assert_eq!(first.pin.len(), 43, "a made one is checked by its key");
-        let mode = |f: &str| {
-            let meta = std::fs::metadata(format!("{data}/tls/{f}")).unwrap();
-            meta.permissions().mode() & 0o777
-        };
-        assert_eq!(mode("console.key"), 0o600);
-        assert_eq!(mode("."), 0o700);
+        for private in ["console.key", "."] {
+            let meta = std::fs::metadata(format!("{data}/tls/{private}")).unwrap();
+            assert_eq!(mimir_os::files::open_to_others(&meta), None);
+        }
         let again = load("", "", true, &data).unwrap().unwrap();
         assert_eq!(first.pin, again.pin);
         // Given by name it is the same certificate.

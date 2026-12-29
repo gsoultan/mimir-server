@@ -115,6 +115,16 @@ impl Guard {
     /// in bytes: 0 finds one, below 0 turns the guard off. `name` says
     /// whose memory this is in the log.
     pub fn new(limit: i64, name: &str) -> Guard {
+        if limit >= 0 && in_use() == 0 {
+            // Nothing to hold a budget against: only Linux says.
+            if limit > 0 {
+                log::warn(
+                    "memory: this system doesn't say how much the process holds, so the limit does nothing",
+                    &[("who", name.into())],
+                );
+            }
+            return Guard::off();
+        }
         let (limit, from) = match limit {
             0 => detect(&Places::system()),
             set => (set, "setting"),

@@ -11,8 +11,6 @@
 mod common;
 mod process;
 
-use std::os::unix::fs::PermissionsExt;
-
 use common::{call, call_full, field, session_cookie, tables, Model, PgDb, SocketAddr, StatusCode};
 use process::{base, port, wait_until_up, Folder, Fresh, Program};
 
@@ -172,8 +170,8 @@ fn first_run_setup() {
     // The file and the key are private, and the file holds no URL in the
     // clear.
     for file in [&config, &format!("{}/secret.key", data.0)] {
-        let mode = std::fs::metadata(file).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600, "{file}");
+        let meta = std::fs::metadata(file).unwrap();
+        assert_eq!(mimir_os::files::open_to_others(&meta), None, "{file}");
     }
     let text = std::fs::read_to_string(&config).unwrap();
     assert!(

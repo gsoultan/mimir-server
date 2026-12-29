@@ -108,11 +108,15 @@ fn unmap(a: IpAddr) -> IpAddr {
 /// Loopback, the unspecified address, or one of this machine's interface
 /// addresses.
 pub fn on_this_machine(ip: IpAddr) -> bool {
-    ip.is_loopback() || ip.is_unspecified() || interface_addrs().contains(&ip)
+    ip.is_loopback()
+        || ip.is_unspecified()
+        || interface_addrs().contains(&ip)
+        || (!cfg!(target_os = "linux") && mimir_os::machine::has_address(ip))
 }
 
 /// This machine's own addresses, as Linux lists them: the local routes of
-/// /proc/net/fib_trie and the addresses in /proc/net/if_inet6.
+/// /proc/net/fib_trie and the addresses in /proc/net/if_inet6. Other
+/// systems have neither.
 fn interface_addrs() -> Vec<IpAddr> {
     let mut out = Vec::new();
     if let Ok(trie) = std::fs::read_to_string("/proc/net/fib_trie") {

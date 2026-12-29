@@ -108,13 +108,12 @@ impl Sampler {
 
     /// Used and total space on the disk holding the data folder.
     fn disk(&self) -> (i64, i64) {
-        let Ok(disk) = rustix::fs::statvfs(&self.dir) else {
+        let Some(disk) = mimir_os::machine::disk(&self.dir) else {
             return (0, 0);
         };
-        let bytes =
-            |blocks: u64| i64::try_from(blocks.saturating_mul(disk.f_frsize)).unwrap_or(i64::MAX);
-        let total = bytes(disk.f_blocks);
-        (total - bytes(disk.f_bfree), total)
+        let bytes = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+        let total = bytes(disk.total);
+        (total - bytes(disk.free), total)
     }
 }
 

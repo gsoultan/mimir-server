@@ -11,7 +11,6 @@
 //! [`Builtin`] answers and teaches; reading databases on this machine's
 //! network is [`Databases`].
 
-use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -119,10 +118,7 @@ pub async fn work(
             ("version", config.version.as_str().into()),
         ],
     );
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&config.data)
+    mimir_os::files::private_folder(&config.data)
         .map_err(|e| format!("{}: {e}", config.data.display()))?;
     let crew = Crew {
         answers,

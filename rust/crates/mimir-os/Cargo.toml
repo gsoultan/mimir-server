@@ -1,0 +1,30 @@
+[package]
+name = "mimir-os"
+description = "What mimir-server and its programs do differently on Linux, macOS and Windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[features]
+# Answering over TLS, which mimir-one leaves out.
+tls = ["kinetio-http/tls"]
+
+[dependencies]
+kinetio.workspace = true
+kinetio-http.workspace = true
+
+# What the standard library cannot do: free disk space, the machine's name,
+# and asking another program to stop.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["fs", "process", "std", "system"] }
+
+# Ctrl-C on Windows, which kinetio leaves out there, and the time zone,
+# which Windows keeps in no file.
+[target.'cfg(windows)'.dependencies]
+ctrlc = { version = "3.5", features = ["termination"] }
+iana-time-zone = "0.1"
+
+[lints]
+workspace = true

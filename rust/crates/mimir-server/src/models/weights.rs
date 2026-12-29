@@ -123,11 +123,7 @@ fn create(dir: &Path) -> io::Result<(File, Spare)> {
     let mut b = [0u8; 8];
     getrandom::fill(&mut b).map_err(|e| io::Error::other(e.to_string()))?;
     let path = dir.join(format!("{TEMP_PREFIX}{}", u64::from_le_bytes(b)));
-    let mut options = File::options();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let file = options.open(&path)?;
+    let file = mimir_os::files::new_private(&path)?;
     Ok((file, Spare(path)))
 }
 
@@ -168,7 +164,8 @@ pub fn sum(path: &Path) -> io::Result<Sum> {
             Err(e) => return Err(e),
         }
     }
-    file.sync_all()?;
+    drop(file);
+    mimir_os::files::sync(path)?;
     Ok(s.finish().1)
 }
 
@@ -190,7 +187,7 @@ pub fn link_or_copy(src: &Path, dst: &Path) -> io::Result<()> {
     std::fs::remove_file(spare.path())?;
     if std::fs::hard_link(src, spare.path()).is_err() {
         std::fs::copy(src, spare.path())?;
-        File::open(spare.path())?.sync_all()?;
+        mimir_os::files::sync(spare.path())?;
     }
     std::fs::rename(spare.path(), dst)?;
     // Renaming a link over another link of the same file leaves both.

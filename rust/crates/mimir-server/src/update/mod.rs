@@ -21,9 +21,9 @@
 mod github;
 pub mod launch;
 mod unpack;
+mod unzip;
 pub mod version;
 
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -132,12 +132,23 @@ impl Machine {
         }
     }
 
+    fn windows(&self) -> bool {
+        self.os == "windows"
+    }
+
     /// The release file for this machine: the archive, or for a static
     /// build on Linux (the container image and Alpine package) the static
     /// one, since the usual Linux build needs glibc.
     fn asset(&self, tag: &str) -> String {
         let fixed = if self.fixed { "_static" } else { "" };
-        format!("mimir-server_{tag}_{}_{}{fixed}.tar.gz", self.os, self.arch)
+        let kind = if self.windows() { "zip" } else { "tar.gz" };
+        format!("mimir-server_{tag}_{}_{}{fixed}.{kind}", self.os, self.arch)
+    }
+
+    /// What the program of a version is called in the updates folder.
+    fn program(&self, version: &str) -> String {
+        let end = if self.windows() { ".exe" } else { "" };
+        format!("{}{version}{end}", launch::BINARY_PREFIX)
     }
 }
 
@@ -347,12 +358,17 @@ impl Updater {
         }
         let manifest = Manifest {
             version: release.version.clone(),
-            file: format!("{}{}", launch::BINARY_PREFIX, release.version),
+            file: self.machine.program(&release.version),
             from: bare(&self.current).to_owned(),
             ..Manifest::default()
         };
+        let unpack = if self.machine.windows() {
+            unzip::unpack
+        } else {
+            unpack::unpack
+        };
         kinetio::spawn_blocking(move || {
-            let kept = keep(&dir, file, manifest);
+            let kept = keep(&dir, file, unpack, manifest);
             drop(archive);
             kept
         })
@@ -387,21 +403,21 @@ fn fresh(dir: &Path) -> Result<(Temporary, std::fs::File), String> {
     crate::config_file::private_dir(dir)
         .map_err(|e| format!("couldn't make the updates folder: {}", plain(&e)))?;
     let path = dir.join(format!("download-{}", uuid::Uuid::new_v4().simple()));
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
+    let file = mimir_os::files::new_private(&path)
         .map_err(|e| format!("couldn't save the download: {}", plain(&e)))?;
     Ok((Temporary(path), file))
 }
 
 /// Takes the program out of the archive, tries it and keeps it.
-fn keep(dir: &Path, archive: std::fs::File, mut manifest: Manifest) -> Result<(), String> {
+fn keep(
+    dir: &Path,
+    archive: std::fs::File,
+    unpack: fn(std::fs::File, &Path) -> Result<(), String>,
+    mut manifest: Manifest,
+) -> Result<(), String> {
     let path = dir.join(&manifest.file);
     let tmp = Temporary(dir.join(format!("{}.tmp", manifest.file)));
-    unpack::unpack(archive, &tmp.0)?;
+    unpack(archive, &tmp.0)?;
     unpack::try_run(&tmp.0)?;
     std::fs::rename(&tmp.0, &path)
         .map_err(|e| format!("couldn't keep the new version: {}", plain(&e)))?;

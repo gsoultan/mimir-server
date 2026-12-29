@@ -49,7 +49,7 @@ impl Database {
             return Ok(db);
         }
         let target = Target::parse(url)?;
-        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let cores = mimir_os::serve::cores();
         let db = AsyncPgDb::connect_with(&target.url, target.per_core(cores))
             .await
             .map_err(|e| e.to_string())?;

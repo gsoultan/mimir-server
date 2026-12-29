@@ -12,13 +12,12 @@ kinetio.workspace = true
 kinetio-http = { workspace = true, features = ["tls"] }
 mimir-api = { path = "../mimir-api" }
 mimir-log.workspace = true
+mimir-os.workspace = true
 mimir-trace.workspace = true
 kinetio-http-tls = "0.2.5"
 # Ed25519 for the proof a worker signs, RSA for Google's tokens. It is the
 # library the TLS above already runs on.
 aws-lc-rs = { version = "1", default-features = false }
-# Free disk space, which the standard library cannot tell.
-rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 sha2.workspace = true
 hmac.workspace = true
 base64.workspace = true

@@ -18,6 +18,8 @@ use std::fmt;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 
+pub use mimir_os::files::private_folder as private_dir;
+use mimir_os::files::{new_private, open_to_others};
 use serde_json::Value;
 
 use crate::config::plain;
@@ -127,18 +129,6 @@ pub fn read(path: &str) -> Result<File, Error> {
     }
     let text = std::fs::read(path).map_err(|e| io("open", &e))?;
     parse(&text).map_err(|why| Error::Other(format!("config: {path}: {why}")))
-}
-
-#[cfg(unix)]
-fn open_to_others(info: &std::fs::Metadata) -> Option<u32> {
-    use std::os::unix::fs::PermissionsExt as _;
-    let mode = info.permissions().mode() & 0o777;
-    (mode & 0o077 != 0).then_some(mode)
-}
-
-#[cfg(not(unix))]
-fn open_to_others(_: &std::fs::Metadata) -> Option<u32> {
-    None
 }
 
 fn parse(text: &[u8]) -> Result<File, String> {
@@ -259,23 +249,10 @@ fn place(from: &Path, to: &Path) -> Result<(), Error> {
     }
 }
 
-/// Makes a folder only its owner can open, and those above it.
-pub fn private_dir(dir: &Path) -> std::io::Result<()> {
-    let mut make = std::fs::DirBuilder::new();
-    make.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
-    make.create(dir)
-}
-
 /// Writes a new file only its owner can read, and syncs it. Fails when
 /// there is one.
 pub fn write_private(path: &Path, content: &[u8]) -> std::io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut f = options.open(path)?;
+    let mut f = new_private(path)?;
     f.write_all(content)?;
     f.sync_all()
 }

@@ -119,11 +119,7 @@ impl Manifest {
 pub fn new_dir(parent: &str, now: DateTime<Utc>) -> Result<String, String> {
     private_dir(Path::new(parent)).map_err(|e| said(&e))?;
     let dir = join(parent, &format!("{PREFIX}{}", now.format("%Y%m%d-%H%M%S")));
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder
-        .create(&dir)
+    mimir_os::files::new_private_folder(Path::new(&dir))
         .map_err(|e| format!("backup: mkdir {dir}: {}", plain(&e)))?;
     Ok(dir)
 }

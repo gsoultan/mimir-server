@@ -9,15 +9,14 @@
 
 use std::fs::File;
 use std::io::{self, Read as _, Seek as _, SeekFrom};
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use flate2::read::MultiGzDecoder;
+use mimir_os::programs::ending;
 
 use super::launch::TEST_ENV;
-use crate::backup::pgtools::exit;
 use crate::config::plain;
 use crate::tar::{Kind, Reader};
 
@@ -40,14 +39,13 @@ impl Drop for Temporary {
 }
 
 /// Whether an archive's entry is the server itself.
-fn is_binary(name: &str) -> bool {
+pub(super) fn is_binary(name: &str) -> bool {
     let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
     name == "mimir-server" || name == "mimir-server.exe"
 }
 
 /// Writes the server's program in the tar.gz file `archive` to `to`.
 pub fn unpack(mut archive: File, to: &Path) -> Result<(), String> {
-    let unread = |e: io::Error| format!("the download couldn't be read: {}", plain(&e));
     let mut magic = [0; 2];
     let gzip = archive.read_exact(&mut magic).is_ok() && magic == [0x1f, 0x8b];
     if !gzip {
@@ -59,22 +57,26 @@ pub fn unpack(mut archive: File, to: &Path) -> Result<(), String> {
         if entry.kind != Kind::File || !is_binary(&entry.name) {
             continue;
         }
-        if entry.size > MAX_BINARY {
-            return Err(
-                "the program in the download is larger than any release should be".to_owned(),
-            );
-        }
-        let write = |mut out: File| io::copy(&mut tar, &mut out).and_then(|_| out.sync_all());
-        return std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o755)
-            .open(to)
-            .and_then(write)
-            .map_err(|e| format!("couldn't write the new version: {}", plain(&e)));
+        return write(&mut tar, entry.size, to);
     }
-    Err("the download has no mimir-server program in it".to_owned())
+    Err(NO_PROGRAM.to_owned())
+}
+
+/// What is said of an archive without the server in it.
+pub(super) const NO_PROGRAM: &str = "the download has no mimir-server program in it";
+
+pub(super) fn unread(e: io::Error) -> String {
+    format!("the download couldn't be read: {}", plain(&e))
+}
+
+/// Writes the program an archive holds, of this size, to `to`.
+pub(super) fn write(program: &mut dyn io::Read, size: u64, to: &Path) -> Result<(), String> {
+    if size > MAX_BINARY {
+        return Err("the program in the download is larger than any release should be".to_owned());
+    }
+    mimir_os::files::program_anew(to)
+        .and_then(|mut out| io::copy(program, &mut out).and_then(|_| out.sync_all()))
+        .map_err(|e| format!("couldn't write the new version: {}", plain(&e)))
 }
 
 /// Starts the new program with `-help` to see that it runs on this
@@ -95,11 +97,11 @@ pub fn try_run(bin: &Path) -> Result<(), String> {
     loop {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(status)) => return Err(failed(&exit(status))),
+            Ok(Some(status)) => return Err(failed(&ending(status))),
             Ok(None) if since.elapsed() < TRY => std::thread::sleep(Duration::from_millis(20)),
             late => {
                 let _ = child.kill();
-                let ended = child.wait().map(exit);
+                let ended = child.wait().map(ending);
                 let why = late.err().map(|e| plain(&e)).or(ended.ok());
                 return Err(failed(&why.unwrap_or_default()));
             }

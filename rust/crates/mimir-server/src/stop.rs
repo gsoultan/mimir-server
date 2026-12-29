@@ -4,41 +4,34 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Stopping the server: on Ctrl-C or SIGTERM.
+//! Stopping the server: on Ctrl-C or SIGTERM. How each system says so is
+//! [`mimir_os::stop`]'s.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use kinetio::signal::{self, Signal, Signals};
 use kinetio_http::Shutdown;
+pub use mimir_os::stop::block;
+use mimir_os::stop::Asked;
 
 use crate::log;
-
-/// The signals that stop the server.
-const STOP: [Signal; 2] = [Signal::Interrupt, Signal::Terminate];
-
-/// Leaves the signals to [`on_signal`]. Called before any other thread
-/// starts, so that every one of them does.
-pub fn block() -> std::io::Result<()> {
-    signal::block(&STOP)
-}
 
 /// Stops the server on a signal: no new connections, and the requests in
 /// flight get time to finish; `also` ends what would last longer than
 /// them. A second signal ends it at once.
 pub async fn on_signal(stop: Shutdown, also: impl FnOnce()) {
-    let mut signals = match Signals::new(&STOP) {
-        Ok(signals) => signals,
+    let mut asked = match Asked::new() {
+        Ok(asked) => asked,
         Err(err) => {
             log::error("signals", &[("error", err.to_string().into())]);
             return;
         }
     };
-    if signals.recv().await.is_ok() {
+    if asked.again().await.is_ok() {
         log::info("shutting down", &[]);
         stop.shutdown();
         also();
     }
-    if signals.recv().await.is_ok() {
+    if asked.again().await.is_ok() {
         std::process::exit(1);
     }
 }
@@ -55,13 +48,13 @@ pub fn interrupts() -> std::io::Result<()> {
         .name("signals".to_owned())
         .spawn(|| {
             kinetio::block_on(async {
-                let Ok(mut signals) = Signals::new(&STOP) else {
+                let Ok(mut asked) = Asked::new() else {
                     return;
                 };
-                if signals.recv().await.is_ok() {
+                if asked.again().await.is_ok() {
                     INTERRUPTED.store(true, Ordering::Relaxed);
                 }
-                if signals.recv().await.is_ok() {
+                if asked.again().await.is_ok() {
                     std::process::exit(1);
                 }
             });

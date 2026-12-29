@@ -11,8 +11,6 @@
 //! other left.
 
 use std::io::{self, Read as _, Write};
-use std::os::unix::fs::OpenOptionsExt as _;
-use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -101,12 +99,7 @@ impl Manifest {
             v.insert("from".to_owned(), self.from.as_str().into());
         }
         let tmp = dir.join(format!("{MANIFEST}.tmp"));
-        let mut out = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let mut out = mimir_os::files::private_anew(&tmp)?;
         out.write_all(format!("{v:#}").as_bytes())?;
         drop(out);
         std::fs::rename(tmp, dir.join(MANIFEST))
@@ -247,12 +240,10 @@ pub fn data_dir(args: &[String]) -> &str {
     flag(args, "data").unwrap_or("./data")
 }
 
-/// Replaces this process with the program at `path`, with the same
+/// Runs the program at `path` in this process's place, with the same
 /// arguments and environment. It comes back only when that failed.
 pub fn exec(path: &Path) -> io::Error {
-    std::process::Command::new(path)
-        .args(std::env::args_os().skip(1))
-        .exec()
+    mimir_os::programs::replace(path, std::env::args_os().skip(1))
 }
 
 /// Runs a newer version kept in the data folder in place of this one,

@@ -24,8 +24,9 @@ use std::time::{Duration, Instant};
 use kakarot::grpcx::{self, Interceptor};
 use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use kinetio_http::grpc::Routes;
-use kinetio_http::{Request, Server, Shutdown};
+use kinetio_http::{Request, Shutdown};
 use mimir_api::mimir::v1 as pb;
+use mimir_os::serve::Server;
 
 use super::database;
 use super::setup::{self, Failure, Key, KeySource, Owner, Plan};

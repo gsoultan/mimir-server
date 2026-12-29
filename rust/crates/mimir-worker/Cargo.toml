@@ -11,6 +11,7 @@ publish.workspace = true
 kinetio.workspace = true
 mimir-api = { path = "../mimir-api" }
 mimir-cluster.workspace = true
+mimir-os.workspace = true
 
 [lints]
 workspace = true

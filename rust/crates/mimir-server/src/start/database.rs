@@ -104,12 +104,7 @@ fn prepare(db: &PgDb, plan: &Plan<'_>, opened: &mut Opened) -> Result<(), Error>
 fn folders(data: &str) -> Result<(), Error> {
     let models = Path::new(data).join("models");
     let versions = models.join("versions");
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o750);
-    builder
-        .create(&versions)
+    mimir_os::files::group_folder(&versions)
         .map_err(|e| Error::Other(format!("store: create {}: {}", models.display(), plain(&e))))?;
     remove_stale(&models);
     remove_stale(&versions);

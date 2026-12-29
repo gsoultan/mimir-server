@@ -95,7 +95,10 @@ impl Zone {
     pub fn here() -> Zone {
         let file = |at: &str| std::fs::read(at).ok().and_then(|b| parse(&b));
         let named = match std::env::var("TZ") {
-            Err(_) => return file("/etc/localtime").unwrap_or_else(Zone::utc),
+            Err(_) => match file("/etc/localtime") {
+                Some(zone) => return zone,
+                None => mimir_os::machine::zone().unwrap_or_default(),
+            },
             Ok(tz) => tz,
         };
         let name = named.strip_prefix(':').unwrap_or(&named);
