@@ -13,7 +13,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 
-use super::archives;
 use super::archs;
 use super::profile::{self, Options};
 use super::reads::{profile_decide, sample_proto};
@@ -21,7 +20,7 @@ use super::sample::By;
 use super::service::{caller, Datasets};
 use super::table::MAX_TABLE_BYTES;
 use super::tidy;
-use crate::auth::{self, failed_precondition, internal};
+use crate::auth::{self, failed_precondition};
 use crate::files;
 
 fn now() -> i64 {
@@ -45,31 +44,30 @@ impl Datasets {
         if !matches!(d.kind, archs::TABLE | archs::PHOTO_TABLE) {
             return Ok(res);
         }
-        let Some(b) = self.read(&d.id).await else {
+        let Some(b) = self.rows_of(&d).await? else {
             return Err(Error::new(
                 Code::NOT_FOUND,
                 format!("The rows of {} are missing from the server.", d.name),
             ));
         };
+        let answer = d.target;
         let profiled = files::work(b.len(), move || {
-            let b = if d.kind == archs::PHOTO_TABLE {
-                archives::table(&b).map_err(|e| internal("read dataset", e))?
-            } else {
-                b
-            };
             let o = Options {
-                answer: &d.target,
+                answer: &answer,
                 now: now(),
                 read: &[],
             };
-            profile::of(&b, &o).map_err(|e| {
-                Error::new(
+            profile::of(&b, &o)
+        });
+        match profiled.await {
+            Ok(pr) => res.profile = Some(pr),
+            Err(e) => {
+                return Err(Error::new(
                     failed_precondition(),
                     format!("The rows of {} couldn't be read: {e}", d.name),
-                )
-            })
-        });
-        res.profile = Some(profiled.await?);
+                ))
+            }
+        }
         Ok(res)
     }
 

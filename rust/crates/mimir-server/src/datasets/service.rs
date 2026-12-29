@@ -21,7 +21,6 @@ use mimir_store as tables;
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::archives;
 use super::archs::{self, Shape, Trait};
 use super::fixes;
 use super::sources;
@@ -254,13 +253,18 @@ impl Datasets {
         } else if origin == ORIGIN_FORECAST {
             sources::made_from_queries(&db, p, &mut res, &usage.uses).await?;
         }
-        let rows = match d.kind {
+        let first = match d.kind {
             archs::TABLE => self.first_rows(&d.id, 5).await,
-            archs::PHOTO_TABLE => self.first_photo_rows(&d.id, 5).await,
+            // One that can't be read shows no rows, as in Go.
+            archs::PHOTO_TABLE => match self.rows_of(&d).await {
+                Ok(Some(b)) => Some(files::work(b.len(), move || sample(&b, 5)).await),
+                _ => None,
+            },
             _ => None,
         };
-        let rows = rows.unwrap_or_default().into_iter();
-        res.sample = rows.map(|values| pb::Row { values }).collect();
+        for values in first.unwrap_or_default() {
+            res.sample.push(pb::Row { values });
+        }
         Ok(res)
     }
 
@@ -286,7 +290,7 @@ impl Datasets {
             archs::TABLE | archs::PHOTO_TABLE | archs::TEXT => {}
             _ => return Ok(res), // photos and sounds have no rows to show
         }
-        let Some(b) = self.read(&d.id).await else {
+        let Some(b) = self.rows_of(&d).await? else {
             return Err(Error::new(
                 Code::NOT_FOUND,
                 format!("The rows of {} are missing from the server.", d.name),
@@ -299,17 +303,9 @@ impl Datasets {
             return Ok(res);
         }
         let picked = req.r#match.filter(|m| !m.finding.is_empty());
-        let photos = d.kind == archs::PHOTO_TABLE;
-        let (header, rows, total) = files::work(b.len(), move || {
-            let b = if photos {
-                archives::table(&b).map_err(|e| internal("read dataset", e))?
-            } else {
-                b
-            };
-            match &picked {
-                Some(m) => fixes::matched_rows(&b, m, offset, limit),
-                None => Ok(page(&b, offset, limit)),
-            }
+        let (header, rows, total) = files::work(b.len(), move || match &picked {
+            Some(m) => fixes::matched_rows(&b, m, offset, limit),
+            None => Ok(page(&b, offset, limit)),
         })
         .await?;
         res.columns = header;
@@ -448,16 +444,6 @@ impl Datasets {
         }
         let b = self.read(id).await?;
         Some(files::work(b.len(), move || sample(&b, n)).await)
-    }
-
-    /// [`Datasets::first_rows`] of a photo table, whose table is in its
-    /// ZIP; None for one that can't be read.
-    async fn first_photo_rows(&self, id: &str, n: usize) -> Option<Vec<Vec<String>>> {
-        let zip = self.read(id).await?;
-        files::work(zip.len(), move || {
-            archives::table(&zip).ok().map(|b| sample(&b, n))
-        })
-        .await
     }
 }
 

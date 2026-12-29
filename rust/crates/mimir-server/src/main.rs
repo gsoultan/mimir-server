@@ -14,12 +14,20 @@ use std::process::ExitCode;
 
 use kinetio_http::grpc::Health;
 use kinetio_http::Shutdown;
+use mimir_server::alerts::Notifier;
 use mimir_server::app::{self, Core, Shared};
+use mimir_server::background::start::{Loops, FINISH};
+use mimir_server::background::Stop;
+use mimir_server::settings::{about, updates::Upkeep};
 use mimir_server::start::{boot, ops};
-use mimir_server::{config, config::PROGRAM, health, log, stop, training};
+use mimir_server::update::launch;
+use mimir_server::workers::role;
+use mimir_server::{config, config::PROGRAM, health, log, shedding, stop};
 
 fn main() -> ExitCode {
+    about::started();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    launch::switch(&args);
     if let Some(done) = ops::run(&args) {
         return done;
     }
@@ -29,12 +37,13 @@ fn main() -> ExitCode {
         eprintln!("{PROGRAM}: signals: {err}");
         return ExitCode::FAILURE;
     }
-    let cfg = match config::Config::from_env_and_args(args) {
+    let cfg = match config::Config::from_env_and_args(args.iter().cloned()) {
         Ok(cfg) => cfg,
         Err(err) => return ExitCode::from(err.report()),
     };
     match serve(cfg) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::SUCCESS,
+        Ok(true) => launch::restart(&args),
         Err(err) => {
             eprintln!("{PROGRAM}: {err}");
             ExitCode::FAILURE
@@ -42,8 +51,12 @@ fn main() -> ExitCode {
     }
 }
 
-/// Gets ready and serves until told to stop.
-fn serve(cfg: config::Config) -> Result<(), String> {
+/// Gets ready and serves, or works for another server, until told to stop.
+/// True when that was to start again on a new version.
+fn serve(cfg: config::Config) -> Result<bool, String> {
+    if cfg.role == "worker" {
+        return role::run(&cfg).map(|()| false);
+    }
     match &cfg.upstream {
         Some(url) => log::info(
             "passing calls not served here to the Go server",
@@ -52,28 +65,23 @@ fn serve(cfg: config::Config) -> Result<(), String> {
         None => log::info("no --upstream: calls not served here answer 404", &[]),
     }
     let Some(mut ready) = boot::console(cfg)? else {
-        return Ok(()); // stopped before setup finished
+        return Ok(false); // stopped before setup finished
     };
     let Some(server) = ready.listen()? else {
-        return Ok(());
+        return Ok(false);
     };
     let health = Health::new();
     for service in health::SERVICES {
         health.set_serving(service, true);
     }
-    let shared = Shared::of(&ready);
-    let memory = ready.memory.clone();
-    // The Go server teaches while there is one behind this.
-    let teaching = match shared.alone() {
-        true => Some(
-            shared
-                .teacher
-                .start(&shared)
-                .map_err(|e| format!("training: {e}"))?,
-        ),
-        false => None,
-    };
     let stop = Shutdown::new();
+    let mut shared = Shared::of(&ready);
+    if ready.cfg.alone() {
+        shared.upkeep = Some(Upkeep::of(&ready, stop.clone()));
+    }
+    let loops = Loops::start(&shared).map_err(|e| format!("background work: {e}"))?;
+    let memory = ready.memory.clone();
+    let critical = (ready.cfg.alone()).then(|| shedding::watch(&memory, shared.engine.cache()));
     let result = server.with_shutdown(stop.clone()).serve(|core| {
         if core == 0 {
             let (ending, machines) = (stop.clone(), shared.machines.clone());
@@ -84,10 +92,19 @@ fn serve(cfg: config::Config) -> Result<(), String> {
             let memory = memory.clone();
             kinetio::spawn(async move { memory.run().await });
         }
-        app::front(&Core::new(&shared), &health)
+        let made = Core::new(&shared);
+        if let (0, Some(critical)) = (core, &critical) {
+            let notifier = Notifier::new(made.db.clone(), shared.secrets.clone());
+            let (memory, critical) = (memory.clone(), critical.clone());
+            kinetio::spawn(shedding::alert(memory, critical, notifier, Stop::new()));
+        }
+        if core == 0 && shared.upkeep.is_some() {
+            let (settings, data) = (made.settings(), shared.data.clone());
+            kinetio::spawn(async move { settings.confirm_update(data).await });
+        }
+        app::watched(&made, &health)
     });
-    if teaching.is_some_and(|teaching| !teaching.finish(training::LEAVE)) {
-        log::warn("training: a run was still busy, left behind", &[]);
-    }
-    result.map_err(|e| e.to_string())
+    loops.finish(FINISH);
+    result.map_err(|e| e.to_string())?;
+    Ok(shared.upkeep.is_some_and(|u| u.restarting()))
 }

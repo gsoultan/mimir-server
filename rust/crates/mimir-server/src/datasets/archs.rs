@@ -110,12 +110,6 @@ pub const TEXT: i32 = 5;
 pub const SOUNDS: i32 = 6;
 pub const BOXES: i32 = 7;
 
-/// Whether a dataset of this kind is kept as a ZIP (Go's
-/// `DatasetKind.Archive`).
-pub fn archive(kind: i32) -> bool {
-    matches!(kind, PHOTOS | PHOTO_TABLE | SOUNDS | BOXES)
-}
-
 /// Go's `arch.listWords`.
 static LIST_WORDS: LazyLock<Regex> = LazyLock::new(|| {
     #[allow(clippy::expect_used)]

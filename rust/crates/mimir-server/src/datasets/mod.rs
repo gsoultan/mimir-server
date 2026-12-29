@@ -12,6 +12,7 @@ pub mod archs;
 pub mod check;
 mod create;
 pub mod fixes;
+pub mod keep;
 pub mod pictures;
 pub mod profile;
 mod profiles;
@@ -21,5 +22,5 @@ pub mod service;
 pub mod sources;
 pub mod store;
 
-pub use create::blank;
+pub use keep::blank;
 pub use mimir_data::{cleanup, dates, gosort, gotime, schema, table, tidy};

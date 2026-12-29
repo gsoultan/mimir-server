@@ -16,9 +16,8 @@ use mimir_store as tables;
 use stormbreaker::aio::AsyncCrud as _;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::models::{self, caller, endpoint, invalid, DETAILS, JOB_QUEUED};
+use super::models::{self, caller, endpoint, invalid, JOB_QUEUED};
 use super::queue;
-use super::runner::pulls_details;
 use super::service::{ScoringService, Scorings, MAX_REPEAT, MIN_REPEAT};
 use super::store;
 use crate::accounts::service::{actor, clean_name};
@@ -32,7 +31,7 @@ use crate::datasets::reads::bad_bucket;
 use crate::datasets::service::Datasets;
 use crate::datasets::{store as datasets, tidy};
 use crate::rows::Held;
-use crate::solutions::check::MAX_CSV_BYTES;
+use crate::solutions::sources::MAX_CSV_BYTES;
 use crate::{csv, files, storage};
 
 /// The most rows a query gives.
@@ -93,11 +92,8 @@ impl Queued {
         let db = self.scorings.db().await?;
         let m = models::owned(&db, p, &req.model_id).await?;
         let customs = datasets::customs(&db).await?;
-        let kind = models::scorable(models::lookup(&m.architecture, &customs))
+        models::scorable(models::lookup(&m.architecture, &customs))
             .map_err(|why| invalid(format!("{} can't score a table: {why}.", m.name)))?;
-        if kind.answers == DETAILS {
-            return Err(invalid(pulls_details(&m.name)));
-        }
         let mut found = self.rows_of(&ctx, &db, p, &mut req).await?;
         check_repeat(req.repeat_seconds, &found.driver)?;
         let csv = check_rows(std::mem::take(&mut found.csv), &m)?;

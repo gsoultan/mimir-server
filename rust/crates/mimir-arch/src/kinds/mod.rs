@@ -10,12 +10,14 @@ pub mod advice;
 mod alike;
 pub mod auto;
 mod cells;
+mod chain;
 mod daysoff;
 pub mod decide;
 pub mod details;
 mod discount;
 pub mod duplicates;
 mod few;
+pub mod find;
 pub mod fitted;
 pub mod forecast;
 pub mod groups;
@@ -24,11 +26,13 @@ pub mod maprows;
 pub mod nearby;
 pub mod network;
 pub mod order;
+pub mod outline;
 pub mod plan;
 mod range;
 pub mod rating;
 pub mod recommend;
 mod rows;
+pub mod scenes;
 mod steps;
 pub mod straight;
 pub mod survival;
@@ -77,6 +81,8 @@ pub fn learner(name: &str) -> Option<&'static Learner> {
         "plan-ahead" => &plan::PLANNER,
         "recommend" => &recommend::RECOMMENDER,
         "recommend-nearby" => &nearby::NEARBY,
+        "find-things" => &find::FINDER,
+        "outline-things" => &outline::OUTLINER,
         _ => return None,
     })
 }

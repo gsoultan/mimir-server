@@ -113,7 +113,7 @@ fn answer_of(t: &Template) -> templates::Column {
     t.columns.last().cloned().unwrap_or_default()
 }
 
-/// A check in the making.
+/// A check being made.
 pub(super) struct Check(pub(super) pb::DataCheck);
 
 impl Check {
@@ -983,7 +983,7 @@ pub(super) mod tests {
     /// that should be 0 can come out 1e-16, and a float32 can be one step
     /// off: numbers are compared to 1e-5, and signals that tie at about 0
     /// in either order.
-    pub(in super::super) fn same(a: &Value, b: &Value) -> bool {
+    pub fn same(a: &Value, b: &Value) -> bool {
         match (a, b) {
             (Value::Number(x), Value::Number(y)) => {
                 let (x, y) = (x.as_f64().unwrap(), y.as_f64().unwrap());
@@ -1012,7 +1012,7 @@ pub(super) mod tests {
 
     /// The signals in a fixed order where Go's order is chance: by score
     /// with tiny ones as 0, then by column.
-    pub(in super::super) fn settle(v: &mut Value) {
+    pub fn settle(v: &mut Value) {
         let Some(sig) = v
             .pointer_mut("/pictures/signals")
             .and_then(Value::as_array_mut)

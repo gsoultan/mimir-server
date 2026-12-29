@@ -19,6 +19,7 @@ use kinetio_http_service::stream::exchange;
 
 use crate::pages::Pages;
 use crate::proxies::Proxies;
+use crate::refusal::{self, Refusal, Speaks};
 use crate::seen::Changes;
 use crate::sso::redirects::is_callback;
 use crate::ui::Ui;
@@ -299,9 +300,9 @@ impl<L: Service> Service for Front<L> {
         // refused before the gate, as Go's `harden` runs first.
         let _slot = match (&self.uploads, route) {
             (Some(gate), Route::Local) if carries_large_file(&req) && !self.cross_site(&req) => {
-                match gate.take() {
-                    Some(slot) => Some(slot),
-                    None => return self.refuse_upload(&req, response).await,
+                match gate.admit(req.path()) {
+                    Ok(slot) => Some(slot),
+                    Err(why) => return self.refuse_upload(&req, why, response).await,
                 }
             }
             _ => None,
@@ -319,44 +320,10 @@ impl<L: Service> Service for Front<L> {
 }
 
 impl<L: Service> Front<L> {
-    /// Go's `uploadGate.refuse` for an upload over the cap: in Connect's,
-    /// gRPC's or gRPC-Web's shape when the caller speaks one, else as
-    /// text.
-    async fn refuse_upload(&self, req: &Request<'_>, mut response: ResponseWriter) {
-        let mut headers = HeaderList::new();
-        for (name, value) in self.harden_headers(req) {
-            // Constant, valid headers: insert cannot fail.
-            let _ = headers.insert(name, value);
-        }
-        let kind = req.header("content-type").unwrap_or_default();
-        let kind = kind.split(';').next().unwrap_or_default().trim();
-        if kind.starts_with("application/grpc") {
-            // Trailers-only: the status rides in the head.
-            let reply = if kind.starts_with("application/grpc-web") {
-                "application/grpc-web+proto"
-            } else {
-                "application/grpc"
-            };
-            let _ = headers.insert("content-type", reply);
-            let _ = headers.insert("grpc-status", "8");
-            let _ = headers.insert("grpc-message", uploads::BUSY);
-            return response.respond(StatusCode::OK, headers);
-        }
-        let connect = matches!(kind, "application/json" | "application/proto")
-            || req.header("connect-protocol-version").is_some();
-        let body = if connect {
-            let _ = headers.insert("content-type", "application/json");
-            format!(
-                r#"{{"code":"resource_exhausted","message":"{}"}}"#,
-                uploads::BUSY
-            )
-        } else {
-            let _ = headers.insert("content-type", "text/plain; charset=utf-8");
-            format!("{}\n", uploads::BUSY)
-        };
-        response.send_head(StatusCode::TOO_MANY_REQUESTS, headers);
-        let _ = response.write(body.as_bytes()).await;
-        response.finish(None);
+    /// Turns an upload away: Go's `uploadGate.refuse`.
+    async fn refuse_upload(&self, req: &Request<'_>, why: &Refusal, response: ResponseWriter) {
+        let answer = self.harden(req, why.answer(Speaks::of(req)));
+        refusal::send(answer, response).await;
     }
 
     /// A streamed call served here (gRPC, gRPC-Web and Connect).

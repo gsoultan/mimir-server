@@ -5,27 +5,25 @@
 // at the root of this repository.
 
 //! `CreateDataset`, `CheckDataset` and `RefreshDataset`, as internal/api's
-//! training.go and templates.go answer them: uploads, a template's
-//! example data, rows read from a database, a web API or storage, and the
-//! built-in digits.
+//! training.go and templates.go answer them, for tables, ZIPs of photos or
+//! sounds and the built-in digits. Photos with boxes or outlines, writing
+//! for a language model and the rows of a history are passed to the Go
+//! server.
 
 use std::collections::HashMap;
-use std::os::unix::fs::DirBuilderExt;
 
-use chrono::{DateTime, Duration, DurationRound, Utc};
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
 use mimir_training::archive::MAX_ARCHIVE_BYTES;
-use serde_json::json;
-use stormbreaker::aio::AsyncCrud;
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
-use super::archives;
+use super::archives::{is_archive, Upload};
 use super::archs;
 use super::check::describe_table;
-use super::fixes::{columns, describe, write_file_atomic};
+use super::fixes::{columns, describe};
+use super::keep::{self, blank};
 use super::reads::{bad_bucket, refresh_error, sample_json};
 use super::sample::By;
 use super::schema::Column;
@@ -41,16 +39,11 @@ use crate::front::pass_to_go;
 use crate::storage;
 use crate::templates::{self, example, Template, TEAM_CATEGORY};
 use crate::text::go_quote;
-use crate::webhooks::store::DEFAULT_TEAM;
+use crate::visits::partners::Fallback;
+use crate::visits::service::Visits;
 
 fn invalid(msg: impl Into<String>) -> Error {
     Error::new(Code::INVALID, msg)
-}
-
-/// Go's store `now`: the time to the millisecond, in UTC.
-pub(super) fn now() -> DateTime<Utc> {
-    let t = Utc::now();
-    t.duration_trunc(Duration::milliseconds(1)).unwrap_or(t)
 }
 
 /// Go's `withDate`: cols with date as the column a person picked as
@@ -70,37 +63,6 @@ pub fn with_date(cols: &[Column], date: &str) -> Vec<Column> {
         });
     }
     out
-}
-
-/// A dataset row with nothing in it yet but its kind, as Go's zero
-/// `store.Dataset` is written: empty lists, no sample, no fixes.
-pub fn blank(kind: i32) -> tables::Dataset {
-    tables::Dataset {
-        id: String::new(),
-        name: String::new(),
-        kind,
-        rows: 0,
-        features: Vec::new(),
-        labels: Vec::new(),
-        input_shape: Vec::new(),
-        target: String::new(),
-        size_bytes: 0,
-        create_time: DateTime::<Utc>::UNIX_EPOCH,
-        driver: String::new(),
-        dsn: String::new(),
-        source_query: String::new(),
-        refresh_time: None,
-        team_id: None,
-        columns: json!([]),
-        number_target: false,
-        skipped: 0,
-        made_from: String::new(),
-        connection_id: String::new(),
-        version_of: String::new(),
-        forecast_id: String::new(),
-        sample: json!({}),
-        fixes: json!([]),
-    }
 }
 
 /// Go's `kindOf`: the kind of dataset a template learns from.
@@ -165,7 +127,7 @@ impl Datasets {
         if d.kind == archs::BOXES {
             return Err(pass_to_go(
                 &ctx,
-                "Boxes around things in photos are read by the Go server.",
+                "Photos with boxes or outlines are checked by the Go server.",
             ));
         }
         let Some(b) = self.read(&d.id).await else {
@@ -193,15 +155,23 @@ impl Datasets {
         // gives no check, and applying it keeps an empty description.
         let mut nd = Described::default();
         let mut check = None;
-        if d.kind != archs::TEXT {
-            let (kind, matched) = (d.kind, req.r#match);
+        if is_archive(d.kind) {
+            let upload = Upload {
+                kind: d.kind,
+                file: b,
+                target,
+                template: tpl,
+                given: req.r#match,
+                known,
+            };
+            let (_, described, c) = upload.read().await?;
+            nd = described;
+            check = Some(c);
+        } else if d.kind == archs::TABLE {
+            let matched = req.r#match;
             let (t, c) = files::work(b.len(), move || {
-                if kind == archs::TABLE {
-                    describe_table(&b, &target, tpl.as_ref(), &matched, &known)
-                        .map(|(t, c)| (t.describe(), c))
-                } else {
-                    archives::describe(kind, &b, &target, tpl.as_ref(), &matched, &known)
-                }
+                describe_table(&b, &target, tpl.as_ref(), &matched, &known)
+                    .map(|(t, c)| (t.describe(), c))
             })
             .await
             .map_err(invalid)?;
@@ -247,8 +217,9 @@ impl Datasets {
         })
     }
 
-    /// Go's `CreateDataset`: an upload, a template's example data, rows
-    /// read from a database, a web API or storage, or the built-in digits.
+    /// Go's `CreateDataset` for a table, uploaded or read from a database,
+    /// a web API or storage, a ZIP of photos or sounds, uploaded or read
+    /// from storage, a template's example data and the built-in digits.
     pub(super) async fn create_dataset(
         &self,
         ctx: Ctx,
@@ -271,12 +242,7 @@ impl Datasets {
         let mut d = blank(kind);
         let mut dsn = String::new();
         let mut from_query = false;
-        let mut file = match kind {
-            archs::TABLE => std::mem::take(&mut req.csv),
-            _ if archs::archive(kind) => std::mem::take(&mut req.archive),
-            archs::TEXT => std::mem::take(&mut req.text),
-            _ => Vec::new(),
-        };
+        let file;
         if req.example {
             let Some(tpl) = tpl.clone() else {
                 return Err(invalid("Pick a template to use its example data."));
@@ -284,7 +250,7 @@ impl Datasets {
             if !example::made_here(&tpl) {
                 return Err(pass_to_go(
                     &ctx,
-                    "A template's example data is made by the Go server on this kind of machine.",
+                    "Template examples are made by the Go server.",
                 ));
             }
             kind = template_kind(&tpl);
@@ -337,7 +303,8 @@ impl Datasets {
                     (d.source_query, d.connection_id) = (path.to_owned(), id);
                     dsn = from.conn().json();
                 }
-                _ if archs::archive(kind) => {
+                // Read once: photos aren't fetched again.
+                _ if is_archive(kind) => {
                     file = from
                         .archive(path, MAX_ARCHIVE_BYTES)
                         .await
@@ -349,6 +316,10 @@ impl Datasets {
                     ))
                 }
             }
+        } else if is_archive(kind) {
+            file = std::mem::take(&mut req.archive);
+        } else {
+            file = std::mem::take(&mut req.csv);
         }
         let mut check = None;
         let file = match kind {
@@ -382,19 +353,22 @@ impl Datasets {
                 Some(csv)
             }
             archs::PHOTOS | archs::PHOTO_TABLE | archs::SOUNDS => {
-                let (nd, c, zip) = files::work(file.len(), move || {
-                    archives::read(kind, file, req.target.trim(), tpl.as_ref())
-                })
-                .await
-                .map_err(invalid)?;
+                let upload = Upload {
+                    kind,
+                    file,
+                    target: req.target.trim().to_owned(),
+                    template: tpl,
+                    ..Upload::default()
+                };
+                let (file, nd, c) = upload.tidied().await?.read().await?;
                 describe(&mut d, &nd);
                 check = Some(c);
-                Some(zip)
+                Some(file)
             }
             archs::BOXES => {
                 return Err(pass_to_go(
                     &ctx,
-                    "Boxes around things in photos are read by the Go server.",
+                    "Photos with boxes or outlines are read by the Go server.",
                 ));
             }
             archs::TEXT => {
@@ -438,41 +412,12 @@ impl Datasets {
         file: Option<Vec<u8>>,
     ) -> Result<()> {
         d.id = new_id();
-        d.create_time = now();
         d.dsn = self.seal_dsn(dsn, &d.id)?;
-        if !d.driver.is_empty() || !d.forecast_id.is_empty() {
-            d.refresh_time = d.refresh_time.or(Some(d.create_time));
-        }
-        if d.team_id.as_deref().is_none_or(str::is_empty) {
-            d.team_id = Some(DEFAULT_TEAM.to_owned());
-        }
-        let path = if archs::archive(d.kind) {
-            self.archive_path(&d.id)
-        } else {
-            self.table_path(&d.id)
-        };
-        if let Some(file) = file {
-            d.size_bytes = i64::try_from(file.len()).unwrap_or(i64::MAX);
-            let (dir, path) = (self.dataset_dir(), path.clone());
-            files::aside(move || {
-                std::fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o750)
-                    .create(dir)?;
-                write_file_atomic(&path, &file)
-            })
-            .await
-            .map_err(|e| internal("write dataset", e))?;
-        }
-        if let Err(e) = d.insert_async(db).await {
-            let _ = std::fs::remove_file(&path);
-            return Err(internal("insert dataset", e));
-        }
-        Ok(())
+        keep::put(db, &self.data, d, file).await
     }
 
     /// Go's `RefreshDataset`: a dataset's rows read again from where they
-    /// came. A history's are built again by the Go server.
+    /// came, or built again from the history they show.
     pub(super) async fn refresh_dataset(
         &self,
         ctx: Ctx,
@@ -488,20 +433,24 @@ impl Datasets {
             ));
         }
         if !d.forecast_id.is_empty() {
-            return Err(pass_to_go(
-                &ctx,
-                "A history's rows are built again by the Go server.",
-            ));
-        }
-        if d.driver.is_empty() {
+            let visits = Visits::new(
+                self.db.clone(),
+                self.secrets.clone(),
+                self.data.clone(),
+                self.record.clone(),
+            );
+            let to = Fallback::Go(&ctx);
+            d = visits.refresh_history_dataset(to, &db, &d).await?;
+        } else if d.driver.is_empty() {
             return Err(Error::new(
                 failed_precondition(),
                 "These examples were uploaded, so there's nothing to fetch again.",
             ));
+        } else {
+            self.refresh(&db, &mut d)
+                .await
+                .map_err(|why| refresh_error(&ctx, why))?;
         }
-        self.refresh(&db, &mut d)
-            .await
-            .map_err(|why| refresh_error(&ctx, why))?;
         self.record
             .audit(p, "dataset.refresh", &d.name, &format!("{} rows", d.rows))
             .await;

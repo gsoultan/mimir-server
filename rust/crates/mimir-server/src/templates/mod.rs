@@ -13,10 +13,10 @@
 mod draft;
 pub mod example;
 pub(crate) mod flate;
-mod jpeg;
+pub(crate) mod jpeg;
 pub mod service;
 pub mod store;
-pub(crate) mod zip;
+pub mod zip;
 
 use std::sync::OnceLock;
 

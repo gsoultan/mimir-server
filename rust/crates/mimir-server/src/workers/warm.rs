@@ -6,9 +6,10 @@
 
 //! Handing models to workers ahead of any question, so that the first
 //! prediction after a run finishes is as quick as the rest: internal/api's
-//! warm.go, for the half of it workers have. A worker keeps answering with
-//! the version it has until the new one is loaded. A failure is only
-//! logged: the weights then travel with the first question.
+//! warm.go. A worker keeps answering with the version it has until the new
+//! one is loaded. A failure is only logged: the weights then travel with
+//! the first question. What this process answers with itself, it loads
+//! itself ([`super::Around::load`]).
 
 use std::time::{Duration, Instant};
 
@@ -22,7 +23,7 @@ use crate::models::archs::{self, Registry};
 use crate::models::store as models;
 
 /// How long handing the models over may take.
-const LIMIT: Duration = Duration::from_secs(5 * 60);
+pub const LIMIT: Duration = Duration::from_secs(5 * 60);
 
 impl Workers {
     /// Hands a model to the workers that answer for it, in the background:
@@ -67,7 +68,7 @@ impl Workers {
 
     /// Hands one model over, to whoever would answer for it: workers take
     /// it when this server runs no models, when it is placed on one, or
-    /// when only a worker's own code runs it.
+    /// when only a worker's own code runs it. This process loads the others.
     async fn warm(&self, m: &tables::MlModel, reg: &Registry, deadline: Instant) {
         // Language, speech and photo search models run on the console,
         // loaded on first use.
@@ -75,6 +76,7 @@ impl Workers {
             return;
         };
         if self.shared().options().local && m.worker_id.is_empty() && !a.custom {
+            self.shared().0.around.load(m);
             return;
         }
         let (input_shape, labels) = archs::resolve(Some(a), &m.input_shape, &m.labels);
