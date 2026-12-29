@@ -167,12 +167,23 @@ impl Speech {
                 .map(|s| Segment {
                     start: s.start,
                     end: s.end,
-                    text: s.text,
+                    text: once_unreadable(s.text),
                 })
                 .collect(),
             seconds: clip.seconds(),
         })
     }
+}
+
+/// Text with a run of marks for bytes that are no text written as one, as
+/// the server always has.
+fn once_unreadable(mut text: String) -> String {
+    let mut before = false;
+    text.retain(|c| {
+        let mark = c == char::REPLACEMENT_CHARACTER;
+        !std::mem::replace(&mut before, mark) || !mark
+    });
+    text
 }
 
 /// Reads a WAV file of plain samples or an MP3 file, its channels mixed
@@ -293,9 +304,12 @@ fn embed_images(cancel: &Cancel, c: &mut vision::Clip, photos: &[Photo]) -> Resu
     let mut out = Vec::with_capacity(photos.len());
     for some in photos.chunks(AT_ONCE) {
         cancel.check()?;
-        let some: ferrostat::Result<Vec<_>> = some
+        let some: Result<Vec<_>> = some
             .iter()
-            .map(|p| vision::Image::new(&p.rgb, p.width, p.height))
+            .map(|p| {
+                vision::Image::new(&p.rgb, p.width, p.height)
+                    .map_err(|e| Error::BadInput(e.to_string()))
+            })
             .collect();
         rows(&c.embed_images(&some?)?, c.width(), &mut out);
     }

@@ -593,15 +593,15 @@ impl Cache {
         load: Loader<'_>,
         build: Build<'_>,
     ) -> Result<Arc<Entry>> {
-        let gate = lock(&self.0.gate).clone();
-        if let Some(gate) = gate {
-            gate()?;
-        }
         // A file that makes the loader panic fails its own requests, not
         // the server.
         safe::run(
             || format!("loading model {id}"),
             || {
+                let gate = lock(&self.0.gate).clone();
+                if let Some(gate) = gate {
+                    gate()?;
+                }
                 let map = load()?;
                 let start = Instant::now();
                 let (kind, model) = build(&map);
@@ -711,3 +711,6 @@ fn shape(dims: &[usize]) -> String {
     let dims: Vec<String> = dims.iter().map(ToString::to_string).collect();
     format!("[{}]", dims.join(" "))
 }
+
+#[cfg(test)]
+mod tests;
