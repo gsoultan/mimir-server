@@ -262,9 +262,9 @@ pub async fn caught<T>(what: &str, work: impl Future<Output = T>) -> Option<T> {
 /// Counts and logs a panic that was caught.
 fn broke(what: &str, panic: &(dyn Any + Send)) {
     PANICS.fetch_add(1, Ordering::Relaxed);
-    eprintln!(
-        "panic recovered; the process carries on: in {what}: {}",
-        message(panic)
+    crate::log::error(
+        "panic recovered; the process carries on",
+        &[("in", what.into()), ("panic", message(panic).into())],
     );
 }
 

@@ -36,6 +36,7 @@ use crate::config_file::File;
 use crate::dburl::{self, redact, scrub};
 use crate::front::Front;
 use crate::limiter::Limiter;
+use crate::obs::{Watched, Watching};
 use crate::proxies::Proxies;
 use crate::settings::{Retention, DEFAULT_RETENTION};
 use crate::ui::Ui;
@@ -183,9 +184,10 @@ fn front(shared: &Arc<Shared>) -> impl kinetio_http::Service {
         .max_message_size(limits::SMALL)
         .add_service(auth)
         .fallback(crate::health::live_only());
-    Front::new(local, Ui::new(&shared.console.web_dir), None, proxies)
+    let front = Front::new(local, Ui::new(&shared.console.web_dir), None, proxies)
         .serving(served)
-        .not_yet(shared.finished.clone())
+        .not_yet(shared.finished.clone());
+    Watched::new(front, Watching::Requests)
 }
 
 fn service(shared: &Arc<Shared>, proxies: &Rc<Proxies>) -> grpcx::Service<AuthService> {
