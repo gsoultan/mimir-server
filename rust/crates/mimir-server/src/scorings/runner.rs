@@ -24,7 +24,7 @@ use crate::background::{caught, Every, Queue, Stop};
 use crate::connections::fetch;
 use crate::models::event::Json;
 use crate::rows::{Held, Out};
-use crate::solutions::check::MAX_CSV_BYTES;
+use crate::solutions::sources::MAX_CSV_BYTES;
 use crate::solutions::plan::unique;
 use crate::{datasets, files, storage};
 

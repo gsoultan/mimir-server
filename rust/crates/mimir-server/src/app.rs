@@ -46,6 +46,7 @@ use crate::templates::service::Templates;
 use crate::ui::Ui;
 use crate::upstream::Upstream;
 use crate::usage::Meter;
+use crate::visits::asking::Histories;
 use crate::visits::service::Visits;
 use crate::webhooks::service::Webhooks;
 use crate::workers::{self, Workers};
@@ -94,6 +95,8 @@ pub struct Shared {
     pub uploads: Arc<Uploads>,
     /// Wakes the runner of scorings, and cuts one short.
     pub scorings: Queue,
+    /// The forecasts made ready to be asked.
+    pub histories: Arc<Histories>,
 }
 
 impl Shared {
@@ -124,6 +127,7 @@ impl Shared {
             answers: Answers::new(),
             uploads: Uploads::new(data, DEFAULT_MODEL_BYTES),
             scorings: Queue::new(),
+            histories: Arc::default(),
         }
     }
 
@@ -170,6 +174,7 @@ impl Shared {
             answers: Answers::new(),
             uploads: Uploads::new(&cfg.data, megabytes(cfg.max_model_mb)),
             scorings: Queue::new(),
+            histories: Arc::default(),
             data: cfg.data.clone(),
         }
     }
@@ -260,7 +265,14 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let scores = scored.service(guard);
     let planned = Visits::new(db.clone(), secrets.clone(), data.clone(), record());
     let plans = planned.service(guard);
-    let solved = Solutions::new(db.clone(), secrets.clone(), data.clone(), record());
+    let solved = Solutions::new(
+        db.clone(),
+        secrets.clone(),
+        data.clone(),
+        record(),
+        c.shelf.clone(),
+        s.histories.clone(),
+    );
     let sols = solved.service(guard);
     let trained = Models::new(db.clone(), data.clone(), record());
     trained.add_dataset_calls(&sets);

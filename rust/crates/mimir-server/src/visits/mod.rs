@@ -12,6 +12,7 @@ pub mod forecast;
 // Go's math and math/rand/v2, now shared with the template examples.
 pub use crate::{gomath, gorand};
 pub mod gosort;
+pub mod asking;
 pub mod history;
 pub mod reading;
 pub mod reasons;

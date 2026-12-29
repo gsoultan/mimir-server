@@ -11,6 +11,7 @@
 //! Go server keeps in its memory (the training setting, the limits'
 //! meter, the notifier, the updater) stays with it; see docs/rust-port.md.
 
+pub mod company;
 pub mod daysoff;
 pub mod gojson;
 pub mod service;

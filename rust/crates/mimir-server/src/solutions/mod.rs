@@ -9,15 +9,23 @@
 
 pub mod answer;
 pub mod calc;
+pub mod calls;
 pub mod check;
 pub mod cond;
 pub mod excel;
+pub mod input;
 pub mod join;
 pub mod lists;
 pub mod lookup;
+pub mod making;
 pub mod math;
 pub mod plan;
+pub mod queue;
+pub mod runner;
+pub mod schedule;
 pub mod service;
+pub mod shape;
+pub mod sources;
 pub mod step;
 pub mod steps;
 pub mod store;

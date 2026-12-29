@@ -21,6 +21,7 @@ use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
+use super::company::{self, Unread};
 use super::daysoff::{self, DayOff};
 use super::{
     store, CompanyDaysOff, Email, Retention, Telegram, DAYS_OFF_NONE, DAYS_OFF_QUERY,
@@ -33,9 +34,6 @@ use crate::accounts::service::{
 use crate::alerts::{self, Notifier};
 use crate::auth::{self, internal, Guard, Principal, SETTINGS_MANAGE};
 use crate::connections::service::Connections;
-use crate::connections::store as saved;
-use crate::connections::{conns, fetch, own, source};
-use crate::csv;
 use crate::db::Database;
 use crate::front::pass_to_go;
 use crate::secret::SecretBox;
@@ -45,9 +43,6 @@ use crate::text::go_quote;
 
 /// The most a file of the company's days off may hold.
 const MAX_DAYS_OFF_FILE: usize = 512 << 10;
-
-/// How long a query for the days off may take: Go's `dbsource.Timeout`.
-const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// How long a test alert may take.
 const TEST_ALERT: std::time::Duration = std::time::Duration::from_secs(20);
@@ -355,85 +350,18 @@ impl Settings {
         }
     }
 
-    async fn load_company_days_off(&self, db: &AsyncPgDb) -> Result<CompanyDaysOff> {
-        let raw = store::get(db, None, KEY_COMPANY_DAYS_OFF).await?;
-        if raw.is_empty() {
-            return Ok(CompanyDaysOff::default());
-        }
-        CompanyDaysOff::from_json(&parse(&raw)?).map_err(|e| internal("days off setting", e))
-    }
-
-    /// Go's `readCompanyDaysOff`: the days off now, or why, for people,
-    /// they can't be read. A query on a database dbio's drivers don't
-    /// read is passed to the Go server.
+    /// The company's days off now, or why they can't be read; a query only
+    /// the Go server reads is passed to it.
     async fn read_company_days_off(
         &self,
         ctx: &Ctx,
         c: &CompanyDaysOff,
     ) -> Result<(Vec<DayOff>, String)> {
-        let b = match c.source.as_str() {
-            DAYS_OFF_UPLOAD => c.csv.clone().into_bytes(),
-            DAYS_OFF_QUERY => {
-                let gone = || {
-                    (
-                        Vec::new(),
-                        "The connection the company's days off are read through is gone. Pick another one in Settings."
-                            .to_owned(),
-                    )
-                };
-                let db = self.db().await?;
-                let secrets = self.secrets.as_ref().ok_or_else(|| {
-                    internal("connections", "no secret key yet: the Go server makes it")
-                })?;
-                let conn = match saved::get(&db, secrets, &c.connection_id).await? {
-                    Some(conn) if conns::is_database(&conn.kind) => conn,
-                    _ => return Ok(gone()),
-                };
-                drop(db);
-                let (driver, dsn) = conns::source(&conn.kind, &conn.settings, &conn.secret);
-                if driver != "postgres" && driver != "mysql" {
-                    return Err(pass_to_go(
-                        ctx,
-                        "Reading this kind of database isn't served here yet.",
-                    ));
-                }
-                let ours = self.db.url().and_then(own::OwnDatabase::new);
-                let r = fetch::run(
-                    &driver,
-                    &dsn,
-                    ours.as_ref(),
-                    &c.query,
-                    daysoff::MAX_DAYS_OFF,
-                    2,
-                    FETCH_TIMEOUT,
-                )
-                .await;
-                match r {
-                    Ok(r) => csv::write_all(&r.columns, &r.rows).into_bytes(),
-                    Err(source::Failure::Bad(msg)) => {
-                        return Ok((
-                            Vec::new(),
-                            format!("The company's days off query didn't give rows: {msg}"),
-                        ))
-                    }
-                    Err(source::Failure::TimedOut) => return Ok((
-                        Vec::new(),
-                        "The company's days off query didn't give rows: context deadline exceeded"
-                            .to_owned(),
-                    )),
-                    Err(source::Failure::NotHere(why)) => {
-                        return Err(pass_to_go(
-                            ctx,
-                            &format!("Reading this database isn't served here yet ({why})."),
-                        ))
-                    }
-                }
-            }
-            _ => return Ok((Vec::new(), String::new())),
-        };
-        match daysoff::read(&b) {
+        match company::read(&self.db, self.secrets.as_ref(), c).await {
             Ok(days) => Ok((days, String::new())),
-            Err(e) => Ok((Vec::new(), format!("The company's days off: {e}."))),
+            Err(Unread::Why(why)) => Ok((Vec::new(), why)),
+            Err(Unread::NotHere(why)) => Err(pass_to_go(ctx, &why)),
+            Err(Unread::Failed(e)) => Err(e),
         }
     }
 
@@ -446,7 +374,7 @@ impl Settings {
     ) -> Result<pb::GetCompanyDaysOffResponse> {
         let p = caller(&ctx)?;
         let db = self.db().await?;
-        let mut c = self.load_company_days_off(&db).await?;
+        let mut c = company::load(&db).await?;
         drop(db);
         let (days, problem) = self.read_company_days_off(&ctx, &c).await?;
         if !p.can(SETTINGS_MANAGE) {
