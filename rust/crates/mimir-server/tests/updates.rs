@@ -13,6 +13,7 @@
 mod process;
 
 use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, Instant};
 
 use process::http::{serve, set_up, Client};
 use process::{base, command, port, Folder, Fresh};
@@ -106,6 +107,17 @@ fn the_update_calls() {
     let (status, got) = owner.call("SettingsService/UpdateAutoUpdates", on);
     assert_eq!(status, 200, "{got}");
     assert_eq!(got["updates"]["auto"], true);
+    // Turning them on has the loop look at once, which fails again.
+    let first = got["updates"]["checked"].clone();
+    let looked = || {
+        let (_, got) = owner.call("SettingsService/GetUpdates", json!({}));
+        got["updates"]["checked"] != first
+    };
+    let end = Instant::now() + Duration::from_secs(20);
+    while !looked() {
+        assert!(Instant::now() < end, "nobody looked for a new version");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 
     let (_, about) = owner.call("SettingsService/GetAbout", json!({}));
     assert_eq!(about["version"], "dev");

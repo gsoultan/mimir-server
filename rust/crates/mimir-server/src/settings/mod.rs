@@ -7,12 +7,14 @@
 //! The server's settings kept in the database: alerts, how long history
 //! is kept, the ways to sign in and the company's days off, read and
 //! written as internal/api's settings.go, signin.go and companydaysoff.go
-//! and internal/alert keep them, and first-run setup's questions. What the
-//! Go server keeps in its memory (the training setting, the limits'
-//! meter, the notifier, the updater) stays with it; see docs/rust-port.md.
+//! and internal/alert keep them, first-run setup's questions, and what the
+//! server says about itself: its version, its updates and its database.
+//! What one process keeps in its memory (the updater, the size of its
+//! queues) is served only by a server that stands alone.
 
 pub mod about;
 pub mod company;
+pub mod database;
 pub mod gojson;
 pub mod service;
 pub mod signin;

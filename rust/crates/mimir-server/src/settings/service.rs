@@ -8,13 +8,15 @@
 //! internal/api's settings.go, companydaysoff.go and access.go answer
 //! them, and `SignInService` (see [`super::signin`]).
 //!
-//! Served: `UpdateAlerts`, `SendTestAlert`, `UpdateRetention`, `GetCompanyDaysOff`,
+//! Here: `UpdateAlerts`, `SendTestAlert`, `UpdateRetention`, `GetCompanyDaysOff`,
 //! `UpdateCompanyDaysOff`, `GetSetupState`, `CheckDatabase` and, once the
-//! server has its owner, `Setup`; on a server that stands alone also the
-//! update calls ([`super::updates`]) and `GetAbout` ([`super::about`]). The
-//! rest of `SettingsService` stays with the Go server, which keeps what it
-//! reads in its memory or reads what the query builder can't say;
-//! docs/rust-port.md says call by call.
+//! server has its owner, `Setup`. The rest of `SettingsService` is beside
+//! what it is about: the update calls in [`super::updates`], `GetAbout` in
+//! [`super::about`], `GetDatabaseInfo` in [`super::database`], `GetSettings`
+//! and `UpdateTraining` in [`crate::training::settings`], `UpdateLimits` and
+//! `GetUsage` in [`crate::usage::service`], `UpdateSecurity` in
+//! [`crate::accounts::service`]. Those that tell of one process are served
+//! only when nothing is behind this server.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -33,14 +35,13 @@ use super::{
     DAYS_OFF_UPLOAD, DEFAULT_RETENTION, KEY_COMPANY_DAYS_OFF, KEY_EMAIL, KEY_RETENTION,
     KEY_TELEGRAM,
 };
-use crate::accounts::service::{
-    plain_address, Accounts, AuthService, Recorder, Services, SettingsService,
-};
+use crate::accounts::service::{Accounts, AuthService, Recorder, Services, SettingsService};
 use crate::alerts::{self, Notifier};
 use crate::auth::{self, internal, Guard, Principal, SETTINGS_MANAGE};
 use crate::connections::service::Connections;
 use crate::db::Database;
 use crate::front::pass_to_go;
+use crate::mailaddr;
 use crate::secret::SecretBox;
 use crate::sso::client::Client;
 use crate::start::owner::{self, Opening};
@@ -64,6 +65,8 @@ pub struct Settings {
     first: Option<(Accounts, Opening)>,
     /// The sign-in providers, as this core knows them.
     pub(crate) sso: Client,
+    /// Whether there is no Go server behind this one.
+    alone: bool,
     /// The server's own updates, on one that stands alone.
     pub(super) upkeep: Option<Arc<Upkeep>>,
     /// The connected workers' versions, for `GetAbout`.
@@ -90,6 +93,7 @@ impl Settings {
             first: None,
             sso: Client::new(),
             notifier,
+            alone: false,
             upkeep: None,
             workers: None,
         }
@@ -99,6 +103,11 @@ impl Settings {
     /// updates and what it is built on.
     pub fn upkeep(self, upkeep: Option<Arc<Upkeep>>) -> Settings {
         Settings { upkeep, ..self }
+    }
+
+    /// The same calls, with no Go server behind them when `alone`.
+    pub fn alone(self, alone: bool) -> Settings {
+        Settings { alone, ..self }
     }
 
     /// Who knows the connected workers' versions.
@@ -158,9 +167,7 @@ impl Settings {
     }
 
     /// Go's `UpdateAlerts`: both channels checked and stored, an empty
-    /// password or bot token keeping the stored one. An address only
-    /// net/mail's full parser can judge (a name, quotes, comments) is
-    /// passed to the Go server.
+    /// password or bot token keeping the stored one.
     async fn update_alerts(
         &self,
         ctx: Ctx,
@@ -187,17 +194,11 @@ impl Settings {
             if to.is_empty() {
                 continue;
             }
-            if !to.contains('@') {
+            if mailaddr::address(to).is_none() {
                 return Err(invalid(&format!(
                     "{} doesn't look like an email address.",
                     go_quote(to)
                 )));
-            }
-            if !plain_address(to) {
-                return Err(pass_to_go(
-                    &ctx,
-                    "An address with a name, quotes or comments is read by the Go server.",
-                ));
             }
             e.to.get_or_insert_with(Vec::new).push(to.to_owned());
         }
@@ -380,7 +381,7 @@ impl Settings {
     }
 
     /// The company's days off now, or why they can't be read; a query only
-    /// the Go server reads is passed to it.
+    /// the Go server reads is passed to it, while there is one.
     async fn read_company_days_off(
         &self,
         ctx: &Ctx,
@@ -389,6 +390,7 @@ impl Settings {
         match company::read(&self.db, self.secrets.as_ref(), c).await {
             Ok(days) => Ok((days, String::new())),
             Err(Unread::Why(why)) => Ok((Vec::new(), why)),
+            Err(Unread::NotHere(why)) if self.alone => Ok((Vec::new(), why)),
             Err(Unread::NotHere(why)) => Err(pass_to_go(ctx, &why)),
             Err(Unread::Failed(e)) => Err(e),
         }
@@ -444,15 +446,7 @@ impl Settings {
                         MAX_DAYS_OFF_FILE >> 10
                     )));
                 }
-                let Ok(csv) = String::from_utf8(input.csv) else {
-                    // Go answers with the bytes as sent but keeps them with
-                    // U+FFFD in their place; it is left to Go to say so.
-                    return Err(pass_to_go(
-                        &ctx,
-                        "A file of days off that isn't UTF-8 is read by the Go server.",
-                    ));
-                };
-                c.csv = csv;
+                c.csv = readable(&input.csv);
             }
             DAYS_OFF_QUERY => {
                 c.connection_id = input.connection_id.trim().to_owned();
@@ -488,6 +482,17 @@ impl Settings {
             days: days.iter().map(day_off_proto).collect(),
         })
     }
+}
+
+/// A file as it is kept: each byte that isn't UTF-8 is U+FFFD, as Go's
+/// encoding/json writes them.
+fn readable(file: &[u8]) -> String {
+    let mut text = String::with_capacity(file.len());
+    for chunk in file.utf8_chunks() {
+        text.push_str(chunk.valid());
+        text.extend(chunk.invalid().iter().map(|_| char::REPLACEMENT_CHARACTER));
+    }
+    text
 }
 
 fn parse(raw: &str) -> Result<serde_json::Value> {
@@ -567,7 +572,7 @@ pub fn partly() -> Vec<String> {
     let auth = ["GetSetupState", "CheckDatabase", "Setup"]
         .iter()
         .map(|m| format!("/{}/{m}", AuthService::NAME));
-    let settings = ["UpdateAlerts", "GetCompanyDaysOff", "UpdateCompanyDaysOff"]
+    let settings = ["GetCompanyDaysOff", "UpdateCompanyDaysOff"]
         .iter()
         .map(|m| format!("/{}/{m}", SettingsService::NAME));
     auth.chain(settings).collect()

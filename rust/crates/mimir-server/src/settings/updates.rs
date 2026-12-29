@@ -10,7 +10,7 @@
 
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use kakarot::grpcx;
@@ -64,6 +64,29 @@ pub struct Upkeep {
     restart: Arc<AtomicBool>,
 }
 
+/// The kicks while one loop hears them. Another can after it ended, even by
+/// a panic.
+struct Kicked<'a> {
+    upkeep: &'a Upkeep,
+    /// None when another loop has them.
+    kicks: Option<mpsc::Receiver<()>>,
+}
+
+impl Kicked<'_> {
+    fn taken(upkeep: &Upkeep) -> Kicked<'_> {
+        let kicks = upkeep.kicked().take();
+        Kicked { upkeep, kicks }
+    }
+}
+
+impl Drop for Kicked<'_> {
+    fn drop(&mut self) {
+        if let Some(kicks) = self.kicks.take() {
+            *self.upkeep.kicked() = Some(kicks);
+        }
+    }
+}
+
 impl Upkeep {
     /// The updates of a server that got ready. One that is to start again
     /// on a new version is stopped with `stop`, the way a signal stops it.
@@ -88,6 +111,10 @@ impl Upkeep {
             kicked: Mutex::new(Some(kicked)),
             restart,
         }
+    }
+
+    fn kicked(&self) -> MutexGuard<'_, Option<mpsc::Receiver<()>>> {
+        self.kicked.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether the server stopped to start again on a new version.
@@ -286,17 +313,13 @@ impl Settings {
         let Some(upkeep) = &self.upkeep else {
             return;
         };
-        let kicked = upkeep
-            .kicked
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        let (Some(updater), Some(mut kicked)) = (&upkeep.updater, kicked) else {
+        let mut kicked = Kicked::taken(upkeep);
+        let (Some(updater), Some(kicks)) = (&upkeep.updater, &mut kicked.kicks) else {
             return;
         };
         let mut wait = FIRST_LOOK;
         loop {
-            let _ = kinetio::time::timeout(wait, kicked.recv()).await;
+            let _ = kinetio::time::timeout(wait, kicks.recv()).await;
             wait = interval;
             if upkeep.auto() && self.update_now(updater).await {
                 return;
@@ -417,6 +440,17 @@ mod tests {
                 "Updates are turned off on this server (-updates=false).".into()
             ))
         );
+    }
+
+    #[test]
+    fn one_loop_hears_the_kicks_and_the_next_after_it() {
+        let upkeep = Upkeep::new(None, true, Arc::default());
+        let first = Kicked::taken(&upkeep);
+        assert!(first.kicks.is_some());
+        drop(Kicked::taken(&upkeep));
+        assert!(Kicked::taken(&upkeep).kicks.is_none());
+        drop(first);
+        assert!(Kicked::taken(&upkeep).kicks.is_some());
     }
 
     /// Before a check nothing is known, and a development build says why

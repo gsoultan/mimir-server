@@ -382,6 +382,7 @@ impl Core {
             s.data.clone(),
         )
         .first_owner(self.accounts.clone(), s.opening.clone())
+        .alone(s.alone())
         .upkeep(s.upkeep.clone())
         .worker_versions(Rc::new(versions))
     }
@@ -491,6 +492,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         fleet.add_model_calls(&model_calls);
         Training::new(c).add_calls(&training);
         training::settings::add_calls(&accounts.settings, config.clone(), s.clone());
+        settings::database::add_calls(&accounts.settings, config.clone(), c.log.clone());
         asks.add_model_calls(&model_calls, &trained);
         // So are the models loaded to answer with.
         let upkeep = models::upkeep::Upkeep {

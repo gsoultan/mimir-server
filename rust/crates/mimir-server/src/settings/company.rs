@@ -78,7 +78,7 @@ async fn query(
         .ok_or_else(|| Unread::Why("The connection the company's days off are read through is gone. Pick another one in Settings.".into()))?;
     drop(at);
     let (driver, dsn) = conns::source(&conn.kind, &conn.settings, &conn.secret);
-    if driver != "postgres" && driver != "mysql" {
+    if !fetch::reads(&driver) {
         return Err(Unread::NotHere(
             "Reading this kind of database isn't served here yet.".into(),
         ));
