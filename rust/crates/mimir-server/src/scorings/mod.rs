@@ -10,5 +10,6 @@
 
 pub mod files;
 pub mod models;
+pub mod queue;
 pub mod service;
 pub mod store;

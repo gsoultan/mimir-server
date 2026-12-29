@@ -4,16 +4,21 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A result file's rows read one at a time, holding a piece of the file
-//! rather than all of it: what Go's `openCSV` and `csvRows` give. Reading
-//! waits for the disk, so it belongs on a thread of its own
-//! ([`crate::files::aside`]).
+//! Tables read and written a few rows at a time.
+//!
+//! [`Rows`] reads a result file holding a piece of it rather than all of
+//! it: what Go's `openCSV` and `csvRows` give. Reading waits for the disk,
+//! so it belongs on a thread of its own ([`crate::files::aside`]).
+//! [`Held`] reads a table already in memory, and [`Out`] writes a result
+//! file; both keep long work off the core.
 
 use std::fs::File;
 use std::io::{self, Read as _, Seek as _};
 use std::path::Path;
+use std::sync::Arc;
 
-use crate::csv::{Reader, Record, Step};
+use crate::csv::{self, Reader, Record, Step};
+use crate::files;
 
 /// How much of the file is read at a time.
 const PIECE: usize = 256 << 10;
@@ -115,6 +120,153 @@ impl Rows {
     }
 }
 
+/// A header's name as it is known by: Go's `cleanHeader`.
+pub fn clean_header(h: &str) -> String {
+    h.strip_prefix('\u{feff}').unwrap_or(h).trim().to_owned()
+}
+
+/// A CSV held in memory, read a page of rows at a time. Quotes are read
+/// lazily and records may be of any width.
+#[derive(Clone)]
+pub struct Held {
+    csv: Arc<Vec<u8>>,
+    /// Where the rows start, and where the next one is.
+    first: usize,
+    at: usize,
+}
+
+impl Held {
+    /// The table's header, cleaned, and its rows; `None` without a header.
+    pub fn open(csv: Vec<u8>) -> Option<(Vec<String>, Held)> {
+        let mut reader = Reader::new(&csv);
+        reader.lazy_quotes = true;
+        let csv::Read::Record(header) = reader.read() else {
+            return None;
+        };
+        let at = csv.len() - reader.remaining();
+        let rows = Held {
+            csv: Arc::new(csv),
+            first: at,
+            at,
+        };
+        Some((header.iter().map(|h| clean_header(h)).collect(), rows))
+    }
+
+    /// The next `n` rows, fewer at the end and then none. Broken ones are
+    /// skipped, as Go's `csvRows` does.
+    pub async fn page(&mut self, n: usize) -> Vec<Vec<String>> {
+        let (csv, at) = (self.csv.clone(), self.at);
+        let left = csv.len().saturating_sub(at);
+        let (rows, at) = files::work(left, move || {
+            let mut reader = Reader::new(csv.get(at..).unwrap_or(&[]));
+            reader.lazy_quotes = true;
+            let mut rows = Vec::new();
+            while rows.len() < n {
+                match reader.read() {
+                    csv::Read::Record(row) => rows.push(row),
+                    csv::Read::Broken(_) => {}
+                    csv::Read::End => break,
+                }
+            }
+            (rows, csv.len() - reader.remaining())
+        })
+        .await;
+        self.at = at;
+        rows
+    }
+
+    /// How many rows there are, from the first: Go's `countRows`.
+    pub async fn count(&self) -> i64 {
+        let (csv, first) = (self.csv.clone(), self.first);
+        files::work(csv.len(), move || {
+            let mut reader = Reader::new(csv.get(first..).unwrap_or(&[]));
+            reader.lazy_quotes = true;
+            let mut row = Record::default();
+            let mut n = 0;
+            loop {
+                match reader.read_into(&mut row) {
+                    Step::Record => n += 1,
+                    Step::Broken(_) => {}
+                    Step::End => return n,
+                }
+            }
+        })
+        .await
+    }
+
+    /// Starts again at the first row.
+    pub fn rewind(&mut self) {
+        self.at = self.first;
+    }
+}
+
+/// A CSV file written as its rows come.
+pub struct Out {
+    file: kinetio::fs::File,
+    /// Rows not yet written, and how much was.
+    text: String,
+    size: u64,
+}
+
+impl Out {
+    /// Makes the file, over one that is there.
+    ///
+    /// # Errors
+    /// When it can't be made.
+    pub async fn create(path: &Path) -> io::Result<Out> {
+        Ok(Out {
+            file: kinetio::fs::File::create(path).await?,
+            text: String::new(),
+            size: 0,
+        })
+    }
+
+    /// How long the file is with every row added so far.
+    pub fn size(&self) -> u64 {
+        self.size
+            .saturating_add(u64::try_from(self.text.len()).unwrap_or(u64::MAX))
+    }
+
+    /// Adds rows.
+    ///
+    /// # Errors
+    /// When the disk refuses them.
+    pub async fn add(&mut self, rows: Vec<Vec<String>>) -> io::Result<()> {
+        let size = rows.iter().flatten().map(String::len).sum();
+        let mut text = std::mem::take(&mut self.text);
+        self.text = files::work(size, move || {
+            text.reserve(size);
+            for row in &rows {
+                csv::write_record(&mut text, row);
+            }
+            text
+        })
+        .await;
+        if self.text.len() >= files::SMALL {
+            self.flush().await?;
+        }
+        Ok(())
+    }
+
+    async fn flush(&mut self) -> io::Result<()> {
+        let text = std::mem::take(&mut self.text).into_bytes();
+        let len = u64::try_from(text.len()).unwrap_or(u64::MAX);
+        self.file.write_all_at(text, self.size).await.0?;
+        self.size = self.size.saturating_add(len);
+        Ok(())
+    }
+
+    /// Writes what is left for good and gives the file's size.
+    ///
+    /// # Errors
+    /// When the disk refuses it.
+    pub async fn finish(mut self) -> io::Result<u64> {
+        self.flush().await?;
+        self.file.sync_all().await?;
+        Ok(self.size)
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
@@ -153,5 +305,38 @@ mod tests {
             Rows::open(&path).err().unwrap().kind(),
             io::ErrorKind::NotFound
         );
+    }
+
+    #[test]
+    fn a_table_is_read_and_written_by_the_page() {
+        let path = std::env::temp_dir().join(format!("mimir-out-{}.csv", std::process::id()));
+        let mut text = String::from("\u{feff}id , note\n");
+        for i in 0..30_000 {
+            text.push_str(&format!("{i},\"two\nlines, {i}\"\n"));
+        }
+        kinetio::Runtime::new().unwrap().block_on(async {
+            let (header, mut rows) = Held::open(text.clone().into_bytes()).unwrap();
+            assert_eq!(header, ["id", "note"]);
+            assert_eq!(rows.count().await, 30_000);
+            for _ in 0..2 {
+                let mut out = Out::create(&path).await.unwrap();
+                out.add(vec![header.clone()]).await.unwrap();
+                loop {
+                    let page = rows.page(512).await;
+                    if page.is_empty() {
+                        break;
+                    }
+                    out.add(page).await.unwrap();
+                }
+                let size = out.size();
+                assert_eq!(out.finish().await.unwrap(), size);
+                let want = text.replace("\u{feff}id , note", "id,note");
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), want);
+                assert_eq!(size, want.len() as u64);
+                rows.rewind();
+            }
+            assert!(Held::open(Vec::new()).is_none());
+        });
+        std::fs::remove_file(&path).unwrap();
     }
 }

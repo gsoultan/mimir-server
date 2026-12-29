@@ -23,6 +23,9 @@ use super::webapi;
 /// The most columns a query may give (`dbsource.MaxColumns`).
 pub const MAX_COLUMNS: usize = 1001;
 
+/// The most rows a run reads (`dbsource.MaxRows`).
+const MAX_ROWS: usize = 1_000_000;
+
 /// A query's columns and the rows kept.
 #[derive(Debug, Default)]
 pub struct Fetched {
@@ -142,6 +145,36 @@ pub async fn run(
     };
     each(driver, dsn, own, query, need, wait, &mut first).await?;
     Ok(first.out)
+}
+
+/// The rows `query` gives now, as CSV: what a run reads again on its own.
+/// `own` is the server's own database, which is refused. The error is Go's
+/// words after "dbsource: bad query: ".
+pub async fn again(
+    own: Option<&str>,
+    driver: &str,
+    dsn: &str,
+    query: &str,
+) -> Result<Vec<u8>, String> {
+    let own = own.and_then(super::own::OwnDatabase::new);
+    let got = run(
+        driver,
+        dsn,
+        own.as_ref(),
+        query,
+        MAX_ROWS,
+        2,
+        super::source::TIMEOUT,
+    )
+    .await;
+    match got {
+        Ok(r) => {
+            let csv = move || crate::csv::write_all(&r.columns, &r.rows).into_bytes();
+            Ok(crate::files::aside(csv).await)
+        }
+        Err(Failure::Bad(why) | Failure::NotHere(why)) => Err(why),
+        Err(Failure::TimedOut) => Err("context deadline exceeded".into()),
+    }
 }
 
 /// Go's `Each`: `query` read-only, its rows handed to `out` as they come,

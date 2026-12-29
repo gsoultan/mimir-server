@@ -46,7 +46,7 @@ pub fn temp_path(data: &str, id: &str) -> PathBuf {
 
 /// Go's `fromScoring`: the DSN is opened, and a scoring whose DSN can't be
 /// is an error.
-fn of(secrets: Option<&SecretBox>, row: tables::Scoring) -> Result<Scoring> {
+pub(super) fn open(secrets: Option<&SecretBox>, row: tables::Scoring) -> Result<Scoring> {
     let context = format!("scorings.dsn:{}", row.id);
     let dsn = match secrets {
         Some(b) => b
@@ -67,7 +67,7 @@ pub async fn get(db: &AsyncPgDb, secrets: Option<&SecretBox>, id: &str) -> Resul
         .first_async(db)
         .await
         .map_err(|e| internal("get scoring", e))?
-        .map(|r| of(secrets, r))
+        .map(|r| open(secrets, r))
         .transpose()
 }
 
@@ -90,7 +90,7 @@ pub async fn list(
         .await
         .map_err(|e| internal("list scorings", e))?
         .into_iter()
-        .map(|r| of(secrets, r))
+        .map(|r| open(secrets, r))
         .collect()
 }
 
