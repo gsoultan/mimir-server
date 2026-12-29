@@ -21,7 +21,7 @@ use super::build::{ago, quote};
 use super::conns::REMOTE;
 use super::fetch::{self, first_word};
 use super::own::OwnDatabase;
-use super::source::{Column, Failure, Table};
+use super::source::{Column, Failure, Table, NO_SQLITE};
 use crate::workers::remote;
 
 /// How a database means to run a query. Go's `dbsource.Plan`.
@@ -120,7 +120,7 @@ pub async fn explain(
     let stmt = match driver {
         "postgres" => format!("EXPLAIN (FORMAT JSON) {query}"),
         "mysql" => format!("EXPLAIN FORMAT=JSON {query}"),
-        "sqlite" => return Err(Failure::NotHere("driver sqlite".into())),
+        "sqlite" => return Err(bad(NO_SQLITE)),
         _ => return Err(bad("only database queries have a plan")),
     };
     let r = fetch::run(driver, dsn, own, &stmt, 10_000, 1, EXPLAIN_TIMEOUT).await?;

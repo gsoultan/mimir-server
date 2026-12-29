@@ -347,11 +347,6 @@ fn needs_setup(path: &str) -> bool {
         )
 }
 
-/// The answer of a handler that can't serve this request.
-pub fn pass_to_go(_ctx: &kakarot::Ctx, why: &str) -> kakarot::Error {
-    kakarot::Error::new(kakarot::Code::INVALID, why)
-}
-
 /// The length a request says its body has, if it says.
 fn content_length(req: &Request<'_>) -> Option<u64> {
     req.header("content-length")?.trim().parse().ok()

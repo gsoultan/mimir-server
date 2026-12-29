@@ -116,7 +116,6 @@ fn failed(why: Failure) -> ReadFailed {
     let why = match why {
         Failure::Bad(why) => why,
         Failure::TimedOut => "context deadline exceeded".to_owned(),
-        Failure::NotHere(what) => format!("this worker can't read it yet ({what})"),
     };
     ReadFailed {
         message: format!("{BAD}{why}"),

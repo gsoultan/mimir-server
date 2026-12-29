@@ -71,6 +71,10 @@ pub fn find(name: &str) -> Found {
 pub struct Zone {
     /// Transition times and the offset from each on, never empty.
     tx: Vec<(i64, Offset)>,
+    /// Which of `kinds` each transition starts.
+    starts: Vec<u8>,
+    /// The offsets the clocks here have had, with their short names.
+    kinds: Vec<(Offset, String)>,
     /// The offset before the first transition.
     first: Offset,
     /// The rule for times after the last transition.
@@ -107,6 +111,8 @@ impl Zone {
     pub fn utc() -> Zone {
         Zone {
             tx: vec![(i64::MIN, 0)],
+            starts: vec![0],
+            kinds: vec![(0, "UTC".to_owned())],
             first: 0,
             extend: None,
         }
@@ -127,6 +133,21 @@ impl Zone {
             Some(rules) if n == self.tx.len() => rules.at(from, at),
             _ => Span { off, from, to },
         }
+    }
+
+    /// The offset in use `unix` seconds after 1970 began, and its short
+    /// name, such as WIB: Go's `Time.Zone`.
+    pub fn offset(&self, unix: i64) -> (Offset, &str) {
+        let off = self.lookup(unix).off;
+        let started = self.tx.partition_point(|&(t, _)| t <= unix);
+        // A rule's offsets are those last in use, under the same names.
+        let recent = self.starts.iter().take(started).rev();
+        let name = recent
+            .filter_map(|&k| self.kinds.get(usize::from(k)))
+            .chain(&self.kinds)
+            .find(|k| k.0 == off)
+            .map_or("", |k| k.1.as_str());
+        (off, name)
     }
 
     /// The local date and time at `at`.
@@ -425,11 +446,16 @@ fn parse(b: &[u8]) -> Option<Zone> {
     at += timecnt * word;
     let idx = b.get(at..at + timecnt)?.to_vec();
     at += timecnt;
+    let names = b.get(at + typecnt * 6..at + typecnt * 6 + charcnt)?;
+    let mut kinds = Vec::with_capacity(typecnt);
     let mut types = Vec::with_capacity(typecnt);
     for i in 0..typecnt {
         let off = be32(b, at + 6 * i)?;
         let dst = *b.get(at + 6 * i + 4)? != 0;
         types.push((off, dst));
+        let name = names.get(usize::from(*b.get(at + 6 * i + 5)?)..)?;
+        let name = name.split(|&c| c == 0).next().unwrap_or(&[]);
+        kinds.push((off, String::from_utf8_lossy(name).into_owned()));
     }
     at += typecnt * 6 + charcnt + leap * (word + 4) + isstd + isut;
     let mut tx = Vec::with_capacity(timecnt);
@@ -442,8 +468,10 @@ fn parse(b: &[u8]) -> Option<Zone> {
         .find(|t| !t.1)
         .or(types.first())
         .map_or(0, |t| t.0);
+    let mut starts = idx;
     if tx.is_empty() {
         tx.push((i64::MIN, types.first()?.0));
+        starts.push(0);
     }
     let mut extend = None;
     if version >= b'2' {
@@ -456,7 +484,13 @@ fn parse(b: &[u8]) -> Option<Zone> {
             }
         }
     }
-    Some(Zone { tx, first, extend })
+    Some(Zone {
+        tx,
+        starts,
+        kinds,
+        first,
+        extend,
+    })
 }
 
 #[cfg(test)]
@@ -501,6 +535,24 @@ mod tests {
         assert!(matches!(find("../etc/passwd"), Found::Unknown));
         assert!(matches!(find("Local"), Found::Zone(_)));
         assert!(matches!(find("Nowhere/Atall"), Found::Unknown));
+    }
+
+    #[test]
+    fn offsets_have_names() {
+        let at = |z: &str, t: &str| {
+            let z = zone(z);
+            let (off, name) = z.offset(utc(t).timestamp());
+            (off, name.to_owned())
+        };
+        let is = |off: i64, name: &str| (off, name.to_owned());
+        assert_eq!(at("UTC", "2024-01-02T00:00:00Z"), is(0, "UTC"));
+        assert_eq!(at("Asia/Jakarta", "2024-01-02T00:00:00Z"), is(25200, "WIB"));
+        let new_york = "America/New_York";
+        assert_eq!(at(new_york, "2024-01-02T00:00:00Z"), is(-18000, "EST"));
+        assert_eq!(at(new_york, "2090-07-02T00:00:00Z"), is(-14400, "EDT"));
+        let sao = "America/Sao_Paulo";
+        assert_eq!(at(sao, "1890-01-01T03:06:28Z"), is(-11188, "LMT"));
+        assert_eq!(at(sao, "2020-01-01T03:00:00Z"), is(-10800, "-03"));
     }
 
     /// testdata/visit_zones.json holds what Go's time package makes of

@@ -254,7 +254,7 @@ impl Datasets {
                 answer: req.target.trim().to_owned(),
                 ..By::default()
             };
-            let read = self.fetch_to_learn(&ctx, &conn, &query, by, None).await?;
+            let read = self.fetch_to_learn(&conn, &query, by, None).await?;
             file = read.csv;
             from_query = !query.is_empty();
             if from_query {
@@ -427,9 +427,7 @@ impl Datasets {
                 "These examples were uploaded, so there's nothing to fetch again.",
             ));
         } else {
-            self.refresh(&db, &mut d)
-                .await
-                .map_err(|why| refresh_error(&ctx, why))?;
+            self.refresh(&db, &mut d).await.map_err(refresh_error)?;
         }
         self.record
             .audit(p, "dataset.refresh", &d.name, &format!("{} rows", d.rows))

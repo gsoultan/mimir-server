@@ -14,12 +14,14 @@
 //! service to turn into a sentence.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
 use super::Settings;
 use crate::gourl::{self, atoi, join_host_port, split_host_port};
 use crate::text::go_quote;
+use crate::visits::zone;
 
 /// The most workers one connection reads through (`conns.MaxVia`).
 pub const MAX_VIA: usize = 8;
@@ -596,7 +598,7 @@ pub fn parse(kind: &str, dsn: &str) -> Result<(Settings, String), String> {
                 ..Settings::default()
             };
             s.port = atoi(&port).unwrap_or(0);
-            match c.tls.as_str() {
+            match c.params.tls.as_str() {
                 "true" | "skip-verify" => s.ssl = "require".to_owned(),
                 "false" => s.ssl = "disable".to_owned(),
                 _ => {}
@@ -623,9 +625,7 @@ pub struct MysqlDsn {
     pub net: String,
     pub addr: String,
     pub db_name: String,
-    pub tls: String,
-    /// Dates and times read into Go times (`parseTime`).
-    pub parse_time: bool,
+    pub params: MysqlParams,
 }
 
 const UNSAFE_COLLATIONS: &[&str] = &[
@@ -651,11 +651,10 @@ pub fn parse_mysql(dsn: &str) -> Result<MysqlDsn, String> {
     let b = dsn.as_bytes();
     let Some(i) = dsn.rfind('/') else {
         if dsn.is_empty() {
-            return normalize_mysql(c, &MysqlParams::default());
+            return normalize_mysql(c);
         }
         return Err("invalid DSN: missing the slash separating the database name".to_owned());
     };
-    let mut params = MysqlParams::default();
     if i > 0 {
         // The last '@' before the slash ends the user and password.
         let at = dsn[..i].rfind('@');
@@ -692,21 +691,42 @@ pub fn parse_mysql(dsn: &str) -> Result<MysqlDsn, String> {
         None => (rest, None),
     };
     if let Some(query) = query {
-        params = parse_mysql_params(query)?;
+        c.params = parse_mysql_params(query)?;
     }
     c.db_name = gourl::path_unescape(dbname)
         .map_err(|e| format!("invalid dbname {}: {e}", go_quote(dbname)))?;
-    c.tls = params.tls.clone();
-    normalize_mysql(c, &params)
+    normalize_mysql(c)
 }
 
-#[derive(Default)]
-struct MysqlParams {
-    tls: String,
-    collation: String,
+/// The settings after a MySQL connection string's `?`, those that change
+/// how rows are read.
+#[derive(Debug, Default, PartialEq)]
+pub struct MysqlParams {
+    pub tls: String,
+    pub collation: String,
     interpolate: bool,
-    parse_time: bool,
+    /// Dates and times read into Go times.
+    pub parse_time: bool,
+    /// The zone those are in; UTC when empty.
+    pub loc: String,
     server_pub_key: String,
+    pub compress: bool,
+    pub cleartext_passwords: bool,
+    pub fallback_to_plaintext: bool,
+    pub no_native_passwords: bool,
+    pub columns_with_alias: bool,
+    /// How long connecting, and one wait for the server, may take.
+    pub timeout: Option<Duration>,
+    pub read_timeout: Option<Duration>,
+    /// `name:value` pairs with commas between them.
+    pub attributes: String,
+    /// The server's own settings, each with a value written as SQL.
+    pub variables: Vec<(String, String)>,
+}
+
+/// A duration above zero; none for others, which Go takes as no bound.
+fn bound(v: &str) -> Option<Duration> {
+    crate::flags::parse_duration(v).filter(|d| !d.is_zero())
 }
 
 fn read_bool(v: &str) -> Option<bool> {
@@ -725,19 +745,15 @@ fn parse_mysql_params(params: &str) -> Result<MysqlParams, String> {
         };
         let bool_value = || read_bool(value).ok_or_else(|| format!("invalid bool value: {value}"));
         match key {
-            "allowAllFiles"
-            | "allowCleartextPasswords"
-            | "allowFallbackToPlaintext"
-            | "allowNativePasswords"
-            | "allowOldPasswords"
-            | "checkConnLiveness"
-            | "clientFoundRows"
-            | "columnsWithAlias"
-            | "compress"
-            | "multiStatements"
-            | "rejectReadOnly" => {
+            "allowAllFiles" | "allowOldPasswords" | "checkConnLiveness" | "clientFoundRows"
+            | "multiStatements" | "rejectReadOnly" => {
                 bool_value()?;
             }
+            "allowCleartextPasswords" => p.cleartext_passwords = bool_value()?,
+            "allowFallbackToPlaintext" => p.fallback_to_plaintext = bool_value()?,
+            "allowNativePasswords" => p.no_native_passwords = !bool_value()?,
+            "columnsWithAlias" => p.columns_with_alias = bool_value()?,
+            "compress" => p.compress = bool_value()?,
             "interpolateParams" => p.interpolate = bool_value()?,
             "parseTime" => p.parse_time = bool_value()?,
             "charset" => {}
@@ -747,10 +763,16 @@ fn parse_mysql_params(params: &str) -> Result<MysqlParams, String> {
                 if !known_location(&name) {
                     return Err(format!("unknown time zone {name}"));
                 }
+                p.loc = name;
             }
             "timeTruncate" | "readTimeout" | "timeout" | "writeTimeout" => {
                 if !go_duration(value) {
                     return Err(format!("time: invalid duration {}", go_quote(value)));
+                }
+                match key {
+                    "timeout" => p.timeout = bound(value),
+                    "readTimeout" => p.read_timeout = bound(value),
+                    _ => {}
                 }
             }
             "serverPubKey" => p.server_pub_key = gourl::query_unescape(value)?,
@@ -773,19 +795,19 @@ fn parse_mysql_params(params: &str) -> Result<MysqlParams, String> {
             "maxAllowedPacket" => {
                 atoi(value).ok_or_else(|| format!("invalid syntax: {value}"))?;
             }
-            "connectionAttributes" => {
-                gourl::query_unescape(value)?;
-            }
+            "connectionAttributes" => p.attributes = gourl::query_unescape(value)?,
             _ => {
-                gourl::query_unescape(value)?;
+                let value = gourl::query_unescape(value)?;
+                p.variables.retain(|(k, _)| k != key);
+                p.variables.push((key.to_owned(), value));
             }
         }
     }
     Ok(p)
 }
 
-fn normalize_mysql(mut c: MysqlDsn, p: &MysqlParams) -> Result<MysqlDsn, String> {
-    c.parse_time = p.parse_time;
+fn normalize_mysql(mut c: MysqlDsn) -> Result<MysqlDsn, String> {
+    let p = &c.params;
     if p.interpolate && !p.collation.is_empty() && UNSAFE_COLLATIONS.contains(&p.collation.as_str())
     {
         return Err(
@@ -799,48 +821,44 @@ fn normalize_mysql(mut c: MysqlDsn, p: &MysqlParams) -> Result<MysqlDsn, String>
         match c.net.as_str() {
             "tcp" => c.addr = "127.0.0.1:3306".to_owned(),
             "unix" => c.addr = "/tmp/mysql.sock".to_owned(),
-            _ => return Err(format!("default addr for network '{}' unknown", c.net)),
+            _ => {
+                return Err(format!(
+                    "the network {} isn't supported here; \
+                     write tcp(db.example.com:3306), or unix(/path/to/mysql.sock)",
+                    c.net
+                ))
+            }
         }
     } else if c.net == "tcp" && split_host_port(&c.addr).is_err() {
         c.addr = join_host_port(&c.addr, "3306");
     }
-    // No TLS configs or server keys are registered with the driver.
+    // Named TLS setups and server keys are what a Go program registers.
     if !matches!(
-        c.tls.as_str(),
+        p.tls.as_str(),
         "" | "false" | "true" | "skip-verify" | "preferred"
     ) {
-        return Err(format!("invalid value / unknown config name: {}", c.tls));
+        return Err(unknown_tls(&p.tls));
     }
     if !p.server_pub_key.is_empty() {
-        return Err(format!(
-            "invalid value / unknown server pub key name: {}",
-            p.server_pub_key
-        ));
+        return Err("the connection setting serverPubKey isn't supported here; \
+             use tls=true to be sure of the server"
+            .to_owned());
     }
     Ok(c)
 }
 
+/// What `tls=name` is refused with.
+pub(super) fn unknown_tls(name: &str) -> String {
+    format!(
+        "the connection setting tls={name} isn't supported here; \
+         use tls=true, skip-verify, preferred or false"
+    )
+}
+
 /// Whether Go's `time.LoadLocation` finds a zone by this name: UTC, Local
-/// or an IANA name. The Go server carries the zone database itself.
+/// or an IANA name.
 fn known_location(name: &str) -> bool {
-    if name.is_empty() || name == "UTC" || name == "Local" {
-        return true;
-    }
-    if name.contains("..") || name.starts_with(['/', '\\']) {
-        return false;
-    }
-    [
-        "/usr/share/zoneinfo/",
-        "/usr/share/lib/zoneinfo/",
-        "/usr/lib/locale/TZ/",
-        "/etc/zoneinfo/",
-    ]
-    .iter()
-    .any(|dir| {
-        std::fs::read(format!("{dir}{name}"))
-            .map(|b| b.starts_with(b"TZif"))
-            .unwrap_or(false)
-    })
+    name == "Local" || matches!(zone::find(name), zone::Found::Zone(_))
 }
 
 /// Whether Go's `time.ParseDuration` reads `s`.

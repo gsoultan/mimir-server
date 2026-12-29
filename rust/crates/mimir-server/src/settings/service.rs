@@ -349,7 +349,7 @@ impl Settings {
     async fn read_company_days_off(&self, c: &CompanyDaysOff) -> Result<(Vec<DayOff>, String)> {
         match company::read(&self.db, self.secrets.as_ref(), c).await {
             Ok(days) => Ok((days, String::new())),
-            Err(Unread::Why(why) | Unread::NotHere(why)) => Ok((Vec::new(), why)),
+            Err(Unread::Why(why)) => Ok((Vec::new(), why)),
             Err(Unread::Failed(e)) => Err(e),
         }
     }

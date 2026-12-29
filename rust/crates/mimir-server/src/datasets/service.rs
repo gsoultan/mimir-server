@@ -713,20 +713,6 @@ pub fn paths(svc: &grpcx::Service<DatasetService>) -> Vec<String> {
         .collect()
 }
 
-/// The methods served here for some requests only (see
-/// [`crate::front::Front::partly`]).
-pub fn partly() -> Vec<String> {
-    [
-        "TestQuery",
-        "ProfileData",
-        "CreateDataset",
-        "RefreshDataset",
-    ]
-    .iter()
-    .map(|m| format!("/{}/{m}", DatasetService::NAME))
-    .collect()
-}
-
 pub(super) fn endpoint<Req, Resp, F>(s: &Rc<Datasets>, f: F) -> Endpoint<Req, Resp>
 where
     Req: 'static,

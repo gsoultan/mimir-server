@@ -97,9 +97,9 @@ fn trusted(leaf: &CertificateDer<'_>, rest: &[CertificateDer<'_>]) -> bool {
         .is_ok()
 }
 
-/// The roots kinetio-http's client trusts: `$SSL_CERT_FILE`, or the first
-/// of the places Linux systems keep them.
-fn system_roots() -> Option<RootCertStore> {
+/// The file of roots this machine trusts: `$SSL_CERT_FILE`, or the first of
+/// the places Linux systems keep them.
+pub fn system_bundle() -> Option<String> {
     const BUNDLES: [&str; 5] = [
         "/etc/ssl/certs/ca-certificates.crt",
         "/etc/pki/tls/certs/ca-bundle.crt",
@@ -107,12 +107,15 @@ fn system_roots() -> Option<RootCertStore> {
         "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
         "/etc/ssl/cert.pem",
     ];
-    let named = std::env::var("SSL_CERT_FILE").ok();
-    let pem = named
-        .iter()
-        .map(String::as_str)
-        .chain(BUNDLES)
-        .find_map(|path| std::fs::read(path).ok())?;
+    std::env::var("SSL_CERT_FILE")
+        .into_iter()
+        .chain(BUNDLES.map(str::to_owned))
+        .find(|path| std::fs::File::open(path).is_ok())
+}
+
+/// The roots kinetio-http's client trusts.
+fn system_roots() -> Option<RootCertStore> {
+    let pem = std::fs::read(system_bundle()?).ok()?;
     let mut roots = RootCertStore::empty();
     roots.add_parsable_certificates(CertificateDer::pem_slice_iter(&pem).filter_map(Result::ok));
     Some(roots)

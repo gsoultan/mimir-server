@@ -36,7 +36,6 @@ use crate::connections::conns::{self, Storage};
 use crate::connections::{fetch, own, source};
 use crate::csv;
 use crate::files;
-use crate::front::pass_to_go;
 use crate::storage;
 use crate::text::go_quote;
 
@@ -54,8 +53,6 @@ pub enum ReadFailed {
     Table(String),
     /// The files, or the storage they are in.
     Storage(String),
-    /// Only the Go server reads this yet.
-    NotHere(String),
     /// Something of the server's own.
     Broken(Error),
 }
@@ -66,7 +63,6 @@ impl fmt::Display for ReadFailed {
             ReadFailed::Query(why) => write!(f, "dbsource: bad query: {why}"),
             ReadFailed::Table(why) => write!(f, "training: bad table: {why}"),
             ReadFailed::Storage(why) => write!(f, "s3source: bad request: {why}"),
-            ReadFailed::NotHere(why) => f.write_str(why),
             ReadFailed::Broken(e) => f.write_str(&e.message),
         }
     }
@@ -85,9 +81,6 @@ impl From<source::Failure> for ReadFailed {
         match f {
             source::Failure::Bad(why) => ReadFailed::Query(why),
             source::Failure::TimedOut => ReadFailed::Query("context deadline exceeded".into()),
-            source::Failure::NotHere(why) => ReadFailed::NotHere(format!(
-                "Reading this database isn't served here yet ({why})."
-            )),
         }
     }
 }
@@ -316,7 +309,6 @@ impl Datasets {
     /// never from the server's own database or files.
     pub(super) async fn fetch_to_learn(
         &self,
-        ctx: &Ctx,
         conn: &pb::Connection,
         query: &str,
         by: By,
@@ -328,7 +320,6 @@ impl Datasets {
             .await
             .map_err(|f| match ReadFailed::from(f) {
                 ReadFailed::Query(why) => invalid(why),
-                ReadFailed::NotHere(why) => pass_to_go(ctx, &why),
                 other => internal("read query", other),
             })
     }
@@ -635,7 +626,7 @@ impl Datasets {
 }
 
 /// Go's `refreshError`: why reading a dataset's rows again failed.
-pub fn refresh_error(ctx: &Ctx, why: ReadFailed) -> Error {
+pub fn refresh_error(why: ReadFailed) -> Error {
     let said = match &why {
         ReadFailed::Query(_) | ReadFailed::Table(_) => {
             format!("The query didn't give usable rows: {why}")
@@ -643,7 +634,6 @@ pub fn refresh_error(ctx: &Ctx, why: ReadFailed) -> Error {
         ReadFailed::Storage(why) => {
             format!("The files in storage didn't give usable rows: {why}")
         }
-        ReadFailed::NotHere(why) => return pass_to_go(ctx, why),
         ReadFailed::Broken(_) => {
             let ReadFailed::Broken(e) = why else {
                 return internal("read dataset", why);

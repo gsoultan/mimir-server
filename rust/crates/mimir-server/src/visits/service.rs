@@ -1635,31 +1635,6 @@ pub fn paths(svc: &grpcx::Service<VisitService>) -> Vec<String> {
         .collect()
 }
 
-/// The methods served here for some requests only (see
-/// [`crate::front::Front::partly`]).
-pub fn partly() -> Vec<String> {
-    [
-        "SimulateVisitPlan",
-        "CreateVisitPlan",
-        "RunVisitPlan",
-        "SetVisitPlanRepeat",
-        "CreateVisitForecast",
-        "TeachVisitForecast",
-        "SetVisitForecastHistory",
-        "SetVisitForecastQuery",
-        "RenewVisitForecast",
-        "GetVisitForecastProof",
-        "DeleteVisitForecast",
-        "GetVisitPlanResults",
-        "GetForecastCustomer",
-        "PeekHistory",
-        "CheckHistory",
-    ]
-    .iter()
-    .map(|m| format!("/{}/{m}", VisitService::NAME))
-    .collect()
-}
-
 fn endpoint<Req, Resp, F>(s: &Rc<Visits>, f: F) -> Endpoint<Req, Resp>
 where
     Req: 'static,

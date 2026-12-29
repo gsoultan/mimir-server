@@ -1758,7 +1758,7 @@ fn saved_connections() {
     let (status, body) = call(
         a,
         "ConnectionService/CreateConnection",
-        r#"{"name":"Warehouse","kind":"sqlite","settings":{"path":"/srv/other.db"}}"#,
+        r#"{"name":"Warehouse","kind":"postgres","settings":{"host":"wh","database":"stock","user":"ro"}}"#,
         &as_admin,
     );
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
@@ -1780,6 +1780,10 @@ fn saved_connections() {
             "One of the workers picked to read this database was deleted. Pick another.",
         ),
         (r#"{"name":"X","kind":"telnet"}"#, "Choose what to connect."),
+        (
+            r#"{"name":"X","kind":"sqlite","settings":{"path":"/srv/other.db"}}"#,
+            "SQLite databases can't be read by this server. Copy the table to PostgreSQL, MySQL or MariaDB, or export it as CSV and upload that.",
+        ),
     ] {
         let (status, body) = call(a, "ConnectionService/CreateConnection", req, &as_admin);
         assert_eq!(status, StatusCode::BAD_REQUEST, "{req}: {body}");
@@ -2053,15 +2057,65 @@ fn outside_databases_are_read() {
         "{body}"
     );
 
-    // What isn't read here yet says so.
+    // SQLite files aren't read, and trying one says what to do instead.
     let (status, body) = call(
         a,
         "ConnectionService/TestConnection",
         r#"{"kind":"sqlite","settings":{"path":"/srv/shop.db"}}"#,
         &as_admin,
     );
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.contains("isn't served here yet"), "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        r#"{"message":"SQLite databases can't be read by this server. Copy the table to PostgreSQL, MySQL or MariaDB, or export it as CSV and upload that."}"#
+    );
+
+    // libpq's own form, with settings for the session, and arrays, which
+    // are written as Go writes a list.
+    let at = connections::own::pg_target(&outside).unwrap();
+    let words = |more: &str| {
+        let (host, port, database) = &at;
+        let login = "user=postgres password=pg";
+        format!("host={host} port={port} dbname={database} {login} {more}")
+    };
+    let settings = "sslmode=disable search_path='sales, public' application_name='mimir test' \
+                    timezone=Asia/Jakarta connect_timeout=5 keepalives_idle=30";
+    let written = create("Words", "postgres", r#"{"raw":true}"#, &words(settings));
+    let query =
+        "SELECT array_agg(relname ORDER BY relname) AS names, ARRAY[[1,NULL],[3,4]] AS grid, \
+                 current_setting('TimeZone') AS zone, current_setting('application_name') AS app, \
+                 current_setting('search_path') AS path \
+                 FROM pg_class WHERE relname IN ('customers', 'orders')";
+    let ask = serde_json::json!({ "connectionId": written, "query": query }).to_string();
+    let (status, body) = call(a, "ConnectionService/PreviewQuery", &ask, &as_admin);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(
+            r#""values":["[customers orders]","[[1 \u003cnil\u003e] [3 4]]","Asia/Jakarta","mimir test","sales, public"]"#
+        ) || body.contains(
+            r#""values":["[customers orders]","[[1 <nil>] [3 4]]","Asia/Jakarta","mimir test","sales, public"]"#
+        ),
+        "{body}"
+    );
+    // A setting nothing here follows is refused by name.
+    let ask = serde_json::json!({
+        "kind": "postgres",
+        "settings": { "raw": true },
+        "secret": words("require_auth=scram-sha-256"),
+    });
+    let (status, body) = call(
+        a,
+        "ConnectionService/TestConnection",
+        &ask.to_string(),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.starts_with(
+            r#"{"message":"The connection setting require_auth isn't supported here; "#
+        ),
+        "{body}"
+    );
     let api = create(
         "Api",
         "webapi",

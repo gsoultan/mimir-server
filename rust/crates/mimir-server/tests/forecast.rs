@@ -300,7 +300,7 @@ fn histories_are_peeked_and_checked() {
     );
     assert_eq!(
         b["message"],
-        "Reading this database isn't served here yet (driver sqlite)."
+        "SQLite databases can't be read by this server. Copy the table to PostgreSQL, MySQL or MariaDB, or export it as CSV and upload that."
     );
     // A table that isn't UTF-8 is read with a mark for each letter that isn't known.
     let (status, b) = peek(&h.owner, json!({"csvs": ["bmFtZQpKb3PpCg=="]}));
@@ -644,8 +644,8 @@ fn forecast_customers_and_plan_results_are_read() {
         ),
         (
             &elsewhere,
-            "invalid_argument",
-            "Reading this database isn't served here yet (driver sqlite).",
+            "failed_precondition",
+            "The orders or visits query didn't give rows: SQLite databases can't be read by this server. Copy the table to PostgreSQL, MySQL or MariaDB, or export it as CSV and upload that.",
         ),
     ] {
         let (_, b) = customer(&h.owner, &fc.id, "C-0001", "en");

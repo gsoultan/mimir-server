@@ -911,10 +911,6 @@ impl Index {
 }
 
 /// The paths of the methods served, for the front.
-pub fn partly() -> Vec<String> {
-    vec![format!("/{}/CheckSolution", SolutionService::NAME)]
-}
-
 pub fn paths(svc: &grpcx::Service<SolutionService>) -> Vec<String> {
     svc.methods()
         .into_iter()
