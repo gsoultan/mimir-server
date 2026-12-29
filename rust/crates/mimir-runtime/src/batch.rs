@@ -96,8 +96,16 @@ const IDLE: Duration = Duration::from_secs(10);
 /// answers nobody else meanwhile.
 const QUICK: Duration = Duration::from_micros(500);
 
-/// How many runs in a row have to be quick before that is counted on.
+/// The longest one may take for other reasons than the model: a busy
+/// machine sets a thread aside for some milliseconds now and then.
+const SET_ASIDE: Duration = Duration::from_millis(10);
+
+/// A model's quick runs are counted up to `SURE`, and a slow one takes
+/// `DOUBT` of them back. From `SHOWN` on they are counted on, so a slow run
+/// now and then changes nothing.
+const SURE: u32 = 16;
 const SHOWN: u32 = 8;
+const DOUBT: u32 = 4;
 
 /// Something that answers rows of numbers.
 pub(crate) trait Rows: Send + Sync {
@@ -181,7 +189,7 @@ struct Queue {
 struct Pace {
     /// One row's share of its batch.
     row: Duration,
-    /// In how many runs in a row a row was quick.
+    /// The quick runs that count.
     quick: u32,
 }
 
@@ -191,12 +199,16 @@ impl Pace {
         self.row = if self.quick == 0 {
             row
         } else {
-            (self.row * 3 + row) / 4
+            // One slow run moves it by a quarter at most.
+            let most = self.row.max(Duration::from_micros(1)) * 2;
+            (self.row * 3 + row.min(most)) / 4
         };
-        self.quick = if row > QUICK {
+        self.quick = if row > SET_ASIDE {
             0
+        } else if row > QUICK {
+            self.quick.saturating_sub(DOUBT)
         } else {
-            self.quick.saturating_add(1)
+            (self.quick + 1).min(SURE)
         };
     }
 
@@ -863,7 +875,7 @@ mod tests {
             }
             Ok(())
         });
-        while lock(&b.queue).pace.quick_rows() < 4 {
+        while lock(&b.queue).pace.quick < SURE || lock(&b.queue).pace.quick_rows() < 4 {
             b.answer(vec![1.0], &Cancel::new()).unwrap();
         }
         lock(&runs).clear();
@@ -942,9 +954,17 @@ mod tests {
     fn a_model_that_turns_slow_goes_to_a_runner() {
         let (b, runs) = quick();
         let (cancel, woken) = (Cancel::new(), Arc::default());
-        let mut slow = b.ask(vec![99.0], &cancel).unwrap();
-        assert!(poll(&mut slow, &woken).is_pending());
-        assert_eq!(poll(&mut slow, &woken), Poll::Ready(Ok(vec![99.0])));
+        let mut runs_slow = || {
+            let mut slow = b.ask(vec![99.0], &cancel).unwrap();
+            assert!(poll(&mut slow, &woken).is_pending());
+            assert_eq!(poll(&mut slow, &woken), Poll::Ready(Ok(vec![99.0])));
+        };
+        for _ in 0..(SURE - SHOWN) / DOUBT {
+            // Once or twice may be the machine's doing.
+            assert!(lock(&b.queue).pace.quick_rows() > 0);
+            runs_slow();
+        }
+        runs_slow();
         assert_eq!(lock(&b.queue).pace.quick_rows(), 0);
         // Those who were to run it themselves leave it to a runner.
         let (mut left, _) = b.enqueue(vec![2.0], &cancel, true).unwrap();
@@ -952,6 +972,25 @@ mod tests {
         left.here = Some(Arc::clone(&b));
         assert_eq!(left.wait(), Ok(vec![2.0]));
         assert_ne!(lock(&runs).last().unwrap().0, thread::current().id());
+    }
+
+    #[test]
+    fn a_hiccup_is_not_a_slow_model() {
+        let us = Duration::from_micros;
+        let mut p = Pace::default();
+        for _ in 0..SURE {
+            p.ran(1, us(50));
+        }
+        assert_eq!(p.quick_rows(), 10);
+        for _ in 0..20 {
+            p.ran(1, us(4_000));
+            assert!(p.quick_rows() > 0);
+            (0..DOUBT).for_each(|_| p.ran(2, us(100)));
+        }
+        assert!(p.quick_rows() >= 8, "{:?}", p.row);
+        // One that takes much longer than a hiccup is slow at once.
+        p.ran(1, us(20_000));
+        assert_eq!(p.quick_rows(), 0);
     }
 
     #[test]
