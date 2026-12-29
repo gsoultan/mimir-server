@@ -811,6 +811,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kinetio-http-tls"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "766dd1e2670dd24be6376ae67ccc4ef7ae5d19e68eebadd9a5ad696ea4a548c2"
+dependencies = [
+ "rustls",
+]
+
+[[package]]
 name = "kinetio-macros"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -917,6 +926,7 @@ dependencies = [
  "kinetio",
  "kinetio-http",
  "kinetio-http-service",
+ "kinetio-http-tls",
  "mimir-api",
  "mimir-data",
  "mimir-store",

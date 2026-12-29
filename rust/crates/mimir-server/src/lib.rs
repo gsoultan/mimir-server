@@ -7,7 +7,9 @@
 //! The Rust mimir-server's parts, for its binary and its tests.
 
 pub mod accounts;
+pub mod alerts;
 pub mod auth;
+pub mod background;
 pub mod benchmarks;
 pub mod config;
 pub mod connections;
@@ -21,6 +23,7 @@ pub mod health;
 pub mod limiter;
 pub mod limits;
 pub mod models;
+pub mod outbound;
 pub mod password;
 pub mod proxies;
 pub mod scorings;

@@ -16,6 +16,8 @@ kinetio.workspace = true
 kinetio-http.workspace = true
 # The exchange a call passed to the Go server is replayed through.
 kinetio-http-service = "0.2.5"
+# TLS for what the server calls outside: kinetio-http's own, over rustls.
+kinetio-http-tls = "0.2.5"
 stormbreaker.workspace = true
 mimir-store.workspace = true
 mimir-data.workspace = true
