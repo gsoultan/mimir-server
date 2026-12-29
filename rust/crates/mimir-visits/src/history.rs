@@ -10,7 +10,10 @@
 //! (`Columns`, `AnswerColumn`) and the columns each table is read for
 //! (internal/api's `historyColumns`).
 
-use serde_json::Value;
+use std::collections::HashMap;
+
+use mimir_data::schema::{self, Column};
+use serde_json::{Map, Value};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Log {
@@ -124,6 +127,94 @@ fn each<T>(v: &Value, f: impl Fn(&Value) -> T) -> Vec<T> {
         .unwrap_or_default()
 }
 
+/// A JSON object written as Go writes a struct, its empty fields left
+/// out where the struct says so.
+#[derive(Default)]
+struct Doc(Map<String, Value>);
+
+impl Doc {
+    fn set(&mut self, k: &str, v: impl Into<Value>) {
+        self.0.insert(k.to_owned(), v.into());
+    }
+
+    fn some(&mut self, k: &str, v: &str) {
+        if !v.is_empty() {
+            self.set(k, v);
+        }
+    }
+
+    fn yes(&mut self, k: &str, v: bool) {
+        if v {
+            self.set(k, true);
+        }
+    }
+
+    fn also(&mut self, v: &[String]) {
+        if !v.is_empty() {
+            self.set("also", v.to_vec());
+        }
+    }
+
+    fn cond(&mut self, k: &str, c: &Option<Cond>) {
+        if let Some(c) = c {
+            let mut d = Doc::default();
+            d.set("column", c.column.as_str());
+            d.set("value", c.value.as_str());
+            d.yes("not", c.not);
+            self.set(k, Value::Object(d.0));
+        }
+    }
+}
+
+fn list<T>(v: &[T], f: impl Fn(&T) -> Value) -> Value {
+    v.iter().map(f).collect()
+}
+
+impl Log {
+    fn to_json(&self) -> Value {
+        let mut d = Doc::default();
+        d.set("name", self.name.as_str());
+        d.set("who", self.who.as_str());
+        d.also(&self.also);
+        d.set("when", self.when.as_str());
+        d.some("query", &self.query);
+        Value::Object(d.0)
+    }
+}
+
+impl Measure {
+    fn to_json(&self) -> Value {
+        let mut d = Doc::default();
+        d.set("log", self.log);
+        d.set("agg", self.agg.as_str());
+        d.some("column", &self.column);
+        d.some("from", &self.from);
+        d.cond("where", &self.r#where);
+        d.some("name", &self.name);
+        Value::Object(d.0)
+    }
+}
+
+impl Keep {
+    fn to_json(&self) -> Value {
+        let mut d = Doc::default();
+        d.set("log", self.log);
+        d.set("column", self.column.as_str());
+        Value::Object(d.0)
+    }
+}
+
+impl Details {
+    fn to_json(&self) -> Value {
+        let mut d = Doc::default();
+        d.set("who", self.who.as_str());
+        d.also(&self.also);
+        d.set("columns", self.columns.clone());
+        d.some("query", &self.query);
+        Value::Object(d.0)
+    }
+}
+
 impl Spec {
     /// Go's `specOf`: the spec kept as JSON, with its defaults.
     pub fn of(v: &Value) -> Spec {
@@ -173,6 +264,65 @@ impl Spec {
             reads: n(v, "reads"),
         }
         .normal()
+    }
+
+    /// The spec as Go keeps it in JSON.
+    pub fn to_json(&self) -> Value {
+        let q = &self.question;
+        let mut question = Doc::default();
+        question.set("kind", q.kind.as_str());
+        question.set("log", q.log);
+        question.some("column", &q.column);
+        question.cond("where", &q.r#where);
+        question.yes("none", q.none);
+        question.set("ahead", q.ahead);
+        question.some("name", &q.name);
+        let mut look = Doc::default();
+        look.set("recent", self.look.recent);
+        look.set("longer", self.look.longer);
+        look.set("usual", self.look.usual);
+        let mut d = Doc::default();
+        d.set("logs", list(&self.logs, Log::to_json));
+        d.set("measures", list(&self.measures, Measure::to_json));
+        if !self.keep.is_empty() {
+            d.set("keep", list(&self.keep, Keep::to_json));
+        }
+        if let Some(details) = &self.details {
+            d.set("details", details.to_json());
+        }
+        d.set("question", Value::Object(question.0));
+        d.set("look", Value::Object(look.0));
+        if self.months != 0 {
+            d.set("months", self.months);
+        }
+        if self.reads != 0 {
+            d.set("reads", self.reads);
+        }
+        Value::Object(d.0)
+    }
+
+    /// Go's `Known`: the columns of the examples as a table is told them:
+    /// written plainly, or none for a spec made before that was kept.
+    pub fn known(&self) -> Vec<Column> {
+        match self.logs.first() {
+            Some(l) if self.reads != 0 => vec![Column {
+                name: l.who.clone(),
+                reads: "usual".into(),
+                ..Column::default()
+            }],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Go's `Kinds`: the examples' columns that say which row is which,
+    /// not what is likely: the ids and the date they are described on. A
+    /// model must not learn from them.
+    pub fn kinds(&self) -> HashMap<String, String> {
+        self.who()
+            .into_iter()
+            .chain([crate::records::AS_OF.to_owned()])
+            .map(|c| (c, schema::ID.to_owned()))
+            .collect()
     }
 
     /// Go's `Normal`: looking back 30, 90 and 365 days, answering for the
@@ -391,7 +541,7 @@ pub fn slug(s: &str) -> String {
 }
 
 /// Go's `one`: the singular of a plural name, roughly.
-fn one(s: &str) -> String {
+pub(crate) fn one(s: &str) -> String {
     let n = s.len();
     if s.ends_with("ies") && n > 4 {
         return format!("{}y", s.get(..n - 3).unwrap_or(""));

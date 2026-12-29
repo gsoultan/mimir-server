@@ -123,6 +123,32 @@ impl Part {
         b
     }
 
+    /// Go's `With`: the part holding phrase `q` by `name`.
+    pub fn with(mut self, name: &str, q: Part) -> Part {
+        self.parts.insert(name.to_owned(), q);
+        self
+    }
+
+    /// The part as Go keeps it in JSON.
+    pub fn to_json(&self) -> Value {
+        let mut m = serde_json::Map::new();
+        m.insert("code".into(), self.code.as_str().into());
+        if !self.values.is_empty() {
+            let values = self.values.iter();
+            let values = values.map(|(k, v)| (k.clone(), v.as_str().into()));
+            m.insert("values".into(), Value::Object(values.collect()));
+        }
+        if !self.parts.is_empty() {
+            let parts = self.parts.iter().map(|(k, p)| (k.clone(), p.to_json()));
+            m.insert("parts".into(), Value::Object(parts.collect()));
+        }
+        if !self.items.is_empty() {
+            let items = self.items.iter().map(Part::to_json);
+            m.insert("items".into(), items.collect());
+        }
+        Value::Object(m)
+    }
+
     /// A part as Go keeps it in JSON: code, values, parts and items.
     pub fn from_json(v: &Value) -> Part {
         Part {

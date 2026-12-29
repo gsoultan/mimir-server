@@ -14,6 +14,7 @@ use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::gotime;
 
 pub use crate::daysoff::date;
+use crate::table::Csv;
 
 /// Go's `forecast.Day(time.Now())`: the days from 1970-01-01 to today's
 /// date where the server runs (Go's local zone: `TZ`, else /etc/localtime).
@@ -28,62 +29,6 @@ pub fn today() -> i64 {
 /// Go's `strconv.FormatFloat(v, 'f', prec, 64)`.
 fn f(v: f64, prec: usize) -> String {
     format!("{v:.prec$}")
-}
-
-/// Go's `encoding/csv` Writer, with its default comma and "\n" endings.
-#[derive(Default)]
-struct Csv(Vec<u8>);
-
-impl Csv {
-    fn write<S: AsRef<str>>(&mut self, record: &[S]) {
-        for (i, field) in record.iter().enumerate() {
-            let field = field.as_ref();
-            if i > 0 {
-                self.0.push(b',');
-            }
-            if !needs_quotes(field) {
-                self.0.extend_from_slice(field.as_bytes());
-                continue;
-            }
-            self.0.push(b'"');
-            for c in field.chars() {
-                match c {
-                    '"' => self.0.extend_from_slice(b"\"\""),
-                    c => {
-                        let mut b = [0; 4];
-                        self.0.extend_from_slice(c.encode_utf8(&mut b).as_bytes());
-                    }
-                }
-            }
-            self.0.push(b'"');
-        }
-        self.0.push(b'\n');
-    }
-}
-
-/// Go's `fieldNeedsQuotes`.
-fn needs_quotes(field: &str) -> bool {
-    if field.is_empty() {
-        return false;
-    }
-    if field == r"\." {
-        return true;
-    }
-    if field
-        .bytes()
-        .any(|c| matches!(c, b'\n' | b'\r' | b'"' | b','))
-    {
-        return true;
-    }
-    field.chars().next().is_some_and(go_space)
-}
-
-/// Go's `unicode.IsSpace`.
-fn go_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{85}' | '\u{a0}'
-    ) || (c > '\u{ff}' && c.is_whitespace())
 }
 
 /// Go's `fnv.New64a` sum of s.
@@ -252,7 +197,7 @@ pub fn visits(seed: &str) -> (Vec<u8>, Vec<u8>) {
             f(sp.target, 0),
         ]);
     }
-    (c.0, s.0)
+    (c.into_bytes(), s.into_bytes())
 }
 
 /// Go's `exampleKinds`.
@@ -471,7 +416,7 @@ pub fn orders(today: i64) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
             day += ((g * (0.75 + 0.5 * r.float64())).round() as i64).max(2);
         }
     }
-    (o.0, v.0, p.0)
+    (o.into_bytes(), v.into_bytes(), p.into_bytes())
 }
 
 /// Go's `forecast.ExampleDaysOff(today)`.
@@ -578,7 +523,7 @@ pub fn history(today: i64) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
             day += ((g * (0.7 + 0.6 * r.float64())).round() as i64).max(2);
         }
     }
-    (iw.0, vw.0, cw.0)
+    (iw.into_bytes(), vw.into_bytes(), cw.into_bytes())
 }
 
 #[cfg(test)]
@@ -665,13 +610,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_csv_as_go_does() {
-        let mut c = Csv::default();
-        c.write(&["a", "", "b,c", "say \"hi\"", " lead", r"\.", "x\ny"]);
-        assert_eq!(
-            String::from_utf8(c.0).unwrap(),
-            "a,,\"b,c\",\"say \"\"hi\"\"\",\" lead\",\"\\.\",\"x\ny\"\n"
-        );
+    fn counts_days_and_seeds_as_go_does() {
         assert_eq!(date(20815), "2026-12-28");
         assert_eq!(fnv64a(""), 0xcbf2_9ce4_8422_2325);
     }

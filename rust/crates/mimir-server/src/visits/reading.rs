@@ -820,7 +820,7 @@ fn checked(
     let mut out = pb::CheckHistoryResponse::default();
     let mut findings = findings_proto(&found, spec);
     if found.problem.is_empty() {
-        match h.examples(today) {
+        match h.peek_examples(today) {
             Err(e) => findings.problem = capital(&e) + ".",
             Ok(ex) => {
                 findings.examples = ex.rows as i64;
