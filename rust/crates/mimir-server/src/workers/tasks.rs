@@ -14,6 +14,7 @@ use mimir_api::mimir::v1 as pb;
 use mimir_arch::layers::{self, Layer};
 use mimir_arch::{rules, Spec};
 use mimir_data::schema::Column;
+use mimir_runtime::Map;
 use mimir_training::settings::DayOff;
 use mimir_training::{Base, DatasetKind, Epoch, Outcome, Report, Settings, Source, Task};
 
@@ -32,7 +33,7 @@ fn count(n: i32) -> usize {
 /// The run `task` of a job as a worker is asked for it, still without a
 /// task id.
 pub fn to_link(job: &str, task: &Task<'_>) -> pb::TrainTask {
-    let (source, base) = (task.source, task.base.cloned().unwrap_or_default());
+    let (source, base) = (task.source, task.base);
     let mut out = pb::TrainTask {
         job_id: job.to_owned(),
         architecture: task.arch.name.clone(),
@@ -41,16 +42,17 @@ pub fn to_link(job: &str, task: &Task<'_>) -> pb::TrainTask {
         target: source.target.clone(),
         columns: columns_to_link(&source.columns),
         history: history_to_link(&task.history),
-        base_weights: base.weights,
-        base_labels: base.labels,
-        base_features: base.features,
+        base_weights: base.map(|b| b.weights.bytes().to_vec()).unwrap_or_default(),
+        base_labels: base.map(|b| b.labels.clone()).unwrap_or_default(),
+        base_features: base.map(|b| b.features.clone()).unwrap_or_default(),
         ..pb::TrainTask::default()
     };
     let file = source.file.clone();
     if source.kind.archive() {
         out.archive = file;
     } else if source.kind == DatasetKind::Text {
-        (out.text, out.base_adapter) = (file, base.adapter);
+        out.text = file;
+        out.base_adapter = base.map(|b| b.adapter.clone()).unwrap_or_default();
     } else {
         out.csv = file;
     }
@@ -149,16 +151,17 @@ pub fn source(task: &mut pb::TrainTask, digits: &Path) -> Source {
 
 /// The model a run goes on from, taken out of `task`; none when it starts
 /// afresh.
-pub fn base(task: &mut pb::TrainTask) -> Option<Base> {
-    if task.base_weights.is_empty() {
-        return None;
+pub fn base(task: &mut pb::TrainTask) -> Result<Option<Base>, String> {
+    let weights = std::mem::take(&mut task.base_weights);
+    if weights.is_empty() {
+        return Ok(None);
     }
-    Some(Base {
-        weights: std::mem::take(&mut task.base_weights),
+    Ok(Some(Base {
+        weights: Map::from_bytes(&weights).map_err(|e| e.to_string())?,
         labels: std::mem::take(&mut task.base_labels),
         features: std::mem::take(&mut task.base_features),
         adapter: std::mem::take(&mut task.base_adapter),
-    })
+    }))
 }
 
 /// What a worker made, as it sends it.
@@ -329,7 +332,7 @@ mod tests {
             ..Settings::default()
         };
         let base = Base {
-            weights: vec![1, 2],
+            weights: Map::from_bytes(&[1, 2]).unwrap(),
             labels: vec!["yes".into()],
             features: vec!["age".into()],
             adapter: Vec::new(),
@@ -362,7 +365,12 @@ mod tests {
                 },
             );
             assert_eq!(super::source(&mut sent, Path::new("digits")), source);
-            assert_eq!(super::base(&mut sent).unwrap(), base);
+            let got = super::base(&mut sent).unwrap().unwrap();
+            assert_eq!(got.weights.bytes(), [1, 2]);
+            assert_eq!(
+                (got.labels, got.features),
+                (base.labels.clone(), base.features.clone())
+            );
             assert_eq!(super::settings(sent.settings.unwrap()), settings);
             assert_eq!(history(&sent.history), [epoch()]);
             assert_eq!((&*sent.job_id, &*sent.architecture), ("job", "table-mlp"));

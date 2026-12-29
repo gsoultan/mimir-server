@@ -12,12 +12,13 @@
 //! error rather than wait for ever; the queue adds no time limit of its
 //! own.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use mimir_arch::Architecture;
 use mimir_data::cleanup::Fix;
 use mimir_data::schema::Column;
+use mimir_runtime::Map;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -265,7 +266,7 @@ pub trait Datasets: Send + Sync {
 pub trait Models: Send + Sync {
     fn model(&self, id: &str) -> Result<Model>;
     /// The file of the version answering now.
-    fn weights(&self, id: &str) -> Result<Vec<u8>>;
+    fn weights(&self, id: &str) -> Result<Map>;
     /// Stores a new model and returns its id.
     fn create(&self, m: &Model, weights: &[u8]) -> Result<String>;
     /// Stores a newer version of a model: live, it answers from now on;
@@ -363,6 +364,12 @@ pub trait Host: Send + Sync {
     /// See [`Follow::room`].
     fn room(&self) -> Option<usize> {
         None
+    }
+    /// Puts the built-in handwritten digits in this folder before a run on
+    /// them is taught here, unless they are there, until `follow` says to
+    /// stop. Fetching them is up to the server; this crate has no network.
+    fn digits(&self, _folder: &Path, _follow: &dyn Follow) -> Result<()> {
+        Ok(())
     }
     /// A job succeeded, failed or was cancelled, for webhooks and alerts.
     fn done(&self, _job: &Job) {}

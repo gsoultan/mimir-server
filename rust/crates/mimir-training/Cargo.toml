@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 mimir-data.workspace = true
 mimir-arch.workspace = true
+mimir-runtime.workspace = true
+mimir-teach.workspace = true
 ferrostat.workspace = true
 # The pool ferrostat computes on, to say how much of it a run may take.
 looma = "0.4"

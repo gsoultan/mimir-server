@@ -10,6 +10,7 @@
 mod common;
 
 use common::{kind, regions, settings, signs, table, taught, Heard};
+use mimir_runtime::Map;
 use mimir_training::advise::{profile_of, quick_test};
 use mimir_training::renew::score_base;
 use mimir_training::{Base, Error, Nobody};
@@ -57,7 +58,7 @@ fn the_version_before_is_scored_on_the_same_rows() {
         let s = settings(8, 32, 5e-3, 0.2);
         let made = taught(name, &src, s.clone());
         let mut base = Base {
-            weights: made.weights.clone(),
+            weights: Map::from_bytes(&made.weights).unwrap(),
             labels: made.spec.labels.clone(),
             features: made.features.clone(),
             adapter: Vec::new(),

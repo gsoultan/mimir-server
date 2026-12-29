@@ -6,10 +6,8 @@
 
 //! `DatasetService`, answered as internal/api's training.go answers it:
 //! listing datasets, viewing one, paging through its rows (or those a
-//! finding picks), creating, checking, profiling and fixing tables, and
-//! deleting datasets. A photo
-//! table is still viewed by the Go server, which reads its archive, and
-//! every call not served here is passed to it.
+//! finding picks), creating, checking, profiling and fixing tables, making
+//! rows up, and deleting datasets.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -95,6 +93,7 @@ impl Datasets {
         svc.unary("CreateDataset", endpoint(&s, Datasets::create_dataset));
         svc.unary("CheckDataset", endpoint(&s, Datasets::check_dataset));
         svc.unary("RefreshDataset", endpoint(&s, Datasets::refresh_dataset));
+        svc.unary("MakeRows", endpoint(&s, Datasets::make_rows));
         svc
     }
 

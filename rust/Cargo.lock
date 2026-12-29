@@ -1044,6 +1044,7 @@ dependencies = [
  "mimir-docs",
  "mimir-runtime",
  "mimir-store",
+ "mimir-teach",
  "mimir-training",
  "mimir-visits",
  "regex",
@@ -1088,6 +1089,8 @@ dependencies = [
  "looma",
  "mimir-arch",
  "mimir-data",
+ "mimir-runtime",
+ "mimir-teach",
  "serde",
  "serde_json",
 ]

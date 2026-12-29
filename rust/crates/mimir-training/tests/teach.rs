@@ -14,6 +14,7 @@ use std::fmt::Write;
 use common::{large, open, settings, signs, table, table_error, task, taught, Heard};
 use mimir_arch::{layers, Tensors};
 use mimir_data::gorand::{Pcg, Rand};
+use mimir_runtime::Map;
 use mimir_training::report::Story;
 use mimir_training::settings::TABLE_DEFAULTS;
 use mimir_training::{fit, Base, Error, Follow, Nobody, Settings, Source, STOP_AFTER};
@@ -231,7 +232,7 @@ fn an_undesigned_network_has_the_usual_layers() {
     let got = taught("table-mlp", &src, s.clone());
     assert_eq!(got.spec.layers, layers::DEFAULT);
     let base = |weights: Vec<u8>| Base {
-        weights,
+        weights: Map::from_bytes(&weights).unwrap(),
         labels: got.spec.labels.clone(),
         features: got.features.clone(),
         adapter: Vec::new(),

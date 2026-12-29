@@ -25,6 +25,7 @@ mimir-data.workspace = true
 mimir-arch.workspace = true
 mimir-runtime.workspace = true
 looma = "0.4"
+mimir-teach.workspace = true
 mimir-training.workspace = true
 # Checking who signed an uploaded model file.
 mim.workspace = true

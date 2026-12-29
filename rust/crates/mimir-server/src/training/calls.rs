@@ -18,13 +18,13 @@ use mimir_training::jobs::{Job, JobStatus};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::checks;
-use super::datasets::keep_version;
 use super::done::job_event;
 use super::rows;
 use crate::accounts::service::{actor, clean_name};
 use crate::app::{Core, Shared};
 use crate::auth::{internal, Principal};
 use crate::datasets::archs::{PHOTO_TABLE, TABLE};
+use crate::datasets::keep;
 use crate::datasets::profile::{self, Options};
 use crate::datasets::service::{learners, Datasets};
 use crate::datasets::store as datasets;
@@ -132,7 +132,7 @@ impl Training {
             // The run learns from the rows as they are now, kept as a
             // version, so the dataset can be built again without changing
             // them.
-            d = keep_version(&db, &self.shared.data, &d).await?;
+            d = keep::new_version(&db, &self.shared.data, &d).await?;
         }
 
         let epochs = settings.epochs;

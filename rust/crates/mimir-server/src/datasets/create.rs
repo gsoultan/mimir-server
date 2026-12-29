@@ -5,10 +5,8 @@
 // at the root of this repository.
 
 //! `CreateDataset`, `CheckDataset` and `RefreshDataset`, as internal/api's
-//! training.go and templates.go answer them, for tables, ZIPs of photos or
-//! sounds and the built-in digits. Photos with boxes or outlines, writing
-//! for a language model and the rows of a history are passed to the Go
-//! server.
+//! training.go and templates.go answer them: tables, ZIPs of photos or
+//! sounds, writing for a language model and the built-in digits.
 
 use std::collections::HashMap;
 
@@ -26,6 +24,7 @@ use super::fixes::{columns, describe};
 use super::keep::{self, blank};
 use super::reads::{bad_bucket, refresh_error, sample_json};
 use super::sample::By;
+use super::scenes;
 use super::schema::Column;
 use super::service::{caller, Datasets};
 use super::store;
@@ -122,12 +121,6 @@ impl Datasets {
         if d.kind == archs::MNIST {
             return Err(invalid(
                 "The built-in handwritten digits are ready as they are.",
-            ));
-        }
-        if d.kind == archs::BOXES {
-            return Err(pass_to_go(
-                &ctx,
-                "Photos with boxes or outlines are checked by the Go server.",
             ));
         }
         let Some(b) = self.read(&d.id).await else {
@@ -318,6 +311,8 @@ impl Datasets {
             }
         } else if is_archive(kind) {
             file = std::mem::take(&mut req.archive);
+        } else if kind == archs::TEXT {
+            file = std::mem::take(&mut req.text);
         } else {
             file = std::mem::take(&mut req.csv);
         }
@@ -352,7 +347,7 @@ impl Datasets {
                 check = Some(c);
                 Some(csv)
             }
-            archs::PHOTOS | archs::PHOTO_TABLE | archs::SOUNDS => {
+            _ if is_archive(kind) => {
                 let upload = Upload {
                     kind,
                     file,
@@ -365,17 +360,13 @@ impl Datasets {
                 check = Some(c);
                 Some(file)
             }
-            archs::BOXES => {
-                return Err(pass_to_go(
-                    &ctx,
-                    "Photos with boxes or outlines are read by the Go server.",
-                ));
-            }
             archs::TEXT => {
-                return Err(pass_to_go(
-                    &ctx,
-                    "Writing for a language model is read by the Go server.",
-                ));
+                let (nd, file) = files::work(file.len(), move || {
+                    scenes::text(&file).map(|nd| (nd, file))
+                })
+                .await?;
+                describe(&mut d, &nd);
+                Some(file)
             }
             archs::MNIST => {
                 d.rows = 60000;

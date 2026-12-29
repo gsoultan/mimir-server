@@ -10,6 +10,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use mimir_runtime::{open_weights, Map};
 use mimir_store as tables;
 use mimir_training::exam::{Cutoff, Question};
 use mimir_training::jobs::{Model, Version};
@@ -121,11 +122,13 @@ impl Models for StoredModels {
         })
     }
 
-    fn weights(&self, id: &str) -> Result<Vec<u8>> {
-        std::fs::read(weights_path(&self.data, id)).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => Error::NotFound,
-            _ => Error::other(e.to_string()),
-        })
+    fn weights(&self, id: &str) -> Result<Map> {
+        let path = weights_path(&self.data, id);
+        match path.try_exists() {
+            Ok(false) => Err(Error::NotFound),
+            Err(e) => Err(Error::other(e.to_string())),
+            Ok(true) => open_weights(&path).map_err(|e| Error::other(e.to_string())),
+        }
     }
 
     fn create(&self, m: &Model, weights: &[u8]) -> Result<String> {
