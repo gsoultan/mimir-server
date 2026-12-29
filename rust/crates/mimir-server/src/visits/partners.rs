@@ -4,12 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What the visit calls use of the rest of a server on its own: its models
-//! and solutions, its queue of training runs, and the loop that makes
-//! plans. A server with a Go server behind it has none of it, and leaves
-//! the calls that need it to that one.
+//! What the visit calls use of the rest of the server: its models and
+//! solutions, its queue of training runs, and the loop that makes plans.
 
-use kakarot::{Code, Ctx, Error};
 use mimir_arch::ask::{encode, Files};
 use mimir_runtime::Cancel;
 use mimir_visits::plan::{Answer, Fields};
@@ -19,11 +16,10 @@ use crate::alerts::Notifier;
 use crate::app::Core;
 use crate::asking::Shelf;
 use crate::background::Queue;
-use crate::front::pass_to_go;
 use crate::solutions::service::Solutions;
 use crate::training::calls::Training;
 
-/// The parts of a server on its own that the visit calls use.
+/// The parts of the server that the visit calls use.
 #[derive(Clone)]
 pub struct Partners {
     pub(super) shelf: Shelf,
@@ -80,24 +76,5 @@ impl Partners {
     /// Lets go of a model that was deleted, wherever it is kept loaded.
     pub(super) fn forget(&self, model_id: &str) {
         self.shelf.engine().forget(model_id);
-    }
-}
-
-/// Who does what this server can't: the Go server for a call, no one for
-/// work done between calls.
-#[derive(Clone, Copy)]
-pub enum Fallback<'a> {
-    Go(&'a Ctx),
-    None,
-}
-
-impl Fallback<'_> {
-    /// The error that hands the work over; `why` is for people where there
-    /// is no one to hand it to.
-    pub fn pass(self, why: &str) -> Error {
-        match self {
-            Fallback::Go(ctx) => pass_to_go(ctx, why),
-            Fallback::None => Error::new(Code::INVALID, why),
-        }
     }
 }

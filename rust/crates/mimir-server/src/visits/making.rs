@@ -24,7 +24,7 @@ use mimir_visits::plan::{
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::forecast::{equal_fold, History};
-use super::partners::{Fallback, Partners};
+use super::partners::Partners;
 use super::service::Visits;
 use super::zone::{self, Found, Zone};
 use super::{plan_store, store};
@@ -271,26 +271,24 @@ async fn ask_all(
 
 impl Visits {
     /// The time zone a plan's days are in.
-    pub(super) fn plan_zone(&self, to: Fallback<'_>, name: &str) -> Result<Zone, Halt> {
+    pub(super) fn plan_zone(&self, name: &str) -> Result<Zone, Halt> {
         match zone::find(name) {
             Found::Zone(z) => Ok(z),
             Found::Unknown => Err(Halt::Failed(format!(
                 "{} isn't a time zone.",
                 go_quote(name)
             ))),
-            Found::Elsewhere => Err(to.pass("This host has no file for the time zone.").into()),
         }
     }
 
     /// Go's `makePlan`.
     pub(super) async fn make_plan(
         &self,
-        to: Fallback<'_>,
         job: Making,
         progress: &Progress<'_>,
     ) -> Result<Outcome, Halt> {
         let now = Utc::now();
-        let today = self.plan_zone(to, &job.settings.time_zone)?.day(now);
+        let today = self.plan_zone(&job.settings.time_zone)?.day(now);
         let input = Input {
             customers: job.customers,
             salespeople: job.salespeople,
@@ -304,7 +302,7 @@ impl Visits {
         progress.at("reading", 0, 0).await?;
         let mut start = files::aside(move || Start::read(input)).await?;
         if let Some(sol) = &job.solution {
-            start = self.rank(to, start, sol, &column, progress).await?;
+            start = self.rank(start, sol, &column, progress).await?;
         }
         let customs = crate::datasets::store::customs(&self.db().await?).await?;
         let amount = match &job.forecast {
@@ -323,7 +321,7 @@ impl Visits {
             return plan_days(days, progress).await;
         };
         let chance = ranker(m, &customs)?;
-        let partners = self.partners(to)?;
+        let partners = self.partners()?;
         let by = (self, &*partners);
         let mut cs = files::aside(move || start.customers(true)).await?;
         let scoring = ("scoring", progress);
@@ -345,13 +343,12 @@ impl Visits {
     /// `rankBySolution`.
     async fn rank(
         &self,
-        to: Fallback<'_>,
         mut start: Start,
         sol: &Solution,
         column: &str,
         progress: &Progress<'_>,
     ) -> Result<Start, Halt> {
-        let partners = self.partners(to)?;
+        let partners = self.partners()?;
         let name = &sol.row.name;
         let db = self.db().await?;
         let (header, steps) = (&start.table().header, Steps::of(sol.steps()));
@@ -413,7 +410,6 @@ impl Visits {
     /// for people. Models taught from orders or a history alone can't.
     pub(super) async fn ready(
         &self,
-        to: Fallback<'_>,
         db: &AsyncPgDb,
         fc: tables::VisitForecast,
     ) -> Result<Result<Ready, String>, Error> {
@@ -436,7 +432,7 @@ impl Visits {
         let (Some(amount), Some(chance)) = (both.pop(), both.pop()) else {
             return Err(crate::auth::internal("visit forecast", "no models"));
         };
-        Ok(self.forecast_history(to, &fc).await?.map(|h| Ready {
+        Ok(self.forecast_history(&fc).await?.map(|h| Ready {
             name: fc.name,
             history: Arc::new(h),
             chance,

@@ -399,19 +399,15 @@ impl Core {
         )
     }
 
-    /// The visit plans and forecasts, with all they use where nothing is
-    /// behind this server.
+    /// The visit plans and forecasts, with all they use.
     pub fn visits(&self) -> Visits {
-        let visits = Visits::new(
+        Visits::new(
             self.db.clone(),
             self.shared.secrets.clone(),
             self.shared.data.clone(),
             self.record.clone(),
-        );
-        if self.shared.alone() {
-            return visits.with(Partners::of(self));
-        }
-        visits
+        )
+        .with(Partners::of(self))
     }
 
     /// The pages and downloads outside the API.

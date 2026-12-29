@@ -71,8 +71,7 @@ async fn query(
 ) -> Result<Vec<u8>, Unread> {
     let ours = db.url().and_then(own::OwnDatabase::new);
     let at = db.get().await.map_err(|e| internal("database", e))?;
-    let secrets = secrets
-        .ok_or_else(|| internal("connections", "no secret key yet: the Go server makes it"))?;
+    let secrets = secrets.ok_or_else(|| internal("connections", "no secret key"))?;
     let conn = saved::get(&at, secrets, &c.connection_id)
         .await?
         .filter(|conn| conns::is_database(&conn.kind))

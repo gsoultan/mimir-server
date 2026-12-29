@@ -39,7 +39,6 @@ use crate::front::pass_to_go;
 use crate::storage;
 use crate::templates::{self, example, Template, TEAM_CATEGORY};
 use crate::text::go_quote;
-use crate::visits::partners::Fallback;
 use crate::visits::service::Visits;
 
 fn invalid(msg: impl Into<String>) -> Error {
@@ -439,8 +438,7 @@ impl Datasets {
                 self.data.clone(),
                 self.record.clone(),
             );
-            let to = Fallback::Go(&ctx);
-            d = visits.refresh_history_dataset(to, &db, &d).await?;
+            d = visits.refresh_history_dataset(&db, &d).await?;
         } else if d.driver.is_empty() {
             return Err(Error::new(
                 failed_precondition(),

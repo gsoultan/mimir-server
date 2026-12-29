@@ -362,12 +362,9 @@ impl Accounts {
     }
 
     fn secrets(&self) -> Result<&SecretBox> {
-        self.secrets.as_ref().ok_or_else(|| {
-            internal(
-                "two-step verification",
-                "no secret key: start the Go server once to make it",
-            )
-        })
+        self.secrets
+            .as_ref()
+            .ok_or_else(|| internal("two-step verification", "no secret key"))
     }
 
     /// Records an event, logging rather than failing: the action already

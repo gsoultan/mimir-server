@@ -23,7 +23,6 @@ use mimir_visits::plan::{
 };
 
 use super::making::{told, Halt, Making, Progress, Ready};
-use super::partners::Fallback;
 use super::reading::{write_csv, Fetch};
 use super::records::capital;
 use super::service::Visits;
@@ -152,7 +151,6 @@ impl Visits {
 
     /// Go's `runVisitPlan` up to its end: the claimed plan made.
     async fn make_claimed(&self, plan: &tables::VisitPlan) -> Result<Outcome, Halt> {
-        let to = Fallback::None;
         let settings = Settings::from_json(&plan.settings);
         let (customers, salespeople) = self.plan_rows(plan, &settings).await?;
         let mut job = Making {
@@ -184,14 +182,14 @@ impl Visits {
                     "Something went wrong reading the visit forecast.".to_owned()
                 })?
                 .ok_or_else(|| "The visit forecast was deleted.".to_owned())?;
-            job.forecast = Some(self.ready(to, &db, fc).await??);
+            job.forecast = Some(self.ready(&db, fc).await??);
         }
         drop(db);
         job.days_off = self
             .plan_days_off(plan, &settings, job.forecast.as_ref())
             .await?;
         job.settings = settings;
-        self.make_plan(to, job, &Progress::of(self, &plan.id)).await
+        self.make_plan(job, &Progress::of(self, &plan.id)).await
     }
 
     /// The plan's connection string, opened.
@@ -214,10 +212,7 @@ impl Visits {
         most: usize,
     ) -> Result<Vec<u8>, Halt> {
         let dsn = self.plan_dsn(plan)?;
-        match self
-            .run_query(Fallback::None, &plan.driver, &dsn, query, most)
-            .await?
-        {
+        match self.run_query(&plan.driver, &dsn, query, most).await? {
             Fetch::Rows((columns, rows)) => {
                 Ok(files::aside(move || write_csv(&columns, &rows)).await)
             }
@@ -301,7 +296,7 @@ impl Visits {
             }
             FROM_UPLOAD => Ok(settings.days_off.clone()),
             // A plan with no days off of its own takes the company's.
-            _ => Ok(self.company_days_off(Fallback::None).await?),
+            _ => Ok(self.company_days_off().await?),
         }
     }
 

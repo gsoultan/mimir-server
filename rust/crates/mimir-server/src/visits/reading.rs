@@ -20,7 +20,6 @@ use serde_json::Value;
 
 use super::forecast::{self, History, MAX_PROMOS};
 use super::history::{self, Spec};
-use super::partners::Fallback;
 use super::records::{self, capital, PLAINLY};
 use super::results::{self, Person};
 use super::sampling::{queries, Queried, Source};
@@ -100,23 +99,6 @@ pub(super) fn look_of(fc: &tables::VisitForecast) -> forecast::Look {
         recent: fc.recent_days,
         longer: fc.longer_days,
         average: fc.average_days,
-    }
-}
-
-impl Visits {
-    /// Leaves tables that aren't UTF-8 to the Go server where there is one,
-    /// which reads them byte by byte. On its own, this server reads them
-    /// with the letters it can't read replaced, as it reads any table.
-    pub(super) fn check_letters<'a>(
-        &self,
-        to: Fallback<'_>,
-        tables: impl IntoIterator<Item = &'a [u8]>,
-    ) -> Result<()> {
-        let mut tables = tables.into_iter();
-        if self.partners.is_some() || tables.all(|b| std::str::from_utf8(b).is_ok()) {
-            return Ok(());
-        }
-        Err(to.pass("A table that isn't UTF-8 is read by the Go server."))
     }
 }
 
@@ -215,7 +197,7 @@ impl Visits {
         let secrets = self
             .secrets
             .as_ref()
-            .ok_or_else(|| internal("connections", "no secret key yet: the Go server makes it"))?;
+            .ok_or_else(|| internal("connections", "no secret key"))?;
         let db = self.db().await?;
         let saved = match saved::get(&db, secrets, &c.connection_id).await? {
             Some(s) if s.team_id == p.team() => s,
@@ -239,7 +221,6 @@ impl Visits {
     /// A database this server doesn't read is passed to the Go server.
     pub(super) async fn run_query(
         &self,
-        to: Fallback<'_>,
         driver: &str,
         dsn: &str,
         query: &str,
@@ -250,7 +231,7 @@ impl Visits {
             Ok(r) => Ok(Fetch::Rows((r.columns, r.rows))),
             Err(source::Failure::Bad(msg)) => Ok(Fetch::Failed(msg)),
             Err(source::Failure::TimedOut) => Ok(Fetch::Failed("context deadline exceeded".into())),
-            Err(source::Failure::NotHere(why)) => Err(to.pass(&format!(
+            Err(source::Failure::NotHere(why)) => Err(invalid(&format!(
                 "Reading this database isn't served here yet ({why})."
             ))),
         }
@@ -259,14 +240,13 @@ impl Visits {
     /// Go's `fetchUpTo`: a query's first `limit` rows.
     pub(super) async fn fetch_up_to(
         &self,
-        to: Fallback<'_>,
         conn: &pb::Connection,
         query: &str,
         limit: usize,
     ) -> Result<Rows> {
         let dsn = conn.dsn.trim();
         self.conns.check_source(&conn.driver, dsn)?;
-        match self.run_query(to, &conn.driver, dsn, query, limit).await? {
+        match self.run_query(&conn.driver, dsn, query, limit).await? {
             Fetch::Rows(r) => Ok(r),
             Fetch::Failed(msg) => Err(invalid(msg)),
         }
@@ -274,7 +254,7 @@ impl Visits {
 
     /// Go's `companyDaysOffNow`: the company's days off for a forecast
     /// without its own; none when they aren't set or can't be read.
-    pub(super) async fn company_days_off(&self, to: Fallback<'_>) -> Result<Vec<DayOff>> {
+    pub(super) async fn company_days_off(&self) -> Result<Vec<DayOff>> {
         let db = self.db().await?;
         let Ok(raw) = crate::settings::store::get(&db, None, KEY_COMPANY_DAYS_OFF).await else {
             return Ok(Vec::new());
@@ -302,7 +282,7 @@ impl Visits {
                 drop(db);
                 let (driver, dsn) = conns::source(&conn.kind, &conn.settings, &conn.secret);
                 match self
-                    .run_query(to, &driver, &dsn, &c.query, MAX_DAYS_OFF)
+                    .run_query(&driver, &dsn, &c.query, MAX_DAYS_OFF)
                     .await?
                 {
                     Fetch::Rows((cols, rows)) => write_csv(&cols, &rows),
@@ -319,7 +299,6 @@ impl Visits {
     /// off; or why they can't be read, for people.
     pub(super) async fn forecast_history(
         &self,
-        to: Fallback<'_>,
         fc: &tables::VisitForecast,
     ) -> Result<std::result::Result<History, String>> {
         if from_history(fc) {
@@ -348,7 +327,7 @@ impl Visits {
                 dsn: &dsn,
             };
             match self
-                .fetch_orders(to, src, &fc.orders_query, &fc.visits_query)
+                .fetch_orders(src, &fc.orders_query, &fc.visits_query)
                 .await?
             {
                 Ok(o) => {
@@ -364,7 +343,7 @@ impl Visits {
             }
             if !fc.promos_query.is_empty() {
                 match self
-                    .run_query(to, &fc.driver, &dsn, &fc.promos_query, MAX_PROMOS)
+                    .run_query(&fc.driver, &dsn, &fc.promos_query, MAX_PROMOS)
                     .await?
                 {
                     Fetch::Rows((cols, rows)) => promos = write_csv(&cols, &rows),
@@ -375,7 +354,7 @@ impl Visits {
             }
             if !fc.days_off_query.is_empty() {
                 match self
-                    .run_query(to, &fc.driver, &dsn, &fc.days_off_query, MAX_DAYS_OFF)
+                    .run_query(&fc.driver, &dsn, &fc.days_off_query, MAX_DAYS_OFF)
                     .await?
                 {
                     Fetch::Rows((cols, rows)) => days_off = write_csv(&cols, &rows),
@@ -392,7 +371,7 @@ impl Visits {
             days_off,
         });
         let asked = !fc.days_off_query.is_empty();
-        self.read_given(to, fc, &given, sampled, asked).await
+        self.read_given(fc, &given, sampled, asked).await
     }
 
     /// Reads a forecast's tables as `fc` says to; or why they can't be
@@ -400,13 +379,11 @@ impl Visits {
     /// that none is a list of none rather than the company's.
     pub(super) async fn read_given(
         &self,
-        to: Fallback<'_>,
         fc: &tables::VisitForecast,
         given: &Arc<Given>,
         sampled: Option<forecast::Sampled>,
         asked: bool,
     ) -> Result<std::result::Result<History, String>> {
-        self.check_letters(to, given.all())?;
         let (tables, months) = (given.clone(), fc.history_months);
         let read = files::work(given.len(), move || {
             read_forecast(&tables.orders, &tables.visits, &tables.promos, months)
@@ -418,7 +395,7 @@ impl Visits {
         h.look = look_of(fc);
         h.sampled = sampled;
         let company = if given.days_off.is_empty() && !asked {
-            self.company_days_off(to).await?
+            self.company_days_off().await?
         } else {
             Vec::new()
         };
@@ -443,7 +420,7 @@ impl Visits {
         let db = self.db().await?;
         let fc = self.forecast_for(&db, p, &req.forecast_id).await?;
         drop(db);
-        let h = match self.forecast_history(Fallback::Go(&ctx), &fc).await? {
+        let h = match self.forecast_history(&fc).await? {
             Ok(h) => h,
             Err(why) => return Err(Error::new(failed_precondition(), why)),
         };
@@ -456,11 +433,10 @@ impl Visits {
     /// forecast that is there: its visits against the forecast's orders.
     pub(super) async fn plan_results(
         &self,
-        to: Fallback<'_>,
         plan: &tables::VisitPlan,
         fc: &tables::VisitForecast,
     ) -> Result<pb::VisitPlanResults> {
-        let h = match self.forecast_history(to, fc).await? {
+        let h = match self.forecast_history(fc).await? {
             Ok(h) => h,
             Err(why) => {
                 return Ok(pb::VisitPlanResults {
@@ -497,7 +473,6 @@ impl Visits {
         req: pb::PeekHistoryRequest,
     ) -> Result<pb::PeekHistoryResponse> {
         let p = caller(&ctx)?;
-        self.check_letters(Fallback::Go(&ctx), req.csvs.iter().map(Vec::as_slice))?;
         let n = req.csvs.len().max(req.queries.len());
         if n == 0 || n > MAX_LOGS + 1 {
             return Err(invalid(format!(
@@ -516,9 +491,7 @@ impl Visits {
                 if !p.can(DATABASE_QUERY) {
                     return Err(only_admins());
                 }
-                let (cols, mut rows) = self
-                    .fetch_up_to(Fallback::Go(&ctx), c, q, PEEK_ROWS)
-                    .await?;
+                let (cols, mut rows) = self.fetch_up_to(c, q, PEEK_ROWS).await?;
                 let b = write_csv(&cols, &rows);
                 if let Ok((_, tidied)) = daysoff::read_csv(&tidy::read(&b, true, &[]).csv) {
                     rows = tidied;
@@ -536,7 +509,6 @@ impl Visits {
     /// each one's query, the queries first.
     pub(super) async fn history_tables(
         &self,
-        to: Fallback<'_>,
         p: &Principal,
         spec: &Spec,
         csvs: &[Vec<u8>],
@@ -559,7 +531,7 @@ impl Visits {
                 dsn,
             };
             read = self
-                .sample_history(to, src, spec)
+                .sample_history(src, spec)
                 .await?
                 .map_err(|(_, why)| invalid(why))?;
         }
@@ -575,21 +547,12 @@ impl Visits {
         req: pb::CheckHistoryRequest,
     ) -> Result<pb::CheckHistoryResponse> {
         let p = caller(&ctx)?;
-        let logs = req.log_csvs.iter().map(Vec::as_slice);
-        self.check_letters(Fallback::Go(&ctx), logs.chain([&req.details_csv[..]]))?;
         let spec = spec_of(req.spec.as_ref())?;
         let months = i64::from(req.history_months);
         check_history_months(months)?;
         let conn = self.use_connection(p, req.connection.as_ref()).await?;
         let (logs, det) = self
-            .history_tables(
-                Fallback::Go(&ctx),
-                p,
-                &spec,
-                &req.log_csvs,
-                &req.details_csv,
-                conn.as_ref(),
-            )
+            .history_tables(p, &spec, &req.log_csvs, &req.details_csv, conn.as_ref())
             .await?;
         let size = logs.iter().map(Vec::len).sum::<usize>() + det.len();
         files::work(size, move || {

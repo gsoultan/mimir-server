@@ -575,10 +575,7 @@ impl Datasets {
             Some(secrets) => secrets
                 .open(&d.dsn, &format!("datasets.dsn:{}", d.id))
                 .map_err(|e| internal("dataset connection", e)),
-            None => Err(internal(
-                "dataset connection",
-                "no secret key: start the Go server once to make it",
-            )),
+            None => Err(internal("dataset connection", "no secret key")),
         }
     }
 
@@ -591,10 +588,7 @@ impl Datasets {
             Some(secrets) => secrets
                 .seal(dsn, &format!("datasets.dsn:{id}"))
                 .map_err(|e| internal("dataset connection", e)),
-            None => Err(internal(
-                "dataset connection",
-                "no secret key: start the Go server once to make it",
-            )),
+            None => Err(internal("dataset connection", "no secret key")),
         }
     }
 

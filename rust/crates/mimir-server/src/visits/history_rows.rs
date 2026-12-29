@@ -16,7 +16,6 @@ use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
 use tables::{Dataset, VisitForecast as Forecast};
 
-use super::partners::Fallback;
 use super::records::{self, capital};
 use super::service::Visits;
 use super::teaching::{cant, dataset_of, describe_examples, HISTORY_TAUGHT};
@@ -197,7 +196,6 @@ impl Visits {
     /// dataset again from that history, without teaching the model.
     pub(crate) async fn refresh_history_dataset(
         &self,
-        to: Fallback<'_>,
         db: &AsyncPgDb,
         d: &Dataset,
     ) -> Result<Dataset> {
@@ -207,7 +205,7 @@ impl Visits {
                     .to_owned(),
             ));
         };
-        let (h, _) = self.model_history(to, &fc).await?.map_err(cant)?;
+        let (h, _) = self.model_history(&fc).await?.map_err(cant)?;
         let today = example::today();
         let (t, csv) = files::aside(move || rows(&h, today)).await.map_err(cant)?;
         let out = self.save_history_rows(db, &fc, &t, csv).await?;

@@ -20,8 +20,6 @@ pub enum Found {
     Zone(Zone),
     /// Go's LoadLocation refuses the name.
     Unknown,
-    /// This host can't tell: no file for it here.
-    Elsewhere,
 }
 
 /// Go's `platformZoneSources`.
@@ -45,16 +43,13 @@ pub fn find(name: &str) -> Found {
         return Found::Zone(Zone::utc());
     }
     if name == "Local" {
-        return Found::Elsewhere; // the Go server's own zone
+        return Found::Zone(Zone::here());
     }
     if dot_dot(name) || name.starts_with('/') || name.starts_with('\\') {
         return Found::Unknown;
     }
     let mut dirs: Vec<String> = Vec::new();
     if let Ok(z) = std::env::var("ZONEINFO") {
-        if z.ends_with(".zip") {
-            return Found::Elsewhere;
-        }
         dirs.push(format!("{}/", z.trim_end_matches('/')));
     }
     dirs.extend(SOURCES.iter().map(|s| (*s).to_owned()));
@@ -65,7 +60,7 @@ pub fn find(name: &str) -> Found {
             return parse(&b).map_or(Found::Unknown, Found::Zone);
         }
     }
-    // No file on this host: the copy the server carries, as Go's does.
+    // No file on this host: the copy the server carries.
     jiff_tzdb::get(name)
         .and_then(|(_, b)| parse(b))
         .map_or(Found::Unknown, Found::Zone)
@@ -504,7 +499,7 @@ mod tests {
     fn knows_names_as_go_does() {
         assert!(matches!(find(""), Found::Zone(_)));
         assert!(matches!(find("../etc/passwd"), Found::Unknown));
-        assert!(matches!(find("Local"), Found::Elsewhere));
+        assert!(matches!(find("Local"), Found::Zone(_)));
         assert!(matches!(find("Nowhere/Atall"), Found::Unknown));
     }
 

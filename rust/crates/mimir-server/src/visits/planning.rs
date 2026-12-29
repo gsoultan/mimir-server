@@ -28,7 +28,6 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::making::{ranker, reader, Halt, Making, Progress, Ready};
 use super::offers::{MAX_KM, SCOPE_BRANCH, SCOPE_NEAR};
-use super::partners::Fallback;
 use super::reading::{only_admins, write_csv, MAX_CSV_BYTES};
 use super::records::capital;
 use super::service::{
@@ -238,7 +237,6 @@ impl Visits {
     /// solution or a model, or none of them.
     async fn ranked_by(
         &self,
-        ctx: &Ctx,
         p: &Principal,
         msg: &pb::VisitPlanSettings,
         src: &mut Sources,
@@ -254,7 +252,7 @@ impl Visits {
                 return Err(invalid(format!("{} is one model taught from orders, not an order forecast. Ask it in a solution, and rank by the solution.", fc.name)));
             }
             set.forecast_id = fc.id.clone();
-            let ready = self.ready(Fallback::Go(ctx), &db, fc).await?;
+            let ready = self.ready(&db, fc).await?;
             src.making.forecast =
                 Some(ready.map_err(|why| Error::new(failed_precondition(), why))?);
         }
@@ -292,23 +290,14 @@ impl Visits {
 
     /// Go's `fetchRows`: the rows a query on a database people connected
     /// gives, one more than `most` so that too many show.
-    async fn rows_of(
-        &self,
-        ctx: &Ctx,
-        conn: &pb::Connection,
-        query: &str,
-        most: usize,
-    ) -> Result<Vec<u8>> {
-        let (columns, rows) = self
-            .fetch_up_to(Fallback::Go(ctx), conn, query, most + 1)
-            .await?;
+    async fn rows_of(&self, conn: &pb::Connection, query: &str, most: usize) -> Result<Vec<u8>> {
+        let (columns, rows) = self.fetch_up_to(conn, query, most + 1).await?;
         Ok(files::aside(move || write_csv(&columns, &rows)).await)
     }
 
     /// The customers a request gives: a file, a query or a dataset.
     async fn customers_of(
         &self,
-        ctx: &Ctx,
         p: &Principal,
         msg: &mut pb::VisitPlanSettings,
         conn: Option<&pb::Connection>,
@@ -323,7 +312,7 @@ impl Visits {
             src.making.customers = std::mem::take(&mut msg.customers_csv);
             src.source = "the uploaded file".into();
         } else if let (false, Some(conn)) = (query.is_empty(), conn) {
-            src.making.customers = self.rows_of(ctx, conn, query, most).await?;
+            src.making.customers = self.rows_of(conn, query, most).await?;
             src.source = format!("{} query", conn.driver);
             read_from(&mut src.plan, conn);
             src.plan.customers_query = query.to_owned();
@@ -347,7 +336,7 @@ impl Visits {
                 "{n} customers; at most {most} can be planned here."
             )));
         }
-        self.check_letters(Fallback::Go(ctx), [&src.making.customers[..]])
+        Ok(())
     }
 
     /// How many rows a table has under its header.
@@ -373,7 +362,6 @@ impl Visits {
     /// The salespeople a request gives: a list, a file or a query.
     async fn salespeople_of(
         &self,
-        ctx: &Ctx,
         msg: &mut pb::VisitPlanSettings,
         conn: Option<&pb::Connection>,
         most: usize,
@@ -393,14 +381,13 @@ impl Visits {
                 std::mem::take(&mut msg.salespeople_csv)
             } else {
                 let conn = conn.ok_or_else(|| invalid("Pick the database to query."))?;
-                let rows = self.rows_of(ctx, conn, query, most).await?;
+                let rows = self.rows_of(conn, query, most).await?;
                 src.plan.salespeople_query = query.to_owned();
                 if src.plan.driver.is_empty() {
                     read_from(&mut src.plan, conn);
                 }
                 rows
             };
-            self.check_letters(Fallback::Go(ctx), [&table[..]])?;
             let (people, table) =
                 files::work(table.len(), move || (read_salespeople(&table), table)).await;
             src.making.salespeople = people.map_err(invalid)?;
@@ -413,16 +400,13 @@ impl Visits {
     /// fetching its rows. `most` bounds the customers and the salespeople.
     async fn plan_settings(
         &self,
-        ctx: &Ctx,
         p: &Principal,
         msg: Option<pb::VisitPlanSettings>,
         most: (usize, usize),
     ) -> Result<Sources> {
         let mut msg = msg.ok_or_else(|| invalid("Say how to make the plan."))?;
         let settings = settings_of(&msg)?;
-        let zone = self
-            .plan_zone(Fallback::Go(ctx), &settings.time_zone)
-            .map_err(answer)?;
+        let zone = self.plan_zone(&settings.time_zone).map_err(answer)?;
         plan_dates(&settings, zone.day(chrono::Utc::now())).map_err(invalid)?;
         let mut src = Sources {
             plan: plan_store::blank(),
@@ -433,7 +417,7 @@ impl Visits {
             keep_salespeople: None,
             source: String::new(),
         };
-        self.ranked_by(ctx, p, &msg, &mut src).await?;
+        self.ranked_by(p, &msg, &mut src).await?;
         let conn = self.use_connection(p, msg.connection.as_ref()).await?;
         let queries = !msg.customers_query.trim().is_empty();
         let people_query = !msg.salespeople_query.trim().is_empty();
@@ -454,7 +438,7 @@ impl Visits {
         if conn.is_some() && !p.can(DATABASE_QUERY) {
             return Err(only_admins());
         }
-        self.customers_of(ctx, p, &mut msg, conn.as_ref(), most.0, &mut src)
+        self.customers_of(p, &mut msg, conn.as_ref(), most.0, &mut src)
             .await?;
         if given([
             !msg.salespeople.is_empty(),
@@ -466,7 +450,7 @@ impl Visits {
                 "Give the salespeople one way: a list, a CSV file or a database query.",
             ));
         }
-        self.salespeople_of(ctx, &mut msg, conn.as_ref(), most.1, &mut src)
+        self.salespeople_of(&mut msg, conn.as_ref(), most.1, &mut src)
             .await?;
         let making = &src.making;
         let head = Table::read(first_lines(&making.customers, 2)).map_err(invalid)?;
@@ -479,7 +463,7 @@ impl Visits {
             making.forecast.is_some(),
         )
         .map_err(invalid)?;
-        self.days_off_of(ctx, &msg, conn.as_ref(), &mut src.making)
+        self.days_off_of(&msg, conn.as_ref(), &mut src.making)
             .await?;
         Ok(src)
     }
@@ -488,16 +472,12 @@ impl Visits {
     /// once to check them.
     async fn days_off_of(
         &self,
-        ctx: &Ctx,
         msg: &pb::VisitPlanSettings,
         conn: Option<&pb::Connection>,
         making: &mut Making,
     ) -> Result<()> {
         let from = msg.days_off_from.trim();
-        let list = |b: &[u8]| {
-            self.check_letters(Fallback::Go(ctx), [b])?;
-            forecast::read_days_off(b).map_err(|e| invalid(capital(&e) + "."))
-        };
+        let list = |b: &[u8]| forecast::read_days_off(b).map_err(|e| invalid(capital(&e) + "."));
         making.days_off = match from {
             "" => return Ok(()),
             FROM_FORECAST => forecasts_days_off(making.forecast.as_ref())?,
@@ -507,7 +487,7 @@ impl Visits {
                     return Err(invalid("Write the days off query."));
                 }
                 let conn = conn.ok_or_else(|| invalid("Read the days off from the same database as the customers, or upload them as a file."))?;
-                let rows = self.rows_of(ctx, conn, query, MAX_DAYS_OFF).await?;
+                let rows = self.rows_of(conn, query, MAX_DAYS_OFF).await?;
                 making.settings.days_off_query = query.to_owned();
                 list(&rows)?
             }
@@ -537,16 +517,16 @@ impl Visits {
     ) -> Result<pb::SimulateVisitPlanResponse> {
         let p = caller(&ctx)?;
         if req.settings.as_ref().is_some_and(asks) {
-            self.partners(Fallback::Go(&ctx))?;
+            self.partners()?;
         }
         let most = (SIMULATE_CUSTOMERS, SIMULATE_SALESPEOPLE);
-        let src = self.plan_settings(&ctx, p, req.settings, most).await?;
+        let src = self.plan_settings(p, req.settings, most).await?;
         let mut plan = src.plan;
         plan.settings = src.making.settings.to_json();
         let model = src.making.model.as_ref().map(|m| m.name.clone());
         let solution = src.making.solution.as_ref().map(|s| s.row.name.clone());
         let Outcome { summary, people } = self
-            .make_plan(Fallback::Go(&ctx), src.making, &Progress::none())
+            .make_plan(src.making, &Progress::none())
             .await
             .map_err(answer)?;
         plan.status = store::JOB_SUCCEEDED;
@@ -572,9 +552,9 @@ impl Visits {
         req: pb::CreateVisitPlanRequest,
     ) -> Result<pb::CreateVisitPlanResponse> {
         let p = caller(&ctx)?;
-        let partners = self.partners(Fallback::Go(&ctx))?;
+        let partners = self.partners()?;
         let most = (MAX_CUSTOMERS, MAX_SALESPEOPLE);
-        let src = self.plan_settings(&ctx, p, req.settings, most).await?;
+        let src = self.plan_settings(p, req.settings, most).await?;
         let set = &src.making.settings;
         let mut plan = src.plan;
         plan.settings = set.to_json();
@@ -617,7 +597,7 @@ impl Visits {
         }
         self.secrets
             .as_ref()
-            .ok_or_else(|| internal("connections", "no secret key yet: the Go server makes it"))?
+            .ok_or_else(|| internal("connections", "no secret key"))?
             .seal(dsn, context)
             .map_err(|e| internal("seal connection string", format!("{e:?}")))
     }
@@ -637,7 +617,7 @@ impl Visits {
         req: pb::RunVisitPlanRequest,
     ) -> Result<pb::RunVisitPlanResponse> {
         let p = caller(&ctx)?;
-        let partners = self.partners(Fallback::Go(&ctx))?;
+        let partners = self.partners()?;
         let db = self.db().await?;
         let plan = self.plan_for(&db, p, &req.id).await?;
         if !plan_store::requeue(&db, &plan.id).await? {

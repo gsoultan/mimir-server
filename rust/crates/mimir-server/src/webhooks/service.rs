@@ -135,12 +135,10 @@ impl Webhooks {
     ) -> Result<pb::CreateWebhookResponse> {
         let p = caller(&ctx)?;
         let (name, url, events) = self.clean(&req.name, &req.url, &req.events)?;
-        let box_ = self.secrets.as_ref().ok_or_else(|| {
-            internal(
-                "webhook secret",
-                "no secret key: start the Go server once to make it",
-            )
-        })?;
+        let box_ = self
+            .secrets
+            .as_ref()
+            .ok_or_else(|| internal("webhook secret", "no secret key"))?;
         let (secret, _) =
             password::new_token("whsec_").ok_or_else(|| internal("webhook", "no randomness"))?;
         let db = self.db().await?;

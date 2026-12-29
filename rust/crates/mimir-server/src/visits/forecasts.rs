@@ -23,7 +23,7 @@ use tables::VisitForecast as Forecast;
 use super::forecast::{self, History, Sampled, MAX_PROMOS, MAX_WINDOW};
 use super::forecast_store::{self, blank, Upload};
 use super::history::Spec;
-use super::partners::{Fallback, Partners};
+use super::partners::Partners;
 use super::reading::{
     check_history_months, look_of, only_admins, spec_of, too_big, write_csv, Given, MAX_CSV_BYTES,
 };
@@ -175,12 +175,9 @@ impl Visits {
         mut req: pb::CreateVisitForecastRequest,
     ) -> Result<pb::CreateVisitForecastResponse> {
         let p = caller(&ctx)?;
-        let partners = req
-            .teach
-            .then(|| self.partners(Fallback::Go(&ctx)))
-            .transpose()?;
+        let partners = req.teach.then(|| self.partners()).transpose()?;
         let fc = if req.history.is_some() {
-            self.create_history_model(&ctx, p, partners, req).await?
+            self.create_history_model(p, partners, req).await?
         } else {
             let name = name_or("forecast", &req.name, usual_name(&req.question))?;
             let conn = self.use_connection(p, req.connection.as_ref()).await?;
@@ -196,7 +193,7 @@ impl Visits {
             fc.ahead_days = i64::from(req.ahead_days);
             check_look(&fc)?;
             check_history_months(fc.history_months)?;
-            self.create_from_orders(&ctx, p, (fc, conn), partners, req)
+            self.create_from_orders(p, (fc, conn), partners, req)
                 .await?
         };
         let db = self.db().await?;
@@ -209,19 +206,17 @@ impl Visits {
     /// when asked and its orders do.
     async fn create_from_orders(
         &self,
-        ctx: &Ctx,
         p: &Principal,
         (mut fc, conn): (Forecast, Option<pb::Connection>),
         partners: Option<Rc<Partners>>,
         req: pb::CreateVisitForecastRequest,
     ) -> Result<Forecast> {
-        let to = Fallback::Go(ctx);
         let asked = !req.days_off_query.trim().is_empty();
-        let rows = self.forecast_rows(to, p, &mut fc, conn, req).await?;
+        let rows = self.forecast_rows(p, &mut fc, conn, req).await?;
         let mut uploads = rows.uploads;
         let given = Arc::new(rows.given);
         let h = self
-            .read_given(to, &fc, &given, rows.sampled, asked)
+            .read_given(&fc, &given, rows.sampled, asked)
             .await?
             .map_err(invalid)?;
         let (h, found) = find(h).await;
@@ -253,7 +248,6 @@ impl Visits {
     /// queries, which `fc` then keeps.
     async fn forecast_rows(
         &self,
-        to: Fallback<'_>,
         p: &Principal,
         fc: &mut Forecast,
         conn: Option<pb::Connection>,
@@ -296,7 +290,7 @@ impl Visits {
             fc.visits_query = vq;
             fc.promos_query = pq.clone();
             fc.days_off_query = dq.clone();
-            self.query_rows(to, p, fc, c, &mut out).await?;
+            self.query_rows(p, fc, c, &mut out).await?;
         } else {
             return Err(invalid("Give the orders: a CSV file or a database query."));
         }
@@ -324,7 +318,6 @@ impl Visits {
     /// keeps.
     async fn query_rows(
         &self,
-        to: Fallback<'_>,
         p: &Principal,
         fc: &mut Forecast,
         c: &pb::Connection,
@@ -340,7 +333,7 @@ impl Visits {
             dsn,
         };
         let read = self
-            .fetch_orders(to, src, &fc.orders_query, &fc.visits_query)
+            .fetch_orders(src, &fc.orders_query, &fc.visits_query)
             .await?
             .map_err(invalid)?;
         out.given.orders = read.orders;
@@ -351,7 +344,7 @@ impl Visits {
             (&fc.days_off_query, MAX_DAYS_OFF, &mut out.given.days_off),
         ] {
             if !q.is_empty() {
-                let (columns, rows) = self.fetch_up_to(to, c, q, most + 1).await?;
+                let (columns, rows) = self.fetch_up_to(c, q, most + 1).await?;
                 *table = files::aside(move || write_csv(&columns, &rows)).await;
             }
         }
@@ -377,17 +370,14 @@ impl Visits {
     /// it.
     async fn create_history_model(
         &self,
-        ctx: &Ctx,
         p: &Principal,
         partners: Option<Rc<Partners>>,
         mut req: pb::CreateVisitForecastRequest,
     ) -> Result<Forecast> {
-        let to = Fallback::Go(ctx);
         let (logs, details) = (
             std::mem::take(&mut req.log_csvs),
             std::mem::take(&mut req.details_csv),
         );
-        self.check_letters(to, logs.iter().map(Vec::as_slice).chain([&details[..]]))?;
         let spec = spec_of(req.history.as_ref())?;
         let first = spec.logs.first().cloned().unwrap_or_default();
         let named = match first.name.as_str() {
@@ -410,7 +400,7 @@ impl Visits {
         fc.ahead_days = spec.question.ahead;
         check_history_months(fc.history_months)?;
         let (logs, details) = self
-            .history_tables(to, p, &spec, &logs, &details, conn.as_ref())
+            .history_tables(p, &spec, &logs, &details, conn.as_ref())
             .await?;
         let by_query = spec.logs.iter().any(|l| !l.query.is_empty());
         let details_by_query = spec.details.as_ref().is_some_and(|d| !d.query.is_empty());
@@ -453,12 +443,11 @@ impl Visits {
         let months = i64::from(req.history_months);
         check_history_months(months)?;
         fc.history_months = months;
-        let to = Fallback::Go(&ctx);
         let found = if from_history(&fc) {
-            let (_, found) = self.model_history(to, &fc).await?.map_err(cant)?;
+            let (_, found) = self.model_history(&fc).await?.map_err(cant)?;
             found.to_json(None)
         } else {
-            let h = self.forecast_history(to, &fc).await?.map_err(cant)?;
+            let h = self.forecast_history(&fc).await?.map_err(cant)?;
             find(h).await.1.to_json(0, 0.0)
         };
         forecast_store::set_history(&db, &fc.id, months, found).await?;
@@ -484,10 +473,7 @@ impl Visits {
         req: pb::RenewVisitForecastRequest,
     ) -> Result<pb::RenewVisitForecastResponse> {
         let p = caller(&ctx)?;
-        let partners = req
-            .teach
-            .then(|| self.partners(Fallback::Go(&ctx)))
-            .transpose()?;
+        let partners = req.teach.then(|| self.partners()).transpose()?;
         let db = self.db().await?;
         let fc = self.forecast_for(&db, p, &req.id).await?;
         can_renew(&fc, &req)?;
@@ -500,13 +486,11 @@ impl Visits {
             promos: tidied(req.promos_csv).await,
             days_off: req.days_off_csv,
         };
-        let to = Fallback::Go(&ctx);
-        self.check_letters(to, given.all())?;
         if !given.promos.is_empty() {
             forecast::read_promos(&given.promos)
                 .map_err(|e| invalid(format!("{}.", capital(&e))))?;
         }
-        let h = self.renewed(&fc, given, to).await?;
+        let h = self.renewed(&fc, given).await?;
         let (h, found) = find(h).await;
         forecast_store::set_findings(&db, &fc.id, found.to_json(0, 0.0)).await?;
         self.record
@@ -526,7 +510,7 @@ impl Visits {
     /// Keeps a forecast's newer files and reads its history with them. The
     /// lists are kept first, as Go does: whatever is then passed to the Go
     /// server keeps the same ones again.
-    async fn renewed(&self, fc: &Forecast, given: Given, to: Fallback<'_>) -> Result<History> {
+    async fn renewed(&self, fc: &Forecast, given: Given) -> Result<History> {
         let id = &fc.id;
         let lists_only = given.orders.is_empty() && given.visits.is_empty();
         let list = |what: &str, b: &Vec<u8>| (!b.is_empty()).then(|| (what.to_owned(), b.clone()));
@@ -536,7 +520,7 @@ impl Visits {
             let lists = [days_off, promos].into_iter().flatten().collect();
             forecast_store::keep(&self.data, id, lists).await?;
             // The history as it is, with the new lists.
-            return self.forecast_history(to, fc).await?.map_err(cant);
+            return self.forecast_history(fc).await?.map_err(cant);
         }
         forecast_store::keep(&self.data, id, days_off.into_iter().collect()).await?;
         let mut newer: Vec<Upload> = Vec::with_capacity(3);
@@ -559,7 +543,7 @@ impl Visits {
             days_off: or_kept(given.days_off, "daysoff").await,
         });
         let h = self
-            .read_given(to, fc, &read, None, false)
+            .read_given(fc, &read, None, false)
             .await?
             .map_err(invalid)?;
         forecast_store::keep(&self.data, id, newer).await?;
@@ -580,7 +564,7 @@ impl Visits {
         let fc = self.forecast_for(&db, p, &req.id).await?;
         let models = self.forecast_models(&db, &fc).await;
         if !models.is_empty() {
-            self.partners(Fallback::Go(&ctx))?;
+            self.partners()?;
         }
         if !store::delete_forecast(&db, &self.data, &fc.id).await? {
             return Err(no_forecast());

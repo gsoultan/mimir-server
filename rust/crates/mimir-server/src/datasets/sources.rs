@@ -304,12 +304,10 @@ impl Datasets {
             .all_async(&db)
             .await
             .map_err(db_err("list models"))?;
-        let secrets = self.secrets.as_ref().ok_or_else(|| {
-            internal(
-                "connection secret",
-                "no secret key: start the Go server once to make it",
-            )
-        })?;
+        let secrets = self
+            .secrets
+            .as_ref()
+            .ok_or_else(|| internal("connection secret", "no secret key"))?;
         let saved: HashMap<String, crate::connections::store::Connection> =
             crate::connections::store::list(&db, secrets, p.team())
                 .await?

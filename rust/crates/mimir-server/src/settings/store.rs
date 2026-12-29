@@ -28,10 +28,7 @@ pub fn context(key: &str) -> String {
 }
 
 fn no_key() -> Error {
-    internal(
-        "settings",
-        "no secret key yet: the Go server makes it on its first start",
-    )
+    internal("settings", "no secret key")
 }
 
 fn open(secrets: Option<&SecretBox>, key: &str, value: String) -> Result<String, Error> {

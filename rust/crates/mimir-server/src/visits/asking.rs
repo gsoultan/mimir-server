@@ -30,7 +30,6 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::forecast::History;
 use super::making::{ranker, CHUNK};
-use super::partners::Fallback;
 use super::service::{from_history, ready, Visits};
 use super::teaching::{QUESTION_AMOUNT, QUESTION_CHANCE};
 use super::{daysoff, example, records, store};
@@ -247,9 +246,8 @@ impl Visits {
             },
         };
         // The history is read here or nowhere.
-        let to = Fallback::None;
         if from_history(&fc) {
-            let read = self.model_history(to, &fc).await;
+            let read = self.model_history(&fc).await;
             let (h, _) = read.map_err(|e| e.message)??;
             return Ok(ReadyForecast {
                 ahead: h.spec.question.ahead,
@@ -257,7 +255,7 @@ impl Visits {
                 models,
             });
         }
-        let read = self.forecast_history(to, &fc).await;
+        let read = self.forecast_history(&fc).await;
         Ok(ReadyForecast {
             ahead: if single { fc.ahead_days } else { 0 },
             known: Known::Orders(Box::new(read.map_err(|e| e.message)??)),

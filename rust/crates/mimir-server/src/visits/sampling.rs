@@ -18,8 +18,7 @@ use mimir_visits::sample::{self, Columns, Part, Plan, Report, Sampler};
 
 use super::forecast::{order_columns, visit_columns};
 use super::history::Spec;
-use super::partners::Fallback;
-use super::service::Visits;
+use super::service::{invalid, Visits};
 use crate::connections::{fetch, own, source};
 use crate::datasets;
 use crate::files;
@@ -143,13 +142,7 @@ pub struct Queried {
 impl Visits {
     /// Reads a query and keeps the rows `plan` picks; or gives the
     /// database's reason why not. Go's `sample.Fetch`.
-    async fn sample(
-        &self,
-        to: Fallback<'_>,
-        src: Source<'_>,
-        query: &str,
-        plan: Plan,
-    ) -> Result<Told<Table>> {
+    async fn sample(&self, src: Source<'_>, query: &str, plan: Plan) -> Result<Told<Table>> {
         let ours = self.db.url().and_then(own::OwnDatabase::new);
         let (who, when) = (plan.columns.who.clone(), plan.columns.when.clone());
         let mut kept = Sampling {
@@ -163,7 +156,7 @@ impl Visits {
             Err(source::Failure::Bad(msg)) => return Ok(Err(msg)),
             Err(source::Failure::TimedOut) => return Ok(Err("context deadline exceeded".into())),
             Err(source::Failure::NotHere(why)) => {
-                return Err(to.pass(&format!(
+                return Err(invalid(&format!(
                     "Reading this database isn't served here yet ({why})."
                 )))
             }
@@ -189,7 +182,6 @@ impl Visits {
     /// customer, and both tables start on the same day.
     pub(super) async fn fetch_orders(
         &self,
-        to: Fallback<'_>,
         src: Source<'_>,
         oq: &str,
         vq: &str,
@@ -214,7 +206,7 @@ impl Visits {
                 })),
                 ..Plan::default()
             };
-            match self.sample(to, src, q, plan).await? {
+            match self.sample(src, q, plan).await? {
                 Ok(mut t) => {
                     (t.who, t.when) = named(&t.columns);
                     tables.push(t);
@@ -241,7 +233,6 @@ impl Visits {
     /// gave no rows.
     pub(super) async fn sample_history(
         &self,
-        to: Fallback<'_>,
         src: Source<'_>,
         spec: &Spec,
     ) -> Result<std::result::Result<Queried, (i64, String)>> {
@@ -263,7 +254,7 @@ impl Visits {
                 },
                 ..Plan::default()
             };
-            match self.sample(to, src, &q, plan).await? {
+            match self.sample(src, &q, plan).await? {
                 Ok(t) => {
                     at.push(i);
                     tables.push(t);
