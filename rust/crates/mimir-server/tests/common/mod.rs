@@ -36,6 +36,7 @@ pub use mimir_server::connections::{self, service::Connections};
 pub use mimir_server::datasets::{self, service::Datasets};
 pub use mimir_server::db::Database;
 pub use mimir_server::documents::{self, service::Documents};
+pub use mimir_server::downloads::{self, Downloads};
 pub use mimir_server::front::Front;
 pub use mimir_server::health;
 pub use mimir_server::limits;
@@ -160,27 +161,27 @@ pub fn server(url: String) -> Running {
                 accounts.recorder(),
             )
             .service(&guard);
-            let scores = Scorings::new(
+            let scored = Scorings::new(
                 db.clone(),
                 Some(SecretBox::new(&KEY)),
                 test_data().display().to_string(),
                 accounts.recorder(),
-            )
-            .service(&guard);
-            let plans = Visits::new(
+            );
+            let scores = scored.service(&guard);
+            let planned = Visits::new(
                 db.clone(),
                 Some(SecretBox::new(&KEY)),
                 test_data().display().to_string(),
                 accounts.recorder(),
-            )
-            .service(&guard);
-            let sols = Solutions::new(
+            );
+            let plans = planned.service(&guard);
+            let solved = Solutions::new(
                 db.clone(),
                 Some(SecretBox::new(&KEY)),
                 test_data().display().to_string(),
                 accounts.recorder(),
-            )
-            .service(&guard);
+            );
+            let sols = solved.service(&guard);
             let trained = Models::new(
                 db.clone(),
                 test_data().display().to_string(),
@@ -248,8 +249,10 @@ pub fn server(url: String) -> Running {
                 large,
                 limits::Split::new(&limits::DOCUMENT_SERVICES, documents, small),
             );
+            let local = Downloads::new(guard.clone(), scored, solved, planned).before(local);
             let front = Front::new(local, Ui::new("/nonexistent"), None, proxies)
                 .serving(served)
+                .plain(downloads::serves)
                 .uploads(uploads::Gate::new(uploads::DEFAULT_MAX_UPLOADS))
                 .changes(changes);
             serve_on(listener, front, Config::default(), Some(handle))
@@ -309,6 +312,54 @@ pub fn call_full(
             res.text().unwrap_or_default().to_owned(),
             cookies,
         )
+    })
+}
+
+/// An answer to a plain HTTP call.
+pub struct Got {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Got {
+    pub fn header(&self, name: &str) -> &str {
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map_or("", |(_, v)| v)
+    }
+
+    pub fn text(&self) -> &str {
+        std::str::from_utf8(&self.body).unwrap()
+    }
+}
+
+/// A plain HTTP call.
+pub fn http(
+    addr: SocketAddr,
+    method: kinetio_http::Method,
+    path: &str,
+    body: &[u8],
+    headers: &[(&str, &str)],
+) -> Got {
+    let url = format!("http://{addr}{path}");
+    kinetio::Runtime::new().unwrap().block_on(async move {
+        let client = Client::builder().max_response_size(64 << 20).build();
+        let mut req = client.request(method, &url).body(body.to_vec());
+        for (n, v) in headers {
+            req = req.header(n, v);
+        }
+        let res = req.send().await.unwrap();
+        Got {
+            status: res.status().as_u16(),
+            headers: res
+                .headers()
+                .iter()
+                .map(|(n, v)| (n.to_owned(), v.to_owned()))
+                .collect(),
+            body: res.into_body(),
+        }
     })
 }
 

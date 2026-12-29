@@ -46,7 +46,7 @@ pub struct Scorings {
     db: Database,
     secrets: Option<SecretBox>,
     /// The Go server's data directory: scorings/ is in it.
-    data: String,
+    pub(crate) data: String,
     record: Recorder,
 }
 
@@ -65,7 +65,7 @@ impl Scorings {
         }
     }
 
-    async fn db(&self) -> Result<AsyncPgDb> {
+    pub(crate) async fn db(&self) -> Result<AsyncPgDb> {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
@@ -117,7 +117,7 @@ impl Scorings {
 
     /// Go's `getScoring`: a scoring and its model, when the caller may see
     /// both; others read as missing.
-    async fn owned(
+    pub(crate) async fn owned(
         &self,
         db: &AsyncPgDb,
         p: &Principal,

@@ -86,6 +86,22 @@ pub fn result_path(data: &str, r: &tables::SolutionRun) -> PathBuf {
     dir(data, &r.solution_id).join(format!("{}.csv", r.id))
 }
 
+/// Go's `RunAllPath`: every row with all its answers.
+pub fn all_path(data: &str, r: &tables::SolutionRun) -> PathBuf {
+    dir(data, &r.solution_id).join(format!("{}.all.csv", r.id))
+}
+
+/// Go's `RunInputPath`: the rows an app sent for one run.
+pub fn input_path(data: &str, r: &tables::SolutionRun) -> PathBuf {
+    dir(data, &r.solution_id).join(format!("{}.in.csv", r.id))
+}
+
+/// Go's `solutionAPISetting`: the setting that keeps what a solution's API
+/// gives.
+pub fn api_setting(id: &str) -> String {
+    format!("solution_api_fields:{id}")
+}
+
 /// Go's `RunKeysPath`.
 pub fn keys_path(data: &str, r: &tables::SolutionRun) -> PathBuf {
     dir(data, &r.solution_id).join(format!("{}.keys", r.id))
@@ -237,7 +253,7 @@ pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<Deleted> {
     }
     tx.commit().await.map_err(|e| internal("commit", e))?;
     tables::Setting::query()
-        .filter(tables::Setting::KEY.eq(format!("solution_api_fields:{id}")))
+        .filter(tables::Setting::KEY.eq(api_setting(id)))
         .delete_async(db)
         .await
         .map_err(|e| internal("delete solution", e))?;

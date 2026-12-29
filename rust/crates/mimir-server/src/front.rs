@@ -85,6 +85,8 @@ pub struct Front<L> {
     /// Of those, the ones served here for some requests only: an answer
     /// carrying [`PASS_HEADER`] goes to the Go server instead.
     partly: HashSet<String>,
+    /// Which plain HTTP calls under /api are served here.
+    plain: fn(&Request<'_>) -> bool,
     ui: Ui,
     upstream: Option<Upstream>,
     proxies: Rc<Proxies>,
@@ -100,6 +102,7 @@ impl<L: Service> Front<L> {
             local,
             served: HashSet::new(),
             partly: HashSet::new(),
+            plain: |_| false,
             ui,
             upstream,
             proxies,
@@ -140,9 +143,17 @@ impl<L: Service> Front<L> {
         self
     }
 
-    /// Who answers `path`.
-    fn route(&self, path: &str) -> Route {
-        if self.served.contains(path) {
+    /// Serve here the plain HTTP calls `serves` says, whose paths name
+    /// things and so can't be listed.
+    pub fn plain(mut self, serves: fn(&Request<'_>) -> bool) -> Front<L> {
+        self.plain = serves;
+        self
+    }
+
+    /// Who answers `req`.
+    fn route(&self, req: &Request<'_>) -> Route {
+        let path = req.path();
+        if self.served.contains(path) || (path.starts_with("/api/") && (self.plain)(req)) {
             return Route::Local;
         }
         route(path)
@@ -195,7 +206,7 @@ impl<L: Service> Front<L> {
 
 impl<L: Service> Service for Front<L> {
     async fn call(&self, req: Request<'_>) -> Response {
-        let route = self.route(req.path());
+        let route = self.route(&req);
         let _change = self.changes.begin(req.path());
         if route != Route::Upstream && self.cross_site(&req) {
             return self.harden(
@@ -218,7 +229,7 @@ impl<L: Service> Service for Front<L> {
     }
 
     fn is_stream(&self, req: &Request<'_>) -> bool {
-        match self.route(req.path()) {
+        match self.route(req) {
             Route::Local => self.local.is_stream(req),
             Route::Ui => false,
             Route::Upstream => self.upstream.is_some(),
@@ -226,7 +237,7 @@ impl<L: Service> Service for Front<L> {
     }
 
     async fn call_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
-        let route = self.route(req.path());
+        let route = self.route(&req);
         let _change = self.changes.begin(req.path());
         // Held until the call is answered. A cross-site request is
         // refused before the gate, as Go's `harden` runs first.

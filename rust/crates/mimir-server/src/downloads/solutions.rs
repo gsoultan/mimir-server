@@ -1,0 +1,493 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+//! A solution's results over plain HTTP: its first API, which gives them as
+//! CSV, JSON or Excel files, as internal/api/solutionsbuilt.go does, and the
+//! standard one under /api/v2, as internal/api/solutionapi.go does.
+
+use std::io;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use chrono::{SecondsFormat, SubsecRound};
+use kakarot::{Code, Error, Result};
+use kinetio_http::protobuf::Message as _;
+use kinetio_http::stream::BodyReader;
+use kinetio_http::{Request, StatusCode};
+use mimir_store as tables;
+use stormbreaker::driver::postgres::AsyncPgDb;
+
+use super::excel::Workbook;
+use super::fields::{self, Field, Saved};
+use super::reply::{file_name, json_value, Body, Make, Reply};
+use crate::auth::{failed_precondition, internal, Principal};
+use crate::csv::Record;
+use crate::files;
+use crate::rows::Rows;
+use crate::scorings::models::JOB_SUCCEEDED;
+use crate::settings::gojson::{quote, Obj};
+use crate::settings::store as settings;
+use crate::solutions::lookup::cell;
+use crate::solutions::service::{no_run, run_proto, Solutions};
+use crate::solutions::steps;
+use crate::solutions::store::{self, Solution};
+
+/// The largest body read here: a solution's fields. What is past it is
+/// left, as Go's `io.LimitReader` leaves it.
+const MAX_BODY: usize = 1 << 20;
+
+/// How long that body may take to arrive.
+const BODY_WAIT: Duration = Duration::from_secs(60);
+
+fn removed() -> Error {
+    Error::new(Code::NOT_FOUND, "These results were removed; run it again.")
+}
+
+fn unfinished() -> Error {
+    Error::new(
+        failed_precondition(),
+        "This run has no results; it hasn't finished.",
+    )
+}
+
+/// Whether the call asks for every row with all its answers.
+fn all_rows(req: &Request<'_>) -> bool {
+    req.query_param("rows").is_some_and(|v| v == "all")
+}
+
+/// A run of the solution `id`, by the run's own id.
+async fn run_of(
+    s: &Solutions,
+    p: &Principal,
+    id: &str,
+    run: &str,
+) -> Result<(Solution, tables::SolutionRun)> {
+    let db = s.db().await?;
+    match s.owned_run(&db, p, run).await {
+        Ok((sol, run)) if sol.row.id == id => Ok((sol, run)),
+        _ => Err(no_run()),
+    }
+}
+
+/// Go's `SolutionResultsHandler`: the newest result.
+pub async fn results(s: &Solutions, req: &Request<'_>, p: &Principal, id: &str) -> Result<Reply> {
+    let db = s.db().await?;
+    let sol = s.owned(&db, p, id).await?;
+    match store::latest_result(&db, &sol.row.id).await {
+        Ok(Some(run)) => download(s, req, &sol, &run).await,
+        _ => Err(Error::new(
+            Code::NOT_FOUND,
+            "This solution has no results yet.",
+        )),
+    }
+}
+
+/// Go's `SolutionRunResultsHandler`: one run's result.
+pub async fn run_results(
+    s: &Solutions,
+    req: &Request<'_>,
+    p: &Principal,
+    id: &str,
+    run: &str,
+) -> Result<Reply> {
+    let (sol, run) = run_of(s, p, id, run).await?;
+    if run.status != JOB_SUCCEEDED {
+        return Err(unfinished());
+    }
+    download(s, req, &sol, &run).await
+}
+
+/// Go's `SolutionRunHandler`: how far a run is.
+pub async fn run(s: &Solutions, p: &Principal, id: &str, run: &str) -> Result<Reply> {
+    let (_, run) = run_of(s, p, id, run).await?;
+    Ok(Reply::new(
+        StatusCode::OK,
+        "application/json",
+        Body::Whole(run_proto(&run).encode_json_to_vec()),
+    ))
+}
+
+/// Go's `SolutionKeyHandler`: the newest result's rows for one id.
+pub async fn key(s: &Solutions, p: &Principal, id: &str, key: &str) -> Result<Reply> {
+    let db = s.db().await?;
+    let sol = s.owned(&db, p, id).await?;
+    let (run, res) = s.lookup_keys(&db, &sol, vec![key.to_owned()]).await?;
+    let Some(found) = res.found.first() else {
+        return Err(not_in(key));
+    };
+    let rows: Vec<String> = found
+        .rows
+        .iter()
+        .map(|row| {
+            let mut o = Obj::new();
+            for c in &res.columns {
+                let v = row.fields.get(c).map_or("", String::as_str);
+                o = o.raw(c, &json_value(v));
+            }
+            o.end()
+        })
+        .collect();
+    // Go writes a map, whose keys come sorted.
+    let mut o = Obj::new();
+    if let Some(t) = run.end_time {
+        o = o.str("finished", &t.to_rfc3339_opts(SecondsFormat::AutoSi, true));
+    }
+    let o = o
+        .str("key", &found.key)
+        .raw("rows", &format!("[{}]", rows.join(",")))
+        .str("run", &run.id);
+    Ok(Reply::json(StatusCode::OK, o.end()))
+}
+
+fn not_in(key: &str) -> Error {
+    Error::new(
+        Code::NOT_FOUND,
+        format!("{} isn't in the latest result.", crate::text::go_quote(key)),
+    )
+}
+
+/// Go's `download`: a run's result in the format asked for, CSV when none.
+async fn download(
+    s: &Solutions,
+    req: &Request<'_>,
+    sol: &Solution,
+    run: &tables::SolutionRun,
+) -> Result<Reply> {
+    let format = req.query_param("format").unwrap_or_default().to_lowercase();
+    let all = all_rows(req);
+    let mut name = file_name(&sol.row.name);
+    let path = if all {
+        name.push_str("-all-answers");
+        store::all_path(&s.data, run)
+    } else {
+        store::result_path(&s.data, run)
+    };
+    match format.as_str() {
+        "" | "csv" => {
+            let file = kinetio::fs::File::open(&path)
+                .await
+                .map_err(|_| removed())?;
+            let meta = file.metadata().await.map_err(|_| removed())?;
+            let body = Body::File {
+                file,
+                from: 0,
+                len: meta.len(),
+            };
+            Ok(Reply::download(
+                "text/csv; charset=utf-8",
+                &format!("{name}.csv"),
+                body,
+            ))
+        }
+        "json" => {
+            let (header, rows) = open(path).await?;
+            let body = Body::Made(Box::new(Objects::new(header, rows)));
+            Ok(Reply::download(
+                "application/json",
+                &format!("{name}.json"),
+                body,
+            ))
+        }
+        "xlsx" => {
+            let (header, rows) = open(path).await?;
+            let body = Body::Made(Box::new(Workbook::new(&sol.row.name, header, rows)));
+            Ok(Reply::download(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                &format!("{name}.xlsx"),
+                body,
+            ))
+        }
+        _ => Err(Error::new(Code::INVALID, "Ask for csv, json, xlsx or pdf.")),
+    }
+}
+
+async fn open(path: PathBuf) -> Result<(Vec<String>, Rows)> {
+    files::aside(move || Rows::open(&path))
+        .await
+        .map_err(|_| removed())
+}
+
+/// Rows as a JSON array of objects, by column. Go's `writeJSON`.
+struct Objects {
+    /// The columns' names, quoted.
+    names: Vec<String>,
+    rows: Rows,
+    row: Record,
+    started: bool,
+}
+
+impl Objects {
+    fn new(header: Vec<String>, rows: Rows) -> Objects {
+        Objects {
+            names: header.iter().map(|h| quote(h)).collect(),
+            rows,
+            row: Record::default(),
+            started: false,
+        }
+    }
+}
+
+impl Make for Objects {
+    fn more(&mut self, most: usize, out: &mut Vec<u8>) -> io::Result<bool> {
+        while out.len() < most {
+            let some = self.rows.next(&mut self.row)?;
+            let first = !std::mem::replace(&mut self.started, true);
+            if first {
+                out.push(b'[');
+            }
+            if !some {
+                out.extend_from_slice(b"]\n");
+                return Ok(false);
+            }
+            if !first {
+                out.push(b',');
+            }
+            out.extend_from_slice(b"\n{");
+            for (i, name) in self.names.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                out.extend_from_slice(name.as_bytes());
+                out.push(b':');
+                out.extend_from_slice(json_value(&cell(self.row.fields(), i)).as_bytes());
+            }
+            out.extend_from_slice(b"}\n");
+        }
+        Ok(true)
+    }
+}
+
+/// A run's whole result as the standard API gives it: its fields and what
+/// it is from first, then its rows as they are read.
+struct Rows2 {
+    /// What comes before the rows; taken once sent.
+    head: Option<String>,
+    fields: Vec<Field>,
+    rows: Rows,
+    row: Record,
+    first: bool,
+}
+
+impl Make for Rows2 {
+    fn more(&mut self, most: usize, out: &mut Vec<u8>) -> io::Result<bool> {
+        if let Some(head) = self.head.take() {
+            out.extend_from_slice(head.as_bytes());
+        }
+        let mut text = String::new();
+        while out.len() + text.len() < most {
+            if !self.rows.next(&mut self.row)? {
+                text.push_str("]}\n");
+                out.extend_from_slice(text.as_bytes());
+                return Ok(false);
+            }
+            if !std::mem::take(&mut self.first) {
+                text.push(',');
+            }
+            text.push('\n');
+            fields::row_json(&self.fields, self.row.fields(), &mut text);
+            text.push('\n');
+        }
+        out.extend_from_slice(text.as_bytes());
+        Ok(true)
+    }
+}
+
+/// What the standard API says about the run a result is of. Go's
+/// `runMeta`, a map whose keys come sorted.
+fn meta(sol: &Solution, run: &tables::SolutionRun, key: Option<&str>) -> String {
+    let mut o = Obj::new();
+    if let Some(t) = run.end_time {
+        o = o.str(
+            "finishedAt",
+            &t.trunc_subsecs(0)
+                .to_rfc3339_opts(SecondsFormat::Secs, true),
+        );
+    }
+    if let Some(key) = key {
+        o = o.str("key", key);
+    }
+    o.str("runId", &run.id).str("solutionId", &sol.row.id).end()
+}
+
+/// What the person set for the solution's fields. Go's
+/// `SolutionAPIFields`.
+async fn saved(s: &Solutions, db: &AsyncPgDb, sol: &Solution) -> Result<Vec<Saved>> {
+    let kept = settings::get(db, s.secrets.as_ref(), &store::api_setting(&sol.row.id)).await?;
+    if kept.is_empty() {
+        return Ok(Vec::new());
+    }
+    Saved::list(&kept).ok_or_else(|| internal("solution api fields", "the setting isn't a list"))
+}
+
+/// The fields of the result file at `path`, and its rows from the first.
+/// Go's `runFields`.
+async fn open_fields(
+    s: &Solutions,
+    db: &AsyncPgDb,
+    sol: &Solution,
+    path: PathBuf,
+) -> Result<(Vec<Field>, Rows)> {
+    let read = files::aside(move || -> io::Result<_> {
+        let (header, mut rows) = Rows::open(&path)?;
+        let mut sample = Vec::new();
+        let mut row = Record::default();
+        while sample.len() < fields::SAMPLE && rows.next(&mut row)? {
+            sample.push(row.fields().to_vec());
+        }
+        rows.rewind()?;
+        Ok((header, sample, rows))
+    });
+    let (header, sample, rows) = read.await.map_err(|_| removed())?;
+    let saved = saved(s, db, sol).await?;
+    let main = steps::s(&sol.steps()["result"], "main");
+    Ok((
+        fields::build(sol.steps(), &header, &sample, &saved, &main),
+        rows,
+    ))
+}
+
+/// Go's `latestRun`, for the standard API.
+async fn latest(db: &AsyncPgDb, sol: &Solution) -> Result<tables::SolutionRun> {
+    store::latest_result(db, &sol.row.id).await?.ok_or_else(|| {
+        Error::new(
+            failed_precondition(),
+            "This solution has no results yet. Run it once.",
+        )
+    })
+}
+
+/// Go's `serveAPIResult`.
+async fn serve(
+    s: &Solutions,
+    req: &Request<'_>,
+    db: &AsyncPgDb,
+    sol: &Solution,
+    run: &tables::SolutionRun,
+) -> Result<Reply> {
+    let path = if all_rows(req) {
+        store::all_path(&s.data, run)
+    } else {
+        store::result_path(&s.data, run)
+    };
+    let (all, rows) = open_fields(s, db, sol, path).await?;
+    let head = format!(
+        "{{\"fields\":{},\"meta\":{},\"data\":[",
+        fields::fields_json(&all),
+        meta(sol, run, None)
+    );
+    let body = Rows2 {
+        head: Some(head),
+        fields: all,
+        rows,
+        row: Record::default(),
+        first: true,
+    };
+    Ok(Reply::new(
+        StatusCode::OK,
+        "application/json",
+        Body::Made(Box::new(body)),
+    ))
+}
+
+/// Go's `SolutionResultsV2Handler`: the newest result, every row.
+pub async fn results2(s: &Solutions, req: &Request<'_>, p: &Principal, id: &str) -> Result<Reply> {
+    let db = s.db().await?;
+    let sol = s.owned(&db, p, id).await?;
+    let run = latest(&db, &sol).await?;
+    serve(s, req, &db, &sol, &run).await
+}
+
+/// Go's `SolutionRunResultsV2Handler`: one run's result.
+pub async fn run_results2(
+    s: &Solutions,
+    req: &Request<'_>,
+    p: &Principal,
+    id: &str,
+    run: &str,
+) -> Result<Reply> {
+    let (sol, run) = run_of(s, p, id, run).await?;
+    if run.status != JOB_SUCCEEDED {
+        return Err(unfinished());
+    }
+    let db = s.db().await?;
+    serve(s, req, &db, &sol, &run).await
+}
+
+/// Go's `SolutionKeyV2Handler`: one id's rows of the newest result.
+pub async fn key2(s: &Solutions, p: &Principal, id: &str, key: &str) -> Result<Reply> {
+    let db = s.db().await?;
+    let sol = s.owned(&db, p, id).await?;
+    let key = key.trim();
+    let (run, res) = s.lookup_keys(&db, &sol, vec![key.to_owned()]).await?;
+    let Some(found) = res.found.first() else {
+        return Err(not_in(key));
+    };
+    let (all, _) = open_fields(s, &db, &sol, store::result_path(&s.data, &run)).await?;
+    let mut data = String::from("[");
+    for (i, found) in found.rows.iter().enumerate() {
+        if i > 0 {
+            data.push(',');
+        }
+        let row: Vec<String> = all
+            .iter()
+            .map(|f| found.fields.get(&f.column).cloned().unwrap_or_default())
+            .collect();
+        fields::row_json(&all, &row, &mut data);
+    }
+    data.push(']');
+    let o = Obj::new()
+        .raw("data", &data)
+        .raw("fields", &fields::fields_json(&all))
+        .raw("meta", &meta(&sol, &run, Some(key)));
+    Ok(Reply::json(StatusCode::OK, o.end()))
+}
+
+/// Go's `SolutionFieldsV2Handler`: what the standard API gives for each
+/// column, after keeping what the person set when they sent any.
+pub async fn fields(
+    s: &Solutions,
+    p: &Principal,
+    id: &str,
+    set: Option<BodyReader>,
+) -> Result<Reply> {
+    let db = s.db().await?;
+    let sol = s.owned(&db, p, id).await?;
+    let run = latest(&db, &sol).await?;
+    if let Some(body) = set {
+        let set = Saved::sent(&read_body(body).await)?;
+        settings::set(
+            &db,
+            s.secrets.as_ref(),
+            &store::api_setting(&sol.row.id),
+            &Saved::json(&set),
+        )
+        .await?;
+    }
+    let (all, _) = open_fields(s, &db, &sol, store::result_path(&s.data, &run)).await?;
+    let all: Vec<String> = all.iter().map(Field::setting_json).collect();
+    let o = Obj::new()
+        .raw("data", &format!("[{}]", all.join(",")))
+        .raw("meta", &meta(&sol, &run, None));
+    Ok(Reply::json(StatusCode::OK, o.end()))
+}
+
+/// The start of a call's body, up to [`MAX_BODY`]; what came of it when it
+/// stops short, which then fails to read as JSON.
+async fn read_body(mut body: BodyReader) -> Vec<u8> {
+    let mut out = Vec::new();
+    let read = async {
+        while out.len() < MAX_BODY {
+            match body.read(&mut out).await {
+                Ok(n) if n > 0 => {}
+                _ => break,
+            }
+        }
+    };
+    // Slower than this reads as cut short.
+    let _ = kinetio::time::timeout(BODY_WAIT, read).await;
+    out.truncate(MAX_BODY);
+    out
+}

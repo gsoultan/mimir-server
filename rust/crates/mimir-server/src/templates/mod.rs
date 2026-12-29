@@ -12,7 +12,7 @@
 
 mod draft;
 pub mod example;
-mod flate;
+pub(crate) mod flate;
 mod jpeg;
 pub mod service;
 pub mod store;

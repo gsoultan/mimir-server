@@ -78,7 +78,7 @@ impl Visits {
         }
     }
 
-    pub(super) async fn db(&self) -> Result<AsyncPgDb> {
+    pub(crate) async fn db(&self) -> Result<AsyncPgDb> {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
@@ -256,7 +256,12 @@ impl Visits {
 
     /// Go's `getVisitPlan`: a plan the caller may see; others read as
     /// missing, a plan whose model they may not see too.
-    async fn plan_for(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<tables::VisitPlan> {
+    pub(crate) async fn plan_for(
+        &self,
+        db: &AsyncPgDb,
+        p: &Principal,
+        id: &str,
+    ) -> Result<tables::VisitPlan> {
         if !valid_id(id) {
             return Err(no_plan());
         }
