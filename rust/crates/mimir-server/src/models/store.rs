@@ -392,6 +392,18 @@ pub async fn start_trial(
     model(db, model_id).await
 }
 
+/// Go's `StopTrial`: the live version answers every question again. `None`
+/// when the model is gone.
+pub async fn stop_trial(db: &AsyncPgDb, model_id: &str) -> Result<Option<tables::MlModel>, Error> {
+    let none = vec![
+        tables::MlModel::TRIAL_VERSION_ID.set(String::new()),
+        tables::MlModel::TRIAL_SHARE.set(0),
+        tables::MlModel::TRIAL_SHADOW.set(false),
+        tables::MlModel::TRIAL_START.set(None),
+    ];
+    set_model(db, model_id, none).await
+}
+
 /// Go's `VersionTally`: what one version answered since a time.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Tally {
@@ -487,6 +499,93 @@ pub async fn known_answers(
         .map_err(db_err("list known answers"))
 }
 
+/// Go's `SaveKnownAnswer`: a new one, or a change to one, which keeps its
+/// hits.
+pub async fn save_known_answer(
+    db: &AsyncPgDb,
+    k: NewCase<'_>,
+) -> Result<CaseWrite<tables::KnownAnswer>, Error> {
+    type T = tables::KnownAnswer;
+    if k.id.is_empty() {
+        let n = T::query()
+            .filter(T::MODEL_ID.eq(k.model_id.to_owned()))
+            .count_async(db)
+            .await
+            .map_err(db_err("count known answers"))?;
+        if u64::try_from(n).unwrap_or(0) >= MAX_KNOWN_ANSWERS {
+            return Ok(CaseWrite::TooMany);
+        }
+        let mut row = T {
+            id: new_id(),
+            create_time: now(),
+            model_id: k.model_id.to_owned(),
+            match_: fields_doc(k.fields),
+            label: k.label.to_owned(),
+            value: k.value,
+            note: k.note.to_owned(),
+            hits: 0,
+            last_hit_time: None,
+            created_by: k.created_by.to_owned(),
+        };
+        return match row.insert_async(db).await {
+            Ok(()) => Ok(CaseWrite::Done(Box::new(row))),
+            Err(e) if is_foreign_key(&e) => Ok(CaseWrite::NoModel),
+            Err(e) => Err(internal("add known answer", e)),
+        };
+    }
+    let Some(mut was) = known_answer(db, k.model_id, k.id).await? else {
+        return Ok(CaseWrite::NotFound);
+    };
+    let n = T::query()
+        .filter(T::ID.eq(k.id.to_owned()))
+        .update_async(
+            db,
+            vec![
+                T::MATCH_.set(fields_doc(k.fields)),
+                T::LABEL.set(k.label.to_owned()),
+                T::VALUE.set(k.value),
+                T::NOTE.set(k.note.to_owned()),
+            ],
+        )
+        .await
+        .map_err(db_err("change known answer"))?;
+    if n == 0 {
+        return Ok(CaseWrite::NotFound);
+    }
+    was.match_ = fields_doc(k.fields);
+    was.label = k.label.to_owned();
+    was.value = k.value;
+    was.note = k.note.to_owned();
+    Ok(CaseWrite::Done(Box::new(was)))
+}
+
+/// One of a model's known answers.
+async fn known_answer(
+    db: &AsyncPgDb,
+    model_id: &str,
+    id: &str,
+) -> Result<Option<tables::KnownAnswer>, Error> {
+    let k = tables::KnownAnswer::query()
+        .filter(tables::KnownAnswer::ID.eq(id.to_owned()))
+        .first_async(db)
+        .await
+        .map_err(db_err("get known answer"))?;
+    Ok(k.filter(|k| k.model_id == model_id))
+}
+
+/// Go's `DeleteKnownAnswer`: false when the model has no such one.
+pub async fn delete_known_answer(db: &AsyncPgDb, model_id: &str, id: &str) -> Result<bool, Error> {
+    if known_answer(db, model_id, id).await?.is_none() {
+        return Ok(false);
+    }
+    let n = tables::KnownAnswer::query()
+        .filter(tables::KnownAnswer::ID.eq(id.to_owned()))
+        .delete_async(db)
+        .await
+        .map_err(db_err("delete known answer"))?;
+    Ok(n > 0)
+}
+
 /// Go's `ListTestQuestions`.
 pub async fn test_questions(
     db: &AsyncPgDb,
@@ -511,16 +610,16 @@ fn fields_doc(f: &std::collections::BTreeMap<String, String>) -> Value {
     )
 }
 
-/// What saving a case came to.
-pub enum CaseWrite {
-    Done(Box<tables::TestQuestion>),
+/// What saving a known answer or a test question came to.
+pub enum CaseWrite<T> {
+    Done(Box<T>),
     NotFound,
     TooMany,
     NoModel,
 }
 
-/// A test question to save: a new one when `id` is empty.
-pub struct NewQuestion<'a> {
+/// A known answer or test question to save: a new one when `id` is empty.
+pub struct NewCase<'a> {
     pub id: &'a str,
     pub model_id: &'a str,
     pub fields: &'a std::collections::BTreeMap<String, String>,
@@ -531,7 +630,10 @@ pub struct NewQuestion<'a> {
 }
 
 /// Go's `SaveTestQuestion`.
-pub async fn save_test_question(db: &AsyncPgDb, q: NewQuestion<'_>) -> Result<CaseWrite, Error> {
+pub async fn save_test_question(
+    db: &AsyncPgDb,
+    q: NewCase<'_>,
+) -> Result<CaseWrite<tables::TestQuestion>, Error> {
     if q.id.is_empty() {
         let n = tables::TestQuestion::query()
             .filter(tables::TestQuestion::MODEL_ID.eq(q.model_id.to_owned()))

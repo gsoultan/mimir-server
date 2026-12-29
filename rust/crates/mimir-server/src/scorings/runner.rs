@@ -15,11 +15,10 @@ use kinetio::JoinSet;
 use mimir_runtime::Cancel;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::models::DETAILS;
 use super::queue::{self, Results};
 use super::store::{self, Scoring};
 use crate::app::{Core, Shared};
-use crate::asking::{problem, Engine, RowAsker, Shelved};
+use crate::asking::{problem, Engine, RowAsker};
 use crate::background::runs::{remove, Ended, Runs, BROKE, CHECK, PAGE};
 use crate::background::{caught, Every, Queue, Stop};
 use crate::connections::fetch;
@@ -248,7 +247,8 @@ async fn score(runs: &Runs, sc: &Scoring) -> Result<Results, String> {
     let Some((header, rows)) = Held::open(csv) else {
         return Err("The rows can't be read: they should be a CSV with a header row.".into());
     };
-    let ask = asker(&model, &header)?;
+    let ask = RowAsker::new(&model.row.name, model.ready.as_ref(), &header, &[])?;
+    ask.check(runs.shelf.engine()).await?;
     let mut columns = header.clone();
     for c in &ask.added {
         let name = unique(&columns, c);
@@ -281,25 +281,6 @@ async fn score(runs: &Runs, sc: &Scoring) -> Result<Results, String> {
         bytes: i64::try_from(bytes).unwrap_or(i64::MAX),
         version_id: model.row.version_id.clone(),
     })
-}
-
-/// Why model `name` answers no rows, when it is one that pulls details out
-/// of text.
-pub(super) fn pulls_details(name: &str) -> String {
-    format!("{name} pulls details out of text, which this server can't do for a table's rows yet.")
-}
-
-/// What asks `model` about rows of a table with `header`.
-fn asker(model: &Shelved, header: &[String]) -> Result<RowAsker, String> {
-    let name = &model.row.name;
-    if model
-        .ready
-        .as_ref()
-        .is_some_and(|m| m.kind.answers == DETAILS)
-    {
-        return Err(pulls_details(name));
-    }
-    RowAsker::new(name, model.ready.as_ref(), header, &[])
 }
 
 fn not_written(e: &std::io::Error) -> String {

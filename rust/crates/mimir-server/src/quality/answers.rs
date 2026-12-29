@@ -51,30 +51,29 @@ pub struct Answer {
 
 /// The fields a question was asked with, to keep with its answer, or none
 /// when they are too large.
-pub fn kept_fields<'a>(
-    fields: impl IntoIterator<Item = (&'a str, &'a str)>,
-) -> BTreeMap<String, String> {
-    let mut size = 0usize;
-    let mut out = BTreeMap::new();
-    for (k, v) in fields {
-        size = size.saturating_add(k.len()).saturating_add(v.len());
-        if size > MAX_FIELDS {
-            return BTreeMap::new();
-        }
-        out.insert(k.to_owned(), v.to_owned());
+pub fn kept_fields(fields: HashMap<String, String>) -> BTreeMap<String, String> {
+    let sizes = fields.iter().map(|(k, v)| k.len().saturating_add(v.len()));
+    if sizes.fold(0, usize::saturating_add) > MAX_FIELDS {
+        return BTreeMap::new();
     }
-    out
+    fields.into_iter().collect()
 }
 
-/// Whether answer `a` matches the truth: the same label, or a number
-/// within 10% of the real one (0.1 of it when it is 0), as a number
-/// model's training score counts it.
-pub fn right(a: &tables::Answer, label: &str, value: f64) -> bool {
-    if !a.label.is_empty() {
-        return a.label == label;
+/// Whether what was said, a label and a number, matches the truth: the
+/// same label, or a number within 10% of the real one (0.1 of it when it
+/// is 0), as a number model's training score counts it. Go's `Judge`.
+pub fn matches_truth(number: bool, said: (&str, f64), truth: (&str, f64)) -> bool {
+    if !number {
+        return said.0 == truth.0;
     }
+    let value = truth.1;
     let tolerance = if value == 0.0 { 0.1 } else { 0.1 * value.abs() };
-    (a.value - value).abs() <= tolerance
+    (said.1 - value).abs() <= tolerance
+}
+
+/// Whether answer `a` matches the truth.
+pub fn right(a: &tables::Answer, label: &str, value: f64) -> bool {
+    matches_truth(a.label.is_empty(), (&a.label, a.value), (label, value))
 }
 
 #[derive(Default)]
@@ -228,8 +227,12 @@ mod tests {
 
     #[test]
     fn only_small_questions_keep_their_fields() {
+        let two = |a: &str, b: &str| {
+            let of = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+            HashMap::from([of("a", a), of("b", b)])
+        };
         let long = "x".repeat(MAX_FIELDS);
-        assert_eq!(kept_fields([("a", "1"), ("b", "2")]).len(), 2);
-        assert!(kept_fields([("a", "1"), ("b", long.as_str())]).is_empty());
+        assert_eq!(kept_fields(two("1", "2")).len(), 2);
+        assert!(kept_fields(two("1", &long)).is_empty());
     }
 }

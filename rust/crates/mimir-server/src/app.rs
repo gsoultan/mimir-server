@@ -12,7 +12,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use kakarot::grpcx;
 use kinetio_http::grpc::{Health, Routes};
 use kinetio_http::Service;
 
@@ -31,7 +30,7 @@ use crate::downloads::{self, Downloads};
 use crate::front::Front;
 use crate::models::Models;
 use crate::pages::Pages;
-use crate::predict::{self, PredictService};
+use crate::predict::{self, Asks};
 use crate::proxies::Proxies;
 use crate::quality::answers::Answers;
 use crate::scorings::service::Scorings;
@@ -101,6 +100,8 @@ pub struct Shared {
     pub uploads: Arc<Uploads>,
     /// The forecasts made ready to be asked.
     pub histories: Arc<Histories>,
+    /// What the calls that ask models share.
+    pub together: Arc<predict::Together>,
     /// Wakes the runner of scorings, and cuts one short.
     pub scorings: Queue,
 }
@@ -161,6 +162,7 @@ impl Shared {
             answers: Answers::new(),
             uploads: Uploads::new(data, DEFAULT_MODEL_BYTES),
             histories: Arc::default(),
+            together: Arc::default(),
             scorings: Queue::new(),
         }
     }
@@ -218,6 +220,7 @@ impl Shared {
             answers: Answers::new(),
             uploads: Uploads::new(&cfg.data, megabytes(cfg.max_model_mb)),
             histories: Arc::default(),
+            together: Arc::new(predict::Together::new(&cfg.helper_models)),
             scorings: Queue::new(),
             data: cfg.data.clone(),
         }
@@ -328,8 +331,9 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     trained.add_dataset_calls(&sets);
     let model_calls = trained.service(guard);
     let training = trained.training_service(guard);
-    let asked = grpcx::Service::<PredictService>::new(&[]);
-    asked.intercept(guard.interceptor());
+    let asks = Asks::new(c);
+    let asked = asks.service(guard);
+    let media = asks.media_service(guard);
     let fleet = c.workers();
     let links = fleet.service(guard);
     let pages = c.pages(&config);
@@ -342,6 +346,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         fleet.add_model_calls(&model_calls);
         Training::new(c).add_calls(&training);
         training::settings::add_calls(&accounts.settings, config.clone(), s.clone());
+        asks.add_model_calls(&model_calls, &trained);
         workers::remote::through(s.machines.pool());
         quality::service::add_reviews(&model_calls, trained.clone(), s.answers.clone());
         quality::service::add_feedback(&asked, trained.clone(), s.answers.clone());
@@ -365,6 +370,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     if s.alone() {
         served.extend(workers::paths(&links));
         served.extend(predict::paths(&asked));
+        served.extend(predict::paths(&media));
     }
 
     // Each set reads messages up to Go's limit for its services.
@@ -396,6 +402,10 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let documents = Routes::new()
         .max_message_size(limits::DOCUMENTS)
         .add_service(docs);
+    let media = Routes::new()
+        .max_message_size(limits::MEDIA)
+        .add_service(media);
+    let small = limits::Split::new(&limits::MEDIA_SERVICES, media, small);
     let local = limits::Split::new(
         &limits::LARGE_SERVICES,
         large,
