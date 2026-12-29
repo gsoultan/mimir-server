@@ -32,6 +32,7 @@ use crate::db::Database;
 use crate::front::pass_to_go;
 use crate::secret::SecretBox;
 use crate::text::go_quote;
+use crate::workers::remote;
 
 kakarot::grpc_service!(pub ConnectionService = "mimir.v1.ConnectionService");
 
@@ -428,7 +429,7 @@ impl Connections {
         if query.is_empty() {
             return Err(invalid("Write or build a query first."));
         }
-        if driver != "postgres" && driver != "mysql" {
+        if !fetch::reads(&driver) {
             return Err(pass_to_go(
                 &ctx,
                 "Reading this kind of database isn't served here yet.",
@@ -480,7 +481,7 @@ impl Connections {
             Err(f) => return Err(self.query_failed(&ctx, f)),
         };
         let tips = check::advise(&check::Advice {
-            driver: &driver,
+            driver: &remote::dialect(&driver, &dsn),
             query,
             plan: &plan,
             tables: &tables,
@@ -602,7 +603,7 @@ impl Connections {
         driver: &str,
         dsn: &str,
     ) -> Result<std::result::Result<Vec<source::Table>, String>> {
-        if driver != "postgres" && driver != "mysql" {
+        if !fetch::reads(driver) {
             return Err(pass_to_go(
                 ctx,
                 "Reading this kind of database isn't served here yet.",

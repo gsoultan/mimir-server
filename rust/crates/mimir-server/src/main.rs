@@ -27,6 +27,7 @@ use mimir_server::solutions::{self, service::Solutions};
 use mimir_server::templates::{self, service::Templates};
 use mimir_server::visits::{self, service::Visits};
 use mimir_server::webhooks::service::Webhooks;
+use mimir_server::workers::{self, Workers};
 use mimir_server::{
     config, db, front, health, limits, proxies, secret, ui, uploads, upstream, webhooks,
 };
@@ -126,10 +127,17 @@ fn main() -> ExitCode {
     let gate = uploads::Gate::new(cfg.max_uploads);
     // What the cores remember of their callers is shared by all of them.
     let changes = Arc::new(Changes::default());
+    // The workers' links and the rented machines are in one process's
+    // memory: the Go server's, while there is one behind this.
+    let takes_workers = upstream_url.is_none();
+    let machines = workers::Shared::new(workers::Options {
+        local: standalone,
+        ..workers::Options::default()
+    });
     let stop = Shutdown::new();
     let result = server.with_shutdown(stop.clone()).serve(|core| {
         if core == 0 {
-            kinetio::spawn(stop_on_signal(stop.clone()));
+            kinetio::spawn(stop_on_signal(stop.clone(), machines.clone()));
         }
         // Each core keeps its own pool and its own connection to the Go
         // server: a kinetio connection stays on the core that opened it.
@@ -140,7 +148,16 @@ fn main() -> ExitCode {
             .as_deref()
             .map(|url| upstream::Upstream::new(url, proxies.clone()));
         let guard = Guard::new(db.clone(), proxies.clone(), changes.clone());
-        let accounts = Accounts::new(db.clone(), log, secrets.clone());
+        let accounts = Accounts::new(db.clone(), log.clone(), secrets.clone());
+        let fleet = Workers::new(
+            machines.clone(),
+            db.clone(),
+            log,
+            accounts.recorder(),
+            secrets.clone(),
+            proxies.clone(),
+            &data,
+        );
         let hooks = Webhooks::new(
             db.clone(),
             accounts.recorder(),
@@ -198,6 +215,11 @@ fn main() -> ExitCode {
         trained.add_dataset_calls(&sets);
         let model_calls = trained.service(&guard);
         let training = trained.training_service(&guard);
+        let links = fleet.service(&guard);
+        if takes_workers {
+            fleet.add_model_calls(&model_calls);
+            workers::remote::through(machines.pool());
+        }
         let accounts = accounts.services(&guard);
         let signin = config.services(&guard, &accounts);
         let mut served = accounts.paths();
@@ -213,6 +235,9 @@ fn main() -> ExitCode {
         served.extend(models::service::paths(&model_calls));
         served.extend(models::jobs::paths(&training));
         served.extend(visits::service::paths(&plans));
+        if takes_workers {
+            served.extend(workers::paths(&links));
+        }
         // Each set reads messages up to Go's limit for its services.
         let small = Routes::new()
             .max_message_size(limits::SMALL)
@@ -236,7 +261,8 @@ fn main() -> ExitCode {
             .add_service(scores)
             .add_service(sols)
             .add_service(model_calls)
-            .add_service(plans);
+            .add_service(plans)
+            .add_service(links);
         let documents = Routes::new()
             .max_message_size(limits::DOCUMENTS)
             .add_service(docs);
@@ -245,6 +271,7 @@ fn main() -> ExitCode {
             large,
             limits::Split::new(&limits::DOCUMENT_SERVICES, documents, small),
         );
+        let local = fleet.program_before(local);
         front::Front::new(local, ui::Ui::new(web_dir.clone()), upstream, proxies)
             .serving(served)
             .partly(connections::service::partly())
@@ -270,7 +297,7 @@ fn main() -> ExitCode {
 
 /// Stops the server on Ctrl-C or SIGTERM: no new connections, and the
 /// requests in flight get time to finish. A second signal ends it at once.
-async fn stop_on_signal(stop: Shutdown) {
+async fn stop_on_signal(stop: Shutdown, machines: workers::Shared) {
     let mut signals = match Signals::new(&STOP) {
         Ok(signals) => signals,
         Err(err) => {
@@ -281,6 +308,8 @@ async fn stop_on_signal(stop: Shutdown) {
     if signals.recv().await.is_ok() {
         eprintln!("mimir-server-rs: stopping");
         stop.shutdown();
+        // A link lasts as long as its worker does, so end them all.
+        machines.close();
     }
     if signals.recv().await.is_ok() {
         std::process::exit(1);
