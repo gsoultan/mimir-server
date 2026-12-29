@@ -19,6 +19,7 @@
 
 mod error;
 mod event;
+pub mod gpu;
 mod link;
 mod memguard;
 mod pool;
