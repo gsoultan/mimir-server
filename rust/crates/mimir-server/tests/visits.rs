@@ -6,7 +6,7 @@
 
 //! VisitService on the Rust server, against rows written as the Go server
 //! writes them. Needs MIMIR_TEST_DATABASE_URL; without it each test says
-//! so and passes. docs/rust-port.md has the side-by-side check against the
+//! so and passes. docs/rust.md has the side-by-side check against the
 //! Go server.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

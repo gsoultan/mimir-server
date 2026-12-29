@@ -8,7 +8,7 @@
 //! writes them: sign-in by session cookie and API key, permissions, the
 //! two-step policy, and what each list answers. Needs
 //! MIMIR_TEST_DATABASE_URL (a database the Go server's migrations made);
-//! without it the test says so and passes. docs/rust-port.md has the
+//! without it the test says so and passes. docs/rust.md has the
 //! side-by-side check against the Go server itself.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

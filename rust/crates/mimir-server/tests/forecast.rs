@@ -9,7 +9,7 @@
 //! PeekHistory and CheckHistory, from uploads and from queries on a
 //! team's database. Needs MIMIR_TEST_DATABASE_URL; without it each test
 //! says so and passes. The engines' answers are checked against Go's own
-//! in the unit tests of src/visits/reading.rs; docs/rust-port.md has the
+//! in the unit tests of src/visits/reading.rs; docs/rust.md has the
 //! side-by-side check against the Go server.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

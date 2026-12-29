@@ -1,5 +1,4 @@
-# The Rust port of mimir-server. It grows beside the Go server, one stage at
-# a time (see docs/rust-port.md), and replaces it only once it covers it.
+# mimir-server and the crates it is made of (see docs/rust.md).
 [workspace]
 resolver = "2"
 members = ["crates/*"]
