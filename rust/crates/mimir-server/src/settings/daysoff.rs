@@ -19,7 +19,7 @@ use crate::text::go_quote;
 /// The most days off one list holds: Go's `forecast.MaxDaysOff`.
 pub const MAX_DAYS_OFF: usize = 5000;
 /// The longest run of days one row may cover.
-const MAX_DAYS_OFF_RUN: i64 = 62;
+pub const MAX_DAYS_OFF_RUN: i64 = 62;
 
 const COL_START: [&str; 9] = [
     "date",
