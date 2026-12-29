@@ -5,8 +5,8 @@
 // at the root of this repository.
 
 //! A solution's results over plain HTTP: its first API, which gives them as
-//! CSV, JSON, Excel or PDF files, as internal/api/solutionsbuilt.go does, and the
-//! standard one under /api/v2, as internal/api/solutionapi.go does.
+//! CSV, JSON, Excel or PDF files, as internal/api/solutionsbuilt.go does,
+//! and the standard one under /api/v2, as internal/api/solutionapi.go does.
 
 use std::collections::HashMap;
 use std::io;

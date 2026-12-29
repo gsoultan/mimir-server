@@ -29,8 +29,11 @@ fn table(rows: &[&[&str]]) -> Vec<Vec<String>> {
     rows.iter().map(|r| strings(r)).collect()
 }
 
-fn lists(all: &[(&str, &[&str], &[&[&str]])]) -> Arc<Lists> {
-    let list = |(name, header, rows): &(&str, &[&str], &[&[&str]])| {
+/// A list's name, its columns and its rows.
+type Given<'a> = (&'a str, &'a [&'a str], &'a [&'a [&'a str]]);
+
+fn lists(all: &[Given<'_>]) -> Arc<Lists> {
+    let list = |(name, header, rows): &Given<'_>| {
         let l = List {
             name: (*name).to_owned(),
             header: strings(header),
