@@ -172,7 +172,7 @@ fn a_model_of_ones_own_is_taught_and_asked() {
             "PredictService/Predict",
             json!({"modelId": model, "fields": {"size": size}}),
         );
-        assert_eq!(said["label"], big, "{said}");
+        assert_eq!(said["guesses"][0]["label"], big, "{said}");
     }
 
     stop.stop(Why::Asked);
