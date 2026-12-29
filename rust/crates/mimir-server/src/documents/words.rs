@@ -109,7 +109,7 @@ fn lower(text: &str) -> String {
 }
 
 /// The words of a text in lower case: runs of letters and numbers.
-fn each_word<'a>(lower: &'a str) -> impl Iterator<Item = &'a str> {
+fn each_word(lower: &str) -> impl Iterator<Item = &str> {
     static WORD: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"[\p{L}\p{N}]+").ok());
     let all = WORD.as_ref().map(|w| w.find_iter(lower));
     all.into_iter().flatten().map(|m| m.as_str())
