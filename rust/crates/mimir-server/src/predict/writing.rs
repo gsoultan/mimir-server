@@ -154,16 +154,15 @@ pub(crate) fn check_chat(all: &[Message]) -> Result<()> {
 
 /// Checks a request as Go's `Write` does.
 fn check(w: &Writing) -> Result<()> {
+    let nothing = || invalid("Write the start of a text for the model to continue.");
     match &w.start {
-        Start::Prompt(p) if p.trim().is_empty() => {
-            let why = "Write the start of a text for the model to continue.";
-            return Err(invalid(why));
-        }
+        Start::Prompt(p) if p.trim().is_empty() => return Err(nothing()),
         Start::Prompt(p) if p.len() > MAX_PROMPT => {
             let most = MAX_PROMPT >> 10;
             return Err(invalid(&format!("The prompt can be at most {most} KB.")));
         }
         Start::Prompt(_) => {}
+        Start::Chat(all) if all.is_empty() => return Err(nothing()),
         Start::Chat(all) => check_chat(all)?,
     }
     if !(0..=MAX_TOKENS).contains(&w.max_tokens) {
