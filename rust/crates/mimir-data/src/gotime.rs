@@ -94,7 +94,6 @@ pub fn leap(y: i64) -> bool {
     y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
 }
 
-/// Go's `daysIn`.
 pub fn days_in(m: u32, y: i64) -> u32 {
     match m {
         2 if leap(y) => 29,
@@ -105,7 +104,7 @@ pub fn days_in(m: u32, y: i64) -> u32 {
 }
 
 impl GoTime {
-    /// Seconds since 1970 (Go's `Unix`).
+    /// Seconds since 1970.
     pub fn unix(&self) -> i64 {
         days_from_civil(self.year, self.month, self.day) * 86400
             + i64::from(self.hour) * 3600
@@ -114,14 +113,13 @@ impl GoTime {
             - self.offset
     }
 
-    /// Go's `Weekday`: 0 for Sunday.
+    /// 0 for Sunday.
     pub fn weekday(&self) -> u32 {
         let d = days_from_civil(self.year, self.month, self.day);
         u32::try_from((d + 4).rem_euclid(7)).unwrap_or(0)
     }
 
-    /// Go's `schema.yearOf`: the year with its fraction, the middle of
-    /// 2024 being 2024.5.
+    /// The year with its fraction, the middle of 2024 being 2024.5.
     pub fn year_of(&self) -> f64 {
         let into = (days_from_civil(self.year, self.month, self.day)
             - days_from_civil(self.year, 1, 1))
@@ -200,7 +198,7 @@ pub fn local_today() -> String {
     local(now).date_only()
 }
 
-/// Go's `initLocal`: the zone file Local comes from.
+/// The zone file Local comes from.
 fn local_zone() -> Option<Vec<u8>> {
     match std::env::var("TZ") {
         Err(_) => std::fs::read("/etc/localtime").ok(),
@@ -239,10 +237,10 @@ fn be64(b: &[u8], at: usize) -> Option<i64> {
     Some(i64::from_be_bytes(b.get(at..at + 8)?.try_into().ok()?))
 }
 
-/// The offset a TZif zone file gives at `secs`, as Go's `lookup` finds
-/// it: the zone of the last change at or before then; before the first,
-/// the first zone that isn't summer time; after the last, the zone the
-/// file's closing rule names when that rule has no summer time.
+/// The offset a TZif zone file gives at `secs`: the zone of the last change at
+/// or before then; before the first, the first zone that isn't summer time;
+/// after the last, the zone the file's closing rule names when that rule has
+/// no summer time.
 fn tzif_offset(z: &[u8], secs: i64) -> Option<i64> {
     if z.get(..4)? != b"TZif" {
         return None;
@@ -368,7 +366,6 @@ fn digit(s: &[u8], i: usize) -> bool {
     s.get(i).is_some_and(u8::is_ascii_digit)
 }
 
-/// Go's `getnum`.
 fn getnum(s: &[u8], fixed: bool) -> Option<(u32, &[u8])> {
     if !digit(s, 0) {
         return None;
@@ -402,8 +399,7 @@ fn cutspace(mut s: &[u8]) -> &[u8] {
     s
 }
 
-/// Go's `skip`: a layout's literal, a space in it standing for any
-/// number of them.
+/// A layout's literal, a space in it standing for any number of them.
 fn skip<'a>(mut value: &'a [u8], prefix: &str) -> Option<&'a [u8]> {
     let mut p = prefix.as_bytes();
     while let Some(&c) = p.first() {
@@ -424,8 +420,8 @@ fn skip<'a>(mut value: &'a [u8], prefix: &str) -> Option<&'a [u8]> {
     Some(value)
 }
 
-/// A fraction of a second after the seconds, any number of digits, as
-/// Go reads one: its nanoseconds and the rest of the value.
+/// A fraction of a second after the seconds, any number of digits: its
+/// nanoseconds and the rest of the value.
 fn fraction(v: &[u8]) -> Option<(u32, &[u8])> {
     if v.len() < 2 || !(v[0] == b'.' || v[0] == b',') || !digit(v, 1) {
         return None;

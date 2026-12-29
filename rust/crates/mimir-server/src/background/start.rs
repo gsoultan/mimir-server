@@ -4,9 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Starts the server's loops and stops them: what cmd/mimir-server's
-//! main.go does between opening the store and answering calls, and again
-//! once the last call is answered.
+//! Starts the server's loops and stops them.
 //!
 //! A loop with work for the processor (a runner) has a thread and a kinetio
 //! runtime of its own, so that it never holds up a call. The rest mostly

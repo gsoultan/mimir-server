@@ -32,7 +32,7 @@ use crate::auth::{failed_precondition, internal, Principal};
 use crate::predict::Asks;
 use crate::webhooks::store::DEFAULT_TEAM;
 
-/// Go's `MaxDocumentBytes`: the largest document taken.
+/// The largest document taken.
 const MAX_BYTES: usize = 64 << 20;
 /// The largest photo taken.
 const MAX_PHOTO: usize = mimir_arch::media::MAX_BYTES;
@@ -224,7 +224,6 @@ fn checked(c: &tables::Collection, req: &pb::AddDocumentRequest) -> Result<(Stri
 }
 
 /// Keeps a file name within a name's length, cutting before the extension.
-/// Go's `shortName`.
 fn short_name(name: &str) -> String {
     let count = |s: &str| s.chars().count();
     if count(name) <= MAX_NAME {

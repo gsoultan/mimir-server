@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Visit plans and order forecasts (`VisitService`), as internal/api's
-//! visits.go, visitplans.go and visitforecasts.go answer them.
+//! Visit plans and order forecasts (`VisitService`).
 
 // Go's math and math/rand/v2, now shared with the template examples.
 pub use crate::{gomath, gorand};

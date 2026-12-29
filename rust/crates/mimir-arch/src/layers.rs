@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Hidden layers someone designed (Go's internal/arch/layers.go).
+//! Hidden layers someone designed.
 
 use crate::error::{Error, Result};
 
@@ -27,7 +27,7 @@ pub const MAX_RATE: f64 = 0.9;
 /// per input between 16 and 256.
 pub const DEFAULT: [Layer; 2] = [Layer::Dense(256), Layer::Dense(256)];
 
-/// Whether ls can be built (Go's `CheckLayers`).
+/// Whether ls can be built.
 pub fn check(ls: &[Layer]) -> Result<()> {
     let bad = |m: String| Err(Error::Layers(m));
     if ls.len() > MAX_LAYERS {
@@ -55,7 +55,7 @@ pub fn check(ls: &[Layer]) -> Result<()> {
     Ok(())
 }
 
-/// Writes ls as "dense:64,dropout:0.1,dense:32" (Go's `FormatLayers`).
+/// Writes ls as "dense:64,dropout:0.1,dense:32".
 pub fn format(ls: &[Layer]) -> String {
     let parts: Vec<String> = ls
         .iter()
@@ -67,7 +67,7 @@ pub fn format(ls: &[Layer]) -> String {
     parts.join(",")
 }
 
-/// Reads what [`format`] writes; "" is no design (Go's `ParseLayers`).
+/// Reads what [`format`] writes; "" is no design.
 pub fn parse(s: &str) -> Result<Vec<Layer>> {
     if s.is_empty() {
         return Ok(Vec::new());

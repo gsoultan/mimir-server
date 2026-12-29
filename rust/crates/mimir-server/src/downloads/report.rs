@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A result as a PDF report, as Go's `writeReport` makes it: what the
-//! solution is, how the run went, and the result as a table, with bars for
-//! its main numbers. Its pages leave as they are finished.
+//! A result as a PDF report: what the solution is, how the run went, and the
+//! result as a table, with bars for its main numbers. Its pages leave as they
+//! are finished.
 
 use std::io;
 use std::ops::Range;
@@ -20,7 +20,7 @@ use crate::rows::Rows;
 use crate::solutions::plan::COL_PROBLEM;
 use crate::solutions::shape::number;
 
-/// How many rows a report lists. Go's `maxReportRows`.
+/// How many rows a report lists.
 const MAX_ROWS: usize = 1000;
 
 /// How many columns it shows.

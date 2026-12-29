@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Made-up rows of a table's rare answers, as SMOTE makes them (Go's
-//! internal/synth/balance.go and `Table.balance`).
+//! Made-up rows of a table's rare answers, as SMOTE makes them.
 
 use std::collections::BTreeMap;
 
@@ -77,7 +76,7 @@ struct Rows<'a> {
     scale: &'a [f32],
 }
 
-/// Go's `Float32`: [0, 1) in steps of 2^-24.
+/// [0, 1) in steps of 2^-24.
 fn float32(r: &mut Rand) -> f32 {
     let bits = (r.uint64() >> 32) & 0x00ff_ffff;
     bits as f32 / (1 << 24) as f32

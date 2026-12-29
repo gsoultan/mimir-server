@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Answering with a model on a worker, and handing workers their models:
-//! `Predict` and `Warm` of internal/cluster/pool.go.
+//! Answering with a model on a worker, and handing workers their models.
 
 use std::future::{poll_fn, Future};
 use std::pin::{pin, Pin};

@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Rules that a model's answer only goes one way as a number column rises
-//! (Go's internal/arch/rules.go).
+//! Rules that a model's answer only goes one way as a number column rises.
 
 use std::collections::BTreeMap;
 
@@ -99,9 +98,8 @@ pub fn check(rules: &Rules, cols: Option<&[Column]>) -> Result<()> {
     Ok(())
 }
 
-/// The way for each of the numbers cols become, 0 for none, to keep rules
-/// by; empty when there are none (Go's `monotone`). classes is 0 for a
-/// number.
+/// The way for each of the numbers cols become, 0 for none, to keep rules by;
+/// empty when there are none. classes is 0 for a number.
 pub fn ways(rules: &Rules, cols: &[Column], features: usize, classes: usize) -> Result<Vec<i8>> {
     if rules.is_empty() {
         return Ok(Vec::new());

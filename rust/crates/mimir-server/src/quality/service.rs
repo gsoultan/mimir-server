@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `PredictService`'s `SendFeedback` and `ModelService`'s `ListReviews`, answered as
-//! internal/api's quality.go and reviews.go answer them. They read the
-//! answers waiting in this process, so they are for the server that gives
-//! the answers.
+//! `PredictService`'s `SendFeedback` and `ModelService`'s `ListReviews`. They
+//! read the answers waiting in this process, so they are for the server that
+//! gives the answers.
 
 use std::sync::Arc;
 

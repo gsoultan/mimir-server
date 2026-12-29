@@ -44,7 +44,7 @@ pub(crate) fn put(tape: &mut Tape<f32>, p: Var, values: &[f32], out: Option<usiz
     Ok(())
 }
 
-/// n numbers drawn from N(0, std²), as Go draws them.
+/// n numbers drawn from N(0, std²).
 pub(crate) fn normal(rng: &mut Rand, std: f64, n: usize) -> Vec<f32> {
     (0..n).map(|_| (rng.norm_float64() * std) as f32).collect()
 }

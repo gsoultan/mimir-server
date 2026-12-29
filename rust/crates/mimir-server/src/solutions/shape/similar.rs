@@ -5,12 +5,11 @@
 // at the root of this repository.
 
 //! Recommendations from what similar ids have: for each id, the items that
-//! others like it have and it doesn't yet, from another list of who has
-//! what (order lines: a customer and a product, and how many). Others are
-//! like it when they share its value in the Same column, such as the
-//! customer's category, and are within some km of its place. No model is
-//! asked: it counts ([`super::alike`]), so it can be made of a list alone.
-//! Go's solutionnearby.go.
+//! others like it have and it doesn't yet, from another list of who has what
+//! (order lines: a customer and a product, and how many). Others are like it
+//! when they share its value in the Same column, such as the customer's
+//! category, and are within some km of its place. No model is asked: it counts
+//! ([`super::alike`]), so it can be made of a list alone.
 
 use std::sync::Arc;
 
@@ -36,7 +35,7 @@ const WITHIN: &str = "Within km";
 const SAYS: &str = "Says";
 const FOR: &str = "For";
 
-/// The farthest a recommendation looks around each id. Go's `maxNearKm`.
+/// The farthest a recommendation looks around each id.
 pub const MAX_KM: f64 = 20_000.0;
 
 /// Items an id reorders when it isn't said how many.
@@ -88,7 +87,6 @@ pub struct Similar {
 }
 
 impl Similar {
-    /// Go's `newFromSimilar`.
     pub fn new(c: &Checking<'_>, key: usize) -> Result<Similar, String> {
         let r = c.r;
         let list = c.lists.get(&list_key(&r.from_list)).ok_or_else(|| {
@@ -187,8 +185,7 @@ impl Similar {
         Ok(())
     }
 
-    /// The result: what each id reorders and what similar ones have. Go's
-    /// `recommendSimilar`.
+    /// The result: what each id reorders and what similar ones have.
     pub fn apply<'a>(&self, cols: &Columns, mut next: Reader<'a>) -> Result<Shaped<'a>, String> {
         let mut alike = Alike::read(self, &mut next.ticks)?;
         while let Some(row) = next.next()? {

@@ -4,10 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Settings, from flags first and environment variables second, with the
-//! Go server's names, defaults and messages (cmd/mimir-server/main.go).
-//! What first-run setup wrote in the configuration file comes after both;
-//! see [`crate::config_file`] and [`Config::take_file`].
+//! Settings, from flags first and environment variables second, with the Go
+//! server's names, defaults and messages. What first-run setup wrote in the
+//! configuration file comes after both; see [`crate::config_file`] and
+//! [`Config::take_file`].
 
 use std::fmt;
 use std::time::Duration;
@@ -503,7 +503,7 @@ fn loopback_only(addr: &str) -> bool {
             .is_ok_and(|ip| ip.to_canonical().is_loopback())
 }
 
-/// Go's `net.SplitHostPort`: the host without its brackets, and the port.
+/// The host without its brackets, and the port.
 pub fn split_host_port(addr: &str) -> Option<(&str, &str)> {
     if let Some(rest) = addr.strip_prefix('[') {
         let (host, port) = rest.split_once(']')?;

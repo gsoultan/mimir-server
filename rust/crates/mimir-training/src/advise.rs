@@ -5,8 +5,8 @@
 // at the root of this repository.
 
 //! Advice before anything is taught: what a table is like, for the
-//! recommendation (see [`crate::recommend`]), and a quick test of every
-//! kind of model on a sample of it (Go's advise.go).
+//! recommendation (see [`crate::recommend`]), and a quick test of every kind
+//! of model on a sample of it.
 
 use std::time::{Duration, Instant};
 

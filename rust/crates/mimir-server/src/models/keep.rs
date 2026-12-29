@@ -4,10 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Models coming and going with their files, as internal/store's
-//! `CreateFromFile`, `UseVersion` and `Delete` do it. A file goes first and
-//! its row second, so that a row never points at a file that isn't there.
-//! A stop between the two leaves a file nobody names, which harms nothing.
+//! Models coming and going with their files, `UseVersion` and `Delete` do it.
+//! A file goes first and its row second, so that a row never points at a file
+//! that isn't there. A stop between the two leaves a file nobody names, which
+//! harms nothing.
 
 use std::path::PathBuf;
 
@@ -41,7 +41,6 @@ pub struct Chat {
 }
 
 impl Default for Chat {
-    /// Go's `DefaultLanguage`.
     fn default() -> Chat {
         Chat {
             instructions: String::new(),
@@ -123,7 +122,7 @@ impl NewModel {
     }
 }
 
-/// The first version of a new model: Go's `versionOf`.
+/// The first version of a new model.
 fn first_version(m: &tables::MlModel) -> tables::ModelVersion {
     tables::ModelVersion {
         id: m.version_id.clone(),
@@ -147,8 +146,8 @@ fn first_version(m: &tables::MlModel) -> tables::ModelVersion {
     }
 }
 
-/// Adds a model whose weights are ready, and its first version, which
-/// shares their bytes on the disk. Go's `CreateFromFile`.
+/// Adds a model whose weights are ready, and its first version, which shares
+/// their bytes on the disk.
 pub async fn create(
     db: &AsyncPgDb,
     data: &str,
@@ -189,8 +188,8 @@ async fn insert(db: &AsyncPgDb, m: &mut tables::MlModel) -> Result<(), Error> {
     tx.commit().await.map_err(db_err("commit"))
 }
 
-/// Makes a model answer with version `v`, one of its own, and ends the
-/// trial it had, if any. `None` when the model is gone. Go's `UseVersion`.
+/// Makes a model answer with version `v`, one of its own, and ends the trial
+/// it had, if any. `None` when the model is gone.
 pub async fn use_version(
     db: &AsyncPgDb,
     data: &str,
@@ -220,7 +219,7 @@ pub async fn use_version(
 }
 
 /// Makes `v`'s weights the model's, file first, and its row say so, in the
-/// transaction that has the model's row locked. Go's `putLive`.
+/// transaction that has the model's row locked.
 pub async fn put_live<E>(tx: &E, data: &str, v: &tables::ModelVersion) -> Result<(), Error>
 where
     E: stormbreaker::aio::AsyncExecutor
@@ -258,7 +257,7 @@ where
     Ok(())
 }
 
-/// The fine-tunes that run on a model, by name. Go's `FineTunes`.
+/// The fine-tunes that run on a model, by name.
 pub async fn fine_tunes(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::MlModel>, Error> {
     use tables::MlModel as M;
     M::query()
@@ -317,8 +316,8 @@ async fn files_of(db: &AsyncPgDb, data: &str, id: &str) -> Result<Files, Error> 
     })
 }
 
-/// Deletes a model, what the database keeps with it, and their files;
-/// false when it is gone already. Go's `Delete`.
+/// Deletes a model, what the database keeps with it, and their files; false
+/// when it is gone already.
 pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool, Error> {
     let of = files_of(db, data, id).await?;
     let n = tables::MlModel::query()

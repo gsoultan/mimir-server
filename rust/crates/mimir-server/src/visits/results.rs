@@ -6,8 +6,7 @@
 
 //! What a forecast's orders say: one customer's story and outlook
 //! (`GetForecastCustomer`) and how a plan's visits went
-//! (`GetVisitPlanResults`), as internal/api's visitresults.go works them
-//! out.
+//! (`GetVisitPlanResults`).
 
 use std::collections::HashSet;
 
@@ -20,12 +19,10 @@ use super::reasons::{self, Part};
 use crate::datasets::gotime::{self, Tok, Tok::*};
 use crate::settings::daysoff::date;
 
-/// Go's `storyDays`: how far back a customer's story goes.
+/// How far back a customer's story goes.
 const STORY_DAYS: i64 = 365;
-/// Go's `maxMissed`.
 const MAX_MISSED: usize = 10;
 
-/// Go's `reasonPartsProto`.
 pub fn part_proto(p: &Part) -> pb::ReasonPart {
     pb::ReasonPart {
         code: p.code.clone(),
@@ -86,7 +83,6 @@ pub fn customer(h: &History, id: &str, lang: &str, now: i64) -> pb::ForecastCust
     out
 }
 
-/// Go's `time.DateOnly`.
 const DATE_ONLY: &[Tok] = &[LongYear, Lit("-"), ZeroMonth, Lit("-"), ZeroDay];
 
 /// A date as `time.Parse(time.DateOnly, s)` reads it, as a day.
@@ -115,9 +111,9 @@ fn float(v: &Value, k: &str) -> f64 {
     v[k].as_f64().unwrap_or(0.0)
 }
 
-/// Go's `planResults`: the planned visits on days whose orders are in,
-/// against the orders in h. A visit counts as ordered when the customer
-/// ordered that day or within `delay` days after (at least one).
+/// The planned visits on days whose orders are in, against the orders in h. A
+/// visit counts as ordered when the customer ordered that day or within
+/// `delay` days after (at least one).
 pub fn plan(
     h: &History,
     people: &[Person],
@@ -249,7 +245,6 @@ pub fn plan(
     res
 }
 
-/// Go's `min(max(v, 0), 1)`.
 fn go_clamp01(v: f64) -> f64 {
     super::forecast::go_min(super::forecast::go_max(v, 0.0), 1.0)
 }

@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Handing this server's own program to a worker that shows its token, so
-//! that a rented GPU runs the server's version: Go's `ProgramHandler`, at
-//! `GET /api/workers/program`.
+//! Handing this server's own program to a worker that shows its token, so that
+//! a rented GPU runs the server's version: at `GET /api/workers/program`.
 //!
 //! The file goes out in pieces, so a download holds one piece in memory
 //! however large the program is. It is always sent whole: the machines
@@ -138,7 +137,6 @@ impl<L> Before<L> {
     }
 }
 
-/// Go's `http.Error`.
 async fn refuse(mut to: ResponseWriter, status: StatusCode, why: &str) {
     let mut headers = HeaderList::new();
     let _ = headers.insert("content-type", "text/plain; charset=utf-8");

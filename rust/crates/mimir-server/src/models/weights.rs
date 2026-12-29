@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-/// Go's `tempPrefix`: what a file being written is called until it is
-/// whole. The server removes old ones when it starts.
+/// What a file being written is called until it is whole. The server removes
+/// old ones when it starts.
 const TEMP_PREFIX: &str = ".upload-";
 
 /// How much is read or written at a time.
@@ -179,8 +179,8 @@ pub fn place(w: &Weights, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Go's `linkOrCopy`: dst becomes src, by a hard link when it can, else a
-/// copy, and never shows half written.
+/// Dst becomes src, by a hard link when it can, else a copy, and never shows
+/// half written.
 pub fn link_or_copy(src: &Path, dst: &Path) -> io::Result<()> {
     let dir = dst.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;

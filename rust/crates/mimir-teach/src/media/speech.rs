@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A small Whisper taught from nothing (Go's `whisper.Teach`): an encoder
-//! of the spectrogram and a decoder that writes its words, with a
-//! byte-level vocabulary learned from them, written as a Whisper converted
-//! from Hugging Face is.
+//! A small Whisper taught from nothing: an encoder of the spectrogram and a
+//! decoder that writes its words, with a byte-level vocabulary learned from
+//! them, written as a Whisper converted from Hugging Face is.
 
 use ferrostat::audio::{Speech, Whisper};
 use ferrostat::map::Map;
@@ -153,8 +152,7 @@ pub(super) fn score(
     Ok(f64::from(right) / recs.len().max(1) as f64)
 }
 
-/// Whether two texts are the same but for case, as Go's
-/// `strings.EqualFold` has it.
+/// Whether two texts are the same but for case.
 fn same_words(a: &str, b: &str) -> bool {
     let fold = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>();
     fold(a) == fold(b)
@@ -222,8 +220,8 @@ struct Net {
 }
 
 impl Net {
-    /// Fresh weights: the places of words and the words drawn as Go draws
-    /// them, the places of sounds as sines, the rest as PyTorch starts it.
+    /// Fresh weights: the places of words and the words, the places of sounds
+    /// as sines, the rest as PyTorch starts it.
     fn new(tape: &mut Tape<f32>, o: &Options, vocab: usize) -> Result<Self> {
         let d = o.embed;
         let mut draw = Rand::new(Pcg::new(o.seed, 0xa0d1));

@@ -4,10 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What a solution's conditions are checked against when it is planned,
-//! and how cells read as numbers, dates and yes or no: internal/api's
-//! solutioncond.go. A plan makes conditions ready once, with the place of
-//! each column they look at, and then tests them for every row.
+//! What a solution's conditions are checked against when it is planned, and
+//! how cells read as numbers, dates and yes or no. A plan makes conditions
+//! ready once, with the place of each column they look at, and then tests them
+//! for every row.
 
 use std::sync::LazyLock;
 
@@ -18,7 +18,6 @@ use crate::datasets::gotime::{self, parse, Tok, Tok::*};
 use crate::plain::go_parse_float;
 use crate::text::go_quote;
 
-/// Go's `unicode.IsLetter`.
 pub fn is_letter(c: char) -> bool {
     static L: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^\p{L}$").ok());
     if c.is_ascii() {
@@ -29,7 +28,6 @@ pub fn is_letter(c: char) -> bool {
         .is_some_and(|r| r.is_match(c.encode_utf8(&mut buf)))
 }
 
-/// Go's `unicode.IsDigit`.
 pub fn is_digit(c: char) -> bool {
     static ND: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^\p{Nd}$").ok());
     if c.is_ascii() {
@@ -52,7 +50,6 @@ fn lower_char(c: char) -> char {
     }
 }
 
-/// Go's `strings.ToLower`.
 pub fn go_lower(s: &str) -> String {
     s.chars().map(lower_char).collect()
 }
@@ -65,7 +62,7 @@ fn upper_char(c: char) -> char {
     }
 }
 
-/// Go's `strings.EqualFold`: equal under simple case folding.
+/// Equal under simple case folding.
 pub fn eq_fold(a: &str, b: &str) -> bool {
     let (mut x, mut y) = (a.chars(), b.chars());
     loop {
@@ -81,12 +78,11 @@ pub fn eq_fold(a: &str, b: &str) -> bool {
     }
 }
 
-/// Go's `hasColumn`: whether known has col, case aside.
+/// Whether known has col, case aside.
 pub fn has_column(known: &[String], col: &str) -> bool {
     known.iter().any(|k| eq_fold(k, col))
 }
 
-/// Go's `isNormWord`.
 fn is_norm_word(s: &str) -> bool {
     let mut space = true;
     for c in s.bytes() {
@@ -105,7 +101,7 @@ fn is_norm_word(s: &str) -> bool {
     !space || s.is_empty()
 }
 
-/// Go's `normWord`: lower case, single spaces between words.
+/// Lower case, single spaces between words.
 pub fn norm_word(s: &str) -> String {
     if is_norm_word(s) {
         return s.to_owned();
@@ -113,7 +109,7 @@ pub fn norm_word(s: &str) -> String {
     go_lower(&s.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
-/// Go's `splitWords`: values split on commas, semicolons or |.
+/// Values split on commas, semicolons or |.
 pub fn split_words(s: &str) -> Vec<String> {
     s.split([',', ';', '|'])
         .filter(|w| !w.is_empty())
@@ -122,7 +118,7 @@ pub fn split_words(s: &str) -> Vec<String> {
         .collect()
 }
 
-/// Go's `truth`: a yes or no cell.
+/// A yes or no cell.
 pub fn truth(s: &str) -> Option<bool> {
     match norm_word(s).as_str() {
         "yes" | "y" | "true" | "1" | "ya" | "benar" => Some(true),
@@ -131,7 +127,6 @@ pub fn truth(s: &str) -> Option<bool> {
     }
 }
 
-/// Go's `numberWords`.
 fn number_word(w: &str) -> Option<f64> {
     Some(match w {
         "k" | "thousand" | "ribu" | "rb" => 1e3,
@@ -142,8 +137,8 @@ fn number_word(w: &str) -> Option<f64> {
     })
 }
 
-/// Go's `parseNumber` (solutioncond.go): a number as people write it,
-/// 1,000,000 or 1.000.000, 30% (0.3), 1.5 million, 2 juta, 1B.
+/// A number as people write it, 1,000,000 or 1.000.000, 30% (0.3), 1.5
+/// million, 2 juta, 1B.
 pub fn parse_number(s: &str) -> Option<f64> {
     let s = s.trim();
     if s.is_empty() {
@@ -234,7 +229,7 @@ const DATE_LAYOUTS: [&[Tok]; 6] = [
     &[LongYear, Lit("/"), ZeroMonth, Lit("/"), ZeroDay],
 ];
 
-/// Go's `parseDate` (solutioncond.go): a date as days since 1970-01-01.
+/// A date as days since 1970-01-01.
 pub fn parse_date(s: &str) -> Option<f64> {
     let s = s.trim();
     if s.len() < 8 || !s.as_bytes()[0].is_ascii_digit() {
@@ -262,8 +257,7 @@ enum Needs {
     Months,
 }
 
-/// Go's `condOps`: what each comparison needs, and whether it compares
-/// with the whole list.
+/// What each comparison needs, and whether it compares with the whole list.
 fn cond_op(op: &str) -> Option<(Needs, bool)> {
     use Needs::*;
     Some(match op {
@@ -284,7 +278,7 @@ fn cond_op(op: &str) -> Option<(Needs, bool)> {
 
 const COND_OP_NAMES: &str = "over, at_least, under, at_most, between, equal, not, one_of, not_one_of, contains, not_contains, starts, ends, empty, not_empty, yes, no, before, after, days_ago_over, within_last, within_next, weekday, month, changed_over, top, bottom, above_avg or below_avg";
 
-/// A condition as saved: Go's `store.SolutionCondition`.
+/// A condition as saved.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Condition {
     pub column: String,
@@ -294,7 +288,7 @@ pub struct Condition {
     pub value_column: String,
 }
 
-/// Go's `opWords`: how a condition word reads to people.
+/// How a condition word reads to people.
 fn op_words(op: &str) -> String {
     match op {
         "days_ago_over" => "more than … days ago".into(),
@@ -320,7 +314,7 @@ impl Word {
         }
     }
 
-    /// Go's `sameCell`: as numbers when both are, else as words.
+    /// As numbers when both are, else as words.
     fn is(&self, cell: &str) -> bool {
         match (self.num, parse_number(cell)) {
             (Some(x), Some(y)) => x == y,
@@ -380,7 +374,7 @@ enum Test {
     Rank(Rank, f64, usize),
 }
 
-/// One condition, ready to test: Go's `cond`.
+/// One condition, ready to test.
 #[derive(Clone, Debug)]
 struct Cond {
     col: At,
@@ -389,8 +383,8 @@ struct Cond {
     test: Test,
 }
 
-/// Go's `newCond`: the condition made ready, or why it can't be. What it
-/// compares over the whole list is added to `lists`.
+/// The condition made ready, or why it can't be. What it compares over the
+/// whole list is added to `lists`.
 fn new_cond(c: &Condition, known: &[String], lists: &mut Vec<ListCalc>) -> Result<Cond, String> {
     let col = c.column.trim();
     let op = go_lower(c.op.trim());
@@ -676,7 +670,7 @@ enum Join {
     None,
 }
 
-/// Conditions joined by all (the default), any or none: Go's `condGroup`.
+/// Conditions joined by all (the default), any or none.
 #[derive(Clone, Debug)]
 pub struct Group {
     join: Join,
@@ -684,9 +678,9 @@ pub struct Group {
 }
 
 impl Group {
-    /// Go's `newCondGroup`: conditions made ready for rows whose first
-    /// columns are `known`, or why they can't be. `what` names them for
-    /// people. What they compare over the whole list is added to `lists`.
+    /// Conditions made ready for rows whose first columns are `known`, or why
+    /// they can't be. `what` names them for people. What they compare over the
+    /// whole list is added to `lists`.
     pub fn new(
         what: &str,
         r#match: &str,
@@ -710,7 +704,7 @@ impl Group {
         Ok(Group { join, conds })
     }
 
-    /// Whether the conditions hold for a row. Go's `condGroup.holds`.
+    /// Whether the conditions hold for a row.
     pub fn holds(&self, row: &[String], env: &Env<'_>) -> bool {
         let mut conds = self.conds.iter();
         match self.join {

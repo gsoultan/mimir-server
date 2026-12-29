@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! One model packed to run on its own, without the server: a ZIP of the
-//! model, the mimir-one program that answers with it, and how to start it.
-//! Go's internal/standalone and the api's standalone.go.
+//! One model packed to run on its own, without the server: a ZIP of the model,
+//! the mimir-one program that answers with it, and how to start it.
 //!
 //! The program is looked for beside the server's own, where a release puts
 //! one for each system (see [`program_file`]), or in the folder
@@ -139,8 +138,8 @@ fn folders() -> Vec<PathBuf> {
     named.map(PathBuf::from).into_iter().chain(beside).collect()
 }
 
-/// Go's `standaloneRefusal`: why a model of this kind can't run on its own.
-/// mimir-one answers as a browser does, without the size limit.
+/// Why a model of this kind can't run on its own. mimir-one answers as a
+/// browser does, without the size limit.
 fn refusal(name: &str, kind: Option<&Architecture>) -> Option<String> {
     let Some(a) = kind else {
         return Some(format!(
@@ -179,7 +178,7 @@ struct Pack<'a> {
     version: &'a str,
 }
 
-/// Go's `deviceModel`: what mimir-one is told of the model.
+/// What mimir-one is told of the model.
 fn told(m: &tables::MlModel, ready: Ready) -> mimir_device::Model {
     mimir_device::Model {
         id: ready.id,
@@ -356,8 +355,8 @@ fn open(weights: &Path, t: &Target) -> io::Result<(File, Option<File>)> {
     Ok((of(weights)?, program.map(|p| of(&p)).transpose()?))
 }
 
-/// `GET /api/models/{id}/standalone?for=`: the model `id`, packed to run
-/// where `for` names. Go's `StandaloneHandler`.
+/// `GET /api/models/{id}/standalone?for=`: the model `id`, packed to run where
+/// `for` names.
 pub async fn download(
     models: &Models,
     req: &Request<'_>,

@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The hourly look at how models do: Go's `CheckQuality` and `CheckData`.
+//! The hourly look at how models do.
 //!
 //! A model that gets clearly fewer answers right in use than when it was
 //! trained, or whose questions stopped looking like the examples it
@@ -110,8 +110,8 @@ impl Checks {
         }
     }
 
-    /// Looks at every model each hour until it is time to stop; the first
-    /// look comes an hour in, as Go's.
+    /// Looks at every model each hour until it is time to stop; the first look
+    /// comes an hour in.
     pub async fn run(self, stop: Stop) {
         let mut every = Every::new(EVERY);
         while every.beat(&stop).await {
@@ -393,9 +393,8 @@ impl Checks {
     }
 
     /// Teaches `m` again on its own after an alert, when it is set to and
-    /// hasn't been in the last week, and says what it did: Go's
-    /// `retrainOnAlert`. The pass goes live only if it does at least as
-    /// well, as every pass that continues a model.
+    /// hasn't been in the last week, and says what it did. The pass goes live
+    /// only if it does at least as well, as every pass that continues a model.
     async fn retrain(
         &self,
         db: &AsyncPgDb,

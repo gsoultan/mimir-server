@@ -59,7 +59,7 @@ impl Rows {
     }
 
     /// Reads the next record into `row`; false after the last. Records that
-    /// can't be read are skipped, as Go's `csvRows` does.
+    /// can't be read are skipped.
     ///
     /// # Errors
     /// When the file can't be read, or a record is longer than any result
@@ -120,7 +120,7 @@ impl Rows {
     }
 }
 
-/// A header's name as it is known by: Go's `cleanHeader`.
+/// A header's name as it is known by.
 pub fn clean_header(h: &str) -> String {
     h.strip_prefix('\u{feff}').unwrap_or(h).trim().to_owned()
 }
@@ -153,7 +153,7 @@ impl Held {
     }
 
     /// The next `n` rows, fewer at the end and then none. Broken ones are
-    /// skipped, as Go's `csvRows` does.
+    /// skipped.
     pub async fn page(&mut self, n: usize) -> Vec<Vec<String>> {
         let (csv, at) = (self.csv.clone(), self.at);
         let left = csv.len().saturating_sub(at);
@@ -194,7 +194,7 @@ impl Held {
         })
     }
 
-    /// How many rows there are, from the first: Go's `countRows`.
+    /// How many rows there are, from the first.
     pub async fn count(&self) -> i64 {
         let (csv, first) = (self.csv.clone(), self.first);
         files::work(csv.len(), move || {

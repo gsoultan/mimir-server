@@ -84,12 +84,11 @@ pub struct Settings {
 /// each step.
 pub type Told<'a> = &'a mut dyn FnMut(usize, usize, usize, &[Epoch]);
 
-/// Fine-tunes a language model on writing (Go's `fitLoRA`): small
-/// trainable pairs next to its attention projections learn, and its own
-/// weights stay as they are, quantized or not. The file it makes holds the
-/// pairs alone, as an adapter of the base. A run goes on from the base's
-/// adapter, when it has one, and from the last checkpoint, when there is
-/// one.
+/// Fine-tunes a language model on writing: small trainable pairs next to its
+/// attention projections learn, and its own weights stay as they are,
+/// quantized or not. The file it makes holds the pairs alone, as an adapter of
+/// the base. A run goes on from the base's adapter, when it has one, and from
+/// the last checkpoint, when there is one.
 pub fn fine_tune(
     base: &Base<'_>,
     words: &dyn Words,

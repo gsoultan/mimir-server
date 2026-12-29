@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `CreateDataset`, `CheckDataset` and `RefreshDataset`, as internal/api's
-//! training.go and templates.go answer them: tables, ZIPs of photos or
-//! sounds, writing for a language model and the built-in digits.
+//! `CreateDataset`, `CheckDataset` and `RefreshDataset`: tables, ZIPs of
+//! photos or sounds, writing for a language model and the built-in digits.
 
 use std::collections::HashMap;
 
@@ -43,8 +42,8 @@ fn invalid(msg: impl Into<String>) -> Error {
     Error::new(Code::INVALID, msg)
 }
 
-/// Go's `withDate`: cols with date as the column a person picked as
-/// saying when each row happened; "" picks none.
+/// Cols with date as the column a person picked as saying when each row
+/// happened; "" picks none.
 pub fn with_date(cols: &[Column], date: &str) -> Vec<Column> {
     let mut out = cols.to_vec();
     let mut found = false;
@@ -62,7 +61,7 @@ pub fn with_date(cols: &[Column], date: &str) -> Vec<Column> {
     out
 }
 
-/// Go's `kindOf`: the kind of dataset a template learns from.
+/// The kind of dataset a template learns from.
 fn template_kind(t: &Template) -> i32 {
     match t.data.as_str() {
         "photos" => archs::PHOTOS,
@@ -72,10 +71,10 @@ fn template_kind(t: &Template) -> i32 {
 }
 
 impl Datasets {
-    /// Go's `template`: the template with id, None for an empty id, or
-    /// "There's no template called …" for one that doesn't exist or the
-    /// caller can't see. A team's template that can't be read from the
-    /// database reads as missing, as in Go.
+    /// The template with id, None for an empty id, or "There's no template
+    /// called …" for one that doesn't exist or the caller can't see. A team's
+    /// template that can't be read from the database reads as missing, as in
+    /// Go.
     pub(super) async fn template(
         &self,
         db: &AsyncPgDb,
@@ -105,8 +104,8 @@ impl Datasets {
         )))
     }
 
-    /// Go's `CheckDataset`: a dataset's columns read again, against a
-    /// template when given, and kept when asked to.
+    /// A dataset's columns read again, against a template when given, and kept
+    /// when asked to.
     pub(super) async fn check_dataset(
         &self,
         ctx: Ctx,
@@ -385,8 +384,8 @@ impl Datasets {
         })
     }
 
-    /// Go's `store.CreateDataset`: d stored with a new id, its file first,
-    /// and the connection string its rows are read from sealed for it.
+    /// D stored with a new id, its file first, and the connection string its
+    /// rows are read from sealed for it.
     pub(crate) async fn insert(
         &self,
         db: &AsyncPgDb,
@@ -399,8 +398,8 @@ impl Datasets {
         keep::put(db, &self.data, d, file).await
     }
 
-    /// Go's `RefreshDataset`: a dataset's rows read again from where they
-    /// came, or built again from the history they show.
+    /// A dataset's rows read again from where they came, or built again from
+    /// the history they show.
     pub(super) async fn refresh_dataset(
         &self,
         ctx: Ctx,

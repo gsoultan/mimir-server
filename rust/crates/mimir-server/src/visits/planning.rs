@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The `VisitService` calls that ask for a plan, as internal/api's
-//! visitplans.go and visitplan_daysoff.go answer them:
-//! `SimulateVisitPlan`, `CreateVisitPlan`, `RunVisitPlan`,
-//! `CancelVisitPlan` and the example for a model.
+//! The `VisitService` calls that ask for a plan: `SimulateVisitPlan`,
+//! `CreateVisitPlan`, `RunVisitPlan`, `CancelVisitPlan` and the example for a
+//! model.
 //!
 //! A plan ranked by the customers' own columns is made here whole. One
 //! ranked by a model, a forecast or a solution needs a partner that asks
@@ -44,16 +43,14 @@ use crate::settings::daysoff::MAX_DAYS_OFF;
 use crate::solutions;
 use crate::solutions::store::Solution;
 
-/// The most a plan made while someone waits reads: Go's
-/// `maxSimulateCustomers` and `maxSimulateSalespeople`.
+/// The most a plan made while someone waits reads.
 const SIMULATE_CUSTOMERS: usize = 20_000;
 const SIMULATE_SALESPEOPLE: usize = 100;
 /// The longest branch name Offer too compares with, in bytes.
 const MAX_BRANCH: usize = 100;
-/// Go's `store.DatasetTable`.
 const DATASET_TABLE: i32 = pb::DatasetKind::Table as i32;
 
-/// A plan's rows as asked for, fetched and checked. Go's `planSources`.
+/// A plan's rows as asked for, fetched and checked.
 struct Sources {
     /// The plan's row so far: its model and where its customers come from,
     /// the connection string not sealed yet.
@@ -141,7 +138,7 @@ fn person_of(sp: &pb::Salesperson) -> Person {
     }
 }
 
-/// The start of a CSV, up to `n` lines. Go's `firstLines`.
+/// The start of a CSV, up to `n` lines.
 fn first_lines(b: &[u8], n: usize) -> &[u8] {
     let end = b
         .iter()
@@ -152,8 +149,7 @@ fn first_lines(b: &[u8], n: usize) -> &[u8] {
     b.get(..end).unwrap_or(b)
 }
 
-/// A name in lowercase letters, digits and dashes, for a file name. Go's
-/// `fileSafe`.
+/// A name in lowercase letters, digits and dashes, for a file name.
 fn file_safe(name: &str) -> String {
     let mut out = String::new();
     let mut dash = false;
@@ -206,10 +202,10 @@ fn asks(msg: &pb::VisitPlanSettings) -> bool {
 }
 
 impl Visits {
-    /// Go's `pickedPlanModel`: a model someone picked to rank a plan's
-    /// customers can rank them, and is about visiting customers. A sales
-    /// forecast's own models are picked through the forecast, which reads
-    /// its amount model's answer as money, not days.
+    /// A model someone picked to rank a plan's customers can rank them, and is
+    /// about visiting customers. A sales forecast's own models are picked
+    /// through the forecast, which reads its amount model's answer as money,
+    /// not days.
     async fn picked_model(&self, db: &AsyncPgDb, m: &tables::MlModel) -> Result<()> {
         let customs = crate::datasets::store::customs(db).await?;
         ranker(m, &customs).map_err(invalid)?;
@@ -276,7 +272,7 @@ impl Visits {
         Ok(())
     }
 
-    /// Go's `getSolution`: one of the caller's team's solutions.
+    /// One of the caller's team's solutions.
     async fn solution_for(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<Solution> {
         let missing = || Error::new(Code::NOT_FOUND, "No such solution.");
         if !valid_id(id) {
@@ -288,8 +284,8 @@ impl Visits {
         }
     }
 
-    /// Go's `fetchRows`: the rows a query on a database people connected
-    /// gives, one more than `most` so that too many show.
+    /// The rows a query on a database people connected gives, one more than
+    /// `most` so that too many show.
     async fn rows_of(&self, conn: &pb::Connection, query: &str, most: usize) -> Result<Vec<u8>> {
         let (columns, rows) = self.fetch_up_to(conn, query, most + 1).await?;
         Ok(files::aside(move || write_csv(&columns, &rows)).await)
@@ -347,7 +343,6 @@ impl Visits {
         n
     }
 
-    /// Go's `getDataset`.
     async fn dataset_for(&self, p: &Principal, id: &str) -> Result<tables::Dataset> {
         let missing = || Error::new(Code::NOT_FOUND, "No such dataset.");
         if !valid_id(id) {
@@ -396,8 +391,8 @@ impl Visits {
         check_salespeople(&src.making.salespeople, most).map_err(invalid)
     }
 
-    /// Go's `planSettings`: reads and checks what a plan is asked to do,
-    /// fetching its rows. `most` bounds the customers and the salespeople.
+    /// Reads and checks what a plan is asked to do, fetching its rows. `most`
+    /// bounds the customers and the salespeople.
     async fn plan_settings(
         &self,
         p: &Principal,
@@ -468,8 +463,7 @@ impl Visits {
         Ok(src)
     }
 
-    /// Go's `planDaysOffSettings`: where a plan's dates off come from, read
-    /// once to check them.
+    /// Where a plan's dates off come from, read once to check them.
     async fn days_off_of(
         &self,
         msg: &pb::VisitPlanSettings,
@@ -508,8 +502,7 @@ impl Visits {
         Ok(())
     }
 
-    /// Go's `SimulateVisitPlan`: a small plan made while the caller waits,
-    /// and kept nowhere.
+    /// A small plan made while the caller waits, and kept nowhere.
     pub(super) async fn simulate_visit_plan(
         &self,
         ctx: Ctx,
@@ -545,7 +538,7 @@ impl Visits {
         })
     }
 
-    /// Go's `CreateVisitPlan`: the plan put in the queue.
+    /// The plan put in the queue.
     pub(super) async fn create_visit_plan(
         &self,
         ctx: Ctx,
@@ -610,7 +603,7 @@ impl Visits {
         Ok(self.plan_proto_full(db, &plan).await)
     }
 
-    /// Go's `RunVisitPlan`: a plan made again now.
+    /// A plan made again now.
     pub(super) async fn run_visit_plan(
         &self,
         ctx: Ctx,
@@ -633,8 +626,8 @@ impl Visits {
         })
     }
 
-    /// Go's `CancelVisitPlan`. Whoever makes the plan sees it on the row
-    /// within a couple of seconds; this server's own loop at once.
+    /// Whoever makes the plan sees it on the row within a couple of seconds;
+    /// this server's own loop at once.
     pub(super) async fn cancel_visit_plan(
         &self,
         ctx: Ctx,
@@ -660,8 +653,8 @@ impl Visits {
         })
     }
 
-    /// Go's `GetVisitPlanExample`: made-up customers and salespeople that
-    /// fit each other, with the columns a model reads when one is named.
+    /// Made-up customers and salespeople that fit each other, with the columns
+    /// a model reads when one is named.
     pub(super) async fn get_visit_plan_example(
         &self,
         ctx: Ctx,

@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `MakeRows`: a new dataset of made-up rows like a table's own, as
-//! internal/api's makerows.go makes one.
+//! `MakeRows`: a new dataset of made-up rows like a table's own.
 
 use std::collections::HashMap;
 
@@ -35,7 +34,7 @@ use crate::models::service::invalid;
 use mimir_data::csv;
 
 /// Most rows × columns² of one call: each made-up row costs about columns²
-/// steps. Go's `makeRowsWork`.
+/// steps.
 const WORK: u64 = 4_000_000_000;
 
 /// What rows are made up from: a table, and what the server knows of it.
@@ -57,7 +56,7 @@ struct Made {
     check: pb::DataCheck,
 }
 
-/// A CSV's header and rows as they are. Go's `readCSV`.
+/// A CSV's header and rows as they are.
 fn read_csv(b: &[u8]) -> std::result::Result<(Vec<String>, Vec<Vec<String>>), String> {
     let mut r = csv::Reader::new(b);
     r.trim_leading_space = true;
@@ -137,7 +136,6 @@ fn too_few() -> Error {
 }
 
 impl Datasets {
-    /// Go's `MakeRows`.
     pub(super) async fn make_rows(
         &self,
         ctx: Ctx,
@@ -218,7 +216,13 @@ mod tests {
     }
 
     fn table(rows: usize) -> String {
-        let row = |i: usize| format!("{},{}\n", i * 3, if i % 3 == 0 { "yes" } else { "no" });
+        let row = |i: usize| {
+            format!(
+                "{},{}\n",
+                i * 3,
+                if i.is_multiple_of(3) { "yes" } else { "no" }
+            )
+        };
         "km,late\n".to_owned() + &(0..rows).map(row).collect::<String>()
     }
 

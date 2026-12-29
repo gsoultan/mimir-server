@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `SignInService`, answered as internal/api's signin.go answers it: the
-//! ways to sign in with an outside account, kept sealed in one setting.
-//! The redirects that use them are in [`crate::sso::redirects`].
+//! `SignInService`: the ways to sign in with an outside account, kept sealed
+//! in one setting. The redirects that use them are in
+//! [`crate::sso::redirects`].
 
 use std::rc::Rc;
 
@@ -28,7 +28,7 @@ use crate::text::go_quote;
 
 kakarot::grpc_service!(pub SignInService = "mimir.v1.SignInService");
 
-/// How many providers one server keeps: Go's `maxProviders`.
+/// How many providers one server keeps.
 const MAX_PROVIDERS: usize = 20;
 
 pub(super) fn service(s: &Rc<Settings>, guard: &Guard) -> grpcx::Service<SignInService> {
@@ -69,14 +69,13 @@ fn parse(raw: &str) -> Result<Vec<Provider>> {
     providers_from_json(&v).map_err(|e| internal("sign-in setting", e))
 }
 
-/// Go's `providerID`: `^[a-z0-9][a-z0-9-]{0,39}$`.
+/// `^[a-z0-9][a-z0-9-]{0,39}$`.
 fn provider_id(id: &str) -> bool {
     let b = id.as_bytes();
     let ok = |c: &u8| c.is_ascii_lowercase() || c.is_ascii_digit();
     !b.is_empty() && b.len() <= 40 && ok(&b[0]) && b[1..].iter().all(|c| ok(c) || *c == b'-')
 }
 
-/// Go's `sso.CheckIssuer`.
 fn check_issuer(issuer: &str) -> std::result::Result<(), &'static str> {
     let give = "Give the provider's issuer address, such as https://login.example.com.";
     let (_, frag) = issuer.split_once('#').unwrap_or((issuer, ""));
@@ -158,7 +157,7 @@ impl Settings {
         parse(&store::get(&db, self.secrets.as_ref(), KEY_SIGN_IN).await?)
     }
 
-    /// Go's `ListSignInOptions`: the buttons the sign-in page shows.
+    /// The buttons the sign-in page shows.
     pub(super) async fn list_sign_in_options(
         &self,
         _ctx: Ctx,
@@ -213,8 +212,7 @@ impl Settings {
         })
     }
 
-    /// Go's `SaveSignInProvider`: adds a provider or changes the one with
-    /// the same id.
+    /// Adds a provider or changes the one with the same id.
     pub(super) async fn save_sign_in_provider(
         &self,
         ctx: Ctx,
@@ -257,8 +255,8 @@ impl Settings {
         })
     }
 
-    /// Go's `DeleteSignInProvider`. Identities stay tied to their accounts,
-    /// so adding the provider back signs the same people in again.
+    /// Identities stay tied to their accounts, so adding the provider back
+    /// signs the same people in again.
     pub(super) async fn delete_sign_in_provider(
         &self,
         ctx: Ctx,
@@ -305,9 +303,8 @@ async fn with_change(
     Ok((at, clean_provider(db, input, prev).await?))
 }
 
-/// Go's `cleanProvider`: a provider from an owner, checked. `prev` is the
-/// saved one it changes, whose client secret stays unless a new one is
-/// given.
+/// A provider from an owner, checked. `prev` is the saved one it changes,
+/// whose client secret stays unless a new one is given.
 async fn clean_provider(
     db: &AsyncPgDb,
     input: &pb::SignInProvider,

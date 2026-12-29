@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Which model types can learn from a dataset: Go's
-//! `training.Architectures`. testdata/datasets.json holds the Go code's own
-//! answers for 754 datasets, which a test checks.
+//! Which model types can learn from a dataset. testdata/datasets.json holds
+//! the Go code's own answers for 754 datasets, which a test checks.
 
 use std::sync::LazyLock;
 
@@ -28,7 +27,6 @@ pub struct Shape<'a> {
     pub input_shape: &'a [i64],
 }
 
-// Go's `tables.DatasetKind`.
 pub const TABLE: i32 = 1;
 pub const MNIST: i32 = 2;
 pub const PHOTOS: i32 = 3;
@@ -37,14 +35,13 @@ pub const TEXT: i32 = 5;
 pub const SOUNDS: i32 = 6;
 pub const BOXES: i32 = 7;
 
-/// Go's `arch.listWords`.
 static LIST_WORDS: LazyLock<Regex> = LazyLock::new(|| {
     #[allow(clippy::expect_used)]
     Regex::new(r"query|search|session|request|list|keyword|race|round|batch|shortlist|basket|page_view|impression|opening|vacancy|job_id|tender|^q$|^qid$")
         .expect("a fixed pattern")
 });
 
-/// Go's `arch.scales`: the words of the scales a rating model learns.
+/// The words of the scales a rating model learns.
 const SCALES: [&[&str]; 18] = [
     &["very low", "low", "medium", "high", "very high"],
     &["very low", "low", "moderate", "high", "very high"],
@@ -133,9 +130,8 @@ fn has_text(columns: &[(&str, &str)]) -> bool {
     columns.iter().any(|(_, k)| *k == "text")
 }
 
-/// Go's `training.Architectures`: the model types, built in then
-/// described (sorted by name, as Go keeps them), that can learn from a
-/// dataset like d.
+/// The model types, built in then described (sorted by name), that can learn
+/// from a dataset like d.
 pub fn architectures(d: &Shape, customs: &[Architecture]) -> Vec<String> {
     let every = mimir_arch::registry::all().iter().chain(customs);
     every
@@ -219,7 +215,7 @@ mod tests {
             custom: true,
             ..Architecture::default()
         };
-        // Described ones come sorted by name, as Go's `SetCustom` keeps them.
+        // Described ones come sorted by name.
         let customs = [
             custom("my-image", "image", "class"),
             custom("my-num", "table", "number"),

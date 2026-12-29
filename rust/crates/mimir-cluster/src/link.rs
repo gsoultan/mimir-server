@@ -4,10 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The server's end of one worker's link: internal/cluster/pool.go's
-//! `Serve`. It runs on the core that accepted the stream and ends with it.
-//! Reading and writing go on side by side, so a large model on its way to
-//! a worker doesn't keep its heartbeats from being heard.
+//! The server's end of one worker's link. It runs on the core that accepted
+//! the stream and ends with it. Reading and writing go on side by side, so a
+//! large model on its way to a worker doesn't keep its heartbeats from being
+//! heard.
 
 use mimir_log as log;
 use std::pin::pin;

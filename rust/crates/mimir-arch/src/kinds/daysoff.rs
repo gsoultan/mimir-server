@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Days nobody works, past and coming, as a forecast reads them (Go's
-//! internal/arch/daysoff.go).
+//! Days nobody works, past and coming, as a forecast reads them.
 //!
 //! A forecast over time can take days off, such as Lebaran or Christmas.
 //! Each step of a series then also reads how much of it is off, and how

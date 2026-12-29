@@ -4,11 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `BenchmarkService`, answered as internal/api's benchmarks.go answers
-//! it: listing benchmarks, viewing one with its leaderboard, freezing a new
-//! one from a table dataset or from uploaded rows (put in plain form as
-//! the dataset's columns are written, internal/tidy), and deleting one.
-//! Scoring models (`ScoreModels`) is in [`super::scoring`], for a server
+//! `BenchmarkService`: listing benchmarks, viewing one with its leaderboard,
+//! freezing a new one from a table dataset or from uploaded rows, and deleting
+//! one. Scoring models (`ScoreModels`) is in [`super::scoring`], for a server
 //! that asks them itself.
 
 use std::collections::{HashMap, HashSet};
@@ -37,10 +35,8 @@ use crate::text::go_quote;
 
 kakarot::grpc_service!(pub BenchmarkService = "mimir.v1.BenchmarkService");
 
-/// Go's `defaultShare`.
 const DEFAULT_SHARE: f64 = 0.2;
 
-/// Go's `MaxDescription`.
 const MAX_DESCRIPTION: usize = 500;
 
 /// What the benchmark calls read from.
@@ -73,7 +69,6 @@ impl Benchmarks {
         svc
     }
 
-    /// Go's `ListBenchmarks`.
     async fn list(
         &self,
         ctx: Ctx,
@@ -102,8 +97,7 @@ impl Benchmarks {
         Ok(res)
     }
 
-    /// One of the caller's team's benchmarks, or "No such benchmark.". Go's
-    /// `getBenchmark`.
+    /// One of the caller's team's benchmarks, or "No such benchmark.".
     pub(super) async fn owned(
         &self,
         db: &AsyncPgDb,
@@ -120,8 +114,7 @@ impl Benchmarks {
         }
     }
 
-    /// Go's `GetBenchmark`: the benchmark, its leaderboard and the models
-    /// that could still take it.
+    /// The benchmark, its leaderboard and the models that could still take it.
     async fn get(
         &self,
         ctx: Ctx,
@@ -178,7 +171,7 @@ impl Benchmarks {
         Ok(res)
     }
 
-    /// Go's `benchmarkHeader`: a benchmark's column names.
+    /// A benchmark's column names.
     pub(super) async fn header(&self, id: &str) -> Result<Vec<String>> {
         let b = files::read(store::path(&self.data, id))
             .await
@@ -194,9 +187,8 @@ impl Benchmarks {
         }
     }
 
-    /// Go's `CreateBenchmark`. In rows taken from a dataset, bytes that
-    /// aren't UTF-8 become the replacement sign, which is how every reader
-    /// here reads them.
+    /// In rows taken from a dataset, bytes that aren't UTF-8 become the
+    /// replacement sign, which is how every reader here reads them.
     async fn create(
         &self,
         ctx: Ctx,
@@ -290,7 +282,6 @@ impl Benchmarks {
         })
     }
 
-    /// Go's `DeleteBenchmark`.
     async fn delete(
         &self,
         ctx: Ctx,
@@ -306,8 +297,7 @@ impl Benchmarks {
     }
 }
 
-/// One of the caller's team's benchmarks, or "No such benchmark.". Go's
-/// `getBenchmark`.
+/// One of the caller's team's benchmarks, or "No such benchmark.".
 pub(super) async fn owned(db: &AsyncPgDb, team: &str, id: &str) -> Result<tables::Benchmark> {
     let missing = || Error::new(Code::NOT_FOUND, "No such benchmark.");
     if !valid_id(id) {
@@ -319,7 +309,7 @@ pub(super) async fn owned(db: &AsyncPgDb, team: &str, id: &str) -> Result<tables
     }
 }
 
-/// Go's `benchmarkHeader`: a benchmark's column names.
+/// A benchmark's column names.
 pub(super) async fn header(data: &str, id: &str) -> Result<Vec<String>> {
     let b = files::read(store::path(data, id))
         .await
@@ -335,7 +325,7 @@ pub(super) async fn header(data: &str, id: &str) -> Result<Vec<String>> {
     }
 }
 
-/// Go's `datasetNames`: the team's datasets by id.
+/// The team's datasets by id.
 pub async fn dataset_names(db: &AsyncPgDb, team: &str) -> Result<HashMap<String, String>> {
     Ok(datasets::list(db, team)
         .await?
@@ -344,8 +334,7 @@ pub async fn dataset_names(db: &AsyncPgDb, team: &str) -> Result<HashMap<String,
         .collect())
 }
 
-/// Go's `fits`: why model m can't take benchmark b, whose columns are
-/// header.
+/// Why model m can't take benchmark b, whose columns are header.
 pub fn fits(
     b: &tables::Benchmark,
     header: &[String],
@@ -384,7 +373,7 @@ pub(crate) fn fnv64a(s: &str) -> u64 {
     })
 }
 
-/// Go's `rare`: one answer is under a fifth of the examples.
+/// One answer is under a fifth of the examples.
 #[allow(clippy::cast_precision_loss)]
 fn rare(r: &Value) -> bool {
     let classes = r["classes"].as_array().map(Vec::as_slice).unwrap_or(&[]);
@@ -401,7 +390,7 @@ fn rare(r: &Value) -> bool {
 /// The headline of a test where one answer is rare.
 const BALANCED: &str = "balanced score (macro F1)";
 
-/// Go's `metric`: the headline score's name, and whether lower is better.
+/// The headline score's name, and whether lower is better.
 pub(super) fn metric(b: &tables::Benchmark, r: Option<&Value>) -> (&'static str, bool) {
     if b.kind == NUMBER {
         return ("average miss (MAE)", true);
@@ -412,7 +401,7 @@ pub(super) fn metric(b: &tables::Benchmark, r: Option<&Value>) -> (&'static str,
     ("right answers", false)
 }
 
-/// Go's `headlineOf`: the number of a report the leaderboard goes by.
+/// The number of a report the leaderboard goes by.
 pub(super) fn headline(b: &tables::Benchmark, r: &Value) -> f64 {
     let of = match metric(b, Some(r)).0 {
         _ if b.kind == NUMBER => "mae",
@@ -422,7 +411,7 @@ pub(super) fn headline(b: &tables::Benchmark, r: &Value) -> f64 {
     r[of].as_f64().unwrap_or(0.0)
 }
 
-/// Go's `reportOf`: a stored report, when there is one.
+/// A stored report, when there is one.
 fn report_of(v: &Value) -> Option<&Value> {
     v["kind"]
         .as_str()
@@ -430,7 +419,7 @@ fn report_of(v: &Value) -> Option<&Value> {
         .then_some(v)
 }
 
-/// Go's `ranked`: best first, then the unfinished in the order asked for.
+/// Best first, then the unfinished in the order asked for.
 fn ranked<'a>(
     b: &tables::Benchmark,
     scores: &'a [tables::BenchmarkScore],
@@ -457,7 +446,7 @@ fn ranked<'a>(
     out
 }
 
-/// Go's `leader`: the best finished score.
+/// The best finished score.
 fn leader<'a>(
     b: &tables::Benchmark,
     scores: &'a [tables::BenchmarkScore],
@@ -468,7 +457,6 @@ fn leader<'a>(
         .filter(|s| s.status == JOB_SUCCEEDED)
 }
 
-/// Go's `benchmarkProto`.
 pub fn benchmark_proto(
     b: &tables::Benchmark,
     dataset_name: &str,
@@ -504,7 +492,6 @@ pub fn benchmark_proto(
     }
 }
 
-/// Go's `scoreProto`.
 pub(super) fn score_proto(sc: &tables::BenchmarkScore, m: &tables::MlModel) -> pb::BenchmarkScore {
     pb::BenchmarkScore {
         model_id: m.id.clone(),
@@ -528,9 +515,8 @@ pub fn paths(svc: &grpcx::Service<BenchmarkService>) -> Vec<String> {
         .collect()
 }
 
-/// Go's `plainRows`: uploaded test rows with commas between their cells,
-/// put in plain form as the dataset's columns are written
-/// (`training.Tidy`).
+/// Uploaded test rows with commas between their cells, put in plain form as
+/// the dataset's columns are written (`training.Tidy`).
 fn plain_rows(up: &[u8], d: &tables::Dataset) -> Vec<u8> {
     use crate::datasets::{schema::Column, tidy};
     let b = tidy::commas(up);
@@ -546,9 +532,9 @@ fn plain_rows(up: &[u8], d: &tables::Dataset) -> Vec<u8> {
     tidy::read(&b, query, &cols).csv
 }
 
-/// Go's `testRows`: uploaded test rows checked against the table they
-/// test (the same columns, with the answer column, and at most the row
-/// limit), and how many rows they hold.
+/// Uploaded test rows checked against the table they test (the same columns,
+/// with the answer column, and at most the row limit), and how many rows they
+/// hold.
 fn test_rows(
     up: Vec<u8>,
     table: &[u8],

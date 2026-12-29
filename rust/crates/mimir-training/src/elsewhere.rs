@@ -102,7 +102,7 @@ impl lora::Words for Spelling {
 }
 
 /// Teaches a language model by fine-tuning it on written examples, or from
-/// nothing without one to start from (Go's lora.go and scratchlm.go).
+/// nothing without one to start from.
 pub(crate) fn written(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
     let writing = writing::parse(&t.source.file)?;
     let made = match t.base.filter(|b| !b.weights.is_empty()) {
@@ -191,8 +191,7 @@ fn epoch_to(e: &Epoch) -> mimir_teach::Epoch {
     }
 }
 
-/// Makes a search model or a reranker from a table of passages (Go's
-/// `teachFile`, scratchlm.go).
+/// Makes a search model or a reranker from a table of passages.
 pub(crate) fn file(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
     if t.source.kind != DatasetKind::Table {
         return Err(Error::Table(format!(
@@ -211,8 +210,7 @@ pub(crate) fn file(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
     })
 }
 
-/// Makes a model from a ZIP of folders of photos or sounds (Go's
-/// scratchmedia.go).
+/// Makes a model from a ZIP of folders of photos or sounds.
 pub(crate) fn folders(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
     let zip = Archive::open(&t.source.file)?;
     let name = t.arch.name.as_str();
@@ -266,8 +264,7 @@ fn one_epoch(start: Instant, accuracy: f64) -> Vec<Epoch> {
     }]
 }
 
-/// Teaches a kind that finds or outlines things in photos (Go's boxes.go,
-/// boxreport.go and masks.go).
+/// Teaches a kind that finds or outlines things in photos.
 pub(crate) fn boxes(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
     if t.source.kind != DatasetKind::Boxes {
         return Err(Error::Table(format!(

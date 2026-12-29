@@ -5,10 +5,9 @@
 // at the root of this repository.
 
 //! What a model from a history is taught by, as the API shows it: Go's
-//! `history.Spec` as kept on the forecast row, its defaults
-//! (`Normal`), the id columns (`Who`, `WhoAt`), the columns it makes
-//! (`Columns`, `AnswerColumn`) and the columns each table is read for
-//! (internal/api's `historyColumns`).
+//! `history.Spec` as kept on the forecast row, its defaults (`Normal`), the id
+//! columns (`Who`, `WhoAt`), the columns it makes (`Columns`, `AnswerColumn`)
+//! and the columns each table is read for.
 
 use std::collections::HashMap;
 
@@ -73,7 +72,6 @@ pub struct Look {
     pub usual: i64,
 }
 
-/// Go's `history.Spec`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Spec {
     pub logs: Vec<Log>,
@@ -82,9 +80,9 @@ pub struct Spec {
     pub details: Option<Details>,
     pub question: Question,
     pub look: Look,
-    /// Go's `Months`: only the last that many months of rows; 0 all.
+    /// Only the last that many months of rows; 0 all.
     pub months: i64,
-    /// Go's `Reads`: `Plainly` (1) for tables put in plain form first.
+    /// `Plainly` (1) for tables put in plain form first.
     pub reads: i64,
 }
 
@@ -216,7 +214,7 @@ impl Details {
 }
 
 impl Spec {
-    /// Go's `specOf`: the spec kept as JSON, with its defaults.
+    /// The spec kept as JSON, with its defaults.
     pub fn of(v: &Value) -> Spec {
         let d = &v["details"];
         let q = &v["question"];
@@ -266,7 +264,7 @@ impl Spec {
         .normal()
     }
 
-    /// The spec as Go keeps it in JSON.
+    /// The spec in JSON.
     pub fn to_json(&self) -> Value {
         let q = &self.question;
         let mut question = Doc::default();
@@ -301,8 +299,8 @@ impl Spec {
         Value::Object(d.0)
     }
 
-    /// Go's `Known`: the columns of the examples as a table is told them:
-    /// written plainly, or none for a spec made before that was kept.
+    /// The columns of the examples as a table is told them: written plainly,
+    /// or none for a spec made before that was kept.
     pub fn known(&self) -> Vec<Column> {
         match self.logs.first() {
             Some(l) if self.reads != 0 => vec![Column {
@@ -314,9 +312,9 @@ impl Spec {
         }
     }
 
-    /// Go's `Kinds`: the examples' columns that say which row is which,
-    /// not what is likely: the ids and the date they are described on. A
-    /// model must not learn from them.
+    /// The examples' columns that say which row is which, not what is likely:
+    /// the ids and the date they are described on. A model must not learn from
+    /// them.
     pub fn kinds(&self) -> HashMap<String, String> {
         self.who()
             .into_iter()
@@ -325,8 +323,8 @@ impl Spec {
             .collect()
     }
 
-    /// Go's `Normal`: looking back 30, 90 and 365 days, answering for the
-    /// next 30, unless said otherwise.
+    /// Looking back 30, 90 and 365 days, answering for the next 30, unless
+    /// said otherwise.
     pub fn normal(mut self) -> Spec {
         let or = |v: i64, d: i64| if v == 0 { d } else { v };
         self.look.recent = or(self.look.recent, 30);
@@ -336,7 +334,7 @@ impl Spec {
         self
     }
 
-    /// Go's `Who`: the main log's id columns.
+    /// The main log's id columns.
     pub fn who(&self) -> Vec<String> {
         self.logs
             .first()
@@ -344,8 +342,8 @@ impl Spec {
             .unwrap_or_default()
     }
 
-    /// Go's `WhoAt`: the column of log i (-1 the details table) holding
-    /// the k-th of `who`, "" when it has none.
+    /// The column of log i (-1 the details table) holding the k-th of `who`,
+    /// "" when it has none.
     pub fn who_at(&self, i: i64, k: usize) -> String {
         let cols = if i >= 0 {
             usize::try_from(i)
@@ -404,7 +402,7 @@ impl Spec {
             .find(|m| m.log == i && (m.agg == COUNT || m.agg == SUM && m.from.is_empty()))
     }
 
-    /// Go's `Columns`: the columns an id is described by, in order.
+    /// The columns an id is described by, in order.
     pub fn columns(&self) -> Vec<String> {
         let s = self.clone().normal();
         let l = &s.look;
@@ -436,7 +434,6 @@ impl Spec {
         cols
     }
 
-    /// Go's `AnswerColumn`.
     pub fn answer_column(&self) -> String {
         let s = self.clone().normal();
         let q = &s.question;
@@ -509,7 +506,7 @@ impl Spec {
     }
 }
 
-/// Go's `whoColumns`: who and also, each trimmed.
+/// Who and also, each trimmed.
 pub fn who_columns(who: &str, also: &[String]) -> Vec<String> {
     std::iter::once(who)
         .chain(also.iter().map(String::as_str))
@@ -517,8 +514,8 @@ pub fn who_columns(who: &str, also: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Go's `slug`: lower case, runs of anything but a-z and 0-9 as one _,
-/// none at the ends; "rows" when nothing is left.
+/// Lower case, runs of anything but a-z and 0-9 as one _, none at the ends;
+/// "rows" when nothing is left.
 pub fn slug(s: &str) -> String {
     let mut out = String::new();
     let mut gap = false;
@@ -540,7 +537,7 @@ pub fn slug(s: &str) -> String {
     }
 }
 
-/// Go's `one`: the singular of a plural name, roughly.
+/// The singular of a plural name, roughly.
 pub(crate) fn one(s: &str) -> String {
     let n = s.len();
     if s.ends_with("ies") && n > 4 {

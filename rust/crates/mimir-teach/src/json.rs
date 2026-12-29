@@ -29,7 +29,7 @@ enum Next {
     After,
 }
 
-/// Checks that s is one JSON value, and says what is wrong as Go does.
+/// Checks that s is one JSON value, and says what is wrong.
 pub(crate) fn check(s: &str) -> Result<(), String> {
     let mut c = Cursor { s, at: 0 };
     let mut open: Vec<char> = Vec::new();
@@ -117,7 +117,7 @@ pub(crate) struct Cursor<'a> {
     at: usize,
 }
 
-/// What kind of value stands at a place, as Go names it in its errors.
+/// What kind of value stands at a place in its errors.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Kind {
     Null,

@@ -5,7 +5,7 @@
 // at the root of this repository.
 
 //! A step of a scale, like 1 to 5 stars or low, medium and high
-//! (rating-scale, Go's internal/arch/rating.go).
+//! (rating-scale).
 
 use std::sync::Arc;
 
@@ -90,8 +90,8 @@ const MOST_STEPS: usize = 20;
 /// The fewest rows of which some are kept aside to score.
 const FEWEST_PARTED: usize = 50;
 
-/// The answers in their order, lowest first; None when they are not a
-/// scale a rating model can learn (Go's `Ordered`).
+/// The answers in their order, lowest first; None when they are not a scale a
+/// rating model can learn.
 pub fn scale(answers: &[String]) -> Option<Vec<String>> {
     (FEWEST_STEPS..=MOST_STEPS)
         .contains(&answers.len())

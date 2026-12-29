@@ -381,8 +381,8 @@ impl Bpe {
     }
 }
 
-/// How CLIP's text encoder reads a text, as Go's reads it; the models
-/// taught read through ferrostat's, which the tests compare with this.
+/// How CLIP's text encoder reads a text; the models taught read through
+/// ferrostat's, which the tests compare with this.
 #[cfg(test)]
 pub(crate) struct PhotoWords {
     bpe: Bpe,

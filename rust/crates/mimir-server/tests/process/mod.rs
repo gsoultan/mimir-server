@@ -107,7 +107,7 @@ pub fn wait_until_up(port: u16) {
 
 /// The program with none of the test's own settings in its environment.
 pub fn command(args: &[&str]) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_mimir-server-rs"));
+    let mut c = Command::new(env!("CARGO_BIN_EXE_mimir-server"));
     for (name, _) in std::env::vars() {
         if name.starts_with("MIMIR_") {
             c.env_remove(name);

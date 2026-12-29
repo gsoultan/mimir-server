@@ -5,9 +5,8 @@
 // at the root of this repository.
 
 //! Model types written in someone's own code, as they describe them to the
-//! server: internal/api's and internal/store's architectures.go. The
-//! descriptions are read from the database whenever a type is looked up, so
-//! nothing here has to be told that one changed.
+//! server. The descriptions are read from the database whenever a type is
+//! looked up, so nothing here has to be told that one changed.
 
 use kakarot::{Code, Error, Result};
 use mimir_api::mimir::v1 as pb;
@@ -37,7 +36,7 @@ const MAX_DESCRIPTION: usize = 500;
 /// The longest name, which workers run its code under.
 const MAX_NAME: usize = 40;
 
-/// Go's `archName`: `^[a-z0-9][a-z0-9-]{0,39}$`.
+/// `^[a-z0-9][a-z0-9-]{0,39}$`.
 fn plain_name(name: &str) -> bool {
     let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
     let mut bytes = name.bytes();
@@ -195,8 +194,8 @@ pub async fn delete(db: &AsyncPgDb, p: &Principal, name: &str) -> Result<tables:
     Ok(a)
 }
 
-/// Fills in what an uploaded model of a described type reads and answers,
-/// as whoever uploads it says. Go's `customSpec`.
+/// Fills in what an uploaded model of a described type reads and answers, as
+/// whoever uploads it says.
 pub fn fill(
     m: &mut NewModel,
     a: &Architecture,

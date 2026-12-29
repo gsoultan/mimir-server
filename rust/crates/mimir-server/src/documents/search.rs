@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Finding the passages of a collection that answer a question, and the
-//! photos that fit a few words or the label each fits best (`Search` and
-//! `SortPhotos` in internal/api's documents.go and collection_media.go).
+//! Finding the passages of a collection that answer a question, and the photos
+//! that fit a few words or the label each fits best.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -41,7 +40,7 @@ const RERANKED: usize = 20;
 /// The least chance of answering the question a re-ranker may give a
 /// passage for it to be used.
 const LEAST_CHANCE: f64 = 0.1;
-/// Go's `MaxSortLabels`: the most labels photos are sorted into.
+/// The most labels photos are sorted into.
 const MAX_LABELS: usize = 64;
 
 /// A count a request asks for, or `otherwise` when it leaves it out;
@@ -90,7 +89,7 @@ impl Library {
     }
 
     /// Up to `n` of a collection's passages that best answer the question,
-    /// best first. Go's `search`.
+    /// best first.
     pub(super) async fn find(
         &self,
         ctx: &Ctx,
@@ -154,7 +153,7 @@ impl Library {
         Ok(found)
     }
 
-    /// A photo collection's model, ready to be asked: Go's `photoModel`.
+    /// A photo collection's model, ready to be asked.
     async fn photo_model(
         &self,
         ctx: &Ctx,
@@ -175,8 +174,8 @@ impl Library {
         Ok(model)
     }
 
-    /// Up to `n` of a photo collection's photos that best fit the words,
-    /// best first, scored by similarity. Go's `searchPhotos`.
+    /// Up to `n` of a photo collection's photos that best fit the words, best
+    /// first, scored by similarity.
     async fn find_photos(
         &self,
         ctx: &Ctx,

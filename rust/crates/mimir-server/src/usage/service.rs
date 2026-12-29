@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `SettingsService`'s `UpdateLimits` and `GetUsage`, answered as
-//! internal/api's limits.go answers them.
+//! `SettingsService`'s `UpdateLimits` and `GetUsage`.
 
 use std::rc::Rc;
 use std::sync::Arc;

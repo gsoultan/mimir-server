@@ -67,7 +67,7 @@ impl From<kakarot::Error> for No {
     }
 }
 
-/// What the cookie carries between start and callback: Go's `ssoState`.
+/// What the cookie carries between start and callback.
 #[derive(Default)]
 struct State {
     start: Start,
@@ -156,7 +156,7 @@ fn trouble(what: &str, provider: &str, e: &kakarot::Error) -> Response {
     fail(TROUBLE)
 }
 
-/// A path on this site, never an outside address: Go's `safeNext`.
+/// A path on this site, never an outside address.
 fn safe_next(next: &str) -> &str {
     let outside = next.starts_with("//") || next.starts_with("/\\");
     if !next.starts_with('/') || outside || next.len() > 2000 {
@@ -336,8 +336,7 @@ impl Redirects {
         recorder.audit_in(team, actor, action, target, detail).await;
     }
 
-    /// Finds or makes the account for who the provider vouched for: Go's
-    /// `ssoAccount`.
+    /// Finds or makes the account for who the provider vouched for.
     async fn account(&self, db: &AsyncPgDb, p: &Provider, claims: &Claims) -> Result<User, No> {
         let who = Identity {
             issuer: claims.issuer.clone(),

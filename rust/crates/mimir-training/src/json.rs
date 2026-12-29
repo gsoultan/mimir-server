@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! JSON as the Go server writes it to the database: a whole number without
-//! a fraction, `1` rather than `1.0`, and nothing where a list is null.
+//! JSON to the database: a whole number without a fraction, `1` rather than
+//! `1.0`, and nothing where a list is null.
 
 use std::io;
 
@@ -16,7 +16,7 @@ use serde_json::ser::{CompactFormatter, Formatter};
 /// is exact as an `f64`.
 const WHOLE: f64 = 9.0e15;
 
-/// Writes numbers as Go's `encoding/json` does.
+/// Writes numbers.
 struct Go;
 
 impl Formatter for Go {
@@ -50,7 +50,7 @@ pub(crate) fn empty<T: Default + PartialEq>(v: &T) -> bool {
     *v == T::default()
 }
 
-/// Reads null as the empty value, as Go does.
+/// Reads null as the empty value.
 pub(crate) fn or_empty<'de, D, T>(d: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,

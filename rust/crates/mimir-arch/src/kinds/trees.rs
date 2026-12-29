@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Trees: boosted ones and forests (Go's internal/arch/learners.go).
+//! Trees: boosted ones and forests.
 
 use ferrostat::ml::{
     Category, FittedGradientBoostingClassifier, FittedGradientBoostingRegressor,
@@ -95,7 +95,7 @@ pub(super) const OURS: Settings = Settings {
 };
 
 /// Shallow trees, for outcomes as noisy as whether a deal closes: deep ones
-/// learn the noise first (Go's `boostOn`).
+/// learn the noise first.
 pub(super) const SHALLOW: Settings = Settings {
     leaf: 20.0,
     depth: 4,

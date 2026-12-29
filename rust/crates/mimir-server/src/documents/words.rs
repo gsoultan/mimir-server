@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The words of questions and passages: which are worth searching by, and
-//! how well the passages that hold them match (internal/api's documents.go).
+//! The words of questions and passages: which are worth searching by, and how
+//! well the passages that hold them match.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -99,7 +99,7 @@ const STOP_WORDS: [&str; 76] = [
     "your",
 ];
 
-/// Text in lower case: Go's `strings.ToLower`.
+/// Text in lower case.
 fn lower(text: &str) -> String {
     if text.is_ascii() {
         text.to_ascii_lowercase()

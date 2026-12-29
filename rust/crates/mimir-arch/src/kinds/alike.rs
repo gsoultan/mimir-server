@@ -5,7 +5,7 @@
 // at the root of this repository.
 
 //! Which rows are most like the best ones, such as the leads that look like
-//! the best customers (look-alike, Go's internal/arch/b2b.go).
+//! the best customers (look-alike).
 
 use std::sync::Arc;
 

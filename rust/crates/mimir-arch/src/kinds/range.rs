@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A number with a range it is likely to fall in (number-range, Go's
-//! internal/arch/b2b.go).
+//! A number with a range it is likely to fall in (number-range).
 
 use std::sync::Arc;
 

@@ -78,9 +78,9 @@ const SMALL: Shape = Shape {
     vocab: 2000,
 };
 
-/// Teaches a language model from writing alone (Go's `teachLanguage`).
-/// Each of the epochs is ten passes over it, up to 1,500 steps. With a
-/// hold_out above 0 and enough examples, a tenth of them score it.
+/// Teaches a language model from writing alone. Each of the epochs is ten
+/// passes over it, up to 1,500 steps. With a hold_out above 0 and enough
+/// examples, a tenth of them score it.
 pub fn teach(
     writing: &Writing,
     epochs: usize,
@@ -140,8 +140,8 @@ fn text_of(e: &Example) -> String {
     }
 }
 
-/// A whole chat in the plain format of a language model with no chat
-/// format of its own (Go's `runtime.PlainChat`).
+/// A whole chat in the plain format of a language model with no chat format of
+/// its own.
 fn plain_chat(messages: &[Message]) -> String {
     let mut out = String::new();
     for m in messages {
@@ -176,9 +176,9 @@ struct Taught {
     held_right: f64,
 }
 
-/// Builds a model, with a vocabulary learned from texts, teaches it to
-/// write each next token of them and scores it on the texts kept aside
-/// (Go's `llm.Teach`). Each text is one document, from `<s>` to `</s>`.
+/// Builds a model, with a vocabulary learned from texts, teaches it to write
+/// each next token of them and scores it on the texts kept aside. Each text is
+/// one document, from `<s>` to `</s>`.
 fn taught(texts: &[String], aside: &[String], plan: &Plan, watch: &dyn Watch) -> Result<Taught> {
     let shape = plan.shape;
     let kept: Vec<String> = texts
@@ -268,10 +268,9 @@ fn cut(stream: &[u32], context: usize) -> Vec<&[u32]> {
         .collect()
 }
 
-/// A model of the shape with fresh weights, as Go draws them: the
-/// embeddings and projections from N(0, 0.02²), the last projection of
-/// each block's attention and MLP scaled down by the depth, as GPT-2 does,
-/// and the norms one.
+/// A model of the shape with fresh weights: the embeddings and projections
+/// from N(0, 0.02²), the last projection of each block's attention and MLP
+/// scaled down by the depth, as GPT-2 does, and the norms one.
 fn fresh(tape: &mut Tape<f32>, s: &Shape, vocab: usize) -> Result<Llm> {
     let cfg = LlmConfig {
         // A piece is a token longer than the context.
@@ -460,9 +459,9 @@ fn weights(tape: &Tape<f32>, llm: &Llm, s: &Shape) -> Result<Named> {
     Ok(out)
 }
 
-/// The whole Mimir Model file of weights named as GGUF names them: with
-/// the forward pass that a GGUF model gets when it is converted, so it
-/// runs and fine-tunes as one does (Go's `convert.Language`).
+/// The whole Mimir Model file of weights named as GGUF names them: with the
+/// forward pass that a GGUF model gets when it is converted, so it runs and
+/// fine-tunes as one does.
 fn whole_model(tensors: Named, metadata: Metadata) -> Result<Vec<u8>> {
     let tensors = tensors
         .0

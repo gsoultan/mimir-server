@@ -40,7 +40,7 @@ impl How {
         })
     }
 
-    /// What people call it over a column. Go's `sumName`.
+    /// What people call it over a column.
     fn name(self, col: &str) -> String {
         match self {
             How::Count => "Rows".into(),

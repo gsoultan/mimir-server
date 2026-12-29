@@ -6,7 +6,7 @@
 
 //! mimir-server's API: the messages and, for each service, the server trait
 //! and typed client, generated from proto/mimir/v1. The Rust server serves
-//! them over gRPC, gRPC-Web and Connect, as the Go server does.
+//! them over gRPC, gRPC-Web and Connect.
 
 #![allow(
     missing_docs,

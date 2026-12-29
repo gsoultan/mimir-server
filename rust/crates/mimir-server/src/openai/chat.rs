@@ -208,8 +208,8 @@ fn read_messages(sent: Vec<ChatMessage>) -> Result<Vec<Said>, Refused> {
     sent.into_iter().map(read).collect()
 }
 
-/// Compiles a format, with what to tell the model so that it means to
-/// write that shape too; `None` for text. Go's `shape`.
+/// Compiles a format, with what to tell the model so that it means to write
+/// that shape too; `None` for text.
 fn shape(format: Option<ResponseFormat>) -> Result<Option<(JsonShape, String)>, Refused> {
     let Some(f) = format else {
         return Ok(None);
@@ -384,10 +384,10 @@ impl OpenAi {
     }
 
     /// A chat sent to a collection, answered from its documents: system and
-    /// developer messages add to the collection's instructions, and the
-    /// answer cites the passages it was given as [1], [2] and so on.
-    /// Collections call no tools: tools offered are left unused, and a chat
-    /// that must call one is refused. Go's `grounded`.
+    /// developer messages add to the collection's instructions, and the answer
+    /// cites the passages it was given as [1], [2] and so on. Collections call
+    /// no tools: tools offered are left unused, and a chat that must call one
+    /// is refused.
     async fn to_collection(
         &self,
         by: &Caller,

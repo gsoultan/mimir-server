@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! How many large uploads are read at once: the upload gate of
-//! internal/server/uploads.go. A call that carries a whole file is read
-//! into memory before its handler runs, so a burst of them could take all
-//! of it; past the cap one is refused rather than queued, since the client
+//! How many large uploads are read at once. A call that carries a whole file
+//! is read into memory before its handler runs, so a burst of them could take
+//! all of it; past the cap one is refused rather than queued, since the client
 //! still has the file and can try again shortly.
 //!
 //! One gate serves every core. Calls passed to the Go server unread are
@@ -23,16 +22,15 @@ use kinetio_http::StatusCode;
 use crate::memguard::{Guard, Level};
 use crate::refusal::Refusal;
 
-/// Go's `DefaultMaxUploads`: the cap when `--max-uploads` isn't set.
+/// The cap when `--max-uploads` isn't set.
 pub const DEFAULT_MAX_UPLOADS: usize = 4;
 
-/// Go's `smallUpload`: an upload that says it is at most this big skips
-/// the gate (a dataset that names a database query, say).
+/// An upload that says it is at most this big skips the gate (a dataset that
+/// names a database query, say).
 pub const SMALL_UPLOAD: u64 = 1 << 20;
 
-/// Go's `uploadGrace` and `uploadMinRate`: an upload holding a slot gets
-/// this long, plus a second for every `UPLOAD_MIN_RATE` bytes it says it
-/// sends, before it is cut off.
+/// An upload holding a slot gets this long, plus a second for every
+/// `UPLOAD_MIN_RATE` bytes it says it sends, before it is cut off.
 pub const UPLOAD_GRACE: Duration = Duration::from_secs(120);
 pub const UPLOAD_MIN_RATE: u64 = 1 << 20;
 
@@ -57,7 +55,7 @@ pub const LOW_MEMORY: Refusal = Refusal {
 /// The upload that goes to the disk as it comes.
 const TO_DISK: &str = "/api/uploads";
 
-/// Go's `uploadProcedures`: the calls that carry a whole file.
+/// The calls that carry a whole file.
 const UPLOAD_PATHS: [&str; 6] = [
     "/mimir.v1.ModelService/CreateModel",
     "/mimir.v1.DatasetService/CreateDataset",
@@ -67,9 +65,8 @@ const UPLOAD_PATHS: [&str; 6] = [
     "/v1/audio/translations",
 ];
 
-/// Go's `carriesFile`: whether the request at `path` carries a whole file,
-/// counting an app sending a newer file of a model's examples
-/// (`/api/models/{id}/examples`).
+/// Whether the request at `path` carries a whole file, counting an app sending
+/// a newer file of a model's examples (`/api/models/{id}/examples`).
 #[must_use]
 pub fn carries_file(path: &str) -> bool {
     if UPLOAD_PATHS.contains(&path) {
@@ -79,8 +76,7 @@ pub fn carries_file(path: &str) -> bool {
         .is_some_and(|rest| rest.ends_with("/examples"))
 }
 
-/// Go's `uploadPatience`: how long an upload of `size` bytes may take to
-/// arrive.
+/// How long an upload of `size` bytes may take to arrive.
 #[must_use]
 pub fn patience(size: u64) -> Duration {
     UPLOAD_GRACE + Duration::from_secs(size / UPLOAD_MIN_RATE)

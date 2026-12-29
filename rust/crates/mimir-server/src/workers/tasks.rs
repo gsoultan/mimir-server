@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A training run as a worker is sent it, and what it sends back: the
-//! conversions of internal/worker/builtin.go. The server's half is
-//! training/wire.rs.
+//! A training run as a worker is sent it, and what it sends back. The server's
+//! half is training/wire.rs.
 
 use std::path::Path;
 

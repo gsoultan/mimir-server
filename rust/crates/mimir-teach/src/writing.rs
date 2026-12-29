@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Reading the writing a language model learns from (Go's `ParseText`).
+//! Reading the writing a language model learns from.
 
 use mimir_data::text::go_quote;
 
@@ -91,7 +91,7 @@ impl Writing {
     }
 
     /// The names of the kinds of example there are: "chats", "prompts" and
-    /// "passages" (Go's `Describe`).
+    /// "passages".
     pub fn kinds(&self) -> Vec<&'static str> {
         [
             ("chats", self.chats),

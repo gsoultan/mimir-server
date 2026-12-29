@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A solution's math, read as internal/api's solutionmath.go reads it:
-//! "[Will it fail? confidence] * downtime_cost + 2", "max(Value, 0)".
-//! Here it is only parsed and checked against the columns, as a plan
-//! checks it; rows are worked out by the Go server.
+//! A solution's math: "[Will it fail? confidence] * downtime_cost + 2",
+//! "max(Value, 0)". Here it is only parsed and checked against the columns, as
+//! a plan checks it; rows are worked out by the Go server.
 
 use super::cond::{eq_fold, go_lower, has_column, is_digit, is_letter};
 use crate::text::go_quote;
@@ -16,7 +15,7 @@ use crate::text::go_quote;
 /// deep is left to the Go server rather than walked here.
 pub const MAX_NODES: usize = 2_000;
 
-/// A parsed piece of math: Go's `mathNode`.
+/// A parsed piece of math.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Node {
     Num(f64),
@@ -39,7 +38,7 @@ fn why(s: impl Into<String>) -> Bad {
     Bad::Why(s.into())
 }
 
-/// Go's `mathFuncs`: how many values each takes, at least and at most.
+/// How many values each takes, at least and at most.
 fn limits(f: &str) -> Option<(usize, usize)> {
     Some(match f {
         "max" | "min" => (1, 20),
@@ -52,7 +51,6 @@ fn limits(f: &str) -> Option<(usize, usize)> {
     })
 }
 
-/// Go's `funcNames`.
 fn alias(f: &str) -> &str {
     match f {
         "larger" | "largest_of" => "max",
@@ -68,7 +66,7 @@ fn alias(f: &str) -> &str {
     }
 }
 
-/// Go's `listFuncs`: the functions over the whole list.
+/// The functions over the whole list.
 pub fn list_func(f: &str) -> bool {
     matches!(f, "rank" | "mean" | "highest" | "lowest" | "total")
 }
@@ -291,7 +289,6 @@ fn parse_float(s: &str) -> Option<f64> {
     s.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-/// Go's `parseMath`.
 pub fn parse(src: &str) -> Result<Node, Bad> {
     let mut p = Parser {
         src: src.chars().collect(),
@@ -311,7 +308,7 @@ pub fn parse(src: &str) -> Result<Node, Bad> {
     Ok(n)
 }
 
-/// Go's `checkList`: no whole-list function inside another.
+/// No whole-list function inside another.
 fn check_list(n: &Node, inside: bool) -> Result<(), Bad> {
     match n {
         Node::Call(f, args) => {
@@ -335,7 +332,7 @@ fn check_list(n: &Node, inside: bool) -> Result<(), Bad> {
     }
 }
 
-/// Go's `columns`: the columns the math reads, in order.
+/// The columns the math reads, in order.
 pub fn columns(n: &Node, out: &mut Vec<String>) {
     match n {
         Node::Col(c) => out.push(c.clone()),
@@ -360,9 +357,8 @@ pub fn list_wide(n: &Node) -> bool {
     }
 }
 
-/// Go's `checkColumns`: no column known doesn't have ("today" aside), and
-/// no answer's column of words (`words` maps each, in lower case, to its
-/// question's answer).
+/// No column known doesn't have ("today" aside), and no answer's column of
+/// words (`words` maps each, in lower case, to its question's answer).
 pub fn check_columns(n: &Node, known: &[String], words: &[(String, String)]) -> Result<(), String> {
     let mut cols = Vec::new();
     columns(n, &mut cols);

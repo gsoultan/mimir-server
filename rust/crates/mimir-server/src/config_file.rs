@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The console's configuration file, as internal/config reads and writes
-//! it: the databases it keeps its records in and where its secret key
-//! lives. First-run setup writes it; flags and environment variables still
-//! come first when they are set.
+//! The console's configuration file and writes it: the databases it keeps its
+//! records in and where its secret key lives. First-run setup writes it; flags
+//! and environment variables still come first when they are set.
 //!
 //! The file holds credentials, so it is written atomically and readable
 //! only by its owner, and one that others can read is refused. A database
@@ -85,8 +84,7 @@ pub fn path(explicit: Option<&str>, data: &str) -> String {
     }
 }
 
-/// Go's `filepath.Join`: the two joined, with no `.` or `..` left that
-/// needn't be.
+/// The two joined, with no `.` or `..` left that needn't be.
 pub fn join(dir: &str, name: &str) -> String {
     let mut out = PathBuf::new();
     for part in Path::new(dir).join(name).components() {

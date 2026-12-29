@@ -13,16 +13,16 @@ use ferrostat::StatError;
 /// An error of this crate.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
-    /// The table can't be learned from. The message is for people, and
-    /// says why (Go's `errCells`).
+    /// The table can't be learned from. The message is for people, and says
+    /// why.
     Table(String),
-    /// A rule that can't be kept (Go's `ErrBadRules`). For people.
+    /// A rule that can't be kept. For people.
     Rules(String),
-    /// Hidden layers that can't be built (Go's `ErrBadLayers`). For people.
+    /// Hidden layers that can't be built. For people.
     Layers(String),
-    /// A question the model can't read (Go's `ErrBadQuestion`). For people.
+    /// A question the model can't read. For people.
     Question(String),
-    /// A file that doesn't hold the model it should (Go's `ErrBadWeights`).
+    /// A file that doesn't hold the model it should.
     Weights(String),
     /// Numbers of the wrong shape were given to a model.
     Input(String),
@@ -59,7 +59,7 @@ impl Error {
 }
 
 impl fmt::Display for Error {
-    /// Writes the error as the Go server does.
+    /// Writes the error.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Table(m) => write!(f, "this table doesn't fit: {m}"),

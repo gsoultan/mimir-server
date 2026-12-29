@@ -4,13 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What operators need to see a request through the server: a request id on
-//! every answer and log line, a log line for every request, and metrics
-//! (rate, errors, duration) in Prometheus's text format. internal/obs, with
-//! the same names, labels and buckets, so dashboards and alerts made for
-//! the Go server keep working. Go's own metrics (`go_*`) have nothing to
-//! say here and aren't there. With a collector to send them to, traces as
-//! well ([`tracing`]).
+//! What operators need to see a request through the server. Go's own metrics
+//! (`go_*`) have nothing to say here and aren't there. With a collector to
+//! send them to, traces as well ([`tracing`]).
 //!
 //! [`Watched`] goes around everything a core serves, and [`counted`] around
 //! the services whose calls are counted one by one.

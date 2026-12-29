@@ -4,11 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A result as an Excel workbook with one sheet, as Go's `writeExcel` makes
-//! it: a bold header that stays in sight, columns as wide as their names,
-//! numbers as numbers, and a filter on every column. The rows go into the
-//! file as they are read, so a long result takes no more memory than a
-//! short one.
+//! A result as an Excel workbook with one sheet: a bold header that stays in
+//! sight, columns as wide as their names, numbers as numbers, and a filter on
+//! every column. The rows go into the file as they are read, so a long result
+//! takes no more memory than a short one.
 
 use std::fmt::Write as _;
 use std::io;
@@ -21,7 +20,7 @@ use crate::rows::Rows;
 use crate::solutions::lookup::cell;
 use crate::templates::flate::Deflate;
 
-/// How many rows a sheet holds, after its header. Go's `maxExcelRows`.
+/// How many rows a sheet holds, after its header.
 const MAX_ROWS: u64 = 1_048_575;
 
 /// The most characters Excel takes in a cell; the rest is cut, as the Go
@@ -75,7 +74,7 @@ struct Sheet {
     text: String,
 }
 
-/// Go's `excelSheetName`: a name Excel takes for a sheet.
+/// A name Excel takes for a sheet.
 pub fn sheet_name(name: &str) -> String {
     let name: String = name
         .chars()

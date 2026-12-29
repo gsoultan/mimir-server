@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Details pulled out of a text: the answers of Go's details.go. The
-//! model runs here, on the text itself, whatever worker it is placed on.
-//! A version on trial isn't asked: these models can't be tried on part of
-//! their questions.
+//! Details pulled out of a text. The model runs here, on the text itself,
+//! whatever worker it is placed on. A version on trial isn't asked: these
+//! models can't be tried on part of their questions.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -61,7 +60,6 @@ fn proto(d: Detail) -> pb::Detail {
 }
 
 impl Asks {
-    /// Go's `pullDetails`.
     pub(super) async fn pull_details(
         &self,
         ctx: &Ctx,

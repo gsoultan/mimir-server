@@ -4,9 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What a new run is checked for before it waits in the queue: Go's
-//! `CreateJob` between reading its request and storing it, with
-//! training_daysoff.go.
+//! What a new run is checked for before it waits in the queue.
 
 use kakarot::Result;
 use mimir_api::mimir::v1 as pb;
@@ -31,7 +29,7 @@ use crate::text::go_quote;
 /// not from the numbers rows are made up in.
 const READS_CELLS: [&str; 3] = ["few-answers", "rating-scale", "time-to-event"];
 
-/// The most columns a run may answer beside the first. Go's `MaxAlso`.
+/// The most columns a run may answer beside the first.
 const MAX_ALSO: usize = 8;
 
 const MAX_EPOCHS: usize = 1000;
@@ -214,8 +212,7 @@ fn listed(list: &[pb::DayOff]) -> Result<Vec<daysoff::DayOff>> {
         .collect()
 }
 
-/// A date like 2026-12-25, in days since 1970, read as strictly as Go's
-/// `time.DateOnly`.
+/// A date like 2026-12-25, in days since 1970, read as strictly.
 fn day(s: &str) -> Option<i64> {
     let digits = |at: std::ops::Range<usize>| -> Option<u32> {
         let part = s.get(at)?;
@@ -232,7 +229,7 @@ fn day(s: &str) -> Option<i64> {
     )
 }
 
-/// The up-or-down rules of a run, as it keeps them. Go's `rulesOf`.
+/// The up-or-down rules of a run, as it keeps them.
 fn ways(a: &Architecture, d: &tables::Dataset, asked: &[pb::ColumnRule]) -> Result<String> {
     if asked.is_empty() {
         return Ok(String::new());
@@ -266,7 +263,7 @@ fn ways(a: &Architecture, d: &tables::Dataset, asked: &[pb::ColumnRule]) -> Resu
     Ok(rules::format(&out))
 }
 
-/// The more columns a run answers, as it keeps them. Go's `alsoOf`.
+/// The more columns a run answers, as it keeps them.
 fn also(a: &Architecture, d: &tables::Dataset, asked: &[String]) -> Result<String> {
     if asked.is_empty() {
         return Ok(String::new());

@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Kept answers, their daily counts and the checks made of them:
-//! internal/store's answers.go, reviews.go and datachecks.go.
+//! Kept answers, their daily counts and the checks made of them.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -40,7 +39,7 @@ struct Counts {
 
 type Days = BTreeMap<(String, DateTime<Utc>), Counts>;
 
-/// Milliseconds are all the database's times keep, as Go writes them.
+/// Milliseconds are all the database's times keep.
 fn ms(t: DateTime<Utc>) -> DateTime<Utc> {
     DateTime::from_timestamp_millis(t.timestamp_millis()).unwrap_or(t)
 }

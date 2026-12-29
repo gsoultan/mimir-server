@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Forecasts, and models from a history, as they are made and taught: the
-//! part of internal/store's visitforecasts.go that writes them.
+//! Forecasts, and models from a history, as they are made and taught.
 
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
@@ -96,8 +95,8 @@ pub async fn keep(data: &str, id: &str, uploads: Vec<Upload>) -> Result<(), Erro
     .map_err(|e: std::io::Error| internal("write visit forecast rows", e))
 }
 
-/// Go's `CreateVisitForecast`: the forecast with its uploads. `fc.id` is
-/// set, and `fc.dsn` sealed for it, by the caller.
+/// The forecast with its uploads. `fc.id` is set, and `fc.dsn` sealed for it,
+/// by the caller.
 pub async fn create(
     db: &AsyncPgDb,
     data: &str,
@@ -123,8 +122,7 @@ pub async fn create(
     Ok(fc)
 }
 
-/// Every team's models from a history, the oldest first. Go's
-/// `HistoryModels`.
+/// Every team's models from a history, the oldest first.
 pub async fn history_models(db: &AsyncPgDb) -> Result<Vec<Forecast>, Error> {
     let all = Forecast::query()
         .order_by(Forecast::CREATE_TIME.asc())
@@ -143,9 +141,8 @@ pub struct Started {
     pub amount: String,
 }
 
-/// Writes down a teaching that started its runs, or why it couldn't
-/// start; and when the forecast is taught next. Go's
-/// `TaughtVisitForecast`.
+/// Writes down a teaching that started its runs, or why it couldn't start; and
+/// when the forecast is taught next.
 pub async fn taught(
     db: &AsyncPgDb,
     fc: &Forecast,
@@ -182,14 +179,13 @@ fn found(there: bool) -> Result<(), Error> {
     }
 }
 
-/// Writes down what a forecast's rows showed. Go's
-/// `SetVisitForecastFindings`.
+/// Writes down what a forecast's rows showed.
 pub async fn set_findings(db: &AsyncPgDb, id: &str, findings: Value) -> Result<(), Error> {
     found(forecast_update(db, id, vec![Forecast::FINDINGS.set(findings)]).await?)
 }
 
-/// Sets how many months back a forecast learns from, with what its rows
-/// showed over them. Go's `SetVisitForecastHistory`.
+/// Sets how many months back a forecast learns from, with what its rows showed
+/// over them.
 pub async fn set_history(
     db: &AsyncPgDb,
     id: &str,
@@ -203,8 +199,8 @@ pub async fn set_history(
     found(forecast_update(db, id, set).await?)
 }
 
-/// Keeps a forecast's queries, its spec's included, with what the rows
-/// they gave showed. Go's `SetVisitForecastQueries`.
+/// Keeps a forecast's queries, its spec's included, with what the rows they
+/// gave showed.
 pub async fn set_queries(db: &AsyncPgDb, fc: &Forecast, findings: Value) -> Result<(), Error> {
     let mut set = vec![
         Forecast::ORDERS_QUERY.set(fc.orders_query.clone()),
@@ -219,9 +215,9 @@ pub async fn set_queries(db: &AsyncPgDb, fc: &Forecast, findings: Value) -> Resu
     found(forecast_update(db, &fc.id, set).await?)
 }
 
-/// The forecasts due to be taught again at `at`, each with its next time
-/// moved on by its interval so another server doesn't take it too; one
-/// another server moved first is left out. Go's `DueVisitForecasts`.
+/// The forecasts due to be taught again at `at`, each with its next time moved
+/// on by its interval so another server doesn't take it too; one another
+/// server moved first is left out.
 pub async fn due(db: &AsyncPgDb, at: DateTime<Utc>) -> Result<Vec<Forecast>, Error> {
     let rows = Forecast::query()
         .filter(Forecast::REPEAT_SECONDS.gt(0))

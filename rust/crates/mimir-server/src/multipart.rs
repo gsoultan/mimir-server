@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Files sent in a form (multipart/form-data), read from a body held whole,
-//! as Go's `Request.FormFile` finds them.
+//! Files sent in a form (multipart/form-data), read from a body held whole.
 
 use std::ops::Range;
 

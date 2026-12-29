@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Teaching trees and a network on the same rows, and keeping the better
-//! (Go's either.go).
+//! Teaching trees and a network on the same rows, and keeping the better.
 
 use std::time::Instant;
 

@@ -15,10 +15,9 @@ use crate::csv;
 /// How to read the records.
 #[derive(Clone, Copy)]
 pub struct Opts {
-    /// Go's `LazyQuotes`.
     pub lazy: bool,
-    /// Go's `csvRows`: a broken record is skipped; otherwise it ends the
-    /// reading, as a loop that stops at the first error does.
+    /// A broken record is skipped; otherwise it ends the reading, as a loop
+    /// that stops at the first error does.
     pub skip_broken: bool,
 }
 

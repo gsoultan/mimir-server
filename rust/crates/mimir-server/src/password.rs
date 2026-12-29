@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Passwords and tokens, as internal/auth/password.go makes them: argon2id
-//! hashes in the PHC form Go writes, and random secrets whose SHA-256 the
-//! store keeps.
+//! Passwords and tokens: argon2id hashes in the PHC form Go writes, and random
+//! secrets whose SHA-256 the store keeps.
 
 use std::sync::{Condvar, Mutex, PoisonError};
 

@@ -4,11 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Where a solution's rows and lists come from (internal/api's
-//! `requestRows`, `storedRows`, `listsOf` and `loadLists`): a file sent or
-//! kept, a table dataset, a query through a saved connection, or another
-//! solution's result; and what a plan reads of the models, solutions and
-//! forecasts it asks.
+//! Where a solution's rows and lists come from: a file sent or kept, a table
+//! dataset, a query through a saved connection, or another solution's result;
+//! and what a plan reads of the models, solutions and forecasts it asks.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -42,12 +40,12 @@ use crate::text::go_quote;
 pub const MAX_CSV_BYTES: usize = 64 << 20;
 /// `training.MaxRows`: the most rows a query gives.
 const MAX_ROWS: usize = 1_000_000;
-/// Go's `maxSolutionLists`.
 const MAX_LISTS: usize = 10;
 /// The longest name of a list.
 const LONGEST_NAME: usize = 60;
 
 /// Where rows a request gives came from.
+#[allow(clippy::large_enum_variant)] // one a request
 pub enum Origin {
     Upload,
     Dataset(tables::Dataset),
@@ -91,7 +89,7 @@ fn before(why: impl Into<String>) -> Error {
     Error::new(failed_precondition(), why.into())
 }
 
-/// Whether rows are to be read through a connection. Go's `fromQuery`.
+/// Whether rows are to be read through a connection.
 pub fn from_query(r: &pb::SolutionRows) -> bool {
     r.connection.is_some() || !r.query.trim().is_empty()
 }
@@ -102,7 +100,6 @@ pub fn gives_rows(r: &pb::SolutionRows) -> bool {
 }
 
 /// A list sent as CSV or as an Excel workbook, its first sheet, as CSV.
-/// Go's `listFile`.
 pub async fn list_file(b: Vec<u8>) -> Result<Vec<u8>> {
     if b.len() > MAX_CSV_BYTES {
         return Err(invalid(format!(
@@ -153,7 +150,7 @@ fn list_name(name: &str, seen: &mut Vec<String>) -> Result<String> {
 
 impl Solutions {
     /// The rows a request names; none of its own are those of the solution
-    /// `kept`, when there is one. Go's `requestRows`.
+    /// `kept`, when there is one.
     pub(super) async fn request_rows(
         &self,
         ctx: &Ctx,
@@ -231,8 +228,7 @@ impl Solutions {
         Ok(if d.kind == TABLE { Ok(d) } else { Err(d.name) })
     }
 
-    /// The saved connection a request reads rows through, and its id. Go's
-    /// `queryConnection`.
+    /// The saved connection a request reads rows through, and its id.
     async fn query_connection(
         &self,
         p: &Principal,
@@ -257,7 +253,6 @@ impl Solutions {
     }
 
     /// A saved solution's rows, or why they can't be read, for people.
-    /// Go's `storedRows`.
     pub(super) async fn stored_rows(&self, sol: &Solution) -> std::result::Result<Vec<u8>, String> {
         let row = &sol.row;
         if !row.driver.is_empty() {
@@ -297,9 +292,8 @@ impl Solutions {
         fetch::again(self.db.url(), driver, dsn, query).await
     }
 
-    /// A request's lists as they are kept, and the files sent for them. A
-    /// list sent with no rows keeps the file the solution `me` has for it.
-    /// Go's `listsOf`.
+    /// A request's lists as they are kept, and the files sent for them. A list
+    /// sent with no rows keeps the file the solution `me` has for it.
     pub(super) async fn lists_of(
         &self,
         p: &Principal,
@@ -367,8 +361,8 @@ impl Solutions {
         Ok(sol.ok().flatten().filter(|s| s.team() == team))
     }
 
-    /// What a list of the solution `me` holds now, as CSV, or why it can't
-    /// be read. Go's `listBytes`.
+    /// What a list of the solution `me` holds now, as CSV, or why it can't be
+    /// read.
     async fn list_bytes(
         &self,
         l: &ListRef,
@@ -423,9 +417,8 @@ impl Solutions {
             .map_err(|_| format!("The file for {name} is gone. Upload it again."))
     }
 
-    /// The lists of the solution `me`, "" for a new one: those `sent` with
-    /// the request, and the rest as they are now; or why they can't be
-    /// read. Go's `loadLists`.
+    /// The lists of the solution `me`, "" for a new one: those `sent` with the
+    /// request, and the rest as they are now; or why they can't be read.
     pub(super) async fn load_lists(
         &self,
         lists: &[ListRef],
@@ -449,7 +442,6 @@ impl Solutions {
     }
 
     /// Adds the company's days off to the lists of a plan that uses them.
-    /// Go's `withCompanyDaysOff`.
     pub(super) async fn add_company_days_off(&self, result: &Value, lists: &mut Lists) {
         let ignored = result["ignore_company_days_off"].as_bool() == Some(true);
         if result["shape"].as_str() != Some("plan") || ignored {
@@ -559,8 +551,7 @@ impl Solutions {
     }
 }
 
-/// The company's days off as a list a plan reads. Go's
-/// `companyDaysOffList`.
+/// The company's days off as a list a plan reads.
 fn days_off(days: &[DayOff]) -> List {
     let row = |d: &DayOff| {
         vec![

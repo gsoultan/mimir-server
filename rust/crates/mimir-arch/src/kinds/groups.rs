@@ -5,7 +5,7 @@
 // at the root of this repository.
 
 //! Kinds nobody has to tell the answers: groups of similar rows, and rows
-//! unlike the rest (Go's internal/arch/cells.go).
+//! unlike the rest.
 
 use std::cmp::Ordering;
 use std::sync::Arc;

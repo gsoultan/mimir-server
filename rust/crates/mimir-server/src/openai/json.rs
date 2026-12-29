@@ -7,8 +7,7 @@
 //! JSON passed on as it was sent, but for the space in it: what a model
 //! reads keeps the order its writer gave it.
 
-/// `json`, which is valid, without the space between its values. Go's
-/// `json.Compact`.
+/// `json`, which is valid, without the space between its values.
 pub fn compact(json: &str) -> String {
     squeeze(json, false)
 }

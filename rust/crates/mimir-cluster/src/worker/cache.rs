@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Which models a worker keeps: worker/cache.go. Each counts the size of
-//! the file it came as. The least recently used go first when they come
-//! to more than the budget; the one added last always stays.
+//! Which models a worker keeps. Each counts the size of the file it came as.
+//! The least recently used go first when they come to more than the budget;
+//! the one added last always stays.
 
 use std::sync::Arc;
 

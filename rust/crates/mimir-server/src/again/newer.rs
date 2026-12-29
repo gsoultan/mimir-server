@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A newer file of a model's examples, checked against what the model
-//! learned from: what changed, what its rows would teach, and the examples
-//! as they will be. Go's `checkRenewal`.
+//! A newer file of a model's examples, checked against what the model learned
+//! from: what changed, what its rows would teach, and the examples as they
+//! will be.
 //!
 //! The work is done on whole files, so do it away from a serving core.
 
@@ -248,7 +248,7 @@ fn same_file() -> Error {
     )
 }
 
-/// What a file looks like from its first bytes: Go's `fileLooks`.
+/// What a file looks like from its first bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Looks {
     Zip,
@@ -277,8 +277,7 @@ fn looks(b: &[u8]) -> Looks {
     Looks::Text
 }
 
-/// Refuses a file of the wrong kind for examples of `kind`, naming what it
-/// is: Go's `checkFileKind`.
+/// Refuses a file of the wrong kind for examples of `kind`, naming what it is.
 fn fits(kind: i32, file: &[u8]) -> Result<()> {
     if file.is_empty() {
         return Err(invalid(
@@ -312,8 +311,8 @@ fn fits(kind: i32, file: &[u8]) -> Result<()> {
     )))
 }
 
-/// A CSV's first row, trimmed as the table reader trims it, and whether a
-/// row that can be read comes after it: Go's `header`.
+/// A CSV's first row, trimmed as the table reader trims it, and whether a row
+/// that can be read comes after it.
 pub fn header(b: &[u8]) -> (Vec<String>, bool) {
     let mut r = csv::Reader::new(b);
     r.trim_leading_space = true;
@@ -378,7 +377,7 @@ fn too_many(why: String) -> Error {
     invalid(why)
 }
 
-/// Which columns a file adds and lacks: Go's `columnChange`.
+/// Which columns a file adds and lacks.
 fn column_change(c: &TableChange) -> String {
     let mut parts = Vec::new();
     if !c.added.is_empty() {
@@ -418,8 +417,7 @@ impl Before {
         now.rows.saturating_mul(2) < self.rows
     }
 
-    /// The answers there are now that there never were: Go's
-    /// `newAnswers`.
+    /// The answers there are now that there never were.
     fn new_answers(&self, now: &tables::Dataset) -> Vec<String> {
         if self.answers.is_empty() {
             return Vec::new();

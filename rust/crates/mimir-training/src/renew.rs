@@ -5,8 +5,8 @@
 // at the root of this repository.
 
 //! Teaching again with a newer file: what changed since the model learned,
-//! adding its rows to the old ones, and scoring the version answering now
-//! on the new rows (Go's renew.go).
+//! adding its rows to the old ones, and scoring the version answering now on
+//! the new rows.
 
 use std::collections::{HashMap, HashSet};
 

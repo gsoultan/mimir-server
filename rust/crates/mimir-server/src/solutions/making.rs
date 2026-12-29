@@ -4,9 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Steps as people send them, checked and made ready to be kept: Go's
-//! `stepsOf` and `checkPlan` (solutionsbuilt.go) and `scheduleOf`
-//! (solutionschedule.go).
+//! Steps as people send them, checked and made ready to be kept.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -52,7 +50,7 @@ pub struct Checked {
     pub shape: Shape,
 }
 
-/// Whether steps ask nothing and work nothing out. Go's `Empty`.
+/// Whether steps ask nothing and work nothing out.
 pub fn empty(st: &Value) -> bool {
     let result = &st["result"];
     // One that recommends from what similar ids have only counts.
@@ -121,8 +119,8 @@ fn adds(
 
 impl Solutions {
     /// A request's steps, checked but for their columns, which
-    /// [`Solutions::check_plan`] checks against the rows. `me` is the
-    /// solution being changed, "" for a new one. Go's `stepsOf`.
+    /// [`Solutions::check_plan`] checks against the rows. `me` is the solution
+    /// being changed, "" for a new one.
     pub(super) async fn steps_of(
         &self,
         p: &Principal,
@@ -239,7 +237,7 @@ impl Solutions {
         Ok(())
     }
 
-    /// When a solution runs again on its own, checked. Go's `scheduleOf`.
+    /// When a solution runs again on its own, checked.
     async fn schedule_of(
         &self,
         p: &Principal,
@@ -295,9 +293,8 @@ impl Solutions {
         Ok(())
     }
 
-    /// Checks steps against rows, as a run would, with the result they
-    /// make. `me` is the solution they are for, "" for a new one. Go's
-    /// `checkPlan`.
+    /// Checks steps against rows, as a run would, with the result they make.
+    /// `me` is the solution they are for, "" for a new one.
     pub(super) async fn check_plan(
         &self,
         p: &Principal,
@@ -308,7 +305,7 @@ impl Solutions {
     ) -> Result<Checked> {
         self.ready(rows, steps, sent, me, p.team(), false)
             .await
-            .map_err(|why| invalid(why))
+            .map_err(invalid)
     }
 
     /// Rows and what steps do with them, ready to answer, or why they

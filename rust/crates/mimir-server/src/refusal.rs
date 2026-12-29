@@ -55,7 +55,7 @@ pub struct Refusal {
     pub retry: Option<&'static str>,
 }
 
-/// What a caller reads whose request broke its handler: internal/safe.
+/// What a caller reads whose request broke its handler.
 pub const BROKE: Refusal = Refusal {
     code: "internal",
     grpc: "13",

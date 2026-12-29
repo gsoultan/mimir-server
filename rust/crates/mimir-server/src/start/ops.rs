@@ -5,7 +5,7 @@
 // at the root of this repository.
 
 //! The ways to run mimir-server other than serving: `setup`, `backup`,
-//! `restore` and `migrate`. cmd/mimir-server/setup.go and ops.go.
+//! `restore` and `migrate`.
 
 use std::io::BufRead;
 use std::path::Path;

@@ -4,12 +4,11 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The model and training-run calls served here, on rows written the way
-//! the Go server writes them: what each answers, who may make each call,
-//! the files a call keeps on disk and the audit events it records. Needs
-//! MIMIR_TEST_DATABASE_URL (a database the Go server's migrations made);
-//! without it the test says so and passes. docs/rust.md has the
-//! side-by-side check against the Go server itself.
+//! The model and training-run calls served here, on rows: what each answers,
+//! who may make each call, the files a call keeps on disk and the audit events
+//! it records. Needs MIMIR_TEST_DATABASE_URL (a database the Go server's
+//! migrations made); without it the test says so and passes. docs/rust.md has
+//! the side-by-side check against the Go server itself.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

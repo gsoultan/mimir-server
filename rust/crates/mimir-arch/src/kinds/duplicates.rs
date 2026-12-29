@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Which accounts are the same business written another way: "PT Maju
-//! Jaya" and "Maju Jaya, PT" (find-duplicates, Go's internal/arch/b2b.go).
+//! Which accounts are the same business written another way: "PT Maju Jaya"
+//! and "Maju Jaya, PT" (find-duplicates).
 
 use std::collections::HashSet;
 use std::sync::Arc;

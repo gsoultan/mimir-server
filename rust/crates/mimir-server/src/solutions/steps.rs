@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A solution's steps, kept as JSON (internal/store's `SolutionSteps`), as
-//! the API sends them: Go's `resultProto`, `rulesProto`, `conditionsProto`,
-//! `sayProto` and `scheduleProto`. Read as Go's encoding/json reads them:
-//! a value of the wrong type is left empty and the rest still read.
+//! A solution's steps, kept as JSON, as the API sends them. Read as Go's
+//! encoding/json reads them: a value of the wrong type is left empty and the
+//! rest still read.
 
 use mimir_api::mimir::v1 as pb;
 use serde_json::Value;
@@ -24,7 +23,7 @@ fn f(v: &Value, k: &str) -> f64 {
     v[k].as_f64().unwrap_or(0.0)
 }
 
-/// A Go `int` given to the API as an `int32`, which wraps as Go's does.
+/// A Go `int` given to the API as an `int32`, which wraps.
 #[allow(clippy::cast_possible_truncation)]
 fn int32_of(x: &Value) -> i32 {
     x.as_i64().unwrap_or(0) as i32
@@ -116,7 +115,7 @@ pub fn adds(st: &Value) -> Vec<pb::SolutionAdd> {
         .collect()
 }
 
-/// Go's `scheduleProto`: none when there is no schedule.
+/// None when there is no schedule.
 pub fn schedule(st: &Value) -> Option<pb::SolutionSchedule> {
     let sc = &st["schedule"];
     sc.as_object()?;
@@ -129,7 +128,7 @@ pub fn schedule(st: &Value) -> Option<pb::SolutionSchedule> {
     })
 }
 
-/// Go's `resultProto`: a result without a shape is a table.
+/// A result without a shape is a table.
 pub fn result(st: &Value) -> pb::SolutionResult {
     result_of(&st["result"])
 }

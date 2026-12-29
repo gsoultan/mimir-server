@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Answers with models away from the server (Go's internal/device). A
-//! browser runs it through mimir-wasm, and mimir-one over HTTP; it opens
-//! no files, threads or clocks of its own.
+//! Answers with models away from the server. A browser runs it through
+//! mimir-wasm, and mimir-one over HTTP; it opens no files, threads or clocks
+//! of its own.
 
 mod file;
 

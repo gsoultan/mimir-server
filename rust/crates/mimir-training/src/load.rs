@@ -5,8 +5,7 @@
 // at the root of this repository.
 
 //! Reading what was uploaded into the examples of one kind of model: its
-//! questions, its answers, and those kept aside (the loading half of Go's
-//! dataset.go).
+//! questions, its answers, and those kept aside.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -437,7 +436,7 @@ pub(crate) fn stats(x: &[f32], width: usize, rows: usize) -> (Vec<f32>, Vec<f32>
     (mean, square.iter().map(spread).collect())
 }
 
-/// The header and the first n rows of a CSV, as text (Go's `Sample`).
+/// The header and the first n rows of a CSV, as text.
 pub fn sample(b: &[u8], n: usize) -> Vec<Vec<String>> {
     let mut r = csv::Reader::new(b);
     r.trim_leading_space = true;
@@ -451,9 +450,9 @@ pub fn sample(b: &[u8], n: usize) -> Vec<Vec<String>> {
     out
 }
 
-/// A CSV table's header, up to limit of its rows from offset (counted from
-/// 0, after the header) and how many rows it has in all (Go's `Page`). A
-/// broken line is skipped, as reading the table does.
+/// A CSV table's header, up to limit of its rows from offset (counted from 0,
+/// after the header) and how many rows it has in all. A broken line is
+/// skipped, as reading the table does.
 pub fn page(b: &[u8], offset: usize, limit: usize) -> (Vec<String>, Vec<Vec<String>>, usize) {
     let mut r = csv::Reader::new(b);
     r.trim_leading_space = true;

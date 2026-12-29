@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Which account an outside identity is tied to: internal/store's
-//! identities.go.
+//! Which account an outside identity is tied to.
 
 use kakarot::Error;
 use mimir_store as tables;

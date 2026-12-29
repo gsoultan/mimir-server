@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Goes together: which items are bought in the same orders, by
-//! association rules (Go's internal/arch/together.go).
+//! Goes together: which items are bought in the same orders, by association
+//! rules.
 
 use std::collections::HashMap;
 use std::sync::Arc;

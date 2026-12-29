@@ -49,7 +49,7 @@ fn is_mask(name: &str) -> bool {
     })
 }
 
-/// The photos of a ZIP and the masks painted over them (Go's `MaskTable`).
+/// The photos of a ZIP and the masks painted over them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MaskTable {
     /// The photos that have a mask.
@@ -72,8 +72,7 @@ fn stem(path: &str) -> String {
     go_lower(name.strip_suffix(ext(name)).unwrap_or(name))
 }
 
-/// Reads the masks of a ZIP and the labels.csv that says what each colour
-/// is (Go's `ReadMasks`).
+/// Reads the masks of a ZIP and the labels.csv that says what each colour is.
 pub fn read_masks(files: &dyn Files, watch: &dyn Watch) -> Result<MaskTable> {
     let Some((name, table)) = files.table() else {
         return bad_table(
@@ -283,9 +282,9 @@ fn same_shape(files: &dyn Files, photo: &str, mask: &[u8]) -> Result<(), String>
     Ok(())
 }
 
-/// Reads the photos of a ZIP and their masks, shuffled the same way for
-/// the same seed, with the hold_out share of them kept aside (Go's
-/// `loadMasked`). It also says how many photos can't be used.
+/// Reads the photos of a ZIP and their masks, shuffled the same way for the
+/// same seed, with the hold_out share of them kept aside. It also says how
+/// many photos can't be used.
 pub fn load(
     files: &dyn Files,
     hold_out: f64,

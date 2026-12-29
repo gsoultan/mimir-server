@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Which kind of model suits a table, and why (Go's
-//! internal/arch/recommend.go). Rules, not a test: a quick test (see
-//! [`crate::advise`]) settles it when the person runs one.
+//! Which kind of model suits a table, and why. Rules, not a test: a quick test
+//! (see [`crate::advise`]) settles it when the person runs one.
 
 /// What the recommendation reads from a table.
 #[derive(Clone, Debug, Default, PartialEq)]

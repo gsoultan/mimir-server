@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Starts a machine when training waits for one, and keeps track of it:
-//! `Launcher` of internal/gpucloud.
+//! Starts a machine when training waits for one, and keeps track of it.
 
 use mimir_log as log;
 use std::pin::pin;
@@ -137,7 +136,7 @@ fn since(now: SystemTime, then: SystemTime) -> Duration {
     now.duration_since(then).unwrap_or_default()
 }
 
-/// A length of time as Go writes it, such as 15m0s.
+/// A length of time, such as 15m0s.
 fn go_duration(d: Duration) -> String {
     let all = d.as_secs();
     let (h, m, s) = (all / 3600, all / 60 % 60, all % 60);

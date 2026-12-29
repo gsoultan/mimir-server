@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Renting a GPU for training by the minute: internal/gpucloud.
+//! Renting a GPU for training by the minute.
 //!
 //! When a training run waits that no connected worker can take, a
 //! [`Fleet`] starts a machine with the GPU chosen under Settings →

@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `WorkerService`, answered as internal/api's workers.go and placement.go
-//! answer it, and `ModelService`'s SetModelWorker. The workers' own call,
-//! Link, is in [`link`](super::link).
+//! `WorkerService`, and `ModelService`'s SetModelWorker. The workers' own
+//! call, Link, is in [`link`](super::link).
 
 use std::collections::HashMap;
 use std::rc::Rc;

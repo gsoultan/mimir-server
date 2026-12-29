@@ -5,7 +5,7 @@
 // at the root of this repository.
 
 //! The models one core remembers between questions, so that asking the same
-//! one again reads nothing from the database (Go's `GetForAnswer`).
+//! one again reads nothing from the database.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -54,8 +54,8 @@ pub struct Shelf {
     models: Rc<RefCell<HashMap<String, Entry>>>,
 }
 
-/// The type a model's row names: a built-in one, or one people described
-/// to this server. Go's `arch.Lookup`.
+/// The type a model's row names: a built-in one, or one people described to
+/// this server.
 pub async fn kind(db: &AsyncPgDb, name: &str) -> Result<Option<Architecture>> {
     if let Some(a) = mimir_arch::lookup(name) {
         return Ok(Some(a.clone()));

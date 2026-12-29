@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Reading databases through workers: internal/cluster/read.go. A
-//! connection the server can't reach names the workers that can, and the
-//! server asks one of them, over its link, to run each read and send the
-//! rows back.
+//! Reading databases through workers. A connection the server can't reach
+//! names the workers that can, and the server asks one of them, over its link,
+//! to run each read and send the rows back.
 
 use mimir_log as log;
 use std::future::Future;

@@ -19,35 +19,31 @@ use ferrostat::StatError;
 /// waited for the same load or batch.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
-    /// The question doesn't fit the model (Go's `ErrBadInput`). The text
-    /// is for the person who asked; see [`Error::reason`].
+    /// The question doesn't fit the model. The text is for the person who
+    /// asked; see [`Error::reason`].
     BadInput(String),
-    /// A prompt longer than the model reads (Go's `TooLongError`), which
-    /// is a question that doesn't fit too.
+    /// A prompt longer than the model reads, which is a question that doesn't
+    /// fit too.
     TooLong { tokens: usize, max: usize },
-    /// A file that doesn't hold the model it should (Go's
-    /// `ErrBadWeights`).
+    /// A file that doesn't hold the model it should.
     BadWeights(String),
-    /// The work would take more memory than the compute budget (Go's
-    /// `ErrMemoryBudget`); see [`crate::set_compute_budget`]. The text
-    /// says more, or is empty.
+    /// The work would take more memory than the compute budget; see
+    /// [`crate::set_compute_budget`]. The text says more, or is empty.
     MemoryBudget(String),
-    /// Work refused because the machine is short of memory (Go's
-    /// `ErrLowMemory`). The text is the rest of the sentence, such as
-    /// " (7.1 GiB of 8.0 GiB in use)", or empty.
+    /// Work refused because the machine is short of memory. The text is the
+    /// rest of the sentence, such as " (7.1 GiB of 8.0 GiB in use)", or empty.
     LowMemory(String),
     /// The caller stopped waiting.
     Cancelled,
     /// The time the caller gave ran out.
     DeadlineExceeded,
-    /// Code panicked while doing `what`. The panic ended only that piece
-    /// of work (Go's `safe.ErrPanic`).
+    /// Code panicked while doing `what`. The panic ended only that piece of
+    /// work.
     Panicked { what: String, message: String },
     /// A run of model `model` failed.
     Run { model: String, cause: Box<Error> },
-    /// A file that is not a model the server converts (Go's
-    /// `convert.ErrUnsupported`). The text is for the person who uploaded
-    /// it.
+    /// A file that is not a model the server converts. The text is for the
+    /// person who uploaded it.
     Unsupported(String),
     /// Anything else, such as a file that can't be read.
     Other(String),
@@ -74,8 +70,7 @@ impl Error {
         matches!(self.root(), Error::Cancelled | Error::DeadlineExceeded)
     }
 
-    /// Whether the model needs more memory than it may have (Go's
-    /// `tooBig`).
+    /// Whether the model needs more memory than it may have.
     pub fn is_too_big(&self) -> bool {
         matches!(self.root(), Error::MemoryBudget(_))
     }
@@ -105,7 +100,7 @@ impl Error {
 }
 
 impl fmt::Display for Error {
-    /// Writes the error as the Go server does.
+    /// Writes the error.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::BadInput(_) | Error::TooLong { .. } => {

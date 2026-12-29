@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Several rented GPUs at once: internal/gpucloud/fleet.go.
+//! Several rented GPUs at once.
 
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};

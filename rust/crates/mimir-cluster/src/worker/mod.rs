@@ -4,11 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The worker's side of a link: the worker/ package and internal/worker.
-//! [`run`] connects to a server with a worker token, keeps the link open,
-//! reconnecting with growing pauses, and hands what the server asks to a
-//! [`Crew`]: something that answers with models, something that teaches
-//! them, and something that reads databases.
+//! The worker's side of a link. [`run`] connects to a server with a worker
+//! token, keeps the link open, reconnecting with growing pauses, and hands
+//! what the server asks to a [`Crew`]: something that answers with models,
+//! something that teaches them, and something that reads databases.
 //!
 //! The link itself lives on one core. Answering and teaching are
 //! computation, so they run on threads of their own; reading waits on a

@@ -5,8 +5,7 @@
 // at the root of this repository.
 
 //! Talking to sign-in providers: finding their addresses and keys, sending
-//! someone there, and trading the code they come back with for who they
-//! are. What golang.org/x/oauth2 and go-oidc do for internal/sso.
+//! someone there, and trading the code they come back with for who they are.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

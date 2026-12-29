@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What the integration tests share: the Rust server under test with
-//! nothing behind it, calls to it, and rows written the way the Go server
-//! writes them. Each test file takes what it needs.
+//! What the integration tests share: the Rust server under test with nothing
+//! behind it, calls to it, and rows. Each test file takes what it needs.
 
 #![allow(
     dead_code,

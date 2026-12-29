@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Each shape of result on one list, as internal/server's
-//! `TestSolutionShapes` tries them, and that rows stream and stop.
+//! Each shape of result on one list.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;

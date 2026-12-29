@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The webhook repository: internal/store's webhooks.go, on stormbreaker's
-//! async API.
+//! The webhook repository.
 
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use kakarot::Error;
@@ -271,8 +270,8 @@ pub async fn enqueue(
     Ok(n)
 }
 
-/// Up to `limit` pending deliveries whose time has come, oldest first,
-/// leaving out those of the webhooks in `skip`: Go's `DueDeliveries`.
+/// Up to `limit` pending deliveries whose time has come, oldest first, leaving
+/// out those of the webhooks in `skip`.
 pub async fn due(
     db: &AsyncPgDb,
     limit: u64,
@@ -301,8 +300,8 @@ pub struct Outcome {
     pub next: Option<DateTime<Utc>>,
 }
 
-/// Stores the outcome of one attempt and counts it: Go's `RecordAttempt`.
-/// The row is held while it is counted, so no attempt is lost.
+/// Stores the outcome of one attempt and counts it. The row is held while it
+/// is counted, so no attempt is lost.
 pub async fn record_attempt(db: &AsyncPgDb, id: &str, out: &Outcome) -> Result<(), Error> {
     let failed = db_err("record attempt");
     let tx = db.begin().await.map_err(&failed)?;

@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A solution's plan worked for rows: Go's `solutionPlan.answer`,
-//! `forRows`, `leftOut` and `finish` (solutionrun.go), many rows at a
-//! time, so that a question's rows are asked of its model together.
+//! A solution's plan worked for rows: many rows at a time, so that a
+//! question's rows are asked of its model together.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -98,12 +97,11 @@ impl Plan {
     }
 
     /// The plan for the per row API, which answers each row an app sends
-    /// whatever the steps that pick rows say: no keep step leaves a row
-    /// out, and a row a looked-up list doesn't hold gets that list's
-    /// columns empty. An app sends a row to get its answers, and keep
-    /// steps that compare with the whole list can't judge a row sent
-    /// alone. [`Picks::left_out`] says when a whole run would leave the
-    /// row out. Go's `forRows`.
+    /// whatever the steps that pick rows say: no keep step leaves a row out,
+    /// and a row a looked-up list doesn't hold gets that list's columns empty.
+    /// An app sends a row to get its answers, and keep steps that compare with
+    /// the whole list can't judge a row sent alone. [`Picks::left_out`] says
+    /// when a whole run would leave the row out.
     pub fn for_rows(mut self) -> (Plan, Picks) {
         let picks = Picks {
             header: self.header,
@@ -287,9 +285,8 @@ impl Nested {
 }
 
 impl Rest {
-    /// Works out the steps that need the whole list over rows, in order,
-    /// as [`Plan::answer`] left them; a row such a step leaves out becomes
-    /// none. Go's `finish`.
+    /// Works out the steps that need the whole list over rows, in order, as
+    /// [`Plan::answer`] left them; a row such a step leaves out becomes none.
     pub fn finish(&self, rows: &mut [Option<Row>], mut checks: Option<&mut Checks>) {
         for (k, step) in self.steps.iter().enumerate() {
             let live: Vec<&Row> = rows.iter().flatten().collect();
@@ -341,9 +338,9 @@ pub struct Picks {
 }
 
 impl Picks {
-    /// Why a run over the whole list would leave out `row`, as the plan
-    /// for rows answered it, or "" when it wouldn't. Steps that compare
-    /// with the whole list aren't judged. Go's `leftOut`.
+    /// Why a run over the whole list would leave out `row`, as the plan for
+    /// rows answered it, or "" when it wouldn't. Steps that compare with the
+    /// whole list aren't judged.
     pub fn left_out(&self, row: &[String]) -> String {
         let mut own: Row = row.iter().take(self.header).cloned().collect();
         for l in &self.lookups {

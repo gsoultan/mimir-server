@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What this program does as a worker: it answers with the kinds of model
-//! the server knows and teaches them, on this machine. Go's
-//! internal/worker/builtin.go.
+//! What this program does as a worker: it answers with the kinds of model the
+//! server knows and teaches them, on this machine.
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};

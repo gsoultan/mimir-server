@@ -96,7 +96,7 @@ enum Test {
     Not(String),
 }
 
-/// A rule that flags rows, and why. Go's `shapeRule`.
+/// A rule that flags rows, and why.
 #[derive(Clone)]
 struct Rule {
     col: usize,

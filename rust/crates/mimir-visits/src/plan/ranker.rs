@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What ranks a plan's customers: which of a model's answers says how
-//! likely each one is to order, and whether a model is about visiting
-//! customers at all. Go's `planModel`, `positiveLabel` and `aboutVisits`.
+//! What ranks a plan's customers: which of a model's answers says how likely
+//! each one is to order, and whether a model is about visiting customers at
+//! all.
 
 use crate::forecast::go_lower;
 use crate::teach::COL_WINDOW;
@@ -15,7 +15,6 @@ use super::customers::Fields;
 use super::people::first_n;
 
 /// A time-to-event model's question: the chance within that many days.
-/// Go's `arch.WithinColumn`.
 pub const WITHIN: &str = "within_days";
 
 /// Columns only a model about salespeople's visits reads.
@@ -69,7 +68,7 @@ fn positive_label(labels: &[String]) -> Option<usize> {
 }
 
 impl Ranker {
-    /// Checks that a model can rank customers. Go's `newPlanModel`.
+    /// Checks that a model can rank customers.
     pub fn new(name: &str, columns: Vec<String>, answers: Answers<'_>) -> Result<Ranker, String> {
         let (number, positive) = match answers {
             Answers::Number => (true, 0),
@@ -154,8 +153,8 @@ pub fn expected(a: &Answer) -> Option<f64> {
     (v > 0.0 && v.is_finite()).then(|| v.round())
 }
 
-/// Whether a model that reads `columns` is about visiting customers, so
-/// its answer can rank them for a plan. Go's `aboutVisits`.
+/// Whether a model that reads `columns` is about visiting customers, so its
+/// answer can rank them for a plan.
 pub fn about_visits(columns: &[String]) -> bool {
     columns
         .iter()

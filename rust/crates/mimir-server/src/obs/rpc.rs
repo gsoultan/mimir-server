@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Counts and times the calls of the services a core serves, by procedure:
-//! the interceptor of internal/obs/metrics.go. It goes around a service
-//! rather than in it, so calls turned away for who made them count too.
+//! Counts and times the calls of the services a core serves, by procedure. It
+//! goes around a service rather than in it, so calls turned away for who made
+//! them count too.
 
 use std::future::Future;
 use std::pin::Pin;

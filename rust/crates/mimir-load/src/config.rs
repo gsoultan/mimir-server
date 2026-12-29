@@ -131,7 +131,7 @@ pub fn truth(v: &str) -> Option<bool> {
     }
 }
 
-/// Reads a time as Go writes one, such as 1m30s or 1.5h.
+/// Reads a time, such as 1m30s or 1.5h.
 fn duration(mut v: &str) -> Option<Duration> {
     if v == "0" {
         return Some(Duration::ZERO);

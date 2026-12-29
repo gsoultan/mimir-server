@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Which kind of model suits a table, and why (Go's
-//! internal/arch/recommend.go).
+//! Which kind of model suits a table, and why.
 //!
 //! Rules, not a test: a quick test settles it when the person runs one.
 

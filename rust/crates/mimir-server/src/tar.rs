@@ -13,8 +13,8 @@ use std::io::{self, Read, Write};
 
 const BLOCK: usize = 512;
 
-/// The most a PAX record or a long name may hold: Go's
-/// `maxSpecialFileSize`. It bounds what a broken archive makes us read.
+/// The most a PAX record or a long name may hold. It bounds what a broken
+/// archive makes us read.
 const MOST_SPECIAL: u64 = 1 << 20;
 
 /// What an entry is.

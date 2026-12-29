@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A plan by place: each person's days as the shortest drives that keep
-//! their hours and each row's opening times, with when they arrive at and
-//! leave each row. mimir-visits works the routes out. Go's `planByPlace`.
+//! A plan by place: each person's days as the shortest drives that keep their
+//! hours and each row's opening times, with when they arrive at and leave each
+//! row. mimir-visits works the routes out.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -90,8 +90,8 @@ impl Route {
         on_earth(lat, lon).then_some(Place { lat, lon })
     }
 
-    /// People without a place to start begin the day in the middle of the
-    /// rows they may take. Go's `middleOf`. Says who still has none.
+    /// People without a place to start begin the day in the middle of the rows
+    /// they may take. Says who still has none.
     fn start_in_the_middle(
         &self,
         w: &mut Work<'_, '_>,

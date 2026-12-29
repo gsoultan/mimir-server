@@ -235,7 +235,7 @@ fn tables_are_fixed_as_go_fixes_them() {
         .iter()
         .any(|e| e.detail == "every fix taken back; 12 rows"));
 
-    // What can't be fixed says why, as Go says it.
+    // What can't be fixed says why.
     let bad = |id: &str, fixes: Value, code: StatusCode, msg: &str| {
         let (status, body) = fix(id, fixes);
         assert_eq!(status, code, "{body}");

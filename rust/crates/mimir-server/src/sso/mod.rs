@@ -5,10 +5,9 @@
 // at the root of this repository.
 
 //! Sign-in with an outside account: Google and company identity providers
-//! through OpenID Connect, and GitHub through its OAuth apps, which have no
-//! ID tokens. [`client`] turns a provider's answer into a checked identity,
-//! [`token`] checks its signatures, and [`redirects`] decides which account
-//! that is. internal/sso and the redirects of internal/api/signin.go.
+//! through OpenID Connect, and GitHub through its OAuth apps, which have no ID
+//! tokens. [`client`] turns a provider's answer into a checked identity,
+//! [`token`] checks its signatures.
 
 pub mod client;
 pub mod redirects;
@@ -56,7 +55,7 @@ impl Start {
     }
 }
 
-/// 32 random bytes in URL-safe base64: Go's `oauth2.GenerateVerifier`.
+/// 32 random bytes in URL-safe base64.
 fn random() -> Option<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).ok()?;

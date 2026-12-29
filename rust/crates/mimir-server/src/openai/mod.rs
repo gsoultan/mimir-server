@@ -6,11 +6,10 @@
 
 //! The server's language models over the HTTP API OpenAI's clients speak,
 //! under /v1: chat completions, completions, embeddings and the model list,
-//! with answers streamed as server-sent events on request, search
-//! re-ranking, and speech to text as audio transcriptions and translations.
-//! Apps and libraries made for OpenAI point their base URL here and send a
-//! mimir API key; keys, per-model access and limits apply as for any other
-//! call. internal/openai.
+//! with answers streamed as server-sent events on request, search re-ranking,
+//! and speech to text as audio transcriptions and translations. Apps and
+//! libraries made for OpenAI point their base URL here and send a mimir API
+//! key; keys, per-model access and limits apply as for any other call.
 
 mod answer;
 mod audio;
@@ -101,7 +100,7 @@ impl Refused {
         Refused::new(400, "invalid_request_error", message)
     }
 
-    /// The refusal of an error of this server. Go's `describe`.
+    /// The refusal of an error of this server.
     fn of(e: Error) -> Refused {
         let (status, kind) = if e.is(Code::INVALID) || e.is(failed_precondition()) {
             (400, "invalid_request_error")

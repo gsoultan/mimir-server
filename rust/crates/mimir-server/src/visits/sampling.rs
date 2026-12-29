@@ -156,7 +156,7 @@ impl Visits {
             Err(source::Failure::Bad(msg)) => return Ok(Err(msg)),
             Err(source::Failure::TimedOut) => return Ok(Err("context deadline exceeded".into())),
             Err(source::Failure::NotHere(why)) => {
-                return Err(invalid(&format!(
+                return Err(invalid(format!(
                     "Reading this database isn't served here yet ({why})."
                 )))
             }

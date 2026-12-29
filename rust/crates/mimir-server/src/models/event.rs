@@ -4,9 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The `model.*` webhook events, written as Go's encoding/json writes the
-//! maps internal/api builds (keys sorted, HTML-safe strings, numbers and
-//! booleans as they are), and queued for the Go server's dispatcher.
+//! The `model.*` webhook events.
 
 use crate::log;
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -107,7 +105,6 @@ fn quote(s: &str, out: &mut String) {
     out.push('"');
 }
 
-/// Go's `webhook.Payload`.
 pub fn payload(event_id: &str, event_type: &str, at: DateTime<Utc>, data: &Json) -> String {
     let mut out = String::new();
     Json::Object(vec![
@@ -123,7 +120,7 @@ pub fn payload(event_id: &str, event_type: &str, at: DateTime<Utc>, data: &Json)
     out
 }
 
-/// Go's `modelEvent`: the data of a `model.*` event.
+/// The data of a `model.*` event.
 pub fn model_event(m: &tables::MlModel, p: &Principal) -> Vec<(&'static str, Json)> {
     model_event_by(m, actor(p))
 }
@@ -144,13 +141,13 @@ pub fn model_event_by(m: &tables::MlModel, actor: String) -> Vec<(&'static str, 
     ]
 }
 
-/// Go's `emit`: tells the caller's team's webhooks, never failing the
-/// call, since the change already happened.
+/// Tells the caller's team's webhooks, never failing the call, since the
+/// change already happened.
 pub async fn emit(db: &AsyncPgDb, p: &Principal, event_type: &str, data: Vec<(&str, Json)>) {
     emit_in(db, p.team(), event_type, data).await;
 }
 
-/// Go's `emitIn`: tells a team's webhooks, for work no one is there for.
+/// Tells a team's webhooks, for work no one is there for.
 pub async fn emit_in(db: &AsyncPgDb, team: &str, event_type: &str, data: Vec<(&str, Json)>) {
     if team.is_empty() {
         return;

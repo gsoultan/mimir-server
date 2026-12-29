@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! How a forecast did on the latest weeks it never learned from:
-//! internal/forecast's proof.go.
+//! How a forecast did on the latest weeks it never learned from.
 
 use std::collections::HashMap;
 
@@ -24,8 +23,8 @@ const PROOF_WEEKS: i64 = 6;
 /// The most rows checked, so a check stays quick on big customer lists.
 const MAX_PROOF_ROWS: usize = 4000;
 
-/// Go's `BackRow`: one customer on one past day, what was known then, and
-/// what they ordered in the week after.
+/// One customer on one past day, what was known then, and what they ordered in
+/// the week after.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BackRow {
     pub id: String,
@@ -35,8 +34,8 @@ pub struct BackRow {
     pub amount: f64,
 }
 
-/// Go's `GainPoint`: how much visiting the top share of customers
-/// reaches, by the forecast's ranking and by how overdue they are.
+/// How much visiting the top share of customers reaches, by the forecast's
+/// ranking and by how overdue they are.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct GainPoint {
     pub share: f64,
@@ -46,8 +45,8 @@ pub struct GainPoint {
     pub overdue_sales: f64,
 }
 
-/// Go's `Bin`: the customers given a chance from `from` up to `to`, the
-/// average chance given, and the share who really ordered.
+/// The customers given a chance from `from` up to `to`, the average chance
+/// given, and the share who really ordered.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Bin {
     pub from: f64,
@@ -57,8 +56,8 @@ pub struct Bin {
     pub ordered: f64,
 }
 
-/// Go's `Size`: the orders of one size, the median real amount, and how
-/// far the guess was off on average.
+/// The orders of one size, the median real amount, and how far the guess was
+/// off on average.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Size {
     pub name: String,
@@ -67,7 +66,7 @@ pub struct Size {
     pub off: f64,
 }
 
-/// Go's `Check`: how a forecast did on rows it never learned from.
+/// How a forecast did on rows it never learned from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Check {
     pub from: String,
@@ -86,7 +85,7 @@ pub struct Check {
     pub auc: f64,
 }
 
-/// A list as Go writes one: null when it is nil.
+/// A list: null when it is nil.
 fn list<T>(v: &[T], f: impl Fn(&T) -> Value) -> Value {
     if v.is_empty() {
         return Value::Null;
@@ -95,7 +94,7 @@ fn list<T>(v: &[T], f: impl Fn(&T) -> Value) -> Value {
 }
 
 impl Check {
-    /// The check as Go keeps it with a forecast.
+    /// The check with a forecast.
     pub fn to_json(&self) -> Value {
         let n = float_json;
         json!({
@@ -168,16 +167,16 @@ impl Check {
     }
 }
 
-/// Go's `pick`: a steady number in [0, 1) for `id`.
+/// A steady number in [0, 1) for `id`.
 fn pick(id: &str) -> f64 {
     f64::from(fnv32a(id)) / 4_294_967_296.0
 }
 
 impl History {
-    /// Go's `Backtest`: the rows to check a forecast on, weekly snapshots
-    /// from the latest days whose orders are in, every customer seen
-    /// before each day. Teaching kept those weeks aside. Big lists are
-    /// thinned by customer, the same customers every week.
+    /// The rows to check a forecast on, weekly snapshots from the latest days
+    /// whose orders are in, every customer seen before each day. Teaching kept
+    /// those weeks aside. Big lists are thinned by customer, the same
+    /// customers every week.
     pub fn backtest(&self, today: i64, delay: i64) -> Result<Vec<BackRow>, String> {
         let end = (self.last + 1).min(today) - delay;
         let ids = self.ids();
@@ -218,8 +217,7 @@ impl History {
     }
 }
 
-/// Go's `order`: the places of `scores`, highest score first; ties keep
-/// their order.
+/// The places of `scores`, highest score first; ties keep their order.
 fn order(scores: &[f64]) -> Vec<usize> {
     let mut idx: Vec<usize> = (0..scores.len()).collect();
     let of = |i: usize| scores.get(i).copied().unwrap_or(0.0);
@@ -246,8 +244,8 @@ fn reach(rows: &[BackRow], idx: &[usize], k: usize) -> (f64, f64) {
     (orders, sales)
 }
 
-/// Go's `Prove`: checks the chance (0 to 1) and the amount a forecast
-/// gave for each row. A row without either counts as given 0.
+/// Checks the chance (0 to 1) and the amount a forecast gave for each row. A
+/// row without either counts as given 0.
 pub fn prove(rows: &[BackRow], chance: &[f64], amount: &[f64]) -> Check {
     let mut out = Check {
         rows: rows.len() as i64,
@@ -378,8 +376,8 @@ fn sizes(rows: &[BackRow], amount: &[f64]) -> (Vec<Size>, Vec<(f64, f64)>) {
     (out, points)
 }
 
-/// Go's `AUC`: the chance a row that ordered is scored above one that
-/// didn't (ties count half); 0.5 when either kind is missing.
+/// The chance a row that ordered is scored above one that didn't (ties count
+/// half); 0.5 when either kind is missing.
 pub fn auc(rows: &[BackRow], score: &[f64]) -> f64 {
     let mut scored: Vec<(f64, bool)> = score
         .iter()
@@ -410,9 +408,8 @@ pub fn auc(rows: &[BackRow], score: &[f64]) -> f64 {
     (rank_sum - pos * (pos + 1.0) / 2.0) / (pos * neg)
 }
 
-/// Go's `ShuffledSet`: what each row tells a model, with the values of
-/// columns `ks` moved between rows together in a steady order, to see how
-/// much a forecast leans on them.
+/// What each row tells a model, with the values of columns `ks` moved between
+/// rows together in a steady order, to see how much a forecast leans on them.
 pub fn shuffled(rows: &[BackRow], ks: &[usize]) -> Vec<HashMap<String, String>> {
     let n = rows.len();
     let from = |i: usize| {

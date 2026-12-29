@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Go's `unicode.IsLetter` and `unicode.IsDigit` tables (Unicode 17.0.0, as
-//! Go has them), so words are found as the Go server finds them.
+//! Go's `unicode.IsLetter` and `unicode.IsDigit` tables (Unicode 17.0.0), so
+//! words are found.
 
-/// Go's `unicode.L`.
 #[rustfmt::skip]
 pub const LETTERS: &[(u32, u32)] = &[
     (0x41, 0x5a), (0x61, 0x7a), (0xaa, 0xaa), (0xb5, 0xb5), (0xba, 0xba), (0xc0, 0xc0), 
@@ -142,7 +141,6 @@ pub const LETTERS: &[(u32, u32)] = &[
     
 ];
 
-/// Go's `unicode.Nd`.
 #[rustfmt::skip]
 pub const DIGITS: &[(u32, u32)] = &[
     (0x30, 0x39), (0x660, 0x669), (0x6f0, 0x6f9), (0x7c0, 0x7c9), (0x966, 0x96f), (0x9e6, 0x9ef), 

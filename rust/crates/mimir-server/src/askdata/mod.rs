@@ -4,13 +4,12 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Questions about a team's data asked in plain words in the web app, such
-//! as "which customers in Surabaya will likely leave?". A language model of
-//! the team picks which of the server's tools to use (which model to ask
-//! about which dataset, or which documents to read), the server runs them
-//! as the person asking, and the model answers from what they returned. The
-//! person sees each step, and the rows a model was asked about as a table.
-//! internal/askdata.
+//! Questions about a team's data asked in plain words in the web app, such as
+//! "which customers in Surabaya will likely leave?". A language model of the
+//! team picks which of the server's tools to use (which model to ask about
+//! which dataset, or which documents to read), the server runs them as the
+//! person asking, and the model answers from what they returned. The person
+//! sees each step, and the rows a model was asked about as a table.
 //!
 //! Each step the model writes is a JSON object in a fixed shape, which the
 //! server makes it keep to as it writes, so even a small model's steps can
@@ -249,6 +248,7 @@ impl AskData {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

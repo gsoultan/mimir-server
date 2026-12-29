@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! How likely something is to happen within a time, such as a customer's
-//! next order or its leaving, learned also from the rows where it hasn't
-//! happened yet (time-to-event, Go's internal/arch/survival.go).
+//! How likely something is to happen within a time, such as a customer's next
+//! order or its leaving, learned also from the rows where it hasn't happened
+//! yet (time-to-event).
 //!
 //! The time axis is cut into bins; boosted trees learn the chance it
 //! happens in each bin given that it hadn't before, and those chances

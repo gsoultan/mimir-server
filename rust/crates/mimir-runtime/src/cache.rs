@@ -706,7 +706,7 @@ fn fits(spec: &Spec, input: &[f32]) -> Result<()> {
     bad_input(format!("got {got} values, want {want} (shape {shape})"))
 }
 
-/// A shape as Go prints one: "[3 48 48]".
+/// A shape: "[3 48 48]".
 fn shape(dims: &[usize]) -> String {
     let dims: Vec<String> = dims.iter().map(ToString::to_string).collect();
     format!("[{}]", dims.join(" "))

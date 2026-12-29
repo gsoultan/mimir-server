@@ -231,7 +231,7 @@ impl Visits {
             Ok(r) => Ok(Fetch::Rows((r.columns, r.rows))),
             Err(source::Failure::Bad(msg)) => Ok(Fetch::Failed(msg)),
             Err(source::Failure::TimedOut) => Ok(Fetch::Failed("context deadline exceeded".into())),
-            Err(source::Failure::NotHere(why)) => Err(invalid(&format!(
+            Err(source::Failure::NotHere(why)) => Err(invalid(format!(
                 "Reading this database isn't served here yet ({why})."
             ))),
         }

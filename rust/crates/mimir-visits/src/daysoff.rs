@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A list of days off read as internal/forecast's `ReadDaysOff` reads it:
-//! a date column, and optionally an end date, whose leave it is and a
-//! name; and why, for people, when none of its rows could be read.
+//! A list of days off: a date column, and optionally an end date, whose leave
+//! it is and a name; and why, for people, when none of its rows could be read.
 
 use mimir_data::csv::{Read, Reader};
 use mimir_data::gotime::{self, Tok, Tok::*};
@@ -14,7 +13,7 @@ use mimir_data::plain::go_parse_float;
 use mimir_data::text::go_quote;
 use mimir_data::tidy;
 
-/// The most days off one list holds: Go's `forecast.MaxDaysOff`.
+/// The most days off one list holds.
 pub const MAX_DAYS_OFF: usize = 5000;
 /// The longest run of days one row may cover.
 pub const MAX_DAYS_OFF_RUN: i64 = 62;
@@ -66,7 +65,7 @@ impl DayOff {
 /// Ten thousand years of days, more than a date here ever is.
 const MOST_DAYS: i64 = 3_652_425;
 
-/// Day `d` as 2026-12-31: Go's `forecast.Date`.
+/// Day `d` as 2026-12-31.
 pub fn date(d: i64) -> String {
     // No table holds a day further off than this many years.
     let (year, month, day) = gotime::civil_from_days(d.clamp(-MOST_DAYS, MOST_DAYS));
@@ -128,7 +127,7 @@ const DATE_LAYOUTS: [&[Tok]; 9] = [
     &[ZeroDay, Lit("-"), ZeroMonth, Lit("-"), LongYear],
 ];
 
-/// Go's `parseDay`: a date as tables and databases write one.
+/// A date as tables and databases write one.
 pub fn parse_day(s: &str) -> Option<i64> {
     if s.is_empty() {
         return None;
@@ -147,8 +146,7 @@ pub fn parse_day(s: &str) -> Option<i64> {
     number_day(s)
 }
 
-/// Go's `numberDay`: Unix seconds or milliseconds from 2001 to 2100, or a
-/// Julian day number.
+/// Unix seconds or milliseconds from 2001 to 2100, or a Julian day number.
 pub fn number_day(s: &str) -> Option<i64> {
     let f = go_parse_float(s)?;
     const FROM: f64 = 978_307_200.0;
@@ -197,7 +195,7 @@ pub fn cell(row: &[String], i: Option<usize>) -> &str {
     i.and_then(|i| row.get(i)).map_or("", |c| c.trim())
 }
 
-/// Go's `readCSV`: the header and the rows, with commas between cells.
+/// The header and the rows, with commas between cells.
 pub fn read_csv(b: &[u8]) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
     let b = tidy::commas(b);
     let mut r = Reader::new(&b);
@@ -221,7 +219,7 @@ pub fn read_csv(b: &[u8]) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
     }
 }
 
-/// Why rows couldn't be read: Go's `unread`.
+/// Why rows couldn't be read.
 #[derive(Default)]
 pub struct Unread {
     reasons: Vec<(String, String, usize)>,
@@ -287,7 +285,7 @@ impl Unread {
     }
 }
 
-/// `n` with commas between thousands: Go's `thousands`.
+/// `n` with commas between thousands.
 pub fn thousands(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::new();
@@ -300,8 +298,7 @@ pub fn thousands(n: usize) -> String {
     out
 }
 
-/// Go's `forecast.ReadDaysOff`: the days off in a CSV, by start, or why
-/// they can't be read.
+/// The days off in a CSV, by start, or why they can't be read.
 pub fn read(b: &[u8]) -> Result<Vec<DayOff>, String> {
     let (header, rows) =
         read_csv(&tidy::read(b, false, &[]).csv).map_err(|e| format!("days off: {e}"))?;

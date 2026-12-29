@@ -4,10 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The plain HTTP calls that read results: a scoring's, a solution's (both
-//! of its APIs) and a visit plan's, as internal/api serves them under
-//! /api, the calls next to them that run a solution or ask it, and the one
-//! that gives a model a newer file.
+//! The plain HTTP calls that read results.
 
 pub mod examples;
 pub mod excel;
@@ -118,8 +115,7 @@ impl Page {
 }
 
 /// The page a call asks for, with the parts of its path that name things:
-/// whose it is, and the run or key. Go's patterns in
-/// internal/server/server.go; a GET one takes HEAD too.
+/// whose it is, and the run or key.
 fn find(method: Method, path: &str) -> Option<(Page, String, String)> {
     let read = matches!(method, Method::Get | Method::Head);
     let mut parts = path.strip_prefix("/api/")?.split('/');
@@ -305,7 +301,7 @@ impl Downloads {
         }
     }
 
-    /// Go's `ScoringResultsHandler`: the latest results, as a CSV file.
+    /// The latest results, as a CSV file.
     async fn scoring(
         &self,
         req: &Request<'_>,

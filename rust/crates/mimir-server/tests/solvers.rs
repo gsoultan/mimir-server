@@ -5,7 +5,7 @@
 // at the root of this repository.
 
 //! Benchmarks made from uploaded rows, and checking a solution's rows
-//! (`CheckSolution`), against a real database, as the Go server answers.
+//! (`CheckSolution`), against a real database.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 mod common;
@@ -99,7 +99,7 @@ fn benchmarks_are_made_from_uploaded_rows_as_go_makes_them() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].detail, "2 rows from dots");
 
-    // Refusals, worded as Go words them.
+    // Refusals.
     for (csv, want) in [
         (
             &b"qty;tanggal\n1;05/03/2026\n"[..],

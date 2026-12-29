@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The built-in handwritten digits, fetched to the data folder the first
-//! time a run wants them: Go's `datasets.DownloadMNIST`.
+//! The built-in handwritten digits, fetched to the data folder the first time
+//! a run wants them.
 
 use std::io;
 use std::path::Path;

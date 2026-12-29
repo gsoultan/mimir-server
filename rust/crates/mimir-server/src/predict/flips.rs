@@ -4,13 +4,13 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Finding what would flip an answer (Go's flips.go). Each column that a
-//! person can move (a number, a category or a yes/no) gets a few other
-//! values to try: a number across its range from the examples, a category
-//! each of its values, a yes/no the other one. Every single change is
-//! asked first, and the smallest that gives another answer win. When no
-//! single change does, the change that moves the answer most is kept and
-//! the search goes on from there, up to [`COLUMNS`] columns together.
+//! Finding what would flip an answer. Each column that a person can move (a
+//! number, a category or a yes/no) gets a few other values to try: a number
+//! across its range from the examples, a category each of its values, a yes/no
+//! the other one. Every single change is asked first, and the smallest that
+//! gives another answer win. When no single change does, the change that moves
+//! the answer most is kept and the search goes on from there, up to
+//! [`COLUMNS`] columns together.
 
 use std::rc::Rc;
 
@@ -236,7 +236,6 @@ impl Explainer {
 }
 
 impl Asks {
-    /// Go's `FindFlips`.
     pub(super) async fn find_flips(
         self: &Rc<Self>,
         ctx: Ctx,

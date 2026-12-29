@@ -115,8 +115,7 @@ impl Teacher {
         self.0.options.standalone
     }
 
-    /// Whether runs are taught here when no worker takes them. Go's
-    /// `TrainsHere`.
+    /// Whether runs are taught here when no worker takes them.
     pub fn trains_here(&self) -> bool {
         self.0.options.standalone && self.0.setting.now().train_here
     }

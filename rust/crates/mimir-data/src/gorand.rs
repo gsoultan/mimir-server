@@ -5,13 +5,12 @@
 // at the root of this repository.
 
 //! Go's math/rand/v2 with its PCG source: the same seed gives the same
-//! numbers, so the made-up examples come out as the Go server makes them.
-//! The ziggurat tables are Go's own (math/rand/v2/normal.go), and its
-//! logarithm is Go's (`gomath::log`).
+//! numbers, so the made-up examples come out. The ziggurat tables are Go's own
+//! (math/rand/v2/normal.go), and its logarithm is Go's (`gomath::log`).
 
 use crate::gomath::{exp, log};
 
-/// Go's `rand.PCG`: a 128-bit PCG with the DXSM output.
+/// A 128-bit PCG with the DXSM output.
 #[derive(Clone, Debug)]
 pub struct Pcg {
     hi: u64,
@@ -19,7 +18,6 @@ pub struct Pcg {
 }
 
 impl Pcg {
-    /// Go's `rand.NewPCG`.
     pub fn new(seed1: u64, seed2: u64) -> Pcg {
         Pcg {
             hi: seed1,
@@ -38,7 +36,6 @@ impl Pcg {
         (self.hi, self.lo)
     }
 
-    /// Go's `PCG.Uint64`.
     pub fn uint64(&mut self) -> u64 {
         const CHEAP_MUL: u64 = 0xda942042e4dd58b5;
         let (mut hi, lo) = self.next();
@@ -91,12 +88,12 @@ impl Rand {
         usize::try_from(self.uint64n(n as u64)).unwrap_or(0)
     }
 
-    /// Go's `Float64`: [0, 1) in steps of 2^-53.
+    /// [0, 1) in steps of 2^-53.
     pub fn float64(&mut self) -> f64 {
         ((self.uint64() << 11) >> 11) as f64 / (1_u64 << 53) as f64
     }
 
-    /// Go's `Shuffle`: Fisher-Yates from the end.
+    /// Fisher-Yates from the end.
     pub fn shuffle<T>(&mut self, xs: &mut [T]) {
         let mut i = xs.len();
         while i > 1 {
@@ -106,7 +103,7 @@ impl Rand {
         }
     }
 
-    /// Go's `NormFloat64`: the ziggurat method, Go's tables.
+    /// The ziggurat method, Go's tables.
     pub fn norm_float64(&mut self) -> f64 {
         const RN: f64 = 3.442619855899;
         loop {
@@ -138,7 +135,7 @@ impl Rand {
         }
     }
 
-    /// Go's `ExpFloat64`: the ziggurat method, Go's tables.
+    /// The ziggurat method, Go's tables.
     pub fn exp_float64(&mut self) -> f64 {
         const RE: f64 = 7.697_117_470_131_05;
         loop {
@@ -162,7 +159,7 @@ impl Rand {
         }
     }
 
-    /// Go's `Perm`: 0 to n-1 shuffled.
+    /// 0 to n-1 shuffled.
     pub fn perm(&mut self, n: usize) -> Vec<usize> {
         let mut p: Vec<usize> = (0..n).collect();
         self.shuffle(&mut p);

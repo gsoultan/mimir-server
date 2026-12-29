@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The numbers behind a model's pictures, apart from any one kind (Go's
-//! internal/picture): the plane rows spread most on, and a grouping's
-//! summary.
+//! The numbers behind a model's pictures, apart from any one kind: the plane
+//! rows spread most on, and a grouping's summary.
 
 use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::schema::{Column, CATEGORY, NUMBER, YES_NO};
@@ -159,10 +158,9 @@ fn bump<T: std::ops::AddAssign>(v: &mut [T], i: usize, by: T) {
 }
 
 impl Grouped<'_> {
-    /// Sums a grouping up as the run's report keeps it (Go's `Describe`).
-    /// The silhouettes and the map come from a sample small enough to
-    /// compare every pair of its rows quickly; the rows, averages and
-    /// traits from every row.
+    /// Sums a grouping up as the run's report keeps it. The silhouettes and
+    /// the map come from a sample small enough to compare every pair of its
+    /// rows quickly; the rows, averages and traits from every row.
     pub fn describe(&self) -> Value {
         let (n, f, k) = (self.labels.len(), self.width, self.groups);
         let mut out = Map::new();

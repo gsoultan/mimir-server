@@ -20,7 +20,6 @@ use super::{stream, Reader, Shaped};
 
 const GROUP: &str = "Group";
 
-/// Go's `maxGroups`.
 const MAX_GROUPS: i32 = 12;
 
 /// Rounds of k-means at most.

@@ -4,11 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A large model in two steps, as internal/api/uploads.go has it: POST
-//! /api/uploads writes the file to disk as it arrives and answers with an
-//! id, and `CreateModel` then names that id in place of the file's bytes.
-//! Neither step holds the file in memory. Every core shares the list of
-//! uploads waiting to be used.
+//! A large model in two steps: POST /api/uploads writes the file to disk as it
+//! arrives and answers with an id, and `CreateModel` then names that id in
+//! place of the file's bytes. Neither step holds the file in memory. Every
+//! core shares the list of uploads waiting to be used.
 
 use std::collections::HashMap;
 use std::io;
@@ -26,25 +25,23 @@ use crate::background::Stop;
 use crate::settings::gojson::Obj;
 use crate::uploads::patience;
 
-/// How long an upload waits to be used before it is removed. Go's
-/// `uploadTTL`.
+/// How long an upload waits to be used before it is removed.
 pub const KEPT_FOR: Duration = Duration::from_secs(60 * 60);
 
 /// How often uploads that waited too long are removed.
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
-/// How many unused uploads one caller may have at once, so uploads nobody
-/// uses can't fill the disk. Go's `maxWaiting`.
+/// How many unused uploads one caller may have at once, so uploads nobody uses
+/// can't fill the disk.
 const MAX_WAITING: usize = 4;
 
-/// How much of an upload is held before it is written. Go's `uploadBuffer`.
+/// How much of an upload is held before it is written.
 const PIECE: usize = 1 << 20;
 
-/// How the names of files being written start. Go's `tempPrefix`.
+/// How the names of files being written start.
 const PREFIX: &str = ".upload-";
 
 /// How old a file being written must be to be one a stopped server left.
-/// Go's `staleTemp`.
 pub const STALE: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// A file waiting to be used, or taken to be. It is removed when dropped,
@@ -78,7 +75,7 @@ pub struct Uploads {
     waiting: Mutex<HashMap<String, Waiting>>,
 }
 
-/// Who sent an upload: an API key, or a person signed in. Go's `uploader`.
+/// Who sent an upload: an API key, or a person signed in.
 pub fn uploader(p: &Principal) -> String {
     match &p.key {
         Some(key) => format!("key {}", key.id),
@@ -86,7 +83,7 @@ pub fn uploader(p: &Principal) -> String {
     }
 }
 
-/// Go's `megabytes`: a size for people: 256 MB, 2 GB.
+/// A size for people: 256 MB, 2 GB.
 pub(super) fn megabytes(n: u64) -> String {
     if n >= 1 << 30 && n.is_multiple_of(1 << 30) {
         return format!("{} GB", n >> 30);
@@ -174,7 +171,7 @@ impl Uploads {
         }
     }
 
-    /// Go's `UploadHandler`: the body of `req` written to disk.
+    /// The body of `req` written to disk.
     pub async fn receive(
         &self,
         req: &Request<'_>,
@@ -276,9 +273,9 @@ enum Broken {
     Disk(io::Error),
 }
 
-/// Go's `removeStale`: removes the files a server that stopped left half
-/// written in `dir`. Only old ones go, so that a file another server
-/// sharing the folder is writing stays.
+/// Removes the files a server that stopped left half written in `dir`. Only
+/// old ones go, so that a file another server sharing the folder is writing
+/// stays.
 pub fn remove_stale(dir: &Path, age: Duration) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;

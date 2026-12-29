@@ -110,7 +110,7 @@ fn teach(w: &Was) -> Result<Outcome, Error> {
     fit(&common::task(&w.name, &w.source, settings), &Nobody)
 }
 
-/// Null for a list that is empty, as Go keeps it.
+/// Null for a list that is empty.
 fn or_null(v: Value) -> Value {
     match &v {
         Value::Array(a) if a.is_empty() => Value::Null,

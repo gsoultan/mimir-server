@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The loop that makes plans: Go's `RunVisitPlans`. It queues the plans
-//! that repeat when they are due, teaches the forecasts that keep
-//! learning, and makes the plans in the queue one at a time, each planning
-//! several salespeople at once.
+//! The loop that makes plans. It queues the plans that repeat when they are
+//! due, teaches the forecasts that keep learning, and makes the plans in the
+//! queue one at a time, each planning several salespeople at once.
 
 use crate::log;
 use std::pin::pin;
@@ -39,7 +38,7 @@ use crate::solutions;
 /// Who the audit log says did what no one asked for.
 pub(super) const SERVER: &str = "server";
 
-/// How many plans are made at a time: Go's `VisitPlansAtOnce`.
+/// How many plans are made at a time.
 const AT_ONCE: usize = 1;
 
 /// How often the queue is looked at without being kicked, as Go's main
@@ -74,9 +73,8 @@ pub async fn serve(shared: Shared, stop: Stop) {
 
 impl Visits {
     /// Makes the plans in the queue until it is time to stop, looking at it
-    /// every `every` and on each kick of `queue`: Go's `RunVisitPlans`. A
-    /// plan cut short goes back in the queue at the next start
-    /// ([`plan_store::reset_running`]).
+    /// every `every` and on each kick of `queue`. A plan cut short goes back
+    /// in the queue at the next start ([`plan_store::reset_running`]).
     pub async fn run_visit_plans(self, queue: Queue, stop: Stop, every: Duration) {
         // Models from a history taught before each kept one dataset get
         // theirs.
@@ -131,8 +129,7 @@ impl Visits {
         Ok(())
     }
 
-    /// Makes one claimed plan and writes down how it went: Go's
-    /// `runVisitPlan`.
+    /// Makes one claimed plan and writes down how it went.
     async fn run_one(&self, queue: &Queue, stop: &Stop, plan: tables::VisitPlan) {
         let what = format!("visit plan {}", plan.id);
         let work = caught(&what, self.make_claimed(&plan));
@@ -224,8 +221,8 @@ impl Visits {
         }
     }
 
-    /// Go's `planRows`: a plan's customers and salespeople, kept from an
-    /// upload or from when it was made, or fetched again.
+    /// A plan's customers and salespeople, kept from an upload or from when it
+    /// was made, or fetched again.
     async fn plan_rows(
         &self,
         plan: &tables::VisitPlan,
@@ -276,7 +273,7 @@ impl Visits {
         Ok((customers, people))
     }
 
-    /// Go's `planDaysOff`: a plan's dates off for a run.
+    /// A plan's dates off for a run.
     async fn plan_days_off(
         &self,
         plan: &tables::VisitPlan,
@@ -346,7 +343,7 @@ impl Visits {
     }
 }
 
-/// Go's `visitPlanEvent`: the data of a `visit_plan.*` event.
+/// The data of a `visit_plan.*` event.
 fn plan_event(plan: &tables::VisitPlan) -> Vec<(&'static str, Json)> {
     let status = if plan.status == store::JOB_SUCCEEDED {
         "succeeded"

@@ -33,8 +33,8 @@ pub async fn others_use(
         .await
 }
 
-/// Cancels a run that still waits, with a note that says why; false when
-/// it has started: that one carries on. Go's `CancelQueued`.
+/// Cancels a run that still waits, with a note that says why; false when it
+/// has started: that one carries on.
 pub async fn cancel_queued(db: &AsyncPgDb, id: &str, why: &str) -> Result<bool, Error> {
     let sets = vec![
         Run::STATUS.set(JobStatus::Cancelled as i32),
@@ -49,7 +49,7 @@ pub async fn cancel_queued(db: &AsyncPgDb, id: &str, why: &str) -> Result<bool, 
     Ok(n > 0)
 }
 
-/// Keeps what is known of a newer file: Go's `AddExampleFile`.
+/// Keeps what is known of a newer file.
 pub async fn add_file(db: &AsyncPgDb, f: &mut tables::ExampleFile) -> Result<(), Error> {
     f.insert_async(db).await.map(|_| ())
 }

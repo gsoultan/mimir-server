@@ -29,8 +29,7 @@ const TELL: Duration = Duration::from_secs(2 * 60);
 /// How often a download looks whether its run should stop.
 const LOOK: Duration = Duration::from_millis(100);
 
-/// The least a step is cut to while memory is critical. Go's
-/// `minThrottled`.
+/// The least a step is cut to while memory is critical.
 const LEAST_ROOM: usize = 64 << 20;
 
 pub struct Here {
@@ -60,7 +59,7 @@ impl Host for Here {
 
     /// A quarter of what computing may take, three quarters of the limit,
     /// while memory is critical, so a run goes on in smaller pieces rather
-    /// than being stopped. Go's `ComputeBudgetAt`.
+    /// than being stopped.
     fn room(&self) -> Option<usize> {
         if self.memory.level() != memguard::Level::Critical {
             return None;

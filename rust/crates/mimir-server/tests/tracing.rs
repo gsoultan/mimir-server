@@ -4,10 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Tracing, as a collector sees it: the cases of internal/obs/trace_test.go,
-//! and the program itself, sending the spans of a request, a prediction
-//! and a training run to a collector of these tests. The last two need
-//! MIMIR_TEST_DATABASE_URL; without it they say so and pass.
+//! Tracing, as a collector sees it. The last two need MIMIR_TEST_DATABASE_URL;
+//! without it they say so and pass.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

@@ -22,7 +22,7 @@ use crate::text::go_quote;
 /// Go's `cleanup.ErrBad` text, which every error here starts with.
 pub const ERR_BAD: &str = "cleanup: bad fix";
 
-/// One fix a person picked: Go's `cleanup.Fix`.
+/// One fix a person picked.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Fix {
     pub kind: String,
@@ -51,7 +51,7 @@ impl Fix {
         }
     }
 
-    /// The fix as Go writes it, with its omitempty fields.
+    /// The fix, with its omitempty fields.
     pub fn to_json(&self) -> Value {
         let mut m = Map::new();
         m.insert("kind".into(), json!(self.kind));
@@ -90,8 +90,8 @@ fn number(v: &str) -> Option<f64> {
     go_float(v.trim())
 }
 
-/// Go's `cleanup.Check`: whether fixes can be made on a table with these
-/// columns, whose answer is answer, in words for people.
+/// Whether fixes can be made on a table with these columns, whose answer is
+/// answer, in words for people.
 pub fn check(fixes: &[Fix], header: &[String], answer: &str) -> Result<(), String> {
     let mut seen = HashSet::new();
     let mut dropped = HashSet::new();
@@ -141,9 +141,8 @@ pub fn check(fixes: &[Fix], header: &[String], answer: &str) -> Result<(), Strin
     Ok(())
 }
 
-/// Go's `cleanup.Apply`: the fixes made on the CSV b, in order, and the
-/// fixes with what each changed. No fixes, or a table that can't be
-/// read, gives b back as it is.
+/// The fixes made on the CSV b, in order, and the fixes with what each
+/// changed. No fixes, or a table that can't be read, gives b back as it is.
 pub fn apply(b: &[u8], fixes: &[Fix]) -> (Vec<u8>, Vec<Fix>) {
     let mut out = fixes.to_vec();
     if fixes.is_empty() {
@@ -191,13 +190,12 @@ fn cell(row: &[String], col: usize) -> &str {
     row.get(col).map_or("", String::as_str)
 }
 
-/// Go's `strings.TrimSpace(v) != ""`.
 fn filled(v: &str) -> bool {
     !v.trim().is_empty()
 }
 
-/// Go's `cleanup.Key`: how spellings tell values apart, without case and
-/// with the spaces evened out.
+/// How spellings tell values apart, without case and with the spaces evened
+/// out.
 pub fn key(v: &str) -> String {
     go_lower(v).split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -290,7 +288,6 @@ fn go_cmp(a: &f64, b: &f64) -> std::cmp::Ordering {
     }
 }
 
-/// Go's `strconv.FormatFloat(x, 'f', -1, 64)`.
 pub fn format_f(x: f64) -> String {
     if x.is_nan() {
         "NaN".to_owned()
@@ -355,8 +352,7 @@ fn fill(rows: &mut [Vec<String>], col: usize) -> i64 {
     changed
 }
 
-/// What a profile found, whose rows people want to see: Go's
-/// `cleanup.Match`.
+/// What a profile found, whose rows people want to see.
 #[derive(Clone, Debug, Default)]
 pub struct Match {
     pub kind: String,
@@ -364,7 +360,6 @@ pub struct Match {
     pub values: Vec<String>,
 }
 
-/// Go's `cleanup.Matchable`.
 pub fn matchable(kind: &str) -> bool {
     matches!(
         kind,
@@ -372,8 +367,8 @@ pub fn matchable(kind: &str) -> bool {
     )
 }
 
-/// Go's `cleanup.Rows`: the rows of a table that m picks, in order. A
-/// date after today (as "2006-01-02") is in the future.
+/// The rows of a table that m picks, in order. A date after today (as
+/// "2006-01-02") is in the future.
 pub fn rows(
     header: &[String],
     rows: &[Vec<String>],

@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What one job of the queue does: reads its examples, has them taught,
-//! and makes a model of what came out, or a new version of the model it
-//! went on from (Go's `Runner.train`).
+//! What one job of the queue does: reads its examples, has them taught, and
+//! makes a model of what came out, or a new version of the model it went on
+//! from.
 
 use std::borrow::Cow;
 

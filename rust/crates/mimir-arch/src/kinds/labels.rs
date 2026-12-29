@@ -5,10 +5,9 @@
 // at the root of this repository.
 
 //! Which of several answers apply to a row, such as every product line a
-//! customer will buy (multi-label, Go's internal/arch/b2b.go), and a few
-//! numbers about it at once, such as a parcel's cost and days on the road
-//! (several-numbers, Go's internal/arch/several.go): boosted trees for
-//! each answer, side by side.
+//! customer will buy (multi-label), and a few numbers about it at once, such
+//! as a parcel's cost and days on the road (several-numbers): boosted trees
+//! for each answer, side by side.
 
 use std::collections::HashMap;
 use std::sync::Arc;

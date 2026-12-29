@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Models and training runs, answered as internal/api answers them: the
-//! `ModelService` and `TrainingService` calls that read and change rows
-//! and files, and `DatasetService`'s SetRenewal and ListExampleFiles.
+//! Models and training runs: the `ModelService` and `TrainingService` calls
+//! that read and change rows and files, and `DatasetService`'s SetRenewal and
+//! ListExampleFiles.
 //!
 //! What changes or asks the models a process has loaded (making a model
 //! from a file, putting a version live, deleting one, describing a model

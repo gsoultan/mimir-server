@@ -5,11 +5,10 @@
 // at the root of this repository.
 
 //! Handing models to workers ahead of any question, so that the first
-//! prediction after a run finishes is as quick as the rest: internal/api's
-//! warm.go. A worker keeps answering with the version it has until the new
-//! one is loaded. A failure is only logged: the weights then travel with
-//! the first question. What this process answers with itself, it loads
-//! itself ([`super::Around::load`]).
+//! prediction after a run finishes is as quick as the rest. A worker keeps
+//! answering with the version it has until the new one is loaded. A failure is
+//! only logged: the weights then travel with the first question. What this
+//! process answers with itself, it loads itself ([`super::Around::load`]).
 
 use crate::log;
 use std::time::{Duration, Instant};

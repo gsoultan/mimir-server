@@ -4,11 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Finding rows of a result by id, as internal/api's solutionfiles.go does:
-//! through the keys file a run wrote (`<offset>\t<quoted key>` lines,
-//! sorted by key), or else by reading the columns that look like ids. Go
-//! keeps what it read in memory for the next call; that only saves time,
-//! so here each call reads again.
+//! Finding rows of a result by id: through the keys file a run wrote
+//! (`<offset>\t<quoted key>` lines, sorted by key), or else by reading the
+//! columns that look like ids. Go keeps what it read in memory for the next
+//! call; that only saves time, so here each call reads again.
 
 use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::Path;
@@ -22,7 +21,7 @@ pub struct KeyAt {
     pub at: i64,
 }
 
-/// Go's `keys`: the keys file read, lines that don't read skipped.
+/// The keys file read, lines that don't read skipped.
 pub fn read_keys(path: &Path) -> io::Result<Vec<KeyAt>> {
     let b = std::fs::read(path)?;
     let mut out = Vec::new();
@@ -131,7 +130,7 @@ fn utf8_len(b: &[u8]) -> usize {
     .min(b.len())
 }
 
-/// Go's `idColumns`: the column picked first, then those named like ids.
+/// The column picked first, then those named like ids.
 pub fn id_columns(columns: &[String], picked: &str) -> Vec<usize> {
     let mut out = Vec::new();
     let fold = |s: &str| -> Vec<char> { s.chars().flat_map(char::to_lowercase).collect() };
@@ -148,13 +147,13 @@ pub fn id_columns(columns: &[String], picked: &str) -> Vec<usize> {
     out
 }
 
-/// Go's `cell`: a field trimmed, "" past the end.
+/// A field trimmed, "" past the end.
 pub fn cell(row: &[String], i: usize) -> String {
     row.get(i).map(|s| s.trim().to_owned()).unwrap_or_default()
 }
 
-/// Go's `scanKeys`: where each row of the result starts, by its value in
-/// column `col`, sorted by it.
+/// Where each row of the result starts, by its value in column `col`, sorted
+/// by it.
 pub fn scan_keys(path: &Path, col: usize) -> io::Result<Vec<KeyAt>> {
     let b = std::fs::read(path)?;
     let mut r = csv::Reader::new(&b);
@@ -184,7 +183,7 @@ pub fn scan_keys(path: &Path, col: usize) -> io::Result<Vec<KeyAt>> {
     Ok(out)
 }
 
-/// Go's `rowsAt`: up to 1,000 rows with `key`, read where the keys say.
+/// Up to 1,000 rows with `key`, read where the keys say.
 pub fn rows_at(path: &Path, ks: &[KeyAt], key: &str) -> io::Result<Vec<Vec<String>>> {
     let key = key.as_bytes();
     let mut i = ks.partition_point(|k| k.key.as_slice() < key);

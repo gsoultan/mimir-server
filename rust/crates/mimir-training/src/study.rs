@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Teaching a run's model again on parts of its examples, to show whether
-//! more examples would help, how steady its score is, and, for a network,
-//! how many passes over the examples do best (Go's study.go). The run's
-//! own model is left alone.
+//! Teaching a run's model again on parts of its examples, to show whether more
+//! examples would help, how steady its score is, and, for a network, how many
+//! passes over the examples do best. The run's own model is left alone.
 
 use mimir_arch::{Architecture, How, Learner, Module};
 use mimir_data::gorand::{Pcg, Rand};
