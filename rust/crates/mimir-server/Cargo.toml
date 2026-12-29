@@ -26,6 +26,8 @@ mimir-arch.workspace = true
 mimir-runtime.workspace = true
 looma = "0.4"
 mimir-training.workspace = true
+# Checking who signed an uploaded model file.
+mim.workspace = true
 mimir-cluster.workspace = true
 mimir-visits.workspace = true
 mimir-docs.workspace = true
@@ -61,6 +63,7 @@ aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"]
 [dev-dependencies]
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
+ferrostat.workspace = true
 mimir-data = { workspace = true, features = ["force-fma"] }
 
 [lints]

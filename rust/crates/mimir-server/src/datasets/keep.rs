@@ -27,7 +27,7 @@ use super::store::{self, Delete};
 use crate::accounts::store::new_id;
 use crate::auth::internal;
 use crate::files;
-use crate::models::store::link_or_copy;
+use crate::models::weights::link_or_copy;
 use crate::webhooks::store::DEFAULT_TEAM;
 
 /// Go's store `now`: the time to the millisecond, in UTC.

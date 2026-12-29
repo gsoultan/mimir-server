@@ -1292,7 +1292,7 @@ pub(crate) fn not_found(id: &str) -> Error {
     )
 }
 
-fn version_not_found(id: &str) -> Error {
+pub(super) fn version_not_found(id: &str) -> Error {
     Error::new(
         Code::NOT_FOUND,
         format!("No version with id {}.", go_quote(id)),

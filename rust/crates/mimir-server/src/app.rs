@@ -10,13 +10,15 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 use kinetio_http::grpc::Health;
 use kinetio_http::Service;
+use mimir_runtime::Cancel;
 
 use crate::accounts::service::{Accounts, Recorder};
-use crate::asking::{Engine, Options, Shelf};
+use crate::asking::{Engine, Options, Ready as Asked, Shelf};
 use crate::auth::Guard;
 use crate::background::Queue;
 use crate::backup::download::Download;
@@ -30,6 +32,8 @@ use crate::documents::service::Documents;
 use crate::downloads::upload::Uploads;
 use crate::downloads::{self, Downloads};
 use crate::front::Front;
+use crate::models::create::Intake;
+use crate::models::signature::Rules;
 use crate::models::Models;
 use crate::obs::{counted, Metrics, Scrape, Watched, Watching};
 use crate::pages::Pages;
@@ -115,6 +119,8 @@ pub struct Shared {
     pub metrics: Option<Arc<Metrics>>,
     /// What `/metrics` asks for; "" lets anyone read it.
     pub metrics_token: String,
+    /// How model files are taken in.
+    pub intake: Arc<Intake>,
     /// Wakes the runner of scorings, and cuts one short.
     pub scorings: Queue,
     /// The same for the runner of solutions.
@@ -126,22 +132,58 @@ pub struct Shared {
 
 /// What the workers tell the rest of this server.
 struct Nearby {
+    /// What teaches models, which hears of free workers.
     teacher: Teacher,
+    /// The engine, which is made after the pool of workers it asks.
+    engine: OnceLock<Engine>,
 }
 
 impl workers::Around for Nearby {
     fn training(&self) {
         self.teacher.kick();
     }
+
+    fn forget(&self, model_id: &str) {
+        if let Some(engine) = self.engine.get() {
+            // The copy here alone: the workers' are theirs to look after.
+            engine.cache().forget(model_id);
+        }
+    }
+
+    fn load(&self, m: &mimir_store::MlModel) {
+        let (Some(engine), Some(kind)) = (self.engine.get(), mimir_arch::lookup(&m.architecture))
+        else {
+            return;
+        };
+        let (engine, ready) = (engine.clone(), Asked::live(engine.data(), m, kind));
+        drop(kinetio::spawn(async move {
+            let until = Instant::now() + workers::WARM_LIMIT;
+            if let Err(e) = engine.load(&ready, &Cancel::until(until)).await {
+                eprintln!(
+                    "warm: couldn't load the model here model_id={} error={e}",
+                    ready.id
+                );
+            }
+        }));
+    }
 }
 
-/// The workers of a server, and what teaches models there, which hears of
-/// them.
-fn machines(options: workers::Options, teacher: Teacher) -> (workers::Shared, Teacher) {
-    let nearby = Nearby {
+/// The workers of this server and the engine that asks them, each knowing
+/// of the other.
+fn machines(
+    workers: workers::Options,
+    teacher: &Teacher,
+    engine: impl FnOnce(mimir_cluster::Pool) -> Options,
+) -> (workers::Shared, Engine) {
+    let nearby = Arc::new(Nearby {
         teacher: teacher.clone(),
-    };
-    (workers::Shared::with(options, Arc::new(nearby)), teacher)
+        engine: OnceLock::new(),
+    });
+    let machines = workers::Shared::with(workers, nearby.clone());
+    let engine = Engine::new(engine(machines.pool().clone()));
+    // Set once, here.
+    let _ = nearby.engine.set(engine.clone());
+    (machines, engine)
 }
 
 impl Shared {
@@ -154,9 +196,8 @@ impl Shared {
             train_here: options.train_here,
             ..training::Options::default()
         });
-        let (machines, teacher) = machines(options, teacher);
-        let engine = Engine::new(Options {
-            pool: Some(machines.pool().clone()),
+        let (machines, engine) = machines(options, &teacher, |pool| Options {
+            pool: Some(pool),
             ..Options::here(data)
         });
         Shared {
@@ -185,6 +226,7 @@ impl Shared {
             memory: memguard::Guard::off(),
             metrics: None,
             metrics_token: String::new(),
+            intake: Arc::default(),
             scorings: Queue::new(),
             solutions: Queue::new(),
             documents: documents::Together::default(),
@@ -212,13 +254,12 @@ impl Shared {
                 .map_or_else(String::new, |t| t.pin.clone()),
             tls: ready.tls.is_some(),
         };
-        let (machines, teacher) = machines(options, teacher);
-        let engine = Engine::new(Options {
+        let (machines, engine) = machines(options, &teacher, |pool| Options {
             data: cfg.data.clone(),
             local: cfg.alone(),
             timeout: cfg.predict_timeout,
             cache_bytes: megabytes(cfg.model_cache_mb),
-            pool: Some(machines.pool().clone()),
+            pool: Some(pool),
         });
         // In front of the Go server, uploads and predictions are in its
         // memory, and it counts what comes.
@@ -259,6 +300,10 @@ impl Shared {
             memory: ready.memory.clone(),
             metrics,
             metrics_token: cfg.metrics_token.clone(),
+            intake: Arc::new(Intake::new(Rules {
+                keys: cfg.trusted_model_keys.clone(),
+                required: cfg.require_signed_models,
+            })),
             scorings: Queue::new(),
             solutions: Queue::new(),
             documents: documents::Together::default(),
@@ -447,6 +492,15 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         Training::new(c).add_calls(&training);
         training::settings::add_calls(&accounts.settings, config.clone(), s.clone());
         asks.add_model_calls(&model_calls, &trained);
+        // So are the models loaded to answer with.
+        let upkeep = models::upkeep::Upkeep {
+            models: trained.clone(),
+            engine: s.engine.clone(),
+            workers: fleet.clone(),
+            uploads: s.uploads.clone(),
+            intake: s.intake.clone(),
+        };
+        upkeep.add_calls(&model_calls);
         workers::remote::through(s.machines.pool());
         quality::service::add_reviews(&model_calls, trained.clone(), s.answers.clone());
         quality::service::add_feedback(&asked, trained.clone(), s.answers.clone());

@@ -125,6 +125,13 @@ pub fn server(url: String) -> Running {
     serve(shared(url))
 }
 
+/// The same with something about it changed by `change`.
+pub fn server_with(url: String, change: impl FnOnce(&mut Shared)) -> Running {
+    let mut shared = shared(url);
+    change(&mut shared);
+    serve(shared)
+}
+
 /// What a server over this database and data folder shares.
 pub fn alone(url: String, data: &std::path::Path) -> Shared {
     Shared {
