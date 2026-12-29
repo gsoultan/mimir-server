@@ -505,7 +505,7 @@ mod tests {
         assert!(matches!(find(""), Found::Zone(_)));
         assert!(matches!(find("../etc/passwd"), Found::Unknown));
         assert!(matches!(find("Local"), Found::Elsewhere));
-        assert!(matches!(find("Nowhere/Atall"), Found::Elsewhere));
+        assert!(matches!(find("Nowhere/Atall"), Found::Unknown));
     }
 
     /// testdata/visit_zones.json holds what Go's time package makes of
