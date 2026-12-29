@@ -12,8 +12,10 @@
 //! - [`tensors`]: a model file's weights and notes, read and written.
 //! - [`module`]: an opened model, which answers questions.
 //! - [`learner`]: teaching one from a whole table.
+//! - [`answer`]: what a model's numbers say.
 //! - [`ask`]: from a question's fields to the numbers a model reads.
 
+pub mod answer;
 pub mod ask;
 pub mod error;
 pub mod kinds;
