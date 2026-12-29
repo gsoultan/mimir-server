@@ -60,23 +60,6 @@ console:
   tolerations: []
   affinity: {}
   podAnnotations: {}
-  # The Rust server (mimir-server-rs, in the same image) in front of the
-  # Go one, in the same pod: it serves the calls moved to Rust so far and
-  # passes every other request to the Go server, which then listens on
-  # port 8081 for it. Off goes back to the Go server alone.
-  rust:
-    enabled: false
-    # It holds each upload it reads in memory, up to 256 MiB, and reads at
-    # most maxUploads at once.
-    maxUploads: 4
-    resources:
-      requests:
-        cpu: 250m
-        memory: 256Mi
-      limits:
-        memory: 2Gi
-    # Extra command-line flags for mimir-server-rs.
-    extraArgs: []
 
 ingress:
   enabled: false
@@ -141,8 +124,6 @@ workers:
           memory: 4Gi
         limits:
           memory: 16Gi
-          # For a GPU: nvidia.com/gpu: 1, with an image built with the
-          # GPU backends (the Dockerfile's image has none).
       extraArgs: []
       nodeSelector: {}
       tolerations: []

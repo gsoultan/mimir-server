@@ -1,0 +1,50 @@
+# The Alpine package: OpenRC services and the static build, as Alpine has
+# musl, not glibc. scripts/package.sh runs nfpm on this file; see nfpm.yaml
+# for what a package does.
+name: mimir-server
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: net
+priority: optional
+vendor: gsoultan
+homepage: https://github.com/gsoultan/mimir-server
+maintainer: gsoultan <23358102+gsoultan@users.noreply.github.com>
+description: |-
+  Train and serve machine learning models on your own server
+  mimir-server is a web console and API that teaches models from your
+  own data and answers with them.
+contents:
+  - src: ${BINARY}
+    dst: /usr/bin/mimir-server
+    expand: true
+    file_info: { mode: 0755 }
+  - src: packaging/openrc/mimir-server
+    dst: /etc/init.d/mimir-server
+    file_info: { mode: 0755 }
+  - src: packaging/openrc/mimir-server-worker
+    dst: /etc/init.d/mimir-server-worker
+    file_info: { mode: 0755 }
+  # Settings, kept on upgrade when you have changed them.
+  - src: packaging/mimir-server.env
+    dst: /etc/mimir-server/mimir-server.env
+    type: config|noreplace
+    file_info: { mode: 0640 }
+  - src: packaging/worker.env
+    dst: /etc/mimir-server/worker.env
+    type: config|noreplace
+    file_info: { mode: 0600 }
+  - src: docs/deploy.md
+    dst: /usr/share/doc/mimir-server/deploy.md
+    file_info: { mode: 0644 }
+scripts:
+  preinstall: packaging/scripts/preinstall.sh
+  postinstall: packaging/scripts/postinstall.sh
+  preremove: packaging/scripts/preremove.sh
+  postremove: packaging/scripts/postremove.sh
+recommends: [postgresql-client]
+apk:
+  # Alpine runs these on upgrade in place of the install scripts.
+  scripts:
+    preupgrade: packaging/scripts/preinstall.sh
+    postupgrade: packaging/scripts/postinstall.sh
