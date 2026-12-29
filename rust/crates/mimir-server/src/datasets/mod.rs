@@ -13,6 +13,7 @@ pub mod check;
 mod create;
 pub mod fixes;
 pub mod keep;
+mod makerows;
 pub mod pictures;
 pub mod profile;
 mod profiles;
