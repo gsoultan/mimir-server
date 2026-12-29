@@ -738,7 +738,9 @@ type cadence struct {
 	name    string // "days", for "days ahead"
 	season  int    // steps in a cycle
 	horizon int    // steps to forecast
-	slot    func(t time.Time) int
+	// least is how many steps a series needs to learn from; 12 when 0.
+	least int
+	slot  func(t time.Time) int
 	// days returns the calendar days a slot covers: the first, as days
 	// from 1 January 1970, and how many.
 	days func(slot int) (first, n int)
@@ -752,14 +754,41 @@ var cadences = []struct {
 		days: func(s int) (int, int) { return floorDiv(s, 24), 1 }}},
 	{24 * time.Hour, cadence{name: "days", season: 7, horizon: 30, slot: func(t time.Time) int { return int(t.Unix() / 86400) },
 		days: func(s int) (int, int) { return s, 1 }}},
-	{7 * 24 * time.Hour, cadence{name: "weeks", season: 52, horizon: 13, slot: func(t time.Time) int { return int(t.Unix() / (7 * 86400)) },
-		days: func(s int) (int, int) { return s * 7, 7 }}},
-	{30 * 24 * time.Hour, cadence{name: "months", season: 12, horizon: 12, slot: func(t time.Time) int { return t.Year()*12 + int(t.Month()) },
+	// Weeks run from Monday: 1 January 1970 was a Thursday, 3 days in.
+	{7 * 24 * time.Hour, cadence{name: "weeks", season: 52, horizon: 13, slot: func(t time.Time) int { return floorDiv(int(floorDiv64(t.Unix(), 86400))+3, 7) },
+		days: func(s int) (int, int) { return s*7 - 3, 7 }}},
+	{30 * 24 * time.Hour, monthly("months", 1, 12, 12, 12)},
+	{91 * 24 * time.Hour, monthly("quarters", 3, 4, 8, 8)},
+	{182 * 24 * time.Hour, monthly("half years", 6, 2, 4, 6)},
+	{365 * 24 * time.Hour, monthly("years", 12, 0, 3, 4)},
+}
+
+// monthly is the cadence of steps of n months from January: months,
+// quarters, half years or years. A slot counts them from year 0, plus 1.
+func monthly(name string, n, season, horizon, least int) cadence {
+	per := 12 / n
+	return cadence{name: name, season: season, horizon: horizon, least: least,
+		slot: func(t time.Time) int { return t.Year()*per + (int(t.Month())-1)/n + 1 },
 		days: func(s int) (int, int) {
-			y, m := floorDiv(s-1, 12), time.Month((s-1)%12+1)
-			first := time.Date(y, m, 1, 0, 0, 0, 0, time.UTC)
-			return int(first.Unix() / 86400), int(first.AddDate(0, 1, 0).Sub(first).Hours() / 24)
-		}}},
+			first := monthlyStart(n, s)
+			return int(first.Unix() / 86400), int(first.AddDate(0, n, 0).Sub(first).Hours() / 24)
+		}}
+}
+
+// monthlyStart is the first moment of slot s of a cadence of n months.
+func monthlyStart(n, s int) time.Time {
+	per := 12 / n
+	y, k := floorDiv(s-1, per), (s-1)-floorDiv(s-1, per)*per
+	return time.Date(y, time.Month(k*n+1), 1, 0, 0, 0, 0, time.UTC)
+}
+
+// floorDiv64 is a / b rounded down.
+func floorDiv64(a, b int64) int64 {
+	q := a / b
+	if a%b != 0 && (a < 0) != (b < 0) {
+		q--
+	}
+	return q
 }
 
 // cadenceOf returns the cadence of times: the one nearest their usual
@@ -848,8 +877,8 @@ var forecaster = &Learner{
 		for _, h := range hist {
 			longest = max(longest, len(h))
 		}
-		if longest < 12 {
-			return Learned{}, cellsError("a forecast needs at least 12 steps of history; the longest series has %d", longest)
+		if least := cmp.Or(cad.least, 12); longest < least {
+			return Learned{}, cellsError("a forecast needs at least %d steps of history; the longest series has %d", least, longest)
 		}
 		season := cad.season
 		if longest < 3*season {

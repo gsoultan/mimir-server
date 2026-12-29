@@ -88,6 +88,11 @@ type SolutionSchedule struct {
 	Weekday  int    `json:"weekday,omitempty"`
 	TimeZone string `json:"time_zone,omitempty"`
 	After    string `json:"after,omitempty"`
+	// Day and Month say when a monthly to yearly schedule runs: the day of
+	// the month (0 for the last) and the month of the quarter, half year
+	// or year (0 for the last).
+	Day   int `json:"day,omitempty"`
+	Month int `json:"month,omitempty"`
 }
 
 // Empty reports whether the steps ask nothing and work nothing out: a

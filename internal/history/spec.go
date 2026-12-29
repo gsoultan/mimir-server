@@ -160,7 +160,8 @@ const (
 )
 
 // Question is what the model answers about an id: about the rows of Log
-// (with Where) in the Ahead days from a date.
+// (with Where) in the Ahead days from a date, or, with a Period, in
+// calendar periods after it (see Window).
 type Question struct {
 	Kind   string `json:"kind"`
 	Log    int    `json:"log"`
@@ -169,6 +170,14 @@ type Question struct {
 	// None turns a yes-or-no question around: yes when no row happens.
 	None  bool `json:"none,omitempty"`
 	Ahead int  `json:"ahead"`
+	// Period is a calendar period (Day to Year) to answer for instead of
+	// the Ahead days: Count of them (1 when 0) after skipping Skip, from
+	// the next one on; or with Rest, the rest of the one a date is in and
+	// Count-1 more.
+	Period string `json:"period,omitempty"`
+	Count  int    `json:"count,omitempty"`
+	Skip   int    `json:"skip,omitempty"`
+	Rest   bool   `json:"rest,omitempty"`
 	// Name is the answer column; "" makes one.
 	Name string `json:"name,omitempty"`
 }
@@ -189,6 +198,9 @@ const (
 	MaxKeep     = 6
 	MaxDetails  = 10
 	MaxAhead    = 365
+	// MaxPeriods is the most calendar periods a question can count and
+	// skip together.
+	MaxPeriods = 24
 )
 
 // Normal is s with its defaults filled in: looking back 30, 90 and 365
@@ -297,8 +309,16 @@ func (s Spec) Check() error {
 		return bad("the longer window is %d days; pick more than the recent %d, up to 365", l.Longer, l.Recent)
 	case l.Usual < 30 || l.Usual > 730:
 		return bad("the usual window is %d days; pick 30 to 730", l.Usual)
-	case q.Ahead < 1 || q.Ahead > MaxAhead:
+	case q.Period == "" && (q.Ahead < 1 || q.Ahead > MaxAhead):
 		return bad("the question looks %d days ahead; pick 1 to %d", q.Ahead, MaxAhead)
+	case q.Period != "" && !slices.Contains(Periods, q.Period):
+		return bad("answer for a day, week, month, quarter, half year or year")
+	case q.Period != "" && (q.Count < 0 || q.Skip < 0 || max(q.Count, 1)+q.Skip > MaxPeriods):
+		return bad("count and skip at most %d periods together", MaxPeriods)
+	case q.Period != "" && q.Rest && q.Skip > 0:
+		return bad("the rest of this period can't skip periods; skip them or answer for the rest, not both")
+	case q.Period == "" && (q.Count != 0 || q.Skip != 0 || q.Rest):
+		return bad("pick a calendar period to count, skip or finish")
 	case s.Months < 0 || s.Months > 120:
 		return bad("learn from up to 120 months back, or from all of it")
 	}
@@ -443,6 +463,7 @@ func (s Spec) Columns() []string {
 		cols = append(cols, "days_since_last_"+r, "avg_days_between_"+r)
 	}
 	cols = append(cols, "days_since_first_"+one(s.logName(0)))
+	cols = append(cols, s.Question.periodColumns()...)
 	for _, k := range s.Keep {
 		cols = append(cols, slug(k.Column))
 	}
@@ -490,6 +511,9 @@ func (s Spec) AnswerColumn() string {
 	}
 	if q.Kind == YesNo && q.None {
 		b = "no_" + b
+	}
+	if q.Period != "" {
+		return b + "_" + q.span()
 	}
 	return fmt.Sprintf("%s_next_%dd", b, q.Ahead)
 }

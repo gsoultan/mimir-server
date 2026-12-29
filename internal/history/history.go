@@ -602,6 +602,7 @@ func (h *History) describe(e *entity, day int) (nums []float64, texts []string) 
 		nums = append(nums, since, gap)
 	}
 	nums = append(nums, math.Min(float64(day-e.first), never))
+	nums = append(nums, s.Question.periodClues(day)...)
 	for _, ka := range h.keepAt {
 		v := ""
 		evs := before(e.logs[ka[0]], day)
@@ -671,14 +672,15 @@ func aggregate(evs []event, day, n int, agg string, at measureAt) (v float64, an
 	return lo, true
 }
 
-// answer is what happened to e in the n days from day, as the question
-// asks: 1 or 0 for yes or no, else the count or total.
+// answer is what happened to e in the question's window as of day (see
+// Question.Window): 1 or 0 for yes or no, else the count or total.
 func (h *History) answer(e *entity, day int) float64 {
 	q := h.Spec.Question
+	from, to := q.Window(day)
 	evs := e.logs[q.Log]
-	i, _ := slices.BinarySearchFunc(evs, day, func(ev event, d int) int { return cmp.Compare(ev.day, d) })
+	i, _ := slices.BinarySearchFunc(evs, from, func(ev event, d int) int { return cmp.Compare(ev.day, d) })
 	count, sum := 0, 0.0
-	for ; i < len(evs) && evs[i].day < day+q.Ahead; i++ {
+	for ; i < len(evs) && evs[i].day < to; i++ {
 		ev := evs[i]
 		if h.question.cond >= 0 && !ev.ok[h.question.cond] {
 			continue

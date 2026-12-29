@@ -31,11 +31,21 @@ func (s *Service) scheduleOf(ctx context.Context, in *mimirv1.SolutionSchedule, 
 	if in == nil || (in.GetEvery() == "" && in.GetAfter() == "") {
 		return nil, nil
 	}
-	sc := &store.SolutionSchedule{Every: in.GetEvery(), At: strings.TrimSpace(in.GetAt()), Weekday: int(in.GetWeekday()), TimeZone: strings.TrimSpace(in.GetTimeZone()), After: in.GetAfter()}
+	sc := &store.SolutionSchedule{Every: in.GetEvery(), At: strings.TrimSpace(in.GetAt()), Weekday: int(in.GetWeekday()), TimeZone: strings.TrimSpace(in.GetTimeZone()), After: in.GetAfter(),
+		Day: int(in.GetDay()), Month: int(in.GetMonth())}
 	switch sc.Every {
-	case "", "hour", "day", "week":
+	case "", "hour", "day", "week", "month", "quarter", "semester", "year":
 	default:
-		return nil, invalid("Run it every hour, day or week.")
+		return nil, invalid("Run it every hour, day, week, month, quarter, half year or year.")
+	}
+	if monthsIn[sc.Every] == 0 {
+		sc.Day, sc.Month = 0, 0 // only monthly to yearly runs have them
+	}
+	if sc.Day < 0 || sc.Day > 31 {
+		return nil, invalid("Pick a day of the month from 1 to 31, or the last day.")
+	}
+	if n := monthsIn[sc.Every]; sc.Month < 0 || sc.Month > n {
+		return nil, invalid("Pick a month of the period, or the last one.")
 	}
 	if sc.At != "" && minuteOf(sc.At) < 0 {
 		return nil, invalid("Give the time as HH:MM, such as 06:00.")
@@ -77,7 +87,8 @@ func scheduleProto(sc *store.SolutionSchedule) *mimirv1.SolutionSchedule {
 	if sc == nil {
 		return nil
 	}
-	return &mimirv1.SolutionSchedule{Every: sc.Every, At: sc.At, Weekday: int32(sc.Weekday), TimeZone: sc.TimeZone, After: sc.After}
+	return &mimirv1.SolutionSchedule{Every: sc.Every, At: sc.At, Weekday: int32(sc.Weekday), TimeZone: sc.TimeZone, After: sc.After,
+		Day: int32(sc.Day), Month: int32(sc.Month)}
 }
 
 // lastDue is the newest time at or before now that sc says to run; zero
@@ -110,8 +121,41 @@ func lastDue(sc store.SolutionSchedule, now time.Time) time.Time {
 			}
 		}
 		return t
+	case "month", "quarter", "semester", "year":
+		// Step back a period at a time from the one now is in until its
+		// run time has come.
+		n := monthsIn[sc.Every]
+		y, m := now.Year(), int(now.Month())-1
+		first := y*12 + m - m%n // the period's first month, counted from year 0
+		for range 3 {
+			t := monthlyRun(first, n, sc.Day, sc.Month, at, loc)
+			if !t.After(now) {
+				return t
+			}
+			first -= n
+		}
 	}
 	return time.Time{}
+}
+
+// monthsIn is how many months each monthly to yearly period has.
+var monthsIn = map[string]int{"month": 1, "quarter": 3, "semester": 6, "year": 12}
+
+// monthlyRun is when a period of n months starting at month first
+// (counted from January of year 0) runs: on day of its month-th month
+// (the last month or day when 0, the last day when the month is
+// shorter), at minute at of the day.
+func monthlyRun(first, n, day, month, at int, loc *time.Location) time.Time {
+	if month < 1 || month > n {
+		month = n
+	}
+	mo := first + month - 1
+	y, m := mo/12, time.Month(mo%12+1)
+	last := time.Date(y, m+1, 0, 0, 0, 0, 0, loc).Day()
+	if day < 1 || day > last {
+		day = last
+	}
+	return time.Date(y, m, day, at/60, at%60, 0, 0, loc)
 }
 
 // runSchedules starts a run of each solution whose time has come since

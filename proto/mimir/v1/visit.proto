@@ -1263,6 +1263,15 @@ message HistoryQuestion {
   // ahead_days is how many days ahead it answers for, 1 to 365.
   int32 ahead_days = 6;
   string name = 7;
+  // period answers for calendar periods instead of ahead_days: "day",
+  // "week" (Monday to Sunday), "month", "quarter", "semester" (January to
+  // June, July to December) or "year"; "" keeps ahead_days. It covers
+  // count periods (1 when 0) after skipping skip, from the next one on;
+  // with rest, the rest of the period a date is in and count-1 more.
+  string period = 8;
+  int32 count = 9;
+  int32 skip = 10;
+  bool rest = 11;
 }
 
 // HistoryFindings are what the records show.

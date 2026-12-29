@@ -95,7 +95,8 @@ func historySpecOf(p *mimirv1.HistorySpec) history.Spec {
 	}
 	q := p.GetQuestion()
 	s.Question = history.Question{Kind: q.GetKind(), Log: int(q.GetLog()), Column: strings.TrimSpace(q.GetColumn()), Where: condOf(q.GetWhere()),
-		None: q.GetNone(), Ahead: int(q.GetAheadDays()), Name: strings.TrimSpace(q.GetName())}
+		None: q.GetNone(), Ahead: int(q.GetAheadDays()), Name: strings.TrimSpace(q.GetName()),
+		Period: q.GetPeriod(), Count: int(q.GetCount()), Skip: int(q.GetSkip()), Rest: q.GetRest()}
 	s.Look = history.Lookback{Recent: int(p.GetRecentDays()), Longer: int(p.GetLongerDays()), Usual: int(p.GetUsualDays())}
 	return s.Normal()
 }
@@ -115,7 +116,8 @@ func historySpecProto(s history.Spec) *mimirv1.HistorySpec {
 		out.Details = &mimirv1.HistoryDetails{Who: d.Who, Also: d.Also, Columns: d.Columns, Query: d.Query}
 	}
 	q := s.Question
-	out.Question = &mimirv1.HistoryQuestion{Kind: q.Kind, Log: int32(q.Log), Column: q.Column, Where: condProto(q.Where), None: q.None, AheadDays: int32(q.Ahead), Name: q.Name}
+	out.Question = &mimirv1.HistoryQuestion{Kind: q.Kind, Log: int32(q.Log), Column: q.Column, Where: condProto(q.Where), None: q.None, AheadDays: int32(q.Ahead), Name: q.Name,
+		Period: q.Period, Count: int32(q.Count), Skip: int32(q.Skip), Rest: q.Rest}
 	return out
 }
 

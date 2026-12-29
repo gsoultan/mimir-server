@@ -43,3 +43,58 @@ func TestLastDue(t *testing.T) {
 		t.Errorf("after only: %v", got)
 	}
 }
+
+// TestLastDueByCalendar checks monthly to yearly schedules on fixed dates:
+// the last day, a day past a short month's end, 29 February, the month of
+// a quarter, half year or year, and a run time a clock change skips.
+func TestLastDueByCalendar(t *testing.T) {
+	jkt, _ := time.LoadLocation("Asia/Jakarta")
+	ber, _ := time.LoadLocation("Europe/Berlin")
+	in := func(loc *time.Location, y int, m time.Month, d, h, min int) time.Time {
+		return time.Date(y, m, d, h, min, 0, 0, loc)
+	}
+	for _, c := range []struct {
+		name string
+		sc   store.SolutionSchedule
+		now  time.Time
+		want time.Time
+	}{
+		{"month, last day, before it", store.SolutionSchedule{Every: "month", At: "06:00", TimeZone: "Asia/Jakarta"},
+			in(jkt, 2026, 12, 29, 10, 0), in(jkt, 2026, 11, 30, 6, 0)},
+		{"month, last day, on it", store.SolutionSchedule{Every: "month", At: "06:00", TimeZone: "Asia/Jakarta"},
+			in(jkt, 2026, 12, 31, 6, 0), in(jkt, 2026, 12, 31, 6, 0)},
+		{"month, day 31 in February", store.SolutionSchedule{Every: "month", Day: 31, At: "06:00", TimeZone: "Asia/Jakarta"},
+			in(jkt, 2027, 3, 15, 0, 0), in(jkt, 2027, 2, 28, 6, 0)},
+		{"month, day 30 in a leap February", store.SolutionSchedule{Every: "month", Day: 30, At: "06:00", TimeZone: "Asia/Jakarta"},
+			in(jkt, 2028, 3, 1, 0, 0), in(jkt, 2028, 2, 29, 6, 0)},
+		{"month, day 1 across the year", store.SolutionSchedule{Every: "month", Day: 1, At: "08:00", TimeZone: "Asia/Jakarta"},
+			in(jkt, 2027, 1, 1, 7, 59), in(jkt, 2026, 12, 1, 8, 0)},
+		{"quarter, last day", store.SolutionSchedule{Every: "quarter", At: "06:00", TimeZone: "Asia/Jakarta"},
+			in(jkt, 2026, 12, 29, 0, 0), in(jkt, 2026, 9, 30, 6, 0)},
+		{"quarter, first day of its first month", store.SolutionSchedule{Every: "quarter", Day: 1, Month: 1, At: "06:00", TimeZone: "Asia/Jakarta"},
+			in(jkt, 2026, 12, 29, 0, 0), in(jkt, 2026, 10, 1, 6, 0)},
+		{"quarter, 15th of its second month, not yet", store.SolutionSchedule{Every: "quarter", Day: 15, Month: 2, At: "06:00", TimeZone: "Asia/Jakarta"},
+			in(jkt, 2026, 11, 14, 0, 0), in(jkt, 2026, 8, 15, 6, 0)},
+		{"half year, last day", store.SolutionSchedule{Every: "semester", At: "06:00", TimeZone: "Asia/Jakarta"},
+			in(jkt, 2026, 12, 29, 0, 0), in(jkt, 2026, 6, 30, 6, 0)},
+		{"year, last day", store.SolutionSchedule{Every: "year", At: "23:00", TimeZone: "Asia/Jakarta"},
+			in(jkt, 2026, 12, 31, 22, 0), in(jkt, 2025, 12, 31, 23, 0)},
+		{"year, 29 February", store.SolutionSchedule{Every: "year", Month: 2, Day: 29, At: "06:00", TimeZone: "Asia/Jakarta"},
+			in(jkt, 2027, 6, 1, 0, 0), in(jkt, 2027, 2, 28, 6, 0)},
+		{"month, at a time the clocks skip", store.SolutionSchedule{Every: "month", At: "02:30", TimeZone: "Europe/Berlin"},
+			in(ber, 2026, 4, 2, 0, 0), in(ber, 2026, 3, 31, 2, 30)},
+		{"month, day the clocks go back", store.SolutionSchedule{Every: "month", Day: 25, At: "02:30", TimeZone: "Europe/Berlin"},
+			in(ber, 2026, 10, 26, 0, 0), in(ber, 2026, 10, 25, 2, 30)},
+	} {
+		if got := lastDue(c.sc, c.now); !got.Equal(c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+	// A clock change in the day itself: 29 March 2026 has no 02:30 in
+	// Berlin; the run still comes, once, that day.
+	sc := store.SolutionSchedule{Every: "month", Day: 29, At: "02:30", TimeZone: "Europe/Berlin"}
+	got := lastDue(sc, in(ber, 2026, 3, 30, 0, 0))
+	if y, m, d := got.Date(); y != 2026 || m != 3 || d != 29 {
+		t.Errorf("clocks forward: %v", got)
+	}
+}
