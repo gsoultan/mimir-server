@@ -61,6 +61,7 @@ use crate::training::Teacher;
 use crate::ui::Ui;
 use crate::usage::Meter;
 use crate::visits::asking::Histories;
+use crate::visits::partners::Partners;
 use crate::visits::service::Visits;
 use crate::webhooks::service::Webhooks;
 use crate::workers::{self, Workers};
@@ -128,6 +129,8 @@ pub struct Shared {
     pub turns: Turns,
     /// The same for the runner of solutions.
     pub solutions: Queue,
+    /// The same for the loop that makes visit plans.
+    pub plans: Queue,
     /// The passages of the collections searched last, and what wakes the
     /// reader of added documents.
     pub documents: documents::Together,
@@ -232,6 +235,7 @@ impl Shared {
             scorings: Queue::new(),
             turns: Turns::default(),
             solutions: Queue::new(),
+            plans: Queue::new(),
             documents: documents::Together::default(),
         }
     }
@@ -302,6 +306,7 @@ impl Shared {
             scorings: Queue::new(),
             turns: Turns::default(),
             solutions: Queue::new(),
+            plans: Queue::new(),
             documents: documents::Together::default(),
             data: cfg.data.clone(),
         }
@@ -394,6 +399,21 @@ impl Core {
         )
     }
 
+    /// The visit plans and forecasts, with all they use where nothing is
+    /// behind this server.
+    pub fn visits(&self) -> Visits {
+        let visits = Visits::new(
+            self.db.clone(),
+            self.shared.secrets.clone(),
+            self.shared.data.clone(),
+            self.record.clone(),
+        );
+        if self.shared.alone() {
+            return visits.with(Partners::of(self));
+        }
+        visits
+    }
+
     /// The pages and downloads outside the API.
     fn pages(&self, settings: &Settings) -> Pages {
         let Some(url) = &self.shared.database_url else {
@@ -452,7 +472,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let benches = Benchmarks::new(db.clone(), data.clone(), record()).service(guard);
     let scored = Scorings::new(db.clone(), secrets.clone(), data.clone(), record());
     let scores = scored.service(guard);
-    let planned = Visits::new(db.clone(), secrets.clone(), data.clone(), record());
+    let planned = c.visits();
     let plans = planned.service(guard);
     let solved = c.solutions();
     let sols = solved.service(guard);

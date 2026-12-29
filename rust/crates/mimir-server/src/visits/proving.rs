@@ -20,9 +20,10 @@ use mimir_visits::plan::{expected, Answer, Fields, Ranker};
 use mimir_visits::proof::{asked, auc, prove, shuffled, BackRow, Check, PROOF_WINDOW};
 use mimir_visits::teach::{float_json, DAYS_OFF_COLUMNS, PROMO_COLUMNS};
 use serde_json::{json, Map, Value};
+use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::making::{ranker, Ready, CHUNK};
-use super::partners::{Fallback, Models};
+use super::partners::{Fallback, Partners};
 use super::reading::order_delay;
 use super::records::capital;
 use super::service::{caller, jf, js, Visits};
@@ -31,7 +32,6 @@ use super::{example, store};
 use crate::accounts::service::timestamp;
 use crate::auth::internal;
 use crate::files;
-use crate::front::pass_to_go;
 
 /// Go's `maxLeanRows`: the most rows shuffled for each column, so a check
 /// stays quick.
@@ -53,7 +53,8 @@ type Proved = std::result::Result<(Check, Leans), String>;
 
 /// A model and how its answers are read.
 struct Asked<'a> {
-    models: &'a dyn Models,
+    partners: &'a Partners,
+    db: &'a AsyncPgDb,
     model: &'a tables::MlModel,
     ranker: Ranker,
 }
@@ -73,7 +74,7 @@ impl Asked<'_> {
                 return out;
             }
             let end = out.len() + questions.len();
-            out.extend(self.models.ask(self.model, questions).await);
+            out.extend(self.partners.ask(self.db, &self.model.id, &questions).await);
             out.resize(end, None);
         }
     }
@@ -288,9 +289,7 @@ impl Visits {
             );
             return Err(cant(why));
         }
-        let Some(models) = self.partners.models.clone() else {
-            return Err(pass_to_go(&ctx, "Asking a model isn't served here yet."));
-        };
+        let partners = self.partners(Fallback::Go(&ctx))?;
         let id = fc.id.clone();
         let ready = self
             .ready(Fallback::Go(&ctx), &db, fc)
@@ -310,7 +309,7 @@ impl Visits {
             };
             let by = [read(&ready.chance)?, read(&ready.amount)?];
             let delay = order_delay(&fc.findings);
-            let now = prove_ready(&*models, ready, by, delay).await?;
+            let now = prove_ready((&partners, &db), ready, by, delay).await?;
             let proof = kept(&fc.proof, &fc.chance_model_id, &now);
             if !store::set_forecast_proof(&db, &id, proof.clone()).await? {
                 return Err(internal("visit forecast proof", "store: not found"));
@@ -325,7 +324,7 @@ impl Visits {
 
 /// Go's `prove`: the forecast's models asked about the latest weeks.
 async fn prove_ready(
-    models: &dyn Models,
+    (partners, db): (&Partners, &AsyncPgDb),
     ready: Ready,
     [chance, amount]: [Ranker; 2],
     delay: i64,
@@ -336,12 +335,14 @@ async fn prove_ready(
         Err(e) => return Ok(Err(capital(&e) + ".")),
     };
     let chance = Asked {
-        models,
+        partners,
+        db,
         model: &ready.chance,
         ranker: chance,
     };
     let amount = Asked {
-        models,
+        partners,
+        db,
         model: &ready.amount,
         ranker: amount,
     };

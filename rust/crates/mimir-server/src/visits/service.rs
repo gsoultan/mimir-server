@@ -50,7 +50,8 @@ pub struct Visits {
     pub(super) record: Recorder,
     /// The saved connections a query names.
     pub(super) conns: Connections,
-    pub(super) partners: Partners,
+    /// Given where nothing is behind this server.
+    pub(super) partners: Option<Rc<Partners>>,
 }
 
 /// Go's `minScoringRepeat` and `maxScoringRepeat`: how often a plan may
@@ -82,15 +83,22 @@ impl Visits {
             data,
             record,
             conns,
-            partners: Partners::default(),
+            partners: None,
         }
     }
 
     /// The same calls, those that need `partners` served here too.
     #[must_use]
     pub fn with(mut self, partners: Partners) -> Visits {
-        self.partners = partners;
+        self.partners = Some(Rc::new(partners));
         self
+    }
+
+    /// The rest of the server, for a call that needs it, or the Go server.
+    pub(super) fn partners(&self, to: Fallback<'_>) -> Result<Rc<Partners>> {
+        self.partners
+            .clone()
+            .ok_or_else(|| to.pass("This isn't served here while a Go server is behind."))
     }
 
     pub(crate) async fn db(&self) -> Result<AsyncPgDb> {

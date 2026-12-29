@@ -9,12 +9,12 @@
 //! asks (`TeachVisitForecast`) or when one is due to learn again. Go's
 //! `teachForecast`, `teachHistory` and `teachDueForecasts`.
 
-use std::rc::Rc;
-
 use chrono::Utc;
 use kakarot::{Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
+use mimir_training::jobs::Job;
+use mimir_training::{DatasetKind, Settings};
 use mimir_visits::teach::{self, COL_AMOUNT, COL_BUYS, MIN_HISTORY_DAYS};
 use stormbreaker::driver::postgres::AsyncPgDb;
 use tables::{Dataset, VisitForecast as Forecast};
@@ -22,11 +22,9 @@ use tables::{Dataset, VisitForecast as Forecast};
 use super::forecast::History;
 use super::forecast_store::{self, Started};
 use super::history::Spec;
-use super::partners::{Fallback, NewRun, Runs};
+use super::partners::Fallback;
 use super::planner::SERVER;
-use super::reading::{all_utf8, NOT_UTF8};
 use super::records::{self, capital};
-use super::runs::today_in_words;
 use super::sampling::{queries, Queried, Source};
 use super::service::{caller, from_history, needs, Visits};
 use super::{example, store};
@@ -39,7 +37,7 @@ use crate::datasets::keep::{self, trim_name};
 use crate::datasets::store::FORECAST_TAUGHT;
 use crate::datasets::table::{parse_table, Described};
 use crate::files;
-use crate::front::pass_to_go;
+use crate::training::calls::Training;
 
 /// Go's `fromOrdersTaught`: describes a model taught from orders alone.
 const FROM_ORDERS_TAUGHT: &str = "Taught from orders; a solution asks it by customer_id.";
@@ -182,6 +180,28 @@ fn from_records(h: &records::History, today: i64) -> Taught<Records> {
     }
 }
 
+/// A run that teaches `architecture` the rows of `d`, a team's dataset.
+fn run_on(d: Dataset, architecture: &str) -> Job {
+    Job {
+        architecture: architecture.to_owned(),
+        settings: Settings {
+            // Boosted trees learn in one go; the network beside them takes
+            // its usual passes.
+            epochs: 1,
+            ..Settings::for_rows(DatasetKind::Table, d.rows)
+        },
+        dataset_id: d.id,
+        team_id: d.team_id.unwrap_or_default(),
+        trained_rows: d.rows,
+        ..Job::default()
+    }
+}
+
+/// The day a teaching's datasets are named after, such as "2 Jan 2026".
+fn today_in_words() -> String {
+    Utc::now().format("%-d %b %Y").to_string()
+}
+
 /// A dataset that says of its rows what `t` does.
 pub(super) fn dataset_of(t: &Described) -> Dataset {
     let mut d = keep::blank(TABLE);
@@ -194,15 +214,6 @@ fn log(what: &str, id: &str, why: &str) {
 }
 
 impl Visits {
-    /// The queue of training runs, or the Go server where this one has
-    /// none.
-    pub(super) fn runs(&self, ctx: &Ctx) -> Result<Rc<dyn Runs>> {
-        self.partners
-            .runs
-            .clone()
-            .ok_or_else(|| pass_to_go(ctx, "Teaching a forecast isn't served here yet."))
-    }
-
     /// A forecast's connection string, opened.
     pub(super) fn forecast_dsn(&self, fc: &Forecast) -> Result<String> {
         if fc.dsn.is_empty() {
@@ -231,20 +242,21 @@ impl Visits {
         req: pb::TeachVisitForecastRequest,
     ) -> Result<pb::TeachVisitForecastResponse> {
         let p = caller(&ctx)?;
-        let runs = self.runs(&ctx)?;
+        let to = Fallback::Go(&ctx);
+        let partners = self.partners(to)?;
+        let runs = &partners.training;
         let db = self.db().await?;
         let fc = self.forecast_for(&db, p, &req.id).await?;
         if self.being_taught(&db, &fc).await {
             return Err(taught_now());
         }
-        runs.room(&db, p).await?;
-        let to = Fallback::Go(&ctx);
+        runs.check_limit(&db, p).await?;
         let fc = if from_history(&fc) {
             let (h, _) = self.model_history(to, &fc).await?.map_err(cant)?;
-            self.teach_history(&db, &*runs, fc, h, &actor(p)).await?
+            self.teach_history(&db, runs, fc, h, &actor(p)).await?
         } else {
             let h = self.forecast_history(to, &fc).await?.map_err(cant)?;
-            self.teach_forecast(&db, &*runs, fc, h, &actor(p)).await?
+            self.teach_forecast(&db, runs, fc, h, &actor(p)).await?
         };
         Ok(pb::TeachVisitForecastResponse {
             forecast: Some(self.forecast_proto(&db, p, fc).await),
@@ -257,7 +269,7 @@ impl Visits {
     pub(super) async fn teach_forecast(
         &self,
         db: &AsyncPgDb,
-        runs: &dyn Runs,
+        runs: &Training,
         fc: Forecast,
         h: History,
         actor: &str,
@@ -275,27 +287,18 @@ impl Visits {
         let date = today_in_words();
         for l in lessons {
             let chance = l.architecture == "table-boost";
-            let run = self.new_lesson(db, &fc, l, &date).await?;
-            let run = NewRun {
-                hold_out,
-                created_by: actor.to_owned(),
-                ..run
-            };
-            let id = runs.add(db, run).await?;
+            let mut run = self.new_lesson(db, &fc, l, &date).await?;
+            run.settings.hold_out = hold_out;
+            actor.clone_into(&mut run.created_by);
+            let id = runs.add(db, run, &fc.id).await?.id;
             if chance {
                 started.chance = id;
             } else {
                 started.amount = id;
             }
         }
-        self.started(
-            db,
-            runs,
-            &fc,
-            (made.findings, started),
-            (actor, chance_rows),
-        )
-        .await
+        self.started(db, &fc, (made.findings, started), (actor, chance_rows))
+            .await
     }
 
     /// Keeps a lesson's rows as a dataset, and names the run on them. A
@@ -307,7 +310,7 @@ impl Visits {
         fc: &Forecast,
         l: Lesson,
         date: &str,
-    ) -> Result<NewRun> {
+    ) -> Result<Job> {
         let single = !fc.question.is_empty();
         let named = format!("{}: {}", fc.name, l.what);
         let mut d = dataset_of(&l.table);
@@ -323,15 +326,10 @@ impl Visits {
         } else {
             (trim_name(named), format!("{FORECAST_TAUGHT}{}.", fc.name))
         };
-        Ok(NewRun {
+        Ok(Job {
             name,
             description,
-            architecture: l.architecture.to_owned(),
-            dataset_id: d.id,
-            rows: d.rows,
-            team: fc.team_id.clone().unwrap_or_default(),
-            forecast_id: fc.id.clone(),
-            ..NewRun::default()
+            ..run_on(d, l.architecture)
         })
     }
 
@@ -358,7 +356,6 @@ impl Visits {
     async fn started(
         &self,
         db: &AsyncPgDb,
-        runs: &dyn Runs,
         fc: &Forecast,
         (findings, started): (serde_json::Value, Started),
         (actor, examples): (&str, usize),
@@ -369,7 +366,6 @@ impl Visits {
         self.record
             .audit_in(team, actor, "visit_forecast.taught", &fc.name, &detail)
             .await;
-        runs.kick();
         self.read_again(db, &fc.id).await
     }
 
@@ -386,7 +382,7 @@ impl Visits {
     pub(super) async fn teach_history(
         &self,
         db: &AsyncPgDb,
-        runs: &dyn Runs,
+        runs: &Training,
         fc: Forecast,
         h: records::History,
         actor: &str,
@@ -399,23 +395,19 @@ impl Visits {
         let lead = self.save_history_rows(db, &fc, &r.table, r.csv).await?;
         let d = keep::new_version(db, &self.data, &lead).await?;
         let chance = fc.question == QUESTION_CHANCE;
-        let run = NewRun {
+        let architecture = if chance {
+            "table-either"
+        } else {
+            "number-either"
+        };
+        let mut run = Job {
             name: fc.name.clone(),
             description: HISTORY_TAUGHT.to_owned(),
-            architecture: if chance {
-                "table-either"
-            } else {
-                "number-either"
-            }
-            .to_owned(),
-            dataset_id: d.id,
-            rows: d.rows,
-            hold_out: r.hold_out,
             created_by: actor.to_owned(),
-            team: fc.team_id.clone().unwrap_or_default(),
-            forecast_id: String::new(),
+            ..run_on(d, architecture)
         };
-        let id = runs.add(db, run).await?;
+        run.settings.hold_out = r.hold_out;
+        let id = runs.add(db, run, "").await?.id;
         if let Err(e) = keep::prune_versions(db, &self.data, &lead.id).await {
             log("history model: prune versions", &fc.id, &e.message);
         }
@@ -430,7 +422,7 @@ impl Visits {
                 ..Started::default()
             }
         };
-        self.started(db, runs, &fc, (made.findings, started), (actor, r.rows))
+        self.started(db, &fc, (made.findings, started), (actor, r.rows))
             .await
     }
 
@@ -462,9 +454,7 @@ impl Visits {
             Ok(r) => r,
             Err(why) => return Ok(Err(why)),
         };
-        if !all_utf8(logs.iter().map(Vec::as_slice).chain([&details[..]])) {
-            return Err(to.pass(NOT_UTF8));
-        }
+        self.check_letters(to, logs.iter().map(Vec::as_slice).chain([&details[..]]))?;
         spec.months = fc.history_months;
         let today = example::today();
         let size = logs.iter().map(Vec::len).sum::<usize>() + details.len();
@@ -509,9 +499,10 @@ impl Visits {
     /// again. Without a queue for their runs they are left for whoever has
     /// one.
     pub(super) async fn teach_due_forecasts(&self, db: &AsyncPgDb) {
-        let Some(runs) = self.partners.runs.clone() else {
+        let Some(partners) = self.partners.clone() else {
             return;
         };
+        let runs = &partners.training;
         let due = match forecast_store::due(db, Utc::now()).await {
             Ok(due) => due,
             Err(e) => return log("visit forecast: due", "", &e.message),
@@ -521,7 +512,7 @@ impl Visits {
                 continue; // the last teaching is still going; next time
             }
             let id = fc.id.clone();
-            if let Err(e) = self.teach_due(db, &*runs, fc).await {
+            if let Err(e) = self.teach_due(db, runs, fc).await {
                 log("visit forecast: teach", &id, &e.message);
             }
         }
@@ -529,7 +520,7 @@ impl Visits {
 
     /// Teaches one forecast that is due; the admins hear why when its rows
     /// can't be read.
-    async fn teach_due(&self, db: &AsyncPgDb, runs: &dyn Runs, fc: Forecast) -> Result<()> {
+    async fn teach_due(&self, db: &AsyncPgDb, runs: &Training, fc: Forecast) -> Result<()> {
         let to = Fallback::None;
         let (subject, why) = if from_history(&fc) {
             match reason(self.model_history(to, &fc).await)? {
@@ -549,7 +540,7 @@ impl Visits {
             }
         };
         let kept = forecast_store::taught(db, &fc, None, Err(&why)).await;
-        self.alert(&format!("{subject}{}", fc.name), &why);
+        self.alert(&format!("{subject}{}", fc.name), &why).await;
         kept
     }
 }

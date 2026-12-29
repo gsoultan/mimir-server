@@ -29,7 +29,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 use super::making::{ranker, reader, Halt, Making, Progress, Ready};
 use super::offers::{MAX_KM, SCOPE_BRANCH, SCOPE_NEAR};
 use super::partners::Fallback;
-use super::reading::{all_utf8, only_admins, write_csv, MAX_CSV_BYTES, NOT_UTF8};
+use super::reading::{only_admins, write_csv, MAX_CSV_BYTES};
 use super::records::capital;
 use super::service::{
     caller, i32_of, invalid, person_plan_proto, plan_proto, plan_repeat, schedule_json, Visits,
@@ -40,7 +40,6 @@ use crate::accounts::store::new_id;
 use crate::auth::{failed_precondition, internal, Principal, DATABASE_QUERY};
 use crate::datasets::fixes;
 use crate::files;
-use crate::front::pass_to_go;
 use crate::scorings::models;
 use crate::settings::daysoff::MAX_DAYS_OFF;
 use crate::solutions;
@@ -199,10 +198,12 @@ fn answer(h: Halt) -> Error {
     }
 }
 
-/// Whether a request ranks the customers by something this server asks a
-/// partner about.
-fn asks_model(msg: &pb::VisitPlanSettings) -> bool {
-    !msg.model_id.is_empty() || !msg.forecast_id.is_empty()
+/// Whether a request ranks the customers by answers rather than by their
+/// own columns.
+fn asks(msg: &pb::VisitPlanSettings) -> bool {
+    [&msg.model_id, &msg.forecast_id, &msg.solution_id]
+        .iter()
+        .any(|id| !id.is_empty())
 }
 
 impl Visits {
@@ -346,10 +347,7 @@ impl Visits {
                 "{n} customers; at most {most} can be planned here."
             )));
         }
-        if !all_utf8([&src.making.customers[..]]) {
-            return Err(pass_to_go(ctx, NOT_UTF8));
-        }
-        Ok(())
+        self.check_letters(Fallback::Go(ctx), [&src.making.customers[..]])
     }
 
     /// How many rows a table has under its header.
@@ -402,9 +400,7 @@ impl Visits {
                 }
                 rows
             };
-            if !all_utf8([&table[..]]) {
-                return Err(pass_to_go(ctx, NOT_UTF8));
-            }
+            self.check_letters(Fallback::Go(ctx), [&table[..]])?;
             let (people, table) =
                 files::work(table.len(), move || (read_salespeople(&table), table)).await;
             src.making.salespeople = people.map_err(invalid)?;
@@ -499,9 +495,7 @@ impl Visits {
     ) -> Result<()> {
         let from = msg.days_off_from.trim();
         let list = |b: &[u8]| {
-            if !all_utf8([b]) {
-                return Err(pass_to_go(ctx, NOT_UTF8));
-            }
+            self.check_letters(Fallback::Go(ctx), [b])?;
             forecast::read_days_off(b).map_err(|e| invalid(capital(&e) + "."))
         };
         making.days_off = match from {
@@ -542,7 +536,9 @@ impl Visits {
         req: pb::SimulateVisitPlanRequest,
     ) -> Result<pb::SimulateVisitPlanResponse> {
         let p = caller(&ctx)?;
-        self.can_rank(&ctx, req.settings.as_ref())?;
+        if req.settings.as_ref().is_some_and(asks) {
+            self.partners(Fallback::Go(&ctx))?;
+        }
         let most = (SIMULATE_CUSTOMERS, SIMULATE_SALESPEOPLE);
         let src = self.plan_settings(&ctx, p, req.settings, most).await?;
         let mut plan = src.plan;
@@ -569,20 +565,6 @@ impl Visits {
         })
     }
 
-    /// Hands a plan this server has nothing to rank with to the Go server.
-    fn can_rank(&self, ctx: &Ctx, msg: Option<&pb::VisitPlanSettings>) -> Result<()> {
-        let Some(msg) = msg else {
-            return Ok(());
-        };
-        if asks_model(msg) && self.partners.models.is_none() {
-            return Err(pass_to_go(ctx, "Asking a model isn't served here yet."));
-        }
-        if !msg.solution_id.is_empty() && self.partners.solutions.is_none() {
-            return Err(pass_to_go(ctx, "Asking a solution isn't served here yet."));
-        }
-        Ok(())
-    }
-
     /// Go's `CreateVisitPlan`: the plan put in the queue.
     pub(super) async fn create_visit_plan(
         &self,
@@ -590,8 +572,7 @@ impl Visits {
         req: pb::CreateVisitPlanRequest,
     ) -> Result<pb::CreateVisitPlanResponse> {
         let p = caller(&ctx)?;
-        let planner = self.planner(&ctx)?;
-        self.can_rank(&ctx, req.settings.as_ref())?;
+        let partners = self.partners(Fallback::Go(&ctx))?;
         let most = (MAX_CUSTOMERS, MAX_SALESPEOPLE);
         let src = self.plan_settings(&ctx, p, req.settings, most).await?;
         let set = &src.making.settings;
@@ -623,7 +604,7 @@ impl Visits {
         self.record
             .audit(p, "visit_plan.created", &plan.name, &detail)
             .await;
-        planner.kick();
+        partners.plans.kick();
         Ok(pb::CreateVisitPlanResponse {
             plan: Some(self.shown(&db, &plan.id).await?),
         })
@@ -649,16 +630,6 @@ impl Visits {
         Ok(self.plan_proto_full(db, &plan).await)
     }
 
-    /// The loop that makes plans, or the Go server where it isn't run
-    /// here: a plan put in the queue is made at once only when whoever
-    /// makes it is told.
-    fn planner(&self, ctx: &Ctx) -> Result<super::planner::Planner> {
-        self.partners
-            .planner
-            .clone()
-            .ok_or_else(|| pass_to_go(ctx, "Making plans isn't served here yet."))
-    }
-
     /// Go's `RunVisitPlan`: a plan made again now.
     pub(super) async fn run_visit_plan(
         &self,
@@ -666,7 +637,7 @@ impl Visits {
         req: pb::RunVisitPlanRequest,
     ) -> Result<pb::RunVisitPlanResponse> {
         let p = caller(&ctx)?;
-        let planner = self.planner(&ctx)?;
+        let partners = self.partners(Fallback::Go(&ctx))?;
         let db = self.db().await?;
         let plan = self.plan_for(&db, p, &req.id).await?;
         if !plan_store::requeue(&db, &plan.id).await? {
@@ -676,7 +647,7 @@ impl Visits {
             ));
         }
         self.record.audit(p, "visit_plan.run", &plan.name, "").await;
-        planner.kick();
+        partners.plans.kick();
         Ok(pb::RunVisitPlanResponse {
             plan: Some(self.shown(&db, &plan.id).await?),
         })
@@ -698,8 +669,8 @@ impl Visits {
                 "This plan isn't waiting or being made.",
             ));
         }
-        if let Some(planner) = &self.partners.planner {
-            planner.cancel(&plan.id);
+        if let Some(partners) = &self.partners {
+            partners.plans.cut(&plan.id);
         }
         self.record
             .audit(p, "visit_plan.cancelled", &plan.name, "")

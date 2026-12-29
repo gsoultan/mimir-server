@@ -25,7 +25,6 @@ mod proving;
 mod queries;
 pub mod reading;
 pub mod results;
-pub mod runs;
 pub mod sampling;
 pub mod service;
 pub mod store;

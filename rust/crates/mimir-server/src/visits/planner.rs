@@ -8,23 +8,14 @@
 //! that repeat when they are due, teaches the forecasts that keep
 //! learning, and makes the plans in the queue one at a time, each planning
 //! several salespeople at once.
-//!
-//! The Go server still runs its own, and two would do the work twice, so
-//! nothing starts it here yet: [`Visits::run_visit_plans`] is for the
-//! switch, on one core, with a [`Planner`] the calls on every core share.
 
-use std::collections::HashMap;
-use std::future::{poll_fn, Future};
-use std::pin::{pin, Pin};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::task::{Poll, Waker};
-use std::time::{Duration, Instant};
+use std::pin::pin;
+use std::time::Duration;
 
 use chrono::Utc;
 use kakarot::Error;
 use kinetio::future::{select, Either};
-use kinetio::JoinHandle;
+use kinetio::JoinSet;
 use mimir_store as tables;
 use mimir_visits::plan::{
     read_salespeople, Outcome, Person, Settings, FROM_FORECAST, FROM_QUERY, FROM_UPLOAD,
@@ -33,263 +24,130 @@ use mimir_visits::plan::{
 
 use super::making::{told, Halt, Making, Progress, Ready};
 use super::partners::Fallback;
-use super::reading::{all_utf8, write_csv, Fetch, NOT_UTF8};
+use super::reading::{write_csv, Fetch};
 use super::records::capital;
 use super::service::Visits;
 use super::{forecast, plan_store, store};
+use crate::app::{Core, Shared};
+use crate::background::runs::BROKE;
+use crate::background::{caught, Every, Queue, Stop};
 use crate::files;
 use crate::models::event::{emit_in, Json};
 use crate::settings::daysoff::{DayOff, MAX_DAYS_OFF};
 use crate::solutions;
 
-/// Go's `panicFailure`.
-const BROKE: &str = "Something went wrong on the server. It's been logged; try again.";
 /// Who the audit log says did what no one asked for.
 pub(super) const SERVER: &str = "server";
 
-/// Wakes whoever waits on it, from any core. Rung while no one waits, it
-/// wakes the next to wait at once; rung twice, it wakes once.
-#[derive(Clone, Default)]
-struct Bell(Arc<Ring>);
+/// How many plans are made at a time: Go's `VisitPlansAtOnce`.
+const AT_ONCE: usize = 1;
 
-#[derive(Default)]
-struct Ring {
-    rung: AtomicBool,
-    waker: Mutex<Option<Waker>>,
-}
+/// How often the queue is looked at without being kicked, as Go's main
+/// asks for.
+const LOOK: Duration = Duration::from_secs(30);
 
-impl Bell {
-    fn ring(&self) {
-        self.0.rung.store(true, Ordering::SeqCst);
-        let waiting = self
-            .0
-            .waker
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(w) = waiting {
-            w.wake();
-        }
-    }
-
-    /// Ends when it rings. One waits at a time.
-    async fn heard(&self) {
-        poll_fn(|cx| {
-            // Left before looking, so a ring in between is not missed.
-            *self.0.waker.lock().unwrap_or_else(PoisonError::into_inner) = Some(cx.waker().clone());
-            if self.0.rung.swap(false, Ordering::SeqCst) {
-                Poll::Ready(())
-            } else {
-                Poll::Pending
-            }
-        })
-        .await;
-    }
-}
-
-/// The loop that makes plans, as the calls reach it from any core.
-#[derive(Clone, Default)]
-pub struct Planner(Arc<Shared>);
-
-#[derive(Default)]
-struct Shared {
-    kick: Bell,
-    /// What stops each plan being made, by its id.
-    making: Mutex<HashMap<String, Bell>>,
-}
-
-impl Planner {
-    /// Asks the loop to look at the queue now. Go's `KickVisitPlans`.
-    pub fn kick(&self) {
-        self.0.kick.ring();
-    }
-
-    /// Stops a plan being made here, if it is.
-    pub fn cancel(&self, id: &str) {
-        let making = self.0.making.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(stop) = making.get(id) {
-            stop.ring();
-        }
-    }
-
-    fn set(&self, id: &str, stop: Option<Bell>) {
-        let mut making = self.0.making.lock().unwrap_or_else(PoisonError::into_inner);
-        match stop {
-            Some(b) => making.insert(id.to_owned(), b),
-            None => making.remove(id),
-        };
-    }
-}
-
-/// A plan being made. Dropped, it isn't made any further.
-struct Job {
-    plan: tables::VisitPlan,
-    stop: Bell,
-    task: JoinHandle<()>,
-    planner: Planner,
-}
-
-impl Drop for Job {
-    fn drop(&mut self) {
-        self.task.abort();
-        self.planner.set(&self.plan.id, None);
-    }
-}
+/// How long after the database couldn't be reached it is tried again.
+const AGAIN: Duration = Duration::from_secs(5);
 
 fn log(what: &str, id: &str, why: &str) {
     eprintln!("mimir-server-rs: {what} {id}: {why}");
 }
 
-/// Ends when the plan being made is, saying whether it broke; never when
-/// there is none.
-async fn ended(job: Option<&mut Job>) -> bool {
-    match job {
-        Some(j) => match Pin::new(&mut j.task).await {
-            Err(e) => e.is_panic(),
-            Ok(()) => false,
-        },
-        None => std::future::pending().await,
-    }
-}
-
-/// Why the loop goes round again.
-enum Woken {
-    Stop,
-    /// It is time to look at the queue, or someone put something in it.
-    Look,
-    /// The plan being made is done; true when it broke.
-    Ended(bool),
-}
-
-/// Waits for the next thing the loop has to do.
-async fn woken(
-    next: Instant,
-    planner: &Planner,
-    job: Option<&mut Job>,
-    stop: Pin<&mut impl Future<Output = ()>>,
-) -> Woken {
-    let beat = pin!(kinetio::time::sleep_until(next));
-    let kicked = pin!(planner.0.kick.heard());
-    let look = pin!(select(beat, kicked));
-    let done = pin!(ended(job));
-    match select(stop, pin!(select(look, done))).await {
-        Either::Left(()) => Woken::Stop,
-        Either::Right(Either::Left(_)) => Woken::Look,
-        Either::Right(Either::Right(broke)) => Woken::Ended(broke),
+/// The loop as the server starts it, on a thread of its own. A plan a
+/// stopped server left half made goes back in the queue first.
+pub async fn serve(shared: Shared, stop: Stop) {
+    let visits = Core::new(&shared).visits();
+    let mut again = Every::new(AGAIN);
+    loop {
+        let back = async { plan_store::reset_running(&visits.db().await?).await };
+        match stop.or(back).await {
+            Some(Ok(_)) => return visits.run_visit_plans(shared.plans, stop, LOOK).await,
+            Some(Err(e)) => log("visit plans", "", &e.message),
+            None => return,
+        }
+        if !again.beat(&stop).await {
+            return;
+        }
     }
 }
 
 impl Visits {
-    /// Makes the plans in the queue until `stop` ends, looking at it every
-    /// `every` and whenever the planner is kicked: Go's `RunVisitPlans`. A
-    /// plan cut short goes back in the queue when the loop starts again.
-    ///
-    /// It needs [`super::partners::Partners::planner`], and to make every
-    /// plan and teach every forecast the other partners too.
-    pub async fn run_visit_plans(&self, every: Duration, stop: impl Future<Output = ()>) {
-        let Some(planner) = self.partners.planner.clone() else {
-            log("visit plan runner", "", "no planner given");
-            return;
-        };
-        let mut stop = pin!(stop);
-        let mut job: Option<Job> = None;
-        if let Either::Left(()) = select(stop.as_mut(), pin!(self.begin_plans())).await {
-            return;
-        }
-        let mut next = Instant::now() + every;
-        loop {
-            let look = pin!(self.look_at_plans(job.is_none()));
-            match select(stop.as_mut(), look).await {
-                Either::Left(()) => break,
-                Either::Right(Some(plan)) => job = Some(self.start_plan(&planner, plan)),
-                Either::Right(None) => {}
-            }
-            match woken(next, &planner, job.as_mut(), stop.as_mut()).await {
-                Woken::Stop => break,
-                Woken::Look => {}
-                Woken::Ended(broke) => {
-                    if let Some(job) = job.take().filter(|_| broke) {
-                        self.end_plan(&job.plan, Err(BROKE.into())).await;
-                    }
-                }
-            }
-            if Instant::now() >= next {
-                next = Instant::now() + every;
-            }
-        }
-        // A plan made already is still written down.
-        if let Some(mut job) = job {
-            job.stop.ring();
-            let _ = Pin::new(&mut job.task).await;
-        }
-    }
-
-    /// What the loop does once, before anything else.
-    async fn begin_plans(&self) {
-        match self.db().await {
-            Ok(db) => {
-                if let Err(e) = plan_store::reset_running(&db).await {
-                    log("visit plans", "", &e.message);
-                }
-            }
-            Err(e) => log("visit plans", "", &e.message),
-        }
+    /// Makes the plans in the queue until it is time to stop, looking at it
+    /// every `every` and on each kick of `queue`: Go's `RunVisitPlans`. A
+    /// plan cut short goes back in the queue at the next start
+    /// ([`plan_store::reset_running`]).
+    pub async fn run_visit_plans(self, queue: Queue, stop: Stop, every: Duration) {
         // Models from a history taught before each kept one dataset get
         // theirs.
-        self.group_history_datasets().await;
+        if stop.or(self.group_history_datasets()).await.is_none() {
+            return;
+        }
+        let mut every = Every::new(every);
+        let mut going: JoinSet<()> = JoinSet::new();
+        loop {
+            let looked = self.look_at_plans(&queue, &stop, &mut going);
+            if let Some(Err(e)) = stop.or(looked).await {
+                log("visit plans", "", &e.message);
+            }
+            let look = queue.wait(&mut every, &stop);
+            if going.is_empty() {
+                if !look.await {
+                    return;
+                }
+                continue;
+            }
+            // One that ends makes room for the next.
+            let ended = going.join_next();
+            if let Either::Left(false) = select(pin!(look), pin!(ended)).await {
+                break;
+            }
+        }
+        going.join_all().await;
     }
 
-    /// Queues what is due, and takes a plan to make when one may be.
-    async fn look_at_plans(&self, free: bool) -> Option<tables::VisitPlan> {
-        let db = match self.db().await {
-            Ok(db) => db,
-            Err(e) => {
-                log("visit plans", "", &e.message);
-                return None;
-            }
-        };
+    /// Queues the plans that are due, teaches the forecasts that are, and
+    /// starts waiting plans while there is room.
+    async fn look_at_plans(
+        &self,
+        queue: &Queue,
+        stop: &Stop,
+        going: &mut JoinSet<()>,
+    ) -> Result<(), Error> {
+        let db = self.db().await?;
         if let Err(e) = plan_store::queue_due(&db, Utc::now()).await {
             log("visit plan: queue due", "", &e.message);
         }
         self.teach_due_forecasts(&db).await;
-        if !free {
-            return None;
+        while going.len() < AT_ONCE && !stop.stopped() {
+            let Some(plan) = plan_store::claim(&db, &queue.ids()).await? else {
+                break;
+            };
+            let (visits, queue, stop) = (self.clone(), queue.clone(), stop.clone());
+            going.spawn(async move { visits.run_one(&queue, &stop, plan).await });
+            // Listed as going before the next is claimed.
+            kinetio::yield_now().await;
         }
-        plan_store::claim(&db, &[]).await.unwrap_or_else(|e| {
-            log("visit plan: claim", "", &e.message);
-            None
-        })
+        Ok(())
     }
 
-    fn start_plan(&self, planner: &Planner, plan: tables::VisitPlan) -> Job {
-        let stop = Bell::default();
-        planner.set(&plan.id, Some(stop.clone()));
-        let (visits, row, heard) = (self.clone(), plan.clone(), stop.clone());
-        let task = kinetio::spawn(async move {
-            let made = match select(pin!(heard.heard()), pin!(visits.make_claimed(&row))).await {
-                // Cancelled, or the server is stopping: queued again at the
-                // next start.
-                Either::Left(()) => return,
-                Either::Right(made) => made,
-            };
-            let made = match made {
-                Ok(out) => Ok(out),
-                Err(Halt::Stopped) => return,
-                Err(Halt::Failed(why)) => Err(why),
-                Err(Halt::Broke(e)) => {
-                    log("visit plan", &row.id, &e.message);
-                    Err(told(&e)
-                        .unwrap_or_else(|| "Something went wrong making the plan.".to_owned()))
-                }
-            };
-            visits.end_plan(&row, made).await;
-        });
-        Job {
-            plan,
-            stop,
-            task,
-            planner: planner.clone(),
-        }
+    /// Makes one claimed plan and writes down how it went: Go's
+    /// `runVisitPlan`.
+    async fn run_one(&self, queue: &Queue, stop: &Stop, plan: tables::VisitPlan) {
+        let what = format!("visit plan {}", plan.id);
+        let work = caught(&what, self.make_claimed(&plan));
+        let made = match queue.work(&plan.id, stop, work).await {
+            // Cancelled, or the server is stopping: queued again at the
+            // next start.
+            None | Some(Some(Err(Halt::Stopped))) => return,
+            Some(None) => Err(BROKE.to_owned()),
+            Some(Some(Ok(out))) => Ok(out),
+            Some(Some(Err(Halt::Failed(why)))) => Err(why),
+            Some(Some(Err(Halt::Broke(e)))) => {
+                log("visit plan", &plan.id, &e.message);
+                Err(told(&e).unwrap_or_else(|| "Something went wrong making the plan.".to_owned()))
+            }
+        };
+        self.end_plan(&plan, made).await;
     }
 
     /// Go's `runVisitPlan` up to its end: the claimed plan made.
@@ -396,9 +254,6 @@ impl Visits {
             self.plan_query(plan, "customers", &plan.customers_query, MAX_CUSTOMERS + 1)
                 .await?
         };
-        if !all_utf8([&customers[..]]) {
-            return Err(Halt::Failed(NOT_UTF8.into()));
-        }
         if !settings.salespeople.is_empty() {
             return Ok((customers, settings.salespeople.clone()));
         }
@@ -420,9 +275,6 @@ impl Visits {
             )
             .await?
         };
-        if !all_utf8([&table[..]]) {
-            return Err(Halt::Failed(NOT_UTF8.into()));
-        }
         let people = files::work(table.len(), move || read_salespeople(&table)).await?;
         Ok((customers, people))
     }
@@ -484,14 +336,15 @@ impl Visits {
         emit_in(&db, team, what, plan_event(&plan)).await;
         if let Some(why) = failure {
             log("visit plan failed", &plan.id, &why);
-            self.alert(&format!("Visit plan failed: {}", plan.name), &why);
+            self.alert(&format!("Visit plan failed: {}", plan.name), &why)
+                .await;
         }
     }
 
-    /// Tells the admins something, where the server says how.
-    pub(super) fn alert(&self, subject: &str, text: &str) {
-        if let Some(alert) = &self.partners.alert {
-            alert(subject, text);
+    /// Tells the admins something, where this server is on its own.
+    pub(super) async fn alert(&self, subject: &str, text: &str) {
+        if let Some(partners) = &self.partners {
+            partners.notifier.notify(subject, text).await;
         }
     }
 }
@@ -516,42 +369,4 @@ fn plan_event(plan: &tables::VisitPlan) -> Vec<(&'static str, Json)> {
         ("covered", Json::Float(plan.covered)),
         ("need_look", Json::Int(plan.need_look)),
     ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_bell_rung_on_another_thread_wakes_once() {
-        kinetio::block_on(async {
-            let bell = Bell::default();
-            let far = bell.clone();
-            let thread = std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(20));
-                far.ring();
-            });
-            bell.heard().await;
-            let again = kinetio::time::timeout(Duration::from_millis(30), bell.heard());
-            assert!(again.await.is_err());
-            assert!(thread.join().is_ok());
-            // Rung before anyone waits.
-            bell.ring();
-            bell.heard().await;
-        });
-    }
-
-    #[test]
-    fn only_a_plan_being_made_can_be_stopped() {
-        let planner = Planner::default();
-        planner.cancel("a"); // nothing to stop
-        let stop = Bell::default();
-        planner.set("a", Some(stop.clone()));
-        planner.cancel("b");
-        assert!(!stop.0.rung.load(Ordering::SeqCst));
-        planner.cancel("a");
-        assert!(stop.0.rung.load(Ordering::SeqCst));
-        planner.set("a", None);
-        assert!(planner.0.making.lock().is_ok_and(|m| m.is_empty()));
-    }
 }
