@@ -17,7 +17,9 @@ pub mod network;
 pub mod recommend;
 mod steps;
 pub mod straight;
+pub mod together;
 pub mod trees;
+pub mod unusual;
 
 use crate::learner::Learner;
 
@@ -38,6 +40,8 @@ pub fn learner(name: &str) -> Option<&'static Learner> {
         "odd-one" => &groups::ODD_ONE,
         "odd-one-local" => &groups::ODD_LOCAL,
         "forecast" => &forecast::FORECASTER,
+        "unusual-days" => &unusual::UNUSUAL_DAYS,
+        "goes-together" => &together::TOGETHER,
         "recommend" => &recommend::RECOMMENDER,
         "recommend-nearby" => &nearby::NEARBY,
         _ => return None,

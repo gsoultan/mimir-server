@@ -7,8 +7,6 @@
 //! Values measured over time, as forecast and unusual-days read them: how
 //! far apart a table's steps are, and each series' value at every one.
 
-use std::collections::HashMap;
-
 use mimir_data::dates::parse_date;
 use mimir_data::gotime::{days_from_civil, days_in, from_unix, GoTime};
 use mimir_data::schema::parse_number;
