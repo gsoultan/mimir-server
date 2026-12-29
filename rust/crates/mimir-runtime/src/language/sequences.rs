@@ -19,7 +19,7 @@
 //! continuous batching. No thread waits to do that: the first to ask runs
 //! what all have asked, and those that ask meanwhile wait for the next.
 //! A model without slots has a reader for each slot, made when the slot is
-//! first taken, and the answers take turns on the processors.
+//! first taken, and the answers share the processors.
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -326,6 +326,29 @@ pub(super) fn common(a: &[u32], b: &[u32]) -> usize {
     a.iter().zip(b).take_while(|(a, b)| a == b).count()
 }
 
+/// How many answers read with a reader of their own now, over all models.
+static READING: AtomicUsize = AtomicUsize::new(0);
+
+/// A read that goes on.
+struct Reading(usize);
+
+impl Reading {
+    /// Does a read on its share of the processors. One answer alone reads
+    /// fastest on all of them, but several that each use all wait for one
+    /// another: four at once then wrote less in all than one alone.
+    fn share<R>(read: impl FnOnce() -> R) -> R {
+        let now = Reading(READING.fetch_add(1, Ordering::Relaxed) + 1);
+        let all = looma::current_num_threads();
+        looma::with_max_threads(all / now.0, read)
+    }
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        READING.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 fn lost() -> Error {
     Error::Other("runtime: the model's cache was reset after a failed run".into())
 }
@@ -409,7 +432,7 @@ impl Sequence<'_> {
         let read = self.with(|reader| {
             let r = reader.as_mut().ok_or_else(lost)?;
             let n = r.at_once(ids.len(), all);
-            r.read(some(n), pos, all, out)?;
+            Reading::share(|| r.read(some(n), pos, all, out))?;
             Ok(n)
         });
         read.map_err(|e| match e {

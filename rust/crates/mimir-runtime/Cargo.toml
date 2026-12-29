@@ -12,6 +12,8 @@ mimir-arch.workspace = true
 mimir-data.workspace = true
 ferrostat.workspace = true
 mim.workspace = true
+# The pool ferrostat computes on, to share it between answers.
+looma = "0.4"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 # Unpacking the ZIP of a Hugging Face model folder.
 flate2 = "1"

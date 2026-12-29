@@ -16,9 +16,9 @@ kinetio.workspace = true
 kinetio-http.workspace = true
 
 # What the standard library cannot do: free disk space, the machine's name,
-# and asking another program to stop.
+# asking another program to stop, and which CPUs a thread may run on.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", default-features = false, features = ["fs", "process", "std", "system"] }
+rustix = { version = "1", default-features = false, features = ["fs", "process", "std", "system", "thread"] }
 
 # Ctrl-C on Windows, which kinetio leaves out there, and the time zone,
 # which Windows keeps in no file.

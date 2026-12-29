@@ -1065,6 +1065,7 @@ dependencies = [
  "base64",
  "ferrostat",
  "flate2",
+ "looma",
  "mim",
  "mimir-arch",
  "mimir-data",

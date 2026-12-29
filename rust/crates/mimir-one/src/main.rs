@@ -105,6 +105,7 @@ fn run(f: &Flags) -> Result<(), String> {
     eprintln!("mimir-one: answering with {name} on {}", f.addr);
     server
         .serve(|core| {
+            mimir_os::serve::roam();
             if core == 0 {
                 kinetio::spawn(stop_on_signal(stop.clone()));
             }

@@ -26,6 +26,22 @@ pub fn cores() -> usize {
     }
 }
 
+/// Lets this thread, and those it starts, run on any CPU the program may
+/// use. kinetio ties the thread of each core to one CPU, and on Linux every
+/// thread started from it is tied to that CPU too: models would then teach
+/// and write with one CPU however many there are, and in the way of the
+/// core that answers there. Each core calls this as it starts.
+pub fn roam() {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        use rustix::{process, thread};
+        // The program's first thread is never tied.
+        if let Ok(all) = thread::sched_getaffinity(Some(process::getpid())) {
+            let _ = thread::sched_setaffinity(None, &all);
+        }
+    }
+}
+
 #[cfg(windows)]
 mod one_core {
     use std::io;
@@ -111,5 +127,26 @@ mod one_core {
             }
             serve_on(listener, service, self.config, stop).await
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_core_and_its_threads_run_on_any_cpu() {
+        let cpus = cores();
+        let seen = kinetio::Builder::new()
+            .workers(1)
+            .run(|_| async {
+                let tied = cores();
+                roam();
+                let helper = kinetio::spawn_blocking(cores).await;
+                (tied, cores(), helper)
+            })
+            .unwrap();
+        assert_eq!(seen, [(1, cpus, cpus)]);
     }
 }

@@ -91,6 +91,7 @@ fn serve(cfg: config::Config) -> Result<bool, String> {
     let memory = ready.memory.clone();
     let critical = shedding::watch(&memory, shared.engine.cache());
     let result = server.with_shutdown(stop.clone()).serve(|core| {
+        mimir_os::serve::roam();
         if core == 0 {
             let (ending, machines) = (stop.clone(), shared.machines.clone());
             kinetio::spawn(async move {
