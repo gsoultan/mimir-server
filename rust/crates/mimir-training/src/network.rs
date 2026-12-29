@@ -151,6 +151,7 @@ pub(crate) fn teach(
         columns: l.columns.clone(),
         fresh,
         report,
+        devices: 0,
     })
 }
 
@@ -387,7 +388,7 @@ impl<'a> Run<'a> {
         if let Some(dir) = self.checkpoints {
             trainer = trainer.checkpoint(dir);
         }
-        if let Some(bytes) = self.t.memory {
+        if let Some(bytes) = follow.room() {
             trainer = trainer.memory_budget(bytes);
         }
         let got = trainer.fit(&mut self.net, &mut self.tape, &mut self.opt, part)?;

@@ -67,6 +67,10 @@ impl Follow for Half<'_> {
     fn stopped(&self) -> bool {
         self.whole.stopped()
     }
+
+    fn room(&self) -> Option<usize> {
+        self.whole.room()
+    }
 }
 
 /// One of the two, taught: what it made, its lowest loss on the rows kept

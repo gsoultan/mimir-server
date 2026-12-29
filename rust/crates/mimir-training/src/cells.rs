@@ -77,6 +77,7 @@ pub(crate) fn learn(t: &Task<'_>, learns: Learns, follow: &dyn Follow) -> Result
         columns,
         fresh: false,
         report,
+        devices: 0,
     })
 }
 

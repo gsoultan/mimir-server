@@ -43,10 +43,6 @@ pub struct Task<'a> {
     /// The workers that teach the run together, when it has more than one.
     /// They keep no checkpoints: a run that loses one starts again.
     pub group: Option<&'a dyn Group>,
-    /// The most bytes the numbers of one step of a network may take. A
-    /// batch too big for it is taken in parts that add up to the same
-    /// step. None for no bound.
-    pub memory: Option<usize>,
 }
 
 /// A model to go on learning from. If the examples no longer fit it, as a
@@ -73,6 +69,13 @@ pub trait Follow: Sync {
     fn stopped(&self) -> bool {
         false
     }
+    /// The most bytes the numbers of one step of a network may take, asked
+    /// before each epoch, so that a run can go on in smaller pieces while
+    /// memory is short: a batch too big for it is taken in parts that add
+    /// up to the same step. None for no bound.
+    fn room(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// Nobody does.
@@ -97,6 +100,8 @@ pub struct Outcome {
     /// How the model did on the examples kept aside, in detail; None when
     /// it couldn't be scored.
     pub report: Option<Report>,
+    /// How many graphics cards a worker taught it on at once; 0 here.
+    pub devices: usize,
 }
 
 /// Is told a model after each pass over the examples, with the number of
@@ -162,19 +167,25 @@ impl Task<'_> {
     /// The spec of the model it teaches: its kind's own, or that of the
     /// examples.
     pub(crate) fn spec(&self, l: &Loaded) -> Spec {
-        if self.arch.fixed() {
-            return Spec {
-                input_shape: self.arch.input_shape.clone(),
-                labels: self.arch.labels.clone(),
-                ..Spec::default()
-            };
-        }
-        l.spec.clone()
+        resolve(self.arch, &l.spec)
     }
 
     pub(crate) fn number(&self) -> bool {
         self.arch.answers == output::NUMBER
     }
+}
+
+/// What a kind of model reads and answers: its own where that is built in,
+/// or else what spec says (Go's `arch.Resolve`).
+pub(crate) fn resolve(a: &Architecture, spec: &Spec) -> Spec {
+    if a.fixed() {
+        return Spec {
+            input_shape: a.input_shape.clone(),
+            labels: a.labels.clone(),
+            ..Spec::default()
+        };
+    }
+    spec.clone()
 }
 
 /// Teaches a run to the end, or until whoever follows it stops it.
@@ -246,6 +257,10 @@ struct Quiet<'a>(&'a dyn Follow);
 impl Follow for Quiet<'_> {
     fn stopped(&self) -> bool {
         self.0.stopped()
+    }
+
+    fn room(&self) -> Option<usize> {
+        self.0.room()
     }
 }
 

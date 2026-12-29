@@ -69,6 +69,10 @@ impl Follow for Fit<'_> {
     fn stopped(&self) -> bool {
         self.follow.stopped()
     }
+
+    fn room(&self) -> Option<usize> {
+        self.follow.room()
+    }
 }
 
 /// What a study teaches, and how far it is.

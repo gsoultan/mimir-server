@@ -5,8 +5,10 @@
 // at the root of this repository.
 //! Teaching mimir-server's models.
 
+pub mod advise;
 pub mod archive;
 pub mod balance;
+pub mod baseline;
 mod cells;
 pub mod digits;
 mod either;
@@ -23,6 +25,7 @@ mod network;
 mod paths;
 pub mod recommend;
 pub mod refresh;
+pub mod renew;
 pub mod report;
 pub mod score;
 pub mod settings;

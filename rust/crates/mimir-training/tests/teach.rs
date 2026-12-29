@@ -347,10 +347,13 @@ fn a_checkpoint_of_another_network_is_thrown_away() {
 fn a_big_batch_is_taken_in_parts_when_memory_is_short() {
     let src = table(large(1200), "label");
     let s = settings(2, 512, 5e-3, 0.2);
-    let mut t = task("table-mlp", &src, s);
+    let t = task("table-mlp", &src, s);
     let free = fit(&t, &Nobody).unwrap();
-    t.memory = Some(1 << 20);
-    let tight = fit(&t, &Nobody).unwrap();
+    let short = Heard {
+        room: Some(1 << 20),
+        ..Heard::default()
+    };
+    let tight = fit(&t, &short).unwrap();
     let off = free.history[1].val_loss - tight.history[1].val_loss;
     assert!(off.abs() < 1e-3, "{off}");
 }

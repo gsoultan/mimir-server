@@ -58,7 +58,6 @@ pub fn task<'a>(name: &str, source: &'a Source, settings: Settings) -> Task<'a> 
         checkpoints: None,
         base: None,
         group: None,
-        memory: None,
     }
 }
 
@@ -77,6 +76,7 @@ pub fn open(name: &str, o: &Outcome) -> std::sync::Arc<dyn Module> {
 pub struct Heard {
     pub all: Mutex<Vec<Said>>,
     pub most: Option<usize>,
+    pub room: Option<usize>,
     pub calls: AtomicUsize,
 }
 
@@ -90,6 +90,10 @@ impl Follow for Heard {
     fn stopped(&self) -> bool {
         self.most
             .is_some_and(|n| self.calls.load(Ordering::SeqCst) >= n)
+    }
+
+    fn room(&self) -> Option<usize> {
+        self.room
     }
 }
 
