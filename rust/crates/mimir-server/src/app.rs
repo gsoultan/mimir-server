@@ -170,9 +170,12 @@ impl workers::Around for Nearby {
         drop(kinetio::spawn(async move {
             let until = Instant::now() + workers::WARM_LIMIT;
             if let Err(e) = engine.load(&ready, &Cancel::until(until)).await {
-                eprintln!(
-                    "warm: couldn't load the model here model_id={} error={e}",
-                    ready.id
+                crate::log::warn(
+                    "warm: couldn't load the model here",
+                    &[
+                        ("model_id", (&ready.id).into()),
+                        ("error", e.to_string().into()),
+                    ],
                 );
             }
         }));

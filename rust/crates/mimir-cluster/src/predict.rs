@@ -7,7 +7,6 @@
 //! Answering with a model on a worker, and handing workers their models:
 //! `Predict` and `Warm` of internal/cluster/pool.go.
 
-use std::collections::HashMap;
 use std::future::{poll_fn, Future};
 use std::pin::{pin, Pin};
 use std::task::Poll;
@@ -15,6 +14,7 @@ use std::time::Instant;
 
 use kinetio::time::sleep_until;
 use mimir_api::mimir::v1 as pb;
+use mimir_trace::Span;
 use pb::link_request::Body as Reply;
 use pb::link_response::Body as Order;
 
@@ -34,8 +34,6 @@ pub struct Question<'a> {
     pub input_shape: &'a [i64],
     pub labels: &'a [String],
     pub input: &'a [f32],
-    /// The trace the call belongs to, as W3C trace headers.
-    pub trace: &'a HashMap<String, String>,
 }
 
 /// A worker's answer.
@@ -78,6 +76,27 @@ async fn by<T>(
     }
 }
 
+/// Ends the span of a task handed to a worker, naming the one that took it
+/// if one did.
+pub(crate) fn end<'a, T>(
+    mut span: Span,
+    ended: &'a Result<Option<T>, Failed>,
+    worker: impl FnOnce(&'a T) -> &'a str,
+) {
+    let worker = match ended {
+        Ok(None) => "",
+        Ok(Some(done)) => worker(done),
+        Err(failed) => failed.worker.as_str(),
+    };
+    span.set("mimir.ran_on_worker", !matches!(ended, Ok(None)));
+    if !worker.is_empty() {
+        span.set("mimir.worker", worker);
+    }
+    if let Err(failed) = ended {
+        span.broke(&failed.error);
+    }
+}
+
 impl Pool {
     /// Asks a worker the question, until `deadline`. `None` when no
     /// connected worker runs the architecture. `weights` reads the
@@ -87,6 +106,24 @@ impl Pool {
     /// more of another, when the model may run on any: a question changes
     /// nothing, so asking twice is safe.
     pub async fn predict(
+        &self,
+        question: &Question<'_>,
+        deadline: Instant,
+        weights: impl AsyncFn() -> Result<Vec<u8>, String>,
+    ) -> Result<Option<Answer>, Failed> {
+        let about = [
+            ("mimir.model_id", question.model_id.into()),
+            ("mimir.architecture", question.architecture.into()),
+        ];
+        let span = mimir_trace::start("worker predict", &about);
+        let asked = span
+            .around(self.ask_twice(question, deadline, weights))
+            .await;
+        end(span, &asked, |answer| &answer.worker);
+        asked
+    }
+
+    async fn ask_twice(
         &self,
         question: &Question<'_>,
         deadline: Instant,
@@ -232,7 +269,7 @@ fn predict_task(task_id: String, q: &Question<'_>) -> pb::PredictTask {
             shape: q.input_shape.to_vec(),
             values: q.input.to_vec(),
         }),
-        trace: q.trace.clone(),
+        trace: mimir_trace::inject(),
     }
 }
 

@@ -10,6 +10,7 @@
 //! when someone refreshes it. Each run learns from a version of it, the
 //! rows as they were when the run started, kept while a run needs them.
 
+use crate::log;
 use chrono::NaiveDate;
 use kakarot::{Error, Result};
 use mimir_store as tables;
@@ -220,7 +221,8 @@ impl Visits {
 }
 
 fn warn(what: &str, id: &str, e: &Error) {
-    eprintln!("mimir-server-rs: {what} {id}: {}", e.message);
+    let fields = [("forecast_id", id.into()), ("error", (&e.message).into())];
+    log::warn(what, if id.is_empty() { &fields[1..] } else { &fields });
 }
 
 #[cfg(test)]

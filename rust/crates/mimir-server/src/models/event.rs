@@ -8,6 +8,7 @@
 //! maps internal/api builds (keys sorted, HTML-safe strings, numbers and
 //! booleans as they are), and queued for the Go server's dispatcher.
 
+use crate::log;
 use chrono::{DateTime, SecondsFormat, Utc};
 use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
@@ -157,9 +158,9 @@ pub async fn emit_in(db: &AsyncPgDb, team: &str, event_type: &str, data: Vec<(&s
     let id = new_event_id();
     let body = payload(&id, event_type, Utc::now(), &Json::map(data));
     if let Err(e) = hooks::enqueue(db, team, &id, event_type, &body).await {
-        eprintln!(
-            "mimir-server-rs: webhook enqueue {event_type}: {:?}",
-            e.message
+        log::error(
+            "webhook enqueue",
+            &[("event", event_type.into()), ("error", (&e.message).into())],
         );
     }
 }

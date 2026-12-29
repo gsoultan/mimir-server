@@ -16,13 +16,14 @@ use std::time::Duration;
 use kinetio::future::{select, Either};
 use kinetio::time::{sleep, timeout, Sleep};
 use mimir_api::mimir::v1 as pb;
+use mimir_trace::Value;
 use pb::link_request::Body as Reply;
 use pb::link_response::Body as Order;
 
 use crate::error::{Error, Failed};
 use crate::event::Stop;
 use crate::pool::{Pool, Reserved, Slot, Want, Work};
-use crate::predict::together;
+use crate::predict::{end, together};
 
 /// How long workers told to stop a run have to say that they did.
 const GRACE: Duration = Duration::from_secs(30);
@@ -93,9 +94,23 @@ impl Pool {
     pub async fn train(
         &self,
         worker_id: &str,
-        mut task: pb::TrainTask,
+        task: pb::TrainTask,
         stop: &Stop,
         mut progress: impl FnMut(pb::TrainProgress),
+    ) -> Result<Option<Trained>, Failed> {
+        let span = mimir_trace::start("worker train", &about(&task));
+        let teaching = self.train_on(worker_id, task, stop, &mut progress);
+        let taught = span.around(teaching).await;
+        end(span, &taught, |trained| &trained.worker);
+        taught
+    }
+
+    async fn train_on(
+        &self,
+        worker_id: &str,
+        mut task: pb::TrainTask,
+        stop: &Stop,
+        progress: &mut impl FnMut(pb::TrainProgress),
     ) -> Result<Option<Trained>, Failed> {
         if too_big(&task) {
             return Ok(None);
@@ -112,9 +127,10 @@ impl Pool {
             return Ok(None);
         };
         task.task_id = slot.id();
-        let end = follow(&mut slot, task, stop, &mut progress).await;
+        task.trace = mimir_trace::inject();
+        let ended = follow(&mut slot, task, stop, progress).await;
         let worker = slot.worker.clone();
-        match end {
+        match ended {
             Ok(result) => Ok(Some(Trained { result, worker })),
             Err(error) => Err(Failed { worker, error }),
         }
@@ -134,7 +150,7 @@ impl Pool {
     pub async fn train_group(
         &self,
         split: Split,
-        task: pb::TrainTask,
+        mut task: pb::TrainTask,
         stop: &Stop,
         mut progress: impl FnMut(pb::TrainProgress),
     ) -> Result<Option<Trained>, Failed> {
@@ -157,11 +173,24 @@ impl Pool {
         }
         let names: Vec<&str> = members.iter().map(|m| m.worker.as_str()).collect();
         let worker = names.join(", ");
-        match Group::new(members).teach(task, stop, &mut progress).await {
+        let span = mimir_trace::start("worker train group", &about(&task));
+        task.trace = span.within(mimir_trace::inject);
+        let mut group = Group::new(members);
+        let taught = match span.around(group.teach(task, stop, &mut progress)).await {
             Ok(result) => Ok(Some(Trained { result, worker })),
             Err(error) => Err(Failed { worker, error }),
-        }
+        };
+        end(span, &taught, |trained| &trained.worker);
+        taught
     }
+}
+
+/// What a run's span says of it.
+fn about(task: &pb::TrainTask) -> [(&'static str, Value<'_>); 2] {
+    [
+        ("mimir.job_id", task.job_id.as_str().into()),
+        ("mimir.architecture", task.architecture.as_str().into()),
+    ]
 }
 
 /// Follows one worker's run to its end.

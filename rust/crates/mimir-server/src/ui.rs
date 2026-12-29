@@ -116,7 +116,10 @@ impl Ui {
         match self.read(&file).await {
             Ok(bytes) => response.body(bytes),
             Err(err) => {
-                eprintln!("ui: read {file}: {err}");
+                crate::log::error(
+                    "web app: read a file",
+                    &[("file", file.into()), ("error", err.to_string().into())],
+                );
                 text(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "500 Internal Server Error\n",

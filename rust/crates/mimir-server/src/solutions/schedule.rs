@@ -8,6 +8,7 @@
 //! solutionschedule.go): every hour, day or week at a time, or each time
 //! another solution of the team finishes.
 
+use crate::log;
 use chrono::{DateTime, Days, Duration, NaiveDateTime, NaiveTime, Timelike as _, Utc};
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
@@ -85,7 +86,10 @@ async fn begin(db: &AsyncPgDb, data: &str, id: &str) -> bool {
     match queue::start(db, data, id, None, BY_THE_CLOCK).await {
         Ok(_) => true,
         Err(Refused::Failed(e)) => {
-            eprintln!("solution {id}: scheduled run: {}", e.message);
+            log::error(
+                "solution: scheduled run",
+                &[("solution_id", id.into()), ("error", (&e.message).into())],
+            );
             false
         }
         Err(_) => false,

@@ -11,6 +11,7 @@
 //! the first question. What this process answers with itself, it loads
 //! itself ([`super::Around::load`]).
 
+use crate::log;
 use std::time::{Duration, Instant};
 
 use kinetio::time::timeout;
@@ -96,9 +97,15 @@ impl Workers {
         let (took, failed) = self.pool().warm(&handout, deadline, weights).await;
         let id = &m.id;
         if let Some(why) = failed {
-            eprintln!("warm: a worker couldn't load the model; it gets the weights with its first prediction model_id={id} error={why}");
+            log::warn(
+                "warm: a worker couldn't load the model; it gets the weights with its first prediction",
+                &[("model_id", id.into()), ("error", why.to_string().into())],
+            );
         } else if took > 0 {
-            eprintln!("warm: workers loaded the model model_id={id} workers={took}");
+            log::info(
+                "warm: workers loaded the model",
+                &[("model_id", id.into()), ("workers", took.into())],
+            );
         }
     }
 }

@@ -5,10 +5,10 @@
 // at the root of this repository.
 
 //! What goes around everything a core serves: each request gets its id, a
-//! line in the log and its place in the metrics, and one whose handler
-//! breaks gets an answer and leaves the others alone. The outer handlers of
-//! internal/server/server.go: `obs.RequestIDs`, `Metrics.HTTP`, `safe.HTTP`
-//! and `logRequests`.
+//! line in the log and its place in the metrics and in a trace, and one
+//! whose handler breaks gets an answer and leaves the others alone. The
+//! outer handlers of internal/server/server.go: `obs.RequestIDs`,
+//! `obs.TraceHTTP`, `Metrics.HTTP`, `safe.HTTP` and `logRequests`.
 
 use std::cell::Cell;
 use std::future::{poll_fn, Future};
@@ -21,12 +21,17 @@ use std::time::Instant;
 use kinetio_http::stream::{BodyReader, ResponseWriter};
 use kinetio_http::{HeaderList, Method, Request, Response, Service, StatusCode, Version};
 use kinetio_http_service::stream::{exchange, Transport};
+use mimir_trace::{Context, Span, PARENT, STATE};
 
 use super::{request_id, Metrics};
 use crate::background::caught;
 use crate::log;
+use crate::outbound::http::status_text;
 use crate::refusal::{self, Speaks, BROKE};
 use crate::sso::redirects;
+
+/// The header that names the trace a request was part of.
+const TRACED: &str = "traceresponse";
 
 /// What an answer nobody waited for counts as: the status connect-go gives
 /// a canceled call.
@@ -43,7 +48,7 @@ pub enum Watching {
     Nothing,
     /// An id and a log line: a server that isn't set up yet.
     Requests,
-    /// And the metrics.
+    /// And the metrics and the traces.
     Everything(Arc<Metrics>),
 }
 
@@ -61,14 +66,16 @@ impl<S> Watched<S> {
 
     /// Begins to watch a request; `None` when it isn't to be.
     fn see(&self, req: &Request<'_>) -> Option<Seen> {
-        let metrics = match &self.watching {
+        let id = request_id::of(req.header(request_id::HEADER));
+        let (metrics, span) = match &self.watching {
             Watching::Nothing => return None,
-            Watching::Requests => None,
-            Watching::Everything(metrics) => Some(metrics.clone()),
+            Watching::Requests => (None, Span::default()),
+            Watching::Everything(metrics) => (Some(metrics.clone()), span(req, &id)),
         };
         Some(Seen {
             metrics,
-            id: request_id::of(req.header(request_id::HEADER)),
+            span,
+            id,
             method: req.method(),
             path: req.path().to_owned(),
             version: req.version(),
@@ -83,6 +90,8 @@ impl<S> Watched<S> {
 /// so also when its caller went away part way.
 struct Seen {
     metrics: Option<Arc<Metrics>>,
+    /// Ends when all else is said of the request.
+    span: Span,
     id: Rc<str>,
     method: Method,
     path: String,
@@ -93,18 +102,56 @@ struct Seen {
     status: Cell<Option<StatusCode>>,
 }
 
+/// The span of a request, part of the caller's trace when it sent one.
+/// Without tracing, that trace still goes along to the workers the request
+/// reaches.
+fn span(req: &Request<'_>, id: &str) -> Span {
+    let caller = req.header(PARENT);
+    let caller = caller.and_then(|parent| Context::read(Some(parent), req.header(STATE)));
+    mimir_trace::serve(caller, || {
+        let (method, route) = (req.method().as_str(), route(req.path()));
+        let about = [
+            ("http.request.method", method.into()),
+            ("http.route", route.into()),
+            ("url.path", req.path().into()),
+            (
+                "user_agent.original",
+                req.header("user-agent").unwrap_or_default().into(),
+            ),
+            ("mimir.request_id", id.into()),
+        ];
+        (format!("{method} {route}"), about)
+    })
+}
+
 impl Seen {
     /// Does the handler's work; `None` when it broke. It takes the work
     /// pinned: a future that is passed on whole is kept once more by each
     /// that takes it, and a handler's is thousands of bytes.
     async fn working<T>(&self, work: Pin<&mut impl Future<Output = T>>) -> Option<T> {
         let what = format!("{} {}", self.method, self.path);
-        request_id::carrying(self.id.clone(), caught(&what, work)).await
+        let work = pin!(self.span.around(caught(&what, work)));
+        request_id::carrying(self.id.clone(), work).await
+    }
+
+    /// The headers that let a caller find the request again.
+    fn marks(&self) -> impl Iterator<Item = (&'static str, String)> {
+        let traced = self.span.context().map(|c| (TRACED, c.parent()));
+        [(request_id::HEADER, self.id.to_string())]
+            .into_iter()
+            .chain(traced)
     }
 
     fn mark(&self, headers: &mut HeaderList) {
-        // Only what fits a header is an id.
-        let _ = headers.insert(request_id::HEADER, self.id.to_string());
+        for (name, value) in self.marks() {
+            // Only what fits a header is an id.
+            let _ = headers.insert(name, value);
+        }
+    }
+
+    fn marked(&self, answer: Response) -> Response {
+        self.marks()
+            .fold(answer, |answer, (name, value)| answer.header(name, value))
     }
 }
 
@@ -116,22 +163,23 @@ impl Drop for Seen {
         if let Some(metrics) = &self.metrics {
             metrics.request(method, route(&self.path), status, took);
         }
+        self.span.set("http.response.status_code", status);
+        if status >= 500 {
+            self.span.fail(status_text(status));
+        }
         if status < 400 && QUIET.contains(&self.path.as_str()) {
             return;
         }
         let millis = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
-        request_id::within(&self.id, || {
-            log::info(
-                "request",
-                &[
-                    ("method", method.into()),
-                    ("path", self.path.as_str().into()),
-                    ("proto", proto(self.version).into()),
-                    ("status", status.into()),
-                    ("duration_ms", millis.into()),
-                ],
-            );
-        });
+        let fields = [
+            ("method", method.into()),
+            ("path", self.path.as_str().into()),
+            ("proto", proto(self.version).into()),
+            ("status", status.into()),
+            ("duration_ms", millis.into()),
+        ];
+        let say = || log::info("request", &fields);
+        self.span.within(|| request_id::within(&self.id, say));
     }
 }
 
@@ -173,7 +221,7 @@ impl<S: Service> Service for Watched<S> {
         let answer = seen.working(pin!(self.inner.call(req))).await;
         let answer = answer.unwrap_or_else(|| BROKE.answer(seen.speaks));
         seen.status.set(Some(answer.status_code()));
-        answer.header(request_id::HEADER, seen.id.to_string())
+        seen.marked(answer)
     }
 
     fn is_stream(&self, req: &Request<'_>) -> bool {
@@ -196,8 +244,7 @@ impl<S: Service> Service for Watched<S> {
         match response {
             Some(response) if seen.status.get().is_none() => {
                 seen.status.set(Some(BROKE.status));
-                let answer = BROKE.answer(seen.speaks);
-                let answer = answer.header(request_id::HEADER, seen.id.to_string());
+                let answer = seen.marked(BROKE.answer(seen.speaks));
                 refusal::send(answer, response).await;
             }
             // Too late for a status: breaking here as well has the

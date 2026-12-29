@@ -51,7 +51,6 @@ async fn ask(
         input_shape: &[2],
         labels: &[],
         input: &[1.0, 2.0],
-        trace: &HashMap::new(),
     };
     pool.predict(&q, soon(patience), async || Ok(b"weights".to_vec()))
         .await

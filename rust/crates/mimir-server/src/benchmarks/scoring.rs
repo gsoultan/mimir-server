@@ -11,6 +11,7 @@
 //! A score waits in memory for its turn, so those a stopped server left are
 //! marked as failed when it starts (`store::fail_unfinished`).
 
+use crate::log;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -152,9 +153,12 @@ impl Scoring {
             return;
         }
         if let Err(e) = self.queue_all(db, &j.dataset_id, &j.model_id).await {
-            eprintln!(
-                "benchmark: couldn't queue the scores of model_id={}: {}",
-                j.model_id, e.message
+            log::warn(
+                "benchmark: couldn't queue a score",
+                &[
+                    ("model_id", (&j.model_id).into()),
+                    ("error", (&e.message).into()),
+                ],
             );
         }
     }
@@ -189,7 +193,10 @@ impl Scoring {
         drop(kinetio::spawn(async move {
             let _turn = s.turns.take().await;
             if let Err(e) = s.run(&id, b, m).await {
-                eprintln!("benchmark: couldn't store a score id={id}: {}", e.message);
+                log::warn(
+                    "benchmark: couldn't store a score",
+                    &[("id", (&id).into()), ("error", (&e.message).into())],
+                );
             }
         }));
     }

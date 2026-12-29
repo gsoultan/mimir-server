@@ -23,6 +23,7 @@ mod stream;
 mod teach;
 mod work;
 
+use mimir_log as log;
 use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::future::Future;
@@ -400,7 +401,10 @@ fn check_address(config: &Config, pin: &str) -> Result<Option<ClientConfig>, Str
         if !config.insecure {
             return Err(format!("worker: {server} isn't encrypted; use https://, or allow it explicitly (-insecure) on a network you trust"));
         }
-        eprintln!("worker: connecting without encryption server={server:?}");
+        log::warn(
+            "worker: connecting without encryption",
+            &[("server", server.into())],
+        );
     }
     if pin.is_empty() {
         return Ok(None);
@@ -462,7 +466,7 @@ pub async fn run(config: Config, crew: Crew, stop: &Stop) -> Result<Why, String>
         let why = match select(pin!(stop.wait()), pin!(machine.idle(exit_when_idle))).await {
             Either::Left(why) => why,
             Either::Right(()) => {
-                eprintln!("worker: idle, stopping");
+                log::info("worker: idle, stopping", &[]);
                 Why::Idle
             }
         };
@@ -493,12 +497,18 @@ async fn stay_linked(machine: &Rc<Machine>, end: &Stop) -> Why {
             pause = PAUSE;
         }
         if ended.refused {
-            eprintln!("worker: the console refused this worker; check its token under Settings → Workers error={:?}", ended.why);
+            log::error(
+                "worker: the console refused this worker; check its token under Settings → Workers",
+                &[("error", ended.why.to_string().into())],
+            );
             pause = LONGEST_PAUSE;
         } else {
-            eprintln!(
-                "worker: link ended, reconnecting error={:?} in={pause:?}",
-                ended.why
+            log::warn(
+                "worker: link ended, reconnecting",
+                &[
+                    ("error", ended.why.to_string().into()),
+                    ("in", format!("{pause:?}").into()),
+                ],
             );
         }
         if let Ok(why) = timeout(pause, end.wait()).await {

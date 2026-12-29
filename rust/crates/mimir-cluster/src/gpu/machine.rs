@@ -93,29 +93,9 @@ impl Extras {
     /// environment names, when it names one.
     #[must_use]
     pub fn with_tracing(mut self) -> Extras {
-        const PLAIN: [&str; 5] = [
-            "OTEL_EXPORTER_OTLP_ENDPOINT",
-            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-            "OTEL_EXPORTER_OTLP_PROTOCOL",
-            "OTEL_TRACES_SAMPLER_ARG",
-            "OTEL_RESOURCE_ATTRIBUTES",
-        ];
-        const SECRET: [&str; 2] = [
-            "OTEL_EXPORTER_OTLP_HEADERS",
-            "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
-        ];
-        let set = |names: &[&str]| -> Env {
-            names
-                .iter()
-                .filter_map(|n| Some(((*n).to_owned(), std::env::var(n).ok()?)))
-                .filter(|(_, v)| !v.is_empty())
-                .collect()
-        };
-        let plain = set(&PLAIN);
-        if plain.keys().any(|k| k.ends_with("_ENDPOINT")) {
-            self.env.extend(plain);
-            self.secrets.extend(set(&SECRET));
-        }
+        let [env, secrets] = mimir_trace::for_machines();
+        self.env.extend(env);
+        self.secrets.extend(secrets);
         self
     }
 }

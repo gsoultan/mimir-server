@@ -9,13 +9,13 @@
 //! people run by hand. Only the fields differ from line to line, so what
 //! reads the Go server's logs reads these.
 
+pub mod request_id;
+
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{Local, SecondsFormat};
-
-use crate::obs::request_id;
 
 /// How much a line matters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,15 +124,20 @@ pub fn error(msg: &str, fields: Fields<'_>) {
     log(Level::Error, msg, fields);
 }
 
-/// Writes one line, with the id of the request being worked on if there is
-/// one. A full or closed standard error loses the line, never the server.
+/// Writes one line, with the id of the request being worked on and its
+/// place in a trace, if it has them. A full or closed standard error loses
+/// the line, never the server.
 pub fn log(level: Level, msg: &str, fields: Fields<'_>) {
     let text = TEXT.load(Ordering::Relaxed);
-    let line = match request_id::current() {
-        None => line(level, msg, fields, text),
-        Some(id) => {
+    let line = match (request_id::current(), mimir_trace::current()) {
+        (None, None) => line(level, msg, fields, text),
+        (id, place) => {
             let mut fields = fields.to_vec();
-            fields.push(("request_id", Value::from(&*id)));
+            fields.extend(id.map(|id| ("request_id", Value::from(&*id))));
+            if let Some(place) = place {
+                fields.push(("trace_id", place.trace_id().into()));
+                fields.push(("span_id", place.span_id().into()));
+            }
             line(level, msg, &fields, text)
         }
     };

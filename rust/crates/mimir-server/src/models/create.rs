@@ -14,6 +14,7 @@
 //! ([`Intake`]), so uploads take at most the largest file the server takes,
 //! plus those still inside their messages.
 
+use crate::log;
 use std::path::Path;
 
 use kakarot::Error;
@@ -130,7 +131,10 @@ fn parameters(
         }
         if !kind.custom {
             mimir_runtime::build(kind, &built_in(kind), b).map_err(|e| {
-                eprintln!("weights rejected architecture={} error={e}", kind.name);
+                log::info(
+                    "weights rejected",
+                    &[("architecture", (&kind.name).into()), ("error", e.to_string().into())],
+                );
                 Refused::Say(format!("This file doesn't fit the \"{}\" model type. Check that you picked the kind of model the file was saved from.", kind.title))
             })?;
         }
@@ -209,9 +213,13 @@ fn whole(data: &str, rules: &Rules, source: Source) -> Result<Taken, Refused> {
         None => settled(&file, &map)?,
     };
     let spec = runs(kind, map).map_err(|e| {
-        eprintln!(
-            "model file rejected architecture={} format={from} error={e}",
-            kind.name
+        log::info(
+            "model file rejected",
+            &[
+                ("architecture", (&kind.name).into()),
+                ("format", from.to_string().into()),
+                ("error", e.to_string().into()),
+            ],
         );
         Refused::Say(format!(
             "This {} can't run here: {}.",
@@ -247,7 +255,13 @@ fn to_mim(
 fn not_converted(path: &Path, e: &mimir_runtime::Error) -> Refused {
     let from = first_bytes(path).ok().and_then(|b| convert::detect(&b));
     let format = from.map_or("", Format::name);
-    eprintln!("model file not converted format={format} error={e}");
+    log::info(
+        "model file not converted",
+        &[
+            ("format", format.to_string().into()),
+            ("error", e.to_string().into()),
+        ],
+    );
     match e {
         mimir_runtime::Error::Unsupported(why) => Refused::Say(format!(
             "This {} can't be used here: {why}.",

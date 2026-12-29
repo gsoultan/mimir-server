@@ -7,6 +7,7 @@
 //! The account repository: internal/store's access.go and teams.go reads
 //! and writes for the calls served here, on stormbreaker's async API.
 
+use crate::log;
 use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, DurationRound, Utc};
@@ -201,13 +202,13 @@ pub async fn lookup_session(
     if t >= row.expire_time || (!row.pending && t - row.last_seen > SESSION_IDLE) {
         // Best effort, as in Go: the session is over either way.
         if let Err(e) = row.delete_async(db).await {
-            eprintln!("mimir-server-rs: end session: {e}");
+            log::warn("session: end", &[("error", e.to_string().into())]);
         }
         return Ok(Lookup::Missing);
     }
     if row.agent_hash != agent_hash(device) {
         if let Err(e) = row.delete_async(db).await {
-            eprintln!("mimir-server-rs: end session: {e}");
+            log::warn("session: end", &[("error", e.to_string().into())]);
         }
         return Ok(Lookup::WrongDevice);
     }
@@ -217,7 +218,7 @@ pub async fn lookup_session(
             .update_columns_async(db, &[tables::Session::LAST_SEEN.any()])
             .await
         {
-            eprintln!("mimir-server-rs: session last seen: {e}");
+            log::warn("session: last seen", &[("error", e.to_string().into())]);
         }
     }
     let session = session_of(&row);
@@ -244,7 +245,7 @@ pub async fn key_user(db: &AsyncPgDb, secret_hash: &str) -> Result<Option<(ApiKe
             .update_columns_async(db, &[tables::ApiKey::LAST_USED.any()])
             .await
         {
-            eprintln!("mimir-server-rs: key last used: {e}");
+            log::warn("API key: last used", &[("error", e.to_string().into())]);
         }
     }
     let mut key = key_of(row);

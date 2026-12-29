@@ -10,6 +10,7 @@
 //! One of a database this server doesn't read goes to the Go server, as
 //! does teaching where this server has no queue for its runs.
 
+use crate::log;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -574,9 +575,9 @@ impl Visits {
             .await;
         for id in models {
             if let Err(e) = self.drop_forecast_model(&db, p, &id).await {
-                eprintln!(
-                    "mimir-server-rs: visit forecast: delete model {id}: {}",
-                    e.message
+                log::warn(
+                    "visit forecast: delete model",
+                    &[("model_id", (&id).into()), ("error", (&e.message).into())],
                 );
             }
         }

@@ -35,7 +35,7 @@ pub mod gpu;
 pub mod health;
 pub mod limiter;
 pub mod limits;
-pub mod log;
+pub use mimir_log as log;
 pub mod mailaddr;
 pub mod mcp;
 pub mod memguard;

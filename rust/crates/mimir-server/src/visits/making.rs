@@ -9,6 +9,7 @@
 //! hundred customers at a time; the tables and the days are worked
 //! through on other threads.
 
+use crate::log;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -136,7 +137,10 @@ impl<'a> Progress<'a> {
         }
         let count = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
         if let Err(e) = plan_store::progress(&db, id, stage, count(done), count(total)).await {
-            eprintln!("mimir-server-rs: visit plan {id}: progress: {}", e.message);
+            log::warn(
+                "visit plan: progress",
+                &[("plan_id", id.into()), ("error", (&e.message).into())],
+            );
         }
         Ok(())
     }

@@ -7,6 +7,7 @@
 //! The account calls served here, answered as internal/api's access.go,
 //! security.go and teams.go answer them.
 
+use crate::log;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -535,7 +536,10 @@ impl Accounts {
             if let Err(e) =
                 store::delete_session(&db, &auth::hash_token(&from.any_session_token)).await
             {
-                eprintln!("mimir-server-rs: end old session: {e:?}");
+                log::warn(
+                    "session: end the old one",
+                    &[("error", (&e.message).into())],
+                );
             }
         }
         if u.two_factor {
@@ -738,7 +742,10 @@ impl Accounts {
         let from = auth::caller(&ctx);
         if let Err(e) = store::delete_session(&db, &auth::hash_token(&from.any_session_token)).await
         {
-            eprintln!("mimir-server-rs: end pending session: {e:?}");
+            log::warn(
+                "session: end the pending one",
+                &[("error", (&e.message).into())],
+            );
         }
         let session = self.sign_in_as(&ctx, &db, u, false).await?;
         let mut user = self.user_with_team(&db, u).await?;
@@ -810,7 +817,10 @@ impl Accounts {
         let db = self.db().await?;
         store::enable_totp(&db, &p.user.id, &session.id, &hashes).await?;
         if let Err(e) = store::use_totp_step(&db, &p.user.id, step).await {
-            eprintln!("mimir-server-rs: totp step: {e:?}");
+            log::warn(
+                "two-factor: keep the step",
+                &[("error", (&e.message).into())],
+            );
         }
         self.audit(p, "user.two_factor_on", &p.user.email, "").await;
         Ok(pb::EnableTwoFactorResponse {

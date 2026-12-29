@@ -9,6 +9,7 @@
 //! Reading and writing go on side by side, so a large model on its way to
 //! a worker doesn't keep its heartbeats from being heard.
 
+use mimir_log as log;
 use std::pin::pin;
 use std::time::Duration;
 
@@ -103,23 +104,29 @@ impl Pool {
             tasks: join.worker.tasks.clone(),
         });
         outgoing.send(&order(welcome)).await?;
-        let who = format!(
-            "worker={:?} addr={:?} security={:?}",
-            join.worker.name, join.addr, join.security
-        );
-        eprintln!(
-            "worker: connected {who} device={:?} architectures={} trains={} training_only={} tasks={:?}",
-            hello.device,
-            hello.architectures.len(),
-            hello.trains,
-            hello.training_only,
-            join.worker.tasks
-        );
+        let mut fields: Vec<(&str, log::Value)> = vec![
+            ("worker", (&join.worker.name).into()),
+            ("addr", join.addr.to_string().into()),
+            ("security", (&join.security).into()),
+        ];
+        let who = fields.clone();
+        fields.extend([
+            ("device", (&hello.device).into()),
+            ("architectures", hello.architectures.len().into()),
+            ("trains", hello.trains.into()),
+            ("training_only", hello.training_only.into()),
+            ("tasks", (&join.worker.tasks).into()),
+        ]);
+        log::info("worker: connected", &fields);
         let ended = self.run(incoming, outgoing, join, hello, hooks).await;
-        match &ended {
-            Ok(()) => eprintln!("worker: disconnected {who}"),
-            Err(why) => eprintln!("worker: disconnected {who} error={:?}", why.message()),
-        }
+        fields = who;
+        fields.extend(
+            ended
+                .as_ref()
+                .err()
+                .map(|why| ("error", why.message().into())),
+        );
+        log::info("worker: disconnected", &fields);
         ended
     }
 
@@ -186,9 +193,13 @@ async fn greet(
         hello.capacity = DEFAULT_CAPACITY;
     }
     if let Err(why) = challenge(incoming, outgoing, &hello).await {
-        eprintln!(
-            "worker: refused worker={:?} addr={:?} error={why:?}",
-            join.worker.name, join.addr
+        log::warn(
+            "worker: refused",
+            &[
+                ("worker", (&join.worker.name).into()),
+                ("addr", join.addr.to_string().into()),
+                ("error", format!("{why:?}").into()),
+            ],
         );
         return Err(Status::permission_denied(BAD_PROOF));
     }

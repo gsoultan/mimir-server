@@ -12,6 +12,7 @@
 //! part of the server that isn't given ([`Partners`]) stays with the Go
 //! server.
 
+use crate::log;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -738,9 +739,12 @@ impl Visits {
             return fc;
         }
         if let Err(e) = store::set_forecast_models(db, &fc.id, &c.model_id, &a.model_id).await {
-            eprintln!(
-                "mimir-server-rs: visit forecast {}: set models: {}",
-                fc.id, e.message
+            log::warn(
+                "visit forecast: set models",
+                &[
+                    ("forecast_id", (&fc.id).into()),
+                    ("error", (&e.message).into()),
+                ],
             );
             return fc;
         }
@@ -786,9 +790,12 @@ impl Visits {
             o.insert("teachings".into(), Value::Array(teachings));
         }
         if let Err(e) = store::set_forecast_proof(db, &fc.id, proof).await {
-            eprintln!(
-                "mimir-server-rs: visit forecast {}: note teaching: {}",
-                fc.id, e.message
+            log::warn(
+                "visit forecast: note teaching",
+                &[
+                    ("forecast_id", (&fc.id).into()),
+                    ("error", (&e.message).into()),
+                ],
             );
         }
     }

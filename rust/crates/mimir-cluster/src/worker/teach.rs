@@ -173,14 +173,23 @@ pub(super) fn stopped(why: Why) -> pb::TrainResult {
 }
 
 impl Link {
-    /// Teaches a model, and says how it ended.
+    /// Teaches a model, as part of the server's run, and says how it ended.
     pub async fn train(self: &Rc<Self>, task: pb::TrainTask, stop: &Stop) {
+        let about = [
+            ("mimir.job_id", (&task.job_id).into()),
+            ("mimir.architecture", (&task.architecture).into()),
+            ("mimir.group_rank", task.group_rank.into()),
+            ("mimir.group_size", task.group_size.into()),
+        ];
+        let place = mimir_trace::extract(&task.trace);
+        let mut span = mimir_trace::start_in(place, "train on worker", &about);
         let task_id = task.task_id.clone();
-        let result = self.teach(task, stop).await;
+        let result = span.around(self.teach(task, stop)).await;
         let result = result.unwrap_or_else(|error| pb::TrainResult {
             error,
             ..pb::TrainResult::default()
         });
+        span.fail(&result.error);
         self.say(Say::TrainResult(pb::TrainResult { task_id, ..result }))
             .await;
     }

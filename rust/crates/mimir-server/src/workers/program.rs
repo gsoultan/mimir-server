@@ -12,6 +12,7 @@
 //! however large the program is. It is always sent whole: the machines
 //! fetch it with curl, which asks for no parts.
 
+use crate::log;
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -129,7 +130,10 @@ impl<L> Before<L> {
         match send(&program.file, &mut to).await {
             Ok(()) => to.finish(None),
             // Left unfinished, so the machine sees that it isn't whole.
-            Err(why) => eprintln!("workers: handing out the program: {why}"),
+            Err(why) => log::warn(
+                "workers: handing out the program",
+                &[("error", why.to_string().into())],
+            ),
         }
     }
 }

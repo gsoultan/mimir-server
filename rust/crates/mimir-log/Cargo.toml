@@ -1,0 +1,20 @@
+[package]
+name = "mimir-log"
+description = "Log lines of mimir-server and its workers, each with the request it belongs to"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+mimir-trace.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+chrono.workspace = true
+serde_json = "1"
+
+[dev-dependencies]
+kinetio.workspace = true
+
+[lints]
+workspace = true

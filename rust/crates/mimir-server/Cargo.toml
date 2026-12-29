@@ -34,6 +34,8 @@ mimir-cluster.workspace = true
 # Models packed to run on their own: what the pack's program reads.
 mimir-device.workspace = true
 mimir-one.workspace = true
+mimir-trace.workspace = true
+mimir-log.workspace = true
 mimir-visits.workspace = true
 mimir-docs.workspace = true
 mimir-api = { path = "../mimir-api" }

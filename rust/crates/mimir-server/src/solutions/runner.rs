@@ -9,6 +9,7 @@
 //! those into the result its team downloads, and notes where each id's
 //! rows are in it, for apps that look them up.
 
+use crate::log;
 use std::collections::HashMap;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -65,7 +66,7 @@ pub async fn serve(shared: Shared, stop: Stop) {
                 let queue = shared.solutions.clone();
                 return run(core.solutions(), runs, queue, stop, LOOK).await;
             }
-            Some(Err(e)) => eprintln!("solution: {}", e.message),
+            Some(Err(e)) => log::error("solution: database", &[("error", (&e.message).into())]),
             None => return,
         }
         if !again.beat(&stop).await {
@@ -91,11 +92,11 @@ pub async fn run(solutions: Solutions, runs: Runs, queue: Queue, stop: Stop, eve
         if looked.is_none_or(|t| t.elapsed() >= SCHEDULES) {
             looked = Some(Instant::now());
             if let Err(e) = runner.start_due().await {
-                eprintln!("solution: schedules: {}", e.message);
+                log::error("solution: schedules", &[("error", (&e.message).into())]);
             }
         }
         if let Err(e) = runner.run_waiting().await {
-            eprintln!("solution: {}", e.message);
+            log::error("solution: claim", &[("error", (&e.message).into())]);
         }
         if !runner.queue.wait(&mut every, &runner.stop).await {
             return;
@@ -111,7 +112,7 @@ struct Runner {
 }
 
 fn not_written(e: &dyn std::fmt::Display) -> String {
-    eprintln!("solution: results file: {e}");
+    log::error("solution: results file", &[("error", e.to_string().into())]);
     NOT_WRITTEN.into()
 }
 
@@ -138,12 +139,13 @@ impl Runner {
         let began = Instant::now();
         let (id, data) = (&run.id, &self.runs.data);
         let what = format!("solution run {id}");
+        let of = || ("run_id", log::Value::from(id));
         let secrets = self.runs.secrets.as_ref();
         let ended = match store::get(db, secrets, &run.solution_id).await {
             // Deleted meanwhile; its runs went with it.
             Ok(None) => return,
             Err(e) => {
-                eprintln!("{what}: {}", e.message);
+                log::error("solution: read", &[of(), ("error", (&e.message).into())]);
                 (None, Err(BROKE.to_owned()))
             }
             Ok(Some(sol)) => {
@@ -158,14 +160,17 @@ impl Runner {
         let (sol, mut ended) = ended;
         if ended.is_ok() {
             if let Err(e) = place(data, run).await {
-                eprintln!("{what}: keep results: {e}");
+                log::error(
+                    "solution: keep results",
+                    &[of(), ("error", e.to_string().into())],
+                );
                 ended = Err("The results couldn't be kept.".into());
             }
         }
         let finished = queue::finish(db, data, run, &ended).await;
         remove_parts(data, run).await;
         if let Err(e) = &finished {
-            eprintln!("{what}: finish: {}", e.message);
+            log::error("solution: finish", &[of(), ("error", (&e.message).into())]);
         }
         if !matches!(finished, Ok(true)) {
             // Cancelled meanwhile: what it made goes.
@@ -179,8 +184,23 @@ impl Runner {
             remove(&store::input_path(data, run)).await;
         }
         match &ended {
-            Ok(r) => eprintln!("{what} finished: {} rows in {:?}", r.rows, began.elapsed()),
-            Err(why) => eprintln!("{what} failed: {why}"),
+            Ok(r) => log::info(
+                "solution finished",
+                &[
+                    ("solution_id", (&run.solution_id).into()),
+                    of(),
+                    ("rows", r.rows.into()),
+                    ("took", format!("{:?}", began.elapsed()).into()),
+                ],
+            ),
+            Err(why) => log::warn(
+                "solution failed",
+                &[
+                    ("solution_id", (&run.solution_id).into()),
+                    of(),
+                    ("error", why.into()),
+                ],
+            ),
         }
         let Some(sol) = sol else {
             return;
@@ -189,7 +209,13 @@ impl Runner {
         if ended.is_ok() {
             let after = schedule::run_after(db, data, sol.team(), &sol.row.id).await;
             if let Err(e) = after {
-                eprintln!("solution {}: those after it: {}", sol.row.id, e.message);
+                log::error(
+                    "solution: run after",
+                    &[
+                        ("solution_id", (&sol.row.id).into()),
+                        ("error", (&e.message).into()),
+                    ],
+                );
             }
         }
     }
@@ -382,7 +408,10 @@ impl Going<'_> {
         }
         let written = queue::progress(self.db, self.run, self.total, done, self.made.failed).await;
         if let Err(e) = written {
-            eprintln!("solution run {}: progress: {}", self.run, e.message);
+            log::warn(
+                "solution: progress",
+                &[("run_id", self.run.into()), ("error", (&e.message).into())],
+            );
         }
         Ok(())
     }

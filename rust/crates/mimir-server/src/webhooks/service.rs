@@ -6,6 +6,7 @@
 
 //! `WebhookService`, answered as internal/api's webhooks.go answers it.
 
+use crate::log;
 use std::rc::Rc;
 
 use chrono::Utc;
@@ -290,9 +291,9 @@ pub async fn emit_in(db: &AsyncPgDb, team: &str, event_type: &str, data: &Json) 
     let id = new_event_id();
     let body = payload(&id, event_type, Utc::now(), data);
     if let Err(e) = store::enqueue(db, team, &id, event_type, &body).await {
-        eprintln!(
-            "mimir-server-rs: webhook enqueue {event_type}: {:?}",
-            e.message
+        log::error(
+            "webhook enqueue",
+            &[("event", event_type.into()), ("error", (&e.message).into())],
         );
     }
 }

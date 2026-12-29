@@ -6,6 +6,7 @@
 
 //! Answering questions and loading models, on threads of their own.
 
+use mimir_log as log;
 use std::any::Any;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
@@ -30,7 +31,10 @@ pub(super) async fn aside<T: Send + 'static>(
     let ran = kinetio::spawn_blocking(move || catch_unwind(AssertUnwindSafe(work))).await;
     ran.unwrap_or_else(|panic| {
         let panic = said(panic.as_ref());
-        eprintln!("worker: panic recovered; the worker carries on in={what:?} panic={panic:?}");
+        log::error(
+            "worker: panic recovered; the worker carries on",
+            &[("in", (&what).into()), ("panic", panic.to_string().into())],
+        );
         Err(format!(
             "the worker hit an internal error in {what}: {panic}"
         ))
@@ -61,10 +65,24 @@ fn tensor(values: Vec<f32>) -> Option<pb::Tensor> {
 }
 
 impl Link {
-    /// Answers a question, or asks for the model it needs.
+    /// Answers a question, or asks for the model it needs, as part of the
+    /// request the server is answering.
     pub async fn predict(&self, task: pb::PredictTask) {
+        let about = [
+            ("mimir.model_id", (&task.model_id).into()),
+            ("mimir.architecture", (&task.architecture).into()),
+            ("mimir.weights_sent", (!task.weights.is_empty()).into()),
+        ];
+        let place = mimir_trace::extract(&task.trace);
+        let mut span = mimir_trace::start_in(place, "predict on worker", &about);
+        let result = span.around(self.predicted(task)).await;
+        span.fail(&result.error);
+        self.say(Say::PredictResult(result)).await;
+    }
+
+    async fn predicted(&self, task: pb::PredictTask) -> pb::PredictResult {
         let task_id = task.task_id.clone();
-        let result = match self.answer(task).await {
+        match self.answer(task).await {
             Ok(prediction) => pb::PredictResult {
                 task_id,
                 output: tensor(prediction.output),
@@ -81,8 +99,7 @@ impl Link {
                 error,
                 ..pb::PredictResult::default()
             },
-        };
-        self.say(Say::PredictResult(result)).await;
+        }
     }
 
     async fn answer(&self, task: pb::PredictTask) -> Result<super::Prediction, Unanswered> {
