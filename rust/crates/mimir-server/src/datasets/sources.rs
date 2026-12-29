@@ -197,7 +197,7 @@ impl Datasets {
     /// Go's `useConnection`: the driver and DSN of the saved connection a
     /// request names, or the connection as the request gives it, and the
     /// saved one's id.
-    pub(super) async fn use_connection(
+    pub(crate) async fn use_connection(
         &self,
         p: &Principal,
         conn: Option<&pb::Connection>,
@@ -228,7 +228,7 @@ impl Datasets {
     /// Go's `fetchUpTo`: a query read for a dataset, up to `limit` rows,
     /// never from the server's own database or files. PostgreSQL, MySQL and
     /// web APIs are read here; the rest by the Go server.
-    pub(super) async fn fetch(
+    pub(crate) async fn fetch(
         &self,
         ctx: &Ctx,
         conn: &pb::Connection,
