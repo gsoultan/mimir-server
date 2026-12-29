@@ -8,6 +8,9 @@
 //! find by words (internal/api's documents.go and collection_media.go,
 //! internal/store's documents.go).
 
+pub mod index;
+mod lexemes;
 pub mod mime;
 pub mod service;
 pub mod store;
+mod words;
