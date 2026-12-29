@@ -119,6 +119,10 @@ a backup before you update; going back to a Go version means restoring it.
 - Refusals carry a `google.rpc.ErrorInfo` detail besides the code and message.
   Messages that come from a database driver or a file reader have its own
   words.
+- In the connection string of a database people read from, a setting the driver
+  can't follow (`passfile`, certificate revocation lists, `gssencmode=require`, a
+  named MySQL TLS setup) is refused by its name. `~/.pgpass`, `PGPASSFILE` and
+  `PGSERVICE` aren't read, and text is always UTF-8.
 - The database size in Settings is PostgreSQL's estimate, which is 75 to 90% of
   the exact size.
 - On Windows, `-addr :8080` listens on IPv4 only.
