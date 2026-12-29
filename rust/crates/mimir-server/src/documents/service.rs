@@ -44,11 +44,11 @@ const MAX_INSTRUCTIONS: usize = 8000;
 const MAX_THUMBNAILS: usize = 100;
 
 /// What a model answers, as package arch names it.
-const WRITTEN: &str = "text";
-const EMBEDDINGS: &str = "embeddings";
-const RELEVANCE: &str = "relevance";
-const TRANSCRIPT: &str = "transcript";
-const MATCHES: &str = "matches";
+pub(super) const WRITTEN: &str = "text";
+pub(super) const EMBEDDINGS: &str = "embeddings";
+pub(super) const RELEVANCE: &str = "relevance";
+pub(super) const TRANSCRIPT: &str = "transcript";
+pub(super) const MATCHES: &str = "matches";
 
 /// What the document calls read from.
 #[derive(Clone)]

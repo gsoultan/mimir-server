@@ -320,8 +320,9 @@ pub struct Read {
     pub end: f64,
 }
 
-/// Ends a document being read: with its passages, or failed with why. A
-/// document deleted meanwhile is not an error. Go's `FinishDocument`.
+/// Ends a document being read: with its passages, which replace any it had,
+/// or failed with why. A document deleted meanwhile is not an error. Go's
+/// `FinishDocument`.
 pub async fn finish_document(
     db: &AsyncPgDb,
     id: &str,
@@ -360,6 +361,10 @@ async fn insert_passages(
     d: &tables::Document,
     passages: Vec<Read>,
 ) -> stormbreaker::Result<()> {
+    tables::Passage::query()
+        .filter(tables::Passage::DOCUMENT_ID.eq(d.id.clone()))
+        .delete_async(tx)
+        .await?;
     let time = now();
     let mut rows = passages
         .into_iter()
@@ -396,12 +401,17 @@ pub async fn count_passages(db: &AsyncPgDb, collection: &str) -> Result<u64, Err
     Ok(u64::try_from(n).unwrap_or(0))
 }
 
-/// Queues again the documents a previous process left half read. Go's
+/// Queues again documents that read as being read: those with these ids, or
+/// all that a previous process left half read. Go's
 /// `ResetRunningDocuments`.
-pub async fn reset_running_documents(db: &AsyncPgDb) -> Result<(), Error> {
-    tables::Document::query()
-        .filter(tables::Document::STATUS.eq(RUNNING))
-        .update_async(db, vec![tables::Document::STATUS.set(QUEUED)])
+pub async fn reset_running_documents(db: &AsyncPgDb, ids: Option<&[String]>) -> Result<(), Error> {
+    type D = tables::Document;
+    let mut running = D::query().filter(D::STATUS.eq(RUNNING));
+    if let Some(ids) = ids {
+        running = running.filter(D::ID.is_in(ids.iter().cloned()));
+    }
+    running
+        .update_async(db, vec![D::STATUS.set(QUEUED)])
         .await
         .map(|_| ())
         .map_err(db_err("reset running documents"))
