@@ -229,7 +229,11 @@ impl Benchmarks {
             .await
             .map_err(|e| internal("read dataset", e))?;
         let (rows, n) = if !req.csv.is_empty() {
-            test_rows(plain_rows(&req.csv, &d), &table, &d.target).map_err(invalid)?
+            let (up, d) = (req.csv, d.clone());
+            let checked = files::work(up.len() + table.len(), move || {
+                test_rows(plain_rows(&up, &d), &table, &d.target)
+            });
+            checked.await.map_err(invalid)?
         } else {
             let mut share = req.share;
             if share == 0.0 {
