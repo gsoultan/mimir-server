@@ -258,6 +258,10 @@ fn not_json(why: impl std::fmt::Display) -> Refused {
 }
 
 fn parse<T: DeserializeOwned>(sent: &str) -> Result<T, Refused> {
+    // serde fills a struct from a list too; no request is one.
+    if sent.trim_start().starts_with('[') {
+        return Err(not_json("a list isn't a request"));
+    }
     serde_json::from_str(sent).map_err(not_json)
 }
 

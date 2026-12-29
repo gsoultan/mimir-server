@@ -1015,6 +1015,7 @@ fn an_answer_comes_in_pieces_and_is_what_the_model_says_of_the_sources() {
 #[test]
 fn apps_that_speak_the_openai_api_ask_a_collection_by_its_name() {
     let Some(b) = bench(None) else { return };
+    let _one = serial();
     let _reader = Reader::start(&b.url);
     let m = b.model("Tiny Llama", "language-model", &llama(4096));
     let shop = b.collection(json!({"name": "Shop help", "embeddingModelId": m.id}));
