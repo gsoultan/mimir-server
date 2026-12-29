@@ -167,7 +167,7 @@ impl Shared {
             meter: Meter::new(),
             answers: Answers::new(),
             uploads: Uploads::new(&cfg.data, megabytes(cfg.max_model_mb)),
-            together: Arc::default(),
+            together: Arc::new(predict::Together::new(&cfg.helper_models)),
             data: cfg.data.clone(),
         }
     }
@@ -265,6 +265,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let training = trained.training_service(guard);
     let asks = Asks::new(c);
     let asked = asks.service(guard);
+    let media = asks.media_service(guard);
     let fleet = Workers::new(
         s.machines.clone(),
         db.clone(),
@@ -306,6 +307,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     if s.alone() {
         served.extend(workers::paths(&links));
         served.extend(predict::paths(&asked));
+        served.extend(predict::paths(&media));
     }
 
     // Each set reads messages up to Go's limit for its services.
@@ -337,6 +339,10 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let documents = Routes::new()
         .max_message_size(limits::DOCUMENTS)
         .add_service(docs);
+    let media = Routes::new()
+        .max_message_size(limits::MEDIA)
+        .add_service(media);
+    let small = limits::Split::new(&limits::MEDIA_SERVICES, media, small);
     let local = limits::Split::new(
         &limits::LARGE_SERVICES,
         large,
