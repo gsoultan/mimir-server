@@ -171,6 +171,7 @@ pub fn job_status(s: i32) -> mimir_api::mimir::v1::JobStatus {
 pub const JOB_QUEUED: i32 = 1;
 pub const JOB_RUNNING: i32 = 2;
 pub const JOB_SUCCEEDED: i32 = 3;
+pub const JOB_FAILED: i32 = 4;
 pub const JOB_CANCELLED: i32 = 5;
 
 /// The signed-in caller.
