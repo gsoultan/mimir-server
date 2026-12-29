@@ -21,6 +21,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 use tables::Dataset;
 
+use super::archives::is_archive;
 use super::fixes::write_file_atomic;
 use super::store::{self, Delete};
 use crate::accounts::store::new_id;
@@ -38,6 +39,16 @@ pub fn now() -> DateTime<Utc> {
 /// Where a table's CSV is kept. Go's `DatasetPath`.
 pub fn table_path(data: &str, id: &str) -> PathBuf {
     Path::new(data).join("datasets").join(format!("{id}.csv"))
+}
+
+/// Where a dataset's examples are kept: a table's CSV, or the ZIP of photos
+/// or sounds. Go's `datasetFile`.
+pub fn file_path(data: &str, d: &Dataset) -> PathBuf {
+    if is_archive(d.kind) {
+        let dir = Path::new(data).join("datasets");
+        return dir.join(format!("{}.zip", d.id));
+    }
+    table_path(data, &d.id)
 }
 
 /// A dataset row with nothing in it yet but its kind, as Go's zero
@@ -71,9 +82,8 @@ pub fn blank(kind: i32) -> Dataset {
     }
 }
 
-/// Writes a table's CSV whole, in place of the one before.
-async fn write(data: &str, id: &str, csv: Vec<u8>) -> Result<(), Error> {
-    let path = table_path(data, id);
+/// Writes a dataset's file whole, in place of the one before.
+async fn write(path: PathBuf, file: Vec<u8>) -> Result<(), Error> {
     files::aside(move || {
         if let Some(dir) = path.parent() {
             std::fs::DirBuilder::new()
@@ -81,14 +91,14 @@ async fn write(data: &str, id: &str, csv: Vec<u8>) -> Result<(), Error> {
                 .mode(0o750)
                 .create(dir)?;
         }
-        write_file_atomic(&path, &csv)
+        write_file_atomic(&path, &file)
     })
     .await
     .map_err(|e: std::io::Error| internal("write dataset", e))
 }
 
-fn size(csv: &[u8]) -> i64 {
-    i64::try_from(csv.len()).unwrap_or(i64::MAX)
+fn size(file: &[u8]) -> i64 {
+    i64::try_from(file.len()).unwrap_or(i64::MAX)
 }
 
 /// Keeps `d` under a new id, its CSV first. Go's `CreateDataset` for rows
@@ -103,13 +113,13 @@ pub async fn insert(
     put(db, data, d, csv).await
 }
 
-/// Keeps `d`, a new dataset, under the id it has, its CSV first. One read
+/// Keeps `d`, a new dataset, under the id it has, its file first. One read
 /// from somewhere, or built from a history, says when its rows were read.
 pub async fn put(
     db: &AsyncPgDb,
     data: &str,
     d: &mut Dataset,
-    csv: Option<Vec<u8>>,
+    file: Option<Vec<u8>>,
 ) -> Result<(), Error> {
     d.create_time = now();
     if d.team_id.as_deref().is_none_or(str::is_empty) {
@@ -118,12 +128,12 @@ pub async fn put(
     if !d.driver.is_empty() || !d.forecast_id.is_empty() {
         d.refresh_time.get_or_insert(d.create_time);
     }
-    if let Some(csv) = csv {
-        d.size_bytes = size(&csv);
-        write(data, &d.id, csv).await?;
+    if let Some(file) = file {
+        d.size_bytes = size(&file);
+        write(file_path(data, d), file).await?;
     }
     if let Err(e) = d.insert_async(db).await {
-        let _ = std::fs::remove_file(table_path(data, &d.id));
+        let _ = std::fs::remove_file(file_path(data, d));
         return Err(internal("insert dataset", e));
     }
     Ok(())
@@ -137,7 +147,7 @@ pub async fn refresh(
     csv: Vec<u8>,
 ) -> Result<(), Error> {
     d.size_bytes = size(&csv);
-    write(data, &d.id, csv).await?;
+    write(table_path(data, &d.id), csv).await?;
     d.refresh_time = Some(now());
     Dataset::query()
         .filter(Dataset::ID.eq(d.id.clone()))

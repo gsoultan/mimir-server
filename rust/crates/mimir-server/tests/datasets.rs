@@ -475,7 +475,10 @@ fn tables_are_profiled_as_go_profiles_them() {
     let mut text = dataset(&home.id, "notes", 5, "2026-02-02T00:00:00Z");
     text.insert(&db).unwrap();
     let mut photos = dataset(&home.id, "shop", 4, "2026-02-03T00:00:00Z");
+    photos.target = "churned".into();
     photos.insert(&db).unwrap();
+    let zip = zipped(&[("shop/photos/1.jpg", "x"), ("shop/data.csv", raw)]);
+    std::fs::write(dir.join(format!("{}.zip", photos.id)), zip).unwrap();
     let mut lost = dataset(&home.id, "lost", 1, "2026-02-05T00:00:00Z");
     lost.insert(&db).unwrap();
 
@@ -522,12 +525,10 @@ fn tables_are_profiled_as_go_profiles_them() {
         body.contains("The rows of lost are missing from the server."),
         "{body}"
     );
+    // The table beside photos is profiled as any other.
     let (status, body) = profile(&photos.id);
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(
-        body.contains("A photo table isn't profiled here yet."),
-        "{body}"
-    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(profile(&churn.id).1, body);
     let (status, _) = profile(&id());
     assert_eq!(status, StatusCode::NOT_FOUND);
 
@@ -676,12 +677,13 @@ fn tables_are_created_checked_and_refreshed_as_go_does() {
         (json!({ "name": "x", "templateId": id() }), "There's no template called"),
         (json!({ "name": "x", "example": true }), "Pick a template to use its example data."),
         (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "csv": b64("a,b\n1,2\n") }), "at least 10 rows with an answer are needed to learn anything"),
-        (json!({ "name": "x", "example": true, "templateId": "best-carrier" }), "example data is made by the Go server"),
         (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "query": "select 1" }), "choose postgres, mysql or sqlite"),
         (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "connection": {} }), "choose postgres, mysql or sqlite"),
         (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "query": "select 1", "connection": {"driver": "sqlite", "dsn": "/srv/x.db"} }), "isn't served here yet"),
         (json!({ "name": "x", "query": "select 1" }), "A query gives a table; choose the table kind."),
-        (json!({ "name": "x", "kind": "DATASET_KIND_PHOTOS", "archive": b64("PK") }), "read by the Go server"),
+        (json!({ "name": "x", "kind": "DATASET_KIND_PHOTOS", "archive": b64("PK") }), "that isn't a ZIP file"),
+        (json!({ "name": "x", "kind": "DATASET_KIND_SOUNDS" }), "The file is empty. Upload a ZIP with one folder of WAV sounds per answer."),
+        (json!({ "name": "x", "kind": "DATASET_KIND_BOXES", "archive": b64("PK") }), "read by the Go server"),
         (json!({ "name": "x", "kind": "DATASET_KIND_TEXT", "text": b64("hello") }), "read by the Go server"),
     ] {
         let (status, body) = create(req.clone());
@@ -728,9 +730,9 @@ fn tables_are_created_checked_and_refreshed_as_go_does() {
         body.contains("The built-in handwritten digits are ready as they are."),
         "{body}"
     );
-    let mut photos = dataset(&home.id, "shop", 3, "2026-02-03T00:00:00Z");
-    photos.insert(&db).unwrap();
-    let (status, body) = check(json!({ "datasetId": photos.id }));
+    let mut boxes = dataset(&home.id, "shop", 7, "2026-02-03T00:00:00Z");
+    boxes.insert(&db).unwrap();
+    let (status, body) = check(json!({ "datasetId": boxes.id }));
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.contains("checked by the Go server"), "{body}");
     let (status, body) = check(json!({ "datasetId": ship, "templateId": "nope" }));
@@ -782,5 +784,116 @@ fn tables_are_created_checked_and_refreshed_as_go_does() {
     for f in [&ship, &text.id] {
         let _ = std::fs::remove_file(dir.join(format!("{f}.csv")));
     }
+    clean_up(&db, &home);
+}
+
+/// A ZIP of small files.
+fn zipped(files: &[(&str, &str)]) -> Vec<u8> {
+    let mut zip = mimir_server::templates::zip::Writer::new();
+    for (name, body) in files {
+        zip.add(name, 0, body.as_bytes(), body.as_bytes());
+    }
+    zip.finish()
+}
+
+/// ZIPs of photos and sounds: kept as they came, or with the table beside
+/// the photos in plain form, and read again from there.
+#[test]
+fn zips_are_created_shown_and_checked_as_go_does() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let home = team(&db, "Zips");
+    let admin = user(&db, &home.id, &format!("zips-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let dir = test_data().join("datasets");
+    let rust = server(url.clone());
+    let as_admin = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let ask = |what: &str, req: Value| -> Value {
+        let path = format!("DatasetService/{what}");
+        let (status, body) = call(rust.addr, &path, &req.to_string(), &as_admin);
+        assert_eq!(status, StatusCode::OK, "{what} {req}: {body}");
+        serde_json::from_str(&body).unwrap()
+    };
+    use base64::Engine;
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+
+    let names: Vec<String> = (0..12).map(|i| format!("photos/{i}.jpg")).collect();
+    let mut table = "photo;city;price\n".to_owned();
+    for i in 0..13 {
+        let city = ["Bandung", "Medan"][i % 2];
+        table.push_str(&format!("photos/{i}.jpg;{city};{}.500\n", 10 + i * 7 % 5));
+    }
+    let mut all: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "x")).collect();
+    all.push(("data.csv", &table));
+    let shop = json!({
+        "name": "shop", "kind": "DATASET_KIND_PHOTO_TABLE", "target": "price",
+        "archive": b64(&zipped(&all)),
+    });
+    let made = ask("CreateDataset", shop);
+    let d = &made["dataset"];
+    assert_eq!(d["rows"], "12", "{made}");
+    assert_eq!(d["skipped"], "1", "{made}");
+    assert_eq!(made["check"]["rows"], "12", "{made}");
+    let shop = d["id"].as_str().unwrap().to_owned();
+    let kept = dir.join(format!("{shop}.zip"));
+    assert!(!dir.join(format!("{shop}.csv")).exists());
+    let size = std::fs::metadata(&kept).unwrap().len();
+    assert_eq!(d["sizeBytes"], size.to_string());
+    let shown = ask("GetDataset", json!({ "id": shop }));
+    let sample = shown["sample"].as_array().unwrap();
+    assert_eq!(sample.len(), 6, "{shown}");
+    // Semicolons and thousands are put in plain form when it comes in.
+    assert_eq!(
+        sample[1]["values"],
+        json!(["photos/0.jpg", "Bandung", "10500"])
+    );
+    let page = ask("ListDatasetRows", json!({ "id": shop, "offset": 12 }));
+    assert_eq!(page["total"], "13", "{page}");
+    assert_eq!(page["rows"].as_array().unwrap().len(), 1, "{page}");
+    let other = json!({ "datasetId": shop, "templateId": "listing-photo-check" });
+    assert_eq!(ask("CheckDataset", other)["check"]["verdict"], "bad");
+    let again = ask("CheckDataset", json!({ "datasetId": shop, "apply": true }));
+    assert_eq!(again["dataset"]["rows"], "12", "{again}");
+    assert_eq!(again["dataset"]["target"], "price", "{again}");
+
+    let sounds: Vec<String> = (0..30)
+        .map(|i| format!("{}/{i}.wav", ["hum", "click"][i % 2]))
+        .collect();
+    let all: Vec<(&str, &str)> = sounds.iter().map(|n| (n.as_str(), "x")).collect();
+    let made = ask(
+        "CreateDataset",
+        json!({ "name": "machines", "kind": "DATASET_KIND_SOUNDS", "archive": b64(&zipped(&all)) }),
+    );
+    let heard = made["dataset"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(made["dataset"]["labels"], json!(["click", "hum"]), "{made}");
+    assert_eq!(made["dataset"]["inputShape"], json!(["16000"]), "{made}");
+    let looked = ask("CheckDataset", json!({ "datasetId": heard }));
+    assert_eq!(looked["check"], made["check"]);
+    assert_eq!(ask("ListDatasetRows", json!({ "id": heard })), json!({}));
+
+    // A template's example is made here too, of whatever kind it is.
+    for (template, kind, end) in [
+        ("best-carrier", "DATASET_KIND_TABLE", "csv"),
+        ("surface-defect", "DATASET_KIND_PHOTOS", "zip"),
+    ] {
+        let made = ask(
+            "CreateDataset",
+            json!({ "name": "example", "example": true, "templateId": template }),
+        );
+        assert_eq!(made["dataset"]["kind"], kind, "{template}");
+        let id = made["dataset"]["id"].as_str().unwrap();
+        let path = dir.join(format!("{id}.{end}"));
+        assert!(path.exists(), "{template}");
+        ask("DeleteDataset", json!({ "id": id }));
+        assert!(!path.exists(), "{template}");
+    }
+    for id in [&shop, &heard] {
+        ask("DeleteDataset", json!({ "id": id }));
+    }
+    assert!(!kept.exists());
     clean_up(&db, &home);
 }

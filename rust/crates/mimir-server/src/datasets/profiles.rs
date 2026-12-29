@@ -22,7 +22,6 @@ use super::table::MAX_TABLE_BYTES;
 use super::tidy;
 use crate::auth::{self, failed_precondition};
 use crate::files;
-use crate::front::pass_to_go;
 
 fn now() -> i64 {
     SystemTime::now()
@@ -32,8 +31,7 @@ fn now() -> i64 {
 
 impl Datasets {
     /// Go's `ProfileDataset`: a table dataset described. Photos, sounds
-    /// and text have no table, so their profile is empty. A photo table's
-    /// archive is read by the Go server.
+    /// and text have no table, so their profile is empty.
     pub(super) async fn profile_dataset(
         &self,
         ctx: Ctx,
@@ -43,14 +41,10 @@ impl Datasets {
         let db = self.db().await?;
         let d = self.owned(&db, p, &req.id).await?;
         let mut res = pb::ProfileDatasetResponse::default();
-        match d.kind {
-            archs::TABLE => {}
-            archs::PHOTO_TABLE => {
-                return Err(pass_to_go(&ctx, "A photo table isn't profiled here yet."));
-            }
-            _ => return Ok(res),
+        if !matches!(d.kind, archs::TABLE | archs::PHOTO_TABLE) {
+            return Ok(res);
         }
-        let Some(b) = self.read(&d.id).await else {
+        let Some(b) = self.rows_of(&d).await? else {
             return Err(Error::new(
                 Code::NOT_FOUND,
                 format!("The rows of {} are missing from the server.", d.name),
