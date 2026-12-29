@@ -263,7 +263,10 @@ fn histories_are_peeked_and_checked_as_go_does() {
         }
         compared += 1;
     }
-    assert!(compared > 60, "{compared}");
+    // The checks that read today's date can only be compared on the day the
+    // Go server's answers were written.
+    let least = if same_day { 60 } else { 30 };
+    assert!(compared > least, "{compared}");
 
     // Queries, on the team's own database.
     let (theirs, mut conn) = outside();
