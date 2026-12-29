@@ -75,6 +75,13 @@ impl Bench {
         json(&body)
     }
 
+    /// A call answered as the Go server answers it, but for rounding.
+    fn told(&self, method: &str, body: Value) -> Value {
+        let (status, body) = both_near(self.s.addr, method, &body, &self.who, 1e-4);
+        assert_eq!(status, 200, "{method}: {body}");
+        body
+    }
+
     fn refused(&self, method: &str, body: Value) -> String {
         let (status, body) = self.call(method, body);
         assert_ne!(status, 200, "{body}");
@@ -121,6 +128,11 @@ fn every_kind_answers_as_the_go_code_does() {
         for (i, q) in t.asked.iter().enumerate().take(6) {
             let body = q.body(&t.row.id, t.sound);
             let (status, a) = both_near(b.s.addr, ask, &body, &b.who, allowed(&t));
+            let blank = |v: &Value| v.as_str().unwrap_or("").trim().is_empty();
+            if t.answers == "details" && q.fields.as_object().unwrap().values().all(blank) {
+                assert_eq!(status, 400, "{name}: {a}");
+                continue;
+            }
             assert_eq!(status, 200, "{name}: {a}");
             let said = &a["output"]["values"];
             match t.answers.as_str() {
@@ -240,6 +252,131 @@ fn details_are_pulled_out_of_text() {
     let (_, a) = b.call(ask, q.body(id, false));
     let found = a["details"][0]["text"].as_str().unwrap_or("");
     assert_eq!(a["predictionId"].is_null(), found.is_empty(), "{a}");
+}
+
+/// The models of tables that pick a label or answer with a number.
+fn explained(b: &Bench) -> impl Iterator<Item = Taught> + '_ {
+    let all = taught::names().into_iter().filter_map(|n| b.taught(&n));
+    all.filter(|t| {
+        let table = t
+            .asked
+            .iter()
+            .all(|q| q.file.is_empty() && !q.fields.is_null());
+        table && t.known && ["class", "number"].contains(&t.answers.as_str())
+    })
+}
+
+#[test]
+fn answers_are_explained_by_their_columns() {
+    let Some(b) = bench() else { return };
+    let explain = "PredictService/Explain";
+    let mut told = 0;
+    for t in explained(&b) {
+        let (id, name) = (&t.row.id, &t.row.name);
+        for q in t.asked.iter().take(2) {
+            let body = json!({"modelId": id, "fields": q.fields});
+            let (status, x) = both_near(b.s.addr, explain, &body, &b.who, allowed(&t));
+            if status != 200 {
+                continue;
+            }
+            told += 1;
+            let of = |v: &Value| v.as_f64().unwrap_or(0.0);
+            let moved = x["contributions"].as_array().cloned().unwrap_or_default();
+            let sum: f64 = moved.iter().map(|c| of(&c["effect"])).sum();
+            let (value, typical) = (of(&x["value"]), of(&x["typical"]));
+            let off = (value - typical - sum).abs();
+            assert!(off < 1e-4 * value.abs().max(1.0), "{name}: {x}");
+        }
+    }
+    assert!(told > 10, "{told}");
+    let t = b.taught("table-forest").unwrap();
+    let q = &t.asked[0];
+    let ask = |label: &str| json!({"modelId": t.row.id, "fields": q.fields, "label": label});
+    let x = b.told(explain, ask(t.row.labels.last().unwrap()));
+    assert_eq!(x["label"], json!(t.row.labels.last().unwrap()));
+    let why = b.refused(explain, ask("no such"));
+    assert!(why.contains("doesn't answer \"no such\""), "{why}");
+    for name in ["photo-cnn", "several-numbers", "put-in-order"] {
+        let t = b.taught(name).unwrap();
+        b.refused(explain, json!({"modelId": t.row.id}));
+        b.refused("PredictService/FindFlips", json!({"modelId": t.row.id}));
+    }
+    let mut old = b.taught("table-knn").unwrap().row;
+    old.columns = json!([]);
+    old.update(&b.db).unwrap();
+    let why = b.refused(explain, json!({"modelId": old.id}));
+    assert!(why.contains("before the server kept"), "{why}");
+}
+
+#[test]
+fn a_model_is_explained_by_what_it_was_asked() {
+    let Some(b) = bench() else { return };
+    let explain = "PredictService/ExplainModel";
+    let mut t = b.taught("table-knn").unwrap();
+    let body = json!({"modelId": t.row.id});
+    let none = b.refused(explain, body.clone());
+    assert!(none.starts_with("There are no rows"), "{none}");
+
+    // The examples it learned from, before it was asked anything.
+    let data = common::dataset(&b.team.id, "Examples", 1, "2026-03-01T00:00:00Z");
+    let mut data = data;
+    data.insert(&b.db).unwrap();
+    let mut job = run_on(&b.team.id, &data.id, 3);
+    job.insert(&b.db).unwrap();
+    t.row.job_id = job.id.clone();
+    t.row.update(&b.db).unwrap();
+    let names: Vec<&str> = t.asked[0]
+        .fields
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let mut csv = format!("\u{feff}{}\n", names.join(","));
+    for q in t.asked.iter().take(8) {
+        let cell = |n: &&str| format!("\"{}\"", q.fields[*n].as_str().unwrap_or(""));
+        let cells: Vec<String> = names.iter().map(cell).collect();
+        csv += &format!("{}\n", cells.join(","));
+    }
+    let dir = test_data().join("datasets");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{}.csv", data.id)), csv).unwrap();
+    // This server remembers the model for a moment.
+    std::thread::sleep(Duration::from_secs(3));
+    let (status, x) = both_near(b.s.addr, explain, &body, &b.who, allowed(&t));
+    assert_eq!(status, 200, "{x}");
+    assert_eq!(x["source"], json!("examples"), "{x}");
+    let columns = x["columns"].as_array().unwrap();
+    assert_eq!(columns.len(), t.row.columns.as_array().unwrap().len());
+    let share = columns.iter().map(|c| c["share"].as_f64().unwrap_or(0.0));
+    assert!((share.sum::<f64>() - 1.0).abs() < 1e-6, "{x}");
+}
+
+#[test]
+fn the_smallest_changes_that_flip_an_answer_are_found() {
+    let Some(b) = bench() else { return };
+    let find = "PredictService/FindFlips";
+    let mut found = 0;
+    for t in explained(&b) {
+        for q in t.asked.iter().take(2) {
+            let body = json!({"modelId": t.row.id, "fields": q.fields});
+            let (status, f) = both_near(b.s.addr, find, &body, &b.who, allowed(&t));
+            for flip in f["flips"].as_array().into_iter().flatten() {
+                assert_eq!(status, 200);
+                found += 1;
+                assert_ne!(flip["label"], f["label"], "{f}");
+                // Asked again with the changes made, the answer is another.
+                let mut fields = q.fields.clone();
+                for c in flip["changes"].as_array().unwrap() {
+                    fields[c["column"].as_str().unwrap()] = c["to"].clone();
+                }
+                let ask = json!({"modelId": t.row.id, "fields": fields});
+                let a = b.ours("PredictService/Predict", ask);
+                assert_eq!(a["guesses"][0]["label"], flip["label"], "{a} {f}");
+            }
+        }
+    }
+    assert!(found > 5, "{found}");
 }
 
 #[test]

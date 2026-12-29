@@ -13,6 +13,8 @@
 //! - [`details`]: models that pull details out of text.
 //! - [`exams`]: a version's answers to a model's test questions.
 //! - [`trials`]: a version tried on part of the questions, or on copies.
+//! - [`explain`]: how much each column moved an answer.
+//! - [`flips`]: the smallest change that gives another answer.
 //! - [`writing`]: language models writing, whole or piece by piece.
 //! - [`search`]: embeddings, and passages put in order.
 //! - [`media`]: recordings written down, photos matched with words.
@@ -24,7 +26,9 @@
 mod ask;
 mod details;
 mod exams;
+mod explain;
 pub mod finding;
+mod flips;
 mod known;
 pub mod media;
 mod places;
@@ -150,6 +154,9 @@ impl Asks {
         let svc = grpcx::Service::<PredictService>::new(&[]);
         svc.intercept(guard.interceptor());
         svc.unary("Predict", endpoint(self, Asks::predict));
+        svc.unary("Explain", endpoint(self, Asks::explain));
+        svc.unary("ExplainModel", endpoint(self, Asks::explain_model));
+        svc.unary("FindFlips", endpoint(self, Asks::find_flips));
         svc.unary("Generate", endpoint(self, Asks::generate));
         let asks = self.clone();
         svc.server_stream(
