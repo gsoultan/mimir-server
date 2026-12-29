@@ -21,6 +21,7 @@ use crate::examples::{part, Examples};
 use crate::report::{
     ClassScore, Curve, Method, MethodPart, MethodTrial, Point, Report, Taught, CURVE_STEPS,
 };
+use crate::task::{go_on, Follow};
 
 /// The most labels a report keeps a confusion table for, and the most it
 /// scores one by one.
@@ -60,11 +61,13 @@ pub struct Judged {
 fn ask(
     model: &dyn Module,
     set: &Examples,
+    follow: &dyn Follow,
     mut each: impl FnMut(&[f32], Targets<'_>) -> Result<()>,
 ) -> Result<()> {
     let mut out = Vec::new();
     let mut pass = set.pass();
     while let Some(b) = pass.batch()? {
+        go_on(follow)?;
         if model.width() * b.len() != b.x.len() {
             return Err(Error::other("the model reads other examples"));
         }
@@ -78,9 +81,14 @@ fn ask(
 
 /// Judges a model as each pass of a network is judged. spread is that of a
 /// number model's answers.
-pub fn judge(model: &dyn Module, set: &Examples, spread: f32) -> Result<Judged> {
+pub fn judge(
+    model: &dyn Module,
+    set: &Examples,
+    spread: f32,
+    follow: &dyn Follow,
+) -> Result<Judged> {
     let mut sums = Sums::new(spread);
-    ask(model, set, |out, y| {
+    ask(model, set, follow, |out, y| {
         sums.add(out, y);
         Ok(())
     })?;
@@ -148,6 +156,9 @@ impl Sums {
     }
 }
 
+/// The log of 1e-12.
+const LEAST_LOG: f64 = -27.631_021_115_928_547;
+
 /// When a number counts as right in a pass's "accuracy": within 10% of the
 /// real answer, or within a tenth of the answers' spread for ones near
 /// zero.
@@ -172,10 +183,11 @@ pub fn score(
     set: &Examples,
     a: &Architecture,
     labels: &[String],
+    follow: &dyn Follow,
 ) -> Result<Report> {
     let mut scorer = Scorer::new(a, labels)?;
     let start = Instant::now();
-    ask(model, set, |out, y| scorer.add(out, y))?;
+    ask(model, set, follow, |out, y| scorer.add(out, y))?;
     let mut r = scorer.report();
     r.millis_per_example = millis_each(start, r.examples);
     Ok(r)
@@ -199,11 +211,12 @@ pub fn score_taught(
     set: &Examples,
     a: &Architecture,
     labels: &[String],
+    follow: &dyn Follow,
 ) {
     if report.on_training || set.len() > MAX_TAUGHT {
         return;
     }
-    if let Ok(r) = score(model, set, a, labels) {
+    if let Ok(r) = score(model, set, a, labels, follow) {
         if r.examples > 0 {
             report.taught = Some(Taught {
                 examples: r.examples,
@@ -735,10 +748,14 @@ fn softmax_sum(row: &[f32]) -> (f64, f64) {
     (top, sum)
 }
 
-/// The log of the chance the scores give label i.
+/// The log of the chance the scores give label i. A model that counts, as
+/// one of nearest neighbours does, can give a label no chance at all, and
+/// that counts as one in a million million here: one such answer would
+/// otherwise outweigh thousands of others.
 fn log_softmax(row: &[f32], i: usize) -> f64 {
     let (top, sum) = softmax_sum(row);
-    f64::from(row.get(i).copied().unwrap_or_default()) - top - gomath::log(sum)
+    let log = f64::from(row.get(i).copied().unwrap_or_default()) - top - gomath::log(sum);
+    log.max(LEAST_LOG)
 }
 
 #[cfg(test)]

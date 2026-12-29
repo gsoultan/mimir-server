@@ -196,6 +196,14 @@ impl Examples {
         }
     }
 
+    /// Some of these rows, the last `made` of which are made up.
+    pub(crate) fn some(&self, rows: Vec<usize>, made: usize) -> Examples {
+        Examples {
+            made,
+            ..self.at(rows, self.batch)
+        }
+    }
+
     /// How many examples there are.
     pub fn len(&self) -> usize {
         self.rows.len()
@@ -353,11 +361,11 @@ impl Examples {
 pub struct Pass<'a> {
     of: &'a Examples,
     order: Vec<usize>,
-    /// Only every `of`-th batch, from this one, when shared (see
-    /// [`crate::group`]).
-    share: Option<(usize, usize)>,
-    /// The batch that comes next.
-    at: usize,
+    /// Which of how many workers sharing the epoch this is (see
+    /// [`Pass::share`]).
+    share: (usize, usize),
+    /// How many batches were taken.
+    taken: usize,
     x: Vec<f32>,
     labels: Vec<usize>,
     numbers: Vec<f32>,
@@ -368,33 +376,42 @@ impl<'a> Pass<'a> {
         Pass {
             of,
             order,
-            share: None,
-            at: 0,
+            share: (0, 1),
+            taken: 0,
             x: Vec::new(),
             labels: Vec::new(),
             numbers: Vec::new(),
         }
     }
 
-    /// Only this one of every `of` batches. The others are never built.
+    /// Only the batches of worker `one` of the `of` that share the epoch:
+    /// every `of`-th from its own. The others are never built. All of them
+    /// take the same number of steps, as averaging what they learn needs,
+    /// so one that is a batch short takes its first again.
     pub fn share(mut self, one: usize, of: usize) -> Pass<'a> {
-        self.share = Some((one, of.max(1)));
+        self.share = (one, of.max(1));
         self
     }
 
-    /// The examples of the next batch, by their place in the source.
+    /// How many batches the pass has.
+    pub fn steps(&self) -> usize {
+        self.of.batches().div_ceil(self.share.1)
+    }
+
+    /// The examples of the next batch, by their place in the order.
     fn step(&mut self) -> Option<std::ops::Range<usize>> {
-        loop {
-            let b = self.at;
-            let from = b * self.of.batch;
-            if from >= self.order.len() {
-                return None;
-            }
-            self.at += 1;
-            if self.share.is_none_or(|(one, of)| b % of == one) {
-                return Some(from..(from + self.of.batch).min(self.order.len()));
-            }
+        if self.taken >= self.steps() {
+            return None;
         }
+        let (one, of) = self.share;
+        let all = self.of.batches();
+        let mut b = one + self.taken * of;
+        if b >= all {
+            b = one % all.max(1);
+        }
+        self.taken += 1;
+        let from = b * self.of.batch;
+        Some(from..(from + self.of.batch).min(self.order.len()))
     }
 
     /// The next batch; None after the last.
@@ -413,16 +430,13 @@ impl<'a> Pass<'a> {
                 None => self.numbers.push(self.of.number(i)),
             }
         }
-        let mut dims = Vec::with_capacity(self.of.shape.len() + 1);
-        dims.push(rows.len());
-        dims.extend(&self.of.shape);
         let y = if self.of.labelled() {
             Targets::Classes(&self.labels)
         } else {
             Targets::Values(Shape::new(&[rows.len(), 1])?, &self.numbers)
         };
         Ok(Some(Batch {
-            shape: Shape::new(&dims)?,
+            shape: Shape::new(&[rows.len(), self.of.width()])?,
             x: &self.x,
             y,
         }))
@@ -432,7 +446,7 @@ impl<'a> Pass<'a> {
 impl Dataset for Pass<'_> {
     fn start(&mut self, epoch: u64) -> ferrostat::Result<()> {
         self.order = self.of.order(epoch);
-        self.at = 0;
+        self.taken = 0;
         Ok(())
     }
 
@@ -641,13 +655,31 @@ mod tests {
         }
         assert_eq!(seen, order);
         assert_ne!(train.next_order(), order);
-        let mut shared = 0;
-        for one in 0..2 {
-            let mut p = Pass::new(&train, train.order(0)).share(one, 2);
-            while let Some(b) = p.batch().unwrap() {
-                shared += b.len();
+    }
+
+    /// The members of a group take every batch of an epoch between them,
+    /// and as many steps each, also when there are more than batches.
+    #[test]
+    fn a_group_shares_an_epoch() {
+        for (n, batch, size) in [(70, 10, 3), (60, 10, 3), (20, 10, 5)] {
+            let how = Parting {
+                batch,
+                ..aside(0.0)
+            };
+            let (train, _) = split(rows(n, n), vec![1], &how).unwrap();
+            let mut seen = vec![0; n];
+            for one in 0..size {
+                let mut p = train.pass().share(one, size);
+                p.start(2).unwrap();
+                let steps = train.batches().div_ceil(size);
+                assert_eq!(p.steps(), steps);
+                for _ in 0..steps {
+                    let b = p.batch().unwrap().unwrap();
+                    b.x.iter().for_each(|&v| seen[v as usize] += 1);
+                }
+                assert!(p.batch().unwrap().is_none());
             }
+            assert!(seen.iter().all(|&s| s > 0), "{n} rows, {size} members");
         }
-        assert_eq!(shared, 20);
     }
 }

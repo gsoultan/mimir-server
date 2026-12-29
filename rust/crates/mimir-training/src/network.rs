@@ -1,0 +1,573 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+//! Teaching a neural network, a batch at a time (Go's fit.go).
+
+use std::fs;
+use std::ops::ControlFlow;
+use std::path::Path;
+
+use ferrostat::data::{Batch, Dataset, Targets};
+use ferrostat::nn::optim::{schedule, Optimizer};
+use ferrostat::nn::Module as _;
+use ferrostat::random::Rng;
+use ferrostat::tensor::{Tape, Var};
+use ferrostat::train::{cross_entropy, Trainer};
+use mimir_arch::kinds::network::{self, Net};
+use mimir_arch::layers::{self, Layer};
+use mimir_arch::{Spec, Tensors};
+
+use crate::error::{Error, Result};
+use crate::examples::{Examples, Pass};
+use crate::group::{Group, SYNC_STEPS};
+use crate::load::Loaded;
+use crate::score::{score, score_taught, Judged, Sums};
+use crate::settings::{DatasetKind, Epoch};
+use crate::task::{go_on, rows_taught, Base, Follow, Nobody, Outcome, Passed, Task, Ticks, SEED};
+
+/// How many epochs a table's network goes on without doing better on the
+/// rows kept aside before it stops.
+pub const STOP_AFTER: usize = 8;
+
+/// A table's network halves its learning rate each time the rows kept
+/// aside go this many epochs without doing better. The cosine schedule
+/// over all epochs still caps it, so a run that never stalls ends on a low
+/// rate as before; alone, the cosine can't know when an early stop comes,
+/// and would stop with the rate still high.
+pub const PLATEAU_AFTER: usize = 3;
+
+/// From how many batches the averages of a network's batch norms are
+/// worked out again after every epoch. Those kept while it learns trail
+/// weights that are still moving, most after the few steps a small dataset
+/// makes, so a photo or sound network could answer every question alike.
+const PRECISE_BATCHES: usize = 50;
+
+/// How much AdamW pulls weights towards 0.
+const WEIGHT_DECAY: f64 = 0.01;
+
+/// The file beside a run's checkpoint with the weights of its best epoch,
+/// and the note in it that says which that was.
+const BEST_FILE: &str = "best.mim";
+const EPOCH_NOTE: &str = "mimir.epoch";
+/// The file ferrostat's trainer keeps its checkpoint in.
+const CHECKPOINT_FILE: &str = "checkpoint.fst";
+
+/// Teaches a network on examples already loaded.
+///
+/// The epoch that did best on the rows kept aside is the one kept: on a
+/// small table later epochs can learn the rows by heart and grow surer of
+/// wrong answers. On a tie the later epoch is kept. A run in a group, or
+/// one being studied, keeps its last.
+pub(crate) fn teach(
+    t: &Task<'_>,
+    l: &Loaded,
+    follow: &dyn Follow,
+    mut passed: Passed<'_>,
+) -> Result<Outcome> {
+    let group = t.together();
+    // Member 0 scores the model and says how it goes.
+    let lead = group.is_none_or(|g| g.rank() == 0);
+    let shown: &dyn Follow = if lead { follow } else { &Nobody };
+    let test = l.test.as_ref().filter(|_| lead);
+    let mut spec = t.spec(l);
+    if t.arch.designable || t.arch.rival {
+        spec.layers = layers::parse(&t.settings.layers)?;
+        if spec.layers.is_empty() {
+            spec.layers = usual_layers(t.base);
+        }
+    }
+    let mut run = Run::start(t, l, &spec, follow, shown)?;
+    let fresh = run.fresh;
+    let steady = test.is_some() && group.is_none() && passed.is_none();
+    let mut course = (steady && t.source.kind == DatasetKind::Table)
+        .then(|| Course::of(t.settings.learning_rate, &run.history));
+    run.say(run.history.len());
+    while !course.is_some_and(|c| c.since >= STOP_AFTER) {
+        let Some(mut e) = run.epoch(course.map(|c| c.rate))? else {
+            break;
+        };
+        if let Some(test) = test {
+            let j = run.judge(test)?;
+            (e.val_loss, e.accuracy, e.mae) = (j.loss, j.accuracy, j.mae);
+        }
+        run.keep(e, steady)?;
+        if let Some(c) = &mut course {
+            c.add(e.val_loss);
+        }
+        run.say(e.epoch);
+        if let Some(passed) = &mut passed {
+            let now = run.net.save(&run.tape)?;
+            passed(&*network::build(t.arch, &spec, &now)?, e.epoch)?;
+        }
+        if e.epoch >= t.settings.epochs {
+            break;
+        }
+    }
+    if lead && test.is_none() && !run.history.is_empty() {
+        // Nothing was held out, so score on what it learned from; better
+        // than no number at all, and the page says so.
+        let j = run.judge(&l.train)?;
+        if let Some(last) = run.history.last_mut() {
+            (last.accuracy, last.mae) = (j.accuracy, j.mae);
+        }
+        run.say(t.settings.epochs);
+    }
+    let (mut made, history) = run.finish()?;
+    network::note_design(&mut made, &spec.layers);
+    let weights = made
+        .write()
+        .map_err(|e| Error::from(e).during("couldn't save the model"))?;
+    let report = if lead {
+        // A report that can't be made leaves the run without one; the
+        // model is still good.
+        let model = network::build(t.arch, &spec, &made)?;
+        let real = l.train.real_only();
+        let set = test.unwrap_or(&real);
+        let report = score(&*model, set, t.arch, &spec.labels, follow);
+        go_on(follow)?;
+        report.ok().map(|mut r| {
+            r.on_training = test.is_none();
+            (r.made, r.copies) = (l.made, l.train.copies());
+            (r.taught_rows, r.held_back) = rows_taught(l, None);
+            if !r.curves.is_empty() {
+                r.learned = l.train.label_counts(spec.labels.len());
+            }
+            score_taught(&mut r, &*model, &real, t.arch, &spec.labels, follow);
+            r.size_bytes = i64::try_from(weights.len()).unwrap_or(i64::MAX);
+            r
+        })
+    } else {
+        None
+    };
+    go_on(follow)?;
+    Ok(Outcome {
+        weights,
+        history,
+        spec,
+        features: l.features.clone(),
+        columns: l.columns.clone(),
+        fresh,
+        report,
+    })
+}
+
+/// The hidden layers of a table's network nobody designed: those of the
+/// model it goes on from, so its weights still fit, and otherwise the
+/// usual ones. A model from before those has none noted, and keeps none.
+fn usual_layers(base: Option<&Base>) -> Vec<Layer> {
+    let of_base = |b: &Base| {
+        let t = Tensors::read(&b.weights).ok()?;
+        let noted = t.notes.get(mimir_arch::tensors::LAYERS);
+        layers::parse(noted.map_or("", String::as_str)).ok()
+    };
+    base.filter(|b| !b.weights.is_empty())
+        .and_then(of_base)
+        .unwrap_or_else(|| layers::DEFAULT.to_vec())
+}
+
+/// How a table's network does on the rows kept aside, epoch by epoch.
+#[derive(Clone, Copy, Debug)]
+struct Course {
+    rate: f64,
+    /// The lowest loss, and for how many epochs it wasn't matched.
+    kept: Option<f64>,
+    stalled: usize,
+    /// The same, for epochs that were no better than it.
+    best: Option<f64>,
+    since: usize,
+}
+
+impl Course {
+    /// Where a run with this history is.
+    fn of(rate: f64, history: &[Epoch]) -> Course {
+        let mut c = Course {
+            rate,
+            kept: None,
+            stalled: 0,
+            best: None,
+            since: 0,
+        };
+        history.iter().for_each(|e| c.add(e.val_loss));
+        c
+    }
+
+    fn add(&mut self, loss: f64) {
+        if !loss.is_nan() && self.kept.is_none_or(|b| loss <= b) {
+            (self.kept, self.stalled) = (Some(loss), 0);
+        } else {
+            self.stalled += 1;
+            if self.stalled.is_multiple_of(PLATEAU_AFTER) {
+                self.rate /= 2.0;
+            }
+        }
+        if self.best.is_none_or(|b| b.is_nan() || loss < b) {
+            (self.best, self.since) = (Some(loss), 0);
+        } else {
+            self.since += 1;
+        }
+    }
+}
+
+/// The weights of the epoch that did best on the rows kept aside so far.
+struct Best {
+    loss: f64,
+    weights: Tensors,
+}
+
+/// A network being taught.
+struct Run<'a> {
+    t: &'a Task<'a>,
+    train: &'a Examples,
+    /// The spread of a number model's answers, which its loss is measured
+    /// in; 0 for labels.
+    spread: f32,
+    group: Option<&'a dyn Group>,
+    checkpoints: Option<&'a Path>,
+    /// Who may stop the run, and who is told how far it is.
+    follow: &'a dyn Follow,
+    shown: &'a dyn Follow,
+    ticks: Ticks<'a>,
+    /// This member's steps in an epoch.
+    steps: usize,
+    tape: Tape<f32>,
+    net: Net,
+    opt: Optimizer<f32>,
+    history: Vec<Epoch>,
+    best: Option<Best>,
+    fresh: bool,
+}
+
+impl<'a> Run<'a> {
+    /// Lays the network out and gives it the weights it goes on from: a
+    /// checkpoint's, or a base model's. Its column averages come with it,
+    /// so the inputs it already understands keep meaning the same.
+    fn start(
+        t: &'a Task<'a>,
+        l: &'a Loaded,
+        spec: &Spec,
+        follow: &'a dyn Follow,
+        shown: &'a dyn Follow,
+    ) -> Result<Run<'a>> {
+        let (tape, net, fresh) = lay(t, spec, &l.features)?;
+        let group = t.together();
+        let mut run = Run {
+            t,
+            train: &l.train,
+            spread: if t.number() { spec.target_std } else { 0.0 },
+            group,
+            checkpoints: t.checkpoints.filter(|_| group.is_none()),
+            follow,
+            shown,
+            ticks: Ticks::new(shown),
+            steps: l.train.batches().div_ceil(group.map_or(1, Group::size)),
+            tape,
+            net,
+            opt: Optimizer::adamw(t.settings.learning_rate).weight_decay(WEIGHT_DECAY),
+            history: Vec::new(),
+            best: None,
+            fresh,
+        };
+        if let Some(g) = group {
+            // Every member starts from member 0's weights.
+            average(&mut run.tape, g, if g.rank() == 0 { 1.0 } else { 0.0 })?;
+        }
+        if let Some(dir) = run.checkpoints {
+            run.restore(dir);
+        }
+        Ok(run)
+    }
+
+    /// Goes back to where the checkpoint in dir left off. One that can't
+    /// be read, or is of another network, is thrown away.
+    fn restore(&mut self, dir: &Path) {
+        let loss = loss_of(self.t, self.spread);
+        let read = Trainer::new(loss).epochs(0).checkpoint(dir).fit(
+            &mut self.net,
+            &mut self.tape,
+            &mut self.opt,
+            &mut Part::whole(self.train, 0),
+        );
+        if read.is_err() {
+            // Nothing to do when it can't be removed: the next epoch says
+            // why it can't be saved.
+            let _ = fs::remove_file(dir.join(CHECKPOINT_FILE));
+        }
+        if self.opt.steps() == 0 {
+            return;
+        }
+        self.history.clone_from(&self.t.history);
+        let best = fs::read(dir.join(BEST_FILE)).ok();
+        self.best = best.and_then(|b| {
+            let mut weights = Tensors::read(&b).ok()?;
+            let epoch = weights.notes.remove(EPOCH_NOTE)?.parse::<usize>().ok()?;
+            let e = self.history.iter().find(|e| e.epoch == epoch)?;
+            let loss = e.val_loss;
+            Some(Best { loss, weights })
+        });
+    }
+
+    /// Says this many epochs are done.
+    fn say(&self, epochs: usize) {
+        self.shown.progress(epochs, 0, self.steps, &self.history);
+    }
+
+    /// Teaches one epoch and says how it went; None once there are none
+    /// left. rate caps the learning rate.
+    fn epoch(&mut self, rate: Option<f64>) -> Result<Option<Epoch>> {
+        let Some(group) = self.group else {
+            let mut part = Part::whole(self.train, self.uncounted());
+            return self.part(&mut part, 0, rate);
+        };
+        let done = self.history.last().map_or(0, |e| e.epoch);
+        let mut pass = self.train.pass().share(group.rank(), group.size());
+        pass.start(done as u64)?;
+        let mut whole = Epoch {
+            epoch: done + 1,
+            ..Epoch::default()
+        };
+        let mut taken = 0;
+        while taken < self.steps {
+            let left = SYNC_STEPS.min(self.steps - taken);
+            let mut part = Part::Of(&mut pass, left);
+            let Some(e) = self.part(&mut part, taken, rate)? else {
+                return Ok(None);
+            };
+            average(&mut self.tape, group, 1.0)?;
+            taken += left;
+            whole.loss += e.loss * left as f64 / self.steps as f64;
+            whole.millis += e.millis;
+        }
+        Ok(Some(whole))
+    }
+
+    /// How many epochs were taken that ferrostat's trainer doesn't know of:
+    /// without a checkpoint it counts from 0 each time.
+    fn uncounted(&self) -> usize {
+        match self.checkpoints {
+            Some(_) => 0,
+            None => self.history.last().map_or(0, |e| e.epoch),
+        }
+    }
+
+    /// Teaches part of an epoch, of which this many steps were taken.
+    fn part(
+        &mut self,
+        part: &mut Part<'_, '_>,
+        taken: usize,
+        rate: Option<f64>,
+    ) -> Result<Option<Epoch>> {
+        let s = &self.t.settings;
+        let done = self.uncounted();
+        let (follow, shown, steps) = (self.follow, self.shown, self.steps);
+        let (ticks, history) = (&self.ticks, &self.history);
+        let mut trainer = Trainer::new(loss_of(self.t, self.spread))
+            .epochs(s.epochs.saturating_sub(done))
+            .schedule(move |epoch| {
+                let (lr, epoch) = (s.learning_rate, done + epoch);
+                let cosine = schedule::cosine(lr, lr / 20.0, s.epochs, epoch);
+                rate.map_or(cosine, |r| r.min(cosine))
+            })
+            .on_step(move |step| {
+                if follow.stopped() {
+                    return Ok(ControlFlow::Break(()));
+                }
+                if ticks.due() {
+                    let epoch = done + step.epoch - 1;
+                    shown.progress(epoch, taken + step.index + 1, steps, history);
+                }
+                Ok(ControlFlow::Continue(()))
+            })
+            .on_epoch(|_| Ok(ControlFlow::Break(())));
+        if self.group.is_none() {
+            trainer = trainer.precise_batch_norm(PRECISE_BATCHES);
+        }
+        if let Some(dir) = self.checkpoints {
+            trainer = trainer.checkpoint(dir);
+        }
+        if let Some(bytes) = self.t.memory {
+            trainer = trainer.memory_budget(bytes);
+        }
+        let got = trainer.fit(&mut self.net, &mut self.tape, &mut self.opt, part)?;
+        go_on(follow)?;
+        Ok(got.first().map(|e| Epoch {
+            epoch: done + e.epoch,
+            loss: e.loss,
+            millis: i64::try_from(e.duration.as_millis()).unwrap_or(i64::MAX),
+            ..Epoch::default()
+        }))
+    }
+
+    /// Puts an epoch in the history, in place of one a checkpoint made it
+    /// take again, and keeps its weights when it did best.
+    fn keep(&mut self, e: Epoch, best: bool) -> Result<()> {
+        self.history.retain(|h| h.epoch < e.epoch);
+        self.history.push(e);
+        let better = self.best.as_ref().is_none_or(|b| e.val_loss <= b.loss);
+        if !best || e.val_loss.is_nan() || !better {
+            return Ok(());
+        }
+        let weights = self.net.save(&self.tape)?;
+        if let Some(dir) = self.checkpoints {
+            write_best(dir, &weights, e.epoch)?;
+        }
+        self.best = Some(Best {
+            loss: e.val_loss,
+            weights,
+        });
+        Ok(())
+    }
+
+    /// Asks the network about examples and judges its answers.
+    fn judge(&mut self, set: &Examples) -> Result<Judged> {
+        self.net.set_training(false);
+        let judged = self.answers(set);
+        self.net.set_training(true);
+        self.tape.reset();
+        judged
+    }
+
+    fn answers(&mut self, set: &Examples) -> Result<Judged> {
+        let mut sums = Sums::new(self.spread);
+        // In the same batches after every epoch, so that only what the
+        // network learned tells two epochs apart.
+        set.set_epoch(0);
+        let mut pass = set.pass();
+        while let Some(b) = pass.batch()? {
+            go_on(self.follow)?;
+            self.tape.reset();
+            let x = self.tape.input_slice(b.shape.dims(), b.x)?;
+            let y = self.net.forward(&mut self.tape, x)?;
+            sums.add(self.tape.value(y)?.data(), b.y);
+        }
+        Ok(sums.judged())
+    }
+
+    /// The weights to hand over, those of the best epoch where one was
+    /// kept, and how every epoch went, so the chart shows where the
+    /// network began to learn by heart.
+    fn finish(self) -> Result<(Tensors, Vec<Epoch>)> {
+        let weights = match self.best {
+            Some(b) => b.weights,
+            None => self.net.save(&self.tape)?,
+        };
+        Ok((weights, self.history))
+    }
+}
+
+/// Lays out t's network, with its base model's weights where they fit. It
+/// also says whether there were some that didn't.
+fn lay(t: &Task<'_>, spec: &Spec, features: &[String]) -> Result<(Tape<f32>, Net, bool)> {
+    let new = || -> Result<(Tape<f32>, Net)> {
+        let mut tape = Tape::new();
+        let net = Net::fresh(&mut tape, t.arch, spec, &mut Rng::seed_from_u64(SEED))?;
+        Ok((tape, net))
+    };
+    let (mut tape, mut net) = new()?;
+    let Some(base) = t.base.filter(|b| !b.weights.is_empty()) else {
+        return Ok((tape, net, false));
+    };
+    if base.labels == spec.labels && base.features == features {
+        let read = Tensors::read(&base.weights).and_then(|w| net.load(&mut tape, &w));
+        if read.is_ok() {
+            return Ok((tape, net, false));
+        }
+        // It may have taken some of them.
+        (tape, net) = new()?;
+    }
+    Ok((tape, net, true))
+}
+
+/// Replaces a file whole, so a crash leaves the old one or the new one.
+fn write_best(dir: &Path, weights: &Tensors, epoch: usize) -> Result<()> {
+    let mut noted = weights.clone();
+    noted.notes.insert(EPOCH_NOTE.to_owned(), epoch.to_string());
+    let new = dir.join(".best.new");
+    fs::write(&new, noted.write()?)?;
+    Ok(fs::rename(&new, dir.join(BEST_FILE))?)
+}
+
+/// What a network learns to lower: how surprised it is by the right
+/// labels, or for numbers the squared miss, measured in the answers'
+/// spread so prices and counts learn alike.
+fn loss_of(
+    t: &Task<'_>,
+    spread: f32,
+) -> impl Fn(&mut Tape<f32>, Var, Targets<'_>) -> ferrostat::Result<Var> + Sync {
+    let number = t.number();
+    let scale = 1.0 / spread.max(1e-6);
+    move |tape, out, y| {
+        if !number {
+            return cross_entropy(tape, out, y);
+        }
+        let shape = tape.value(out)?.shape();
+        let real = tape.input_slice(shape.dims(), y.values()?)?;
+        let miss = tape.sub(out, real)?;
+        let miss = tape.scale(miss, scale)?;
+        let squared = tape.square(miss)?;
+        tape.mean_all(squared)
+    }
+}
+
+/// Some steps of an epoch, as ferrostat's trainer asks for them.
+enum Part<'a, 'b> {
+    /// All of them, in the order of the trainer's epoch and so many more.
+    Whole(Pass<'a>, usize),
+    /// The next few of a pass.
+    Of(&'b mut Pass<'a>, usize),
+}
+
+impl<'a> Part<'a, '_> {
+    fn whole(set: &'a Examples, done: usize) -> Self {
+        Part::Whole(set.pass(), done)
+    }
+}
+
+impl Dataset for Part<'_, '_> {
+    fn start(&mut self, epoch: u64) -> ferrostat::Result<()> {
+        match self {
+            Part::Whole(pass, done) => pass.start(epoch.saturating_add(*done as u64)),
+            Part::Of(..) => Ok(()),
+        }
+    }
+
+    fn next(&mut self) -> ferrostat::Result<Option<Batch<'_>>> {
+        match self {
+            Part::Whole(pass, _) => pass.next(),
+            Part::Of(_, 0) => Ok(None),
+            Part::Of(pass, left) => {
+                *left -= 1;
+                pass.next()
+            }
+        }
+    }
+}
+
+/// Replaces the network's weights with the group's mean of them, each
+/// member's weighing w.
+fn average(tape: &mut Tape<f32>, g: &dyn Group, w: f64) -> Result<()> {
+    let params: Vec<Var> = tape.params().collect();
+    let mut flat = Vec::new();
+    for &p in &params {
+        flat.extend_from_slice(tape.value(p)?.data());
+    }
+    let mean = g.mean(&flat, w)?;
+    if mean.len() != flat.len() {
+        return Err(Error::Other(format!(
+            "training: the group sent back {} weights for {}",
+            mean.len(),
+            flat.len()
+        )));
+    }
+    let mut rest = mean.as_slice();
+    for p in params {
+        let (to, _) = tape.param_mut(p)?;
+        if let Some((own, more)) = rest.split_at_checked(to.len()) {
+            to.copy_from_slice(own);
+            rest = more;
+        }
+    }
+    Ok(())
+}

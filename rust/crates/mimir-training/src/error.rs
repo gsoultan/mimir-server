@@ -15,8 +15,9 @@ pub enum Error {
     /// What was uploaded can't be learned from. The message is for the
     /// person who uploaded it (Go's `ErrBadTable`).
     Table(String),
-    /// This kind of model can't be studied (Go's `ErrNoStudy`).
-    NoStudy,
+    /// The kind of model with this title can't be studied (Go's
+    /// `ErrNoStudy`).
+    NoStudy(String),
     /// Whoever watches the run stopped it.
     Stopped,
     /// A person stopped the job (Go's `ErrCancelled`).
@@ -77,7 +78,7 @@ impl fmt::Display for Error {
         };
         match self {
             Error::Table(m) => with(f, "training: bad table", m),
-            Error::NoStudy => f.write_str("training: this kind of model can't be studied"),
+            Error::NoStudy(m) => with(f, "training: this kind of model can't be studied", m),
             Error::Stopped => f.write_str("context canceled"),
             Error::Cancelled => f.write_str("training: cancelled"),
             Error::LowMemory(m) => with(f, "memory is running low", m),
