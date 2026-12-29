@@ -260,7 +260,7 @@ mod tests {
     #[test]
     fn photos_are_averaged_down() {
         // Four by two dots: each block of two by two becomes one.
-        let rgb = vec![
+        let rgb = [
             [0, 0, 0],
             [10, 20, 30],
             [100, 100, 100],

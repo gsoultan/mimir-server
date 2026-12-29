@@ -64,6 +64,9 @@ impl Options {
     }
 }
 
+/// Those who wait for one load to end.
+type Waiting = Vec<oneshot::Sender<()>>;
+
 struct Inner {
     data: String,
     local: bool,
@@ -72,7 +75,7 @@ struct Inner {
     pool: Option<Pool>,
     /// The loads going on, by model and weights: whoever needs one waits
     /// for it without a thread of its own.
-    loading: Mutex<HashMap<(String, String), Vec<oneshot::Sender<()>>>>,
+    loading: Mutex<HashMap<(String, String), Waiting>>,
     pullers: Pullers,
 }
 
