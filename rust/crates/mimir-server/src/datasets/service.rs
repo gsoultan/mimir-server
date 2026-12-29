@@ -17,11 +17,12 @@ use std::rc::Rc;
 use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::archs::{self, Shape, Trait};
+use super::archs::{self, Shape};
 use super::fixes;
 use super::sources;
 use super::store::{self, Use, ORIGIN_FORECAST};
@@ -100,7 +101,7 @@ impl Datasets {
 
     /// Go's `datasetProto`: the dataset as the API shows it, never its
     /// connection string.
-    pub(super) fn proto(&self, d: tables::Dataset, customs: &[Trait]) -> pb::Dataset {
+    pub(super) fn proto(&self, d: tables::Dataset, customs: &[Architecture]) -> pb::Dataset {
         let columns = columns_of(&d.columns);
         let architectures = learners(&d, customs);
         let storage = (d.driver == "s3").then(|| {
@@ -449,7 +450,7 @@ impl Datasets {
 
 /// The names of the model types that can learn from `d`. Go's
 /// `training.Architectures`.
-pub fn learners(d: &tables::Dataset, customs: &[Trait]) -> Vec<String> {
+pub fn learners(d: &tables::Dataset, customs: &[Architecture]) -> Vec<String> {
     let columns = columns_of(&d.columns);
     let pairs: Vec<(&str, &str)> = columns
         .iter()

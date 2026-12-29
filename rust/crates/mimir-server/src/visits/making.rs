@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use kakarot::{Code, Error};
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use mimir_visits::plan::{
     self, Answers, Customers, Days, Fields, Input, Made, Outcome, Person, Ranker, Settings, Start,
@@ -27,7 +28,6 @@ use super::partners::{Fallback, Models, Ranking};
 use super::service::Visits;
 use super::zone::{self, Found, Zone};
 use super::{plan_store, store};
-use crate::datasets::archs::Trait;
 use crate::files;
 use crate::scorings::models;
 use crate::settings::daysoff::DayOff;
@@ -140,7 +140,7 @@ impl<'a> Progress<'a> {
 
 /// How model `m` ranks customers, or why it can't, for people. Go's
 /// `newPlanModel`.
-pub(super) fn ranker(m: &tables::MlModel, customs: &[Trait]) -> Result<Ranker, String> {
+pub(super) fn ranker(m: &tables::MlModel, customs: &[Architecture]) -> Result<Ranker, String> {
     let t = models::scorable(models::lookup(&m.architecture, customs))
         .map_err(|why| format!("{} can't plan visits: {why}.", m.name))?;
     let answers = match t.answers.as_str() {

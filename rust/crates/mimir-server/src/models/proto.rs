@@ -13,10 +13,11 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 use mimir_api::google::protobuf::Timestamp;
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use serde_json::{Map, Number, Value};
 
-use super::archs::{self, Arch, Registry};
+use super::archs::{self, Registry};
 use crate::accounts::service::timestamp;
 
 /// Go's `schema.TextDims`: how many numbers a text column becomes unless
@@ -191,7 +192,7 @@ pub fn cutoff_fits(label: &str, percent: i32, labels: &[String]) -> bool {
 }
 
 /// Go's `cutoffFor`: the cut-off a model answers by, if any.
-pub fn cutoff_for(m: &tables::MlModel, a: &Arch, labels: &[String]) -> Option<pb::Cutoff> {
+pub fn cutoff_for(m: &tables::MlModel, a: &Architecture, labels: &[String]) -> Option<pb::Cutoff> {
     if a.answers != archs::CLASS || !cutoff_fits(&m.cutoff_label, m.cutoff_percent, labels) {
         return None;
     }
@@ -276,7 +277,7 @@ pub fn model_proto(m: &tables::MlModel, reg: &Registry) -> pb::Model {
         });
     }
     let (shape, labels) = archs::resolve(a, &m.input_shape, &m.labels);
-    out.input_shape = shape.to_vec();
+    out.input_shape = shape.into_owned();
     out.labels = labels.to_vec();
     if let Some(a) = a {
         out.cutoff = cutoff_for(m, a, labels);

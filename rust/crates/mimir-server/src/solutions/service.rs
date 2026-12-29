@@ -17,6 +17,7 @@ use std::sync::Arc;
 use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
@@ -30,7 +31,6 @@ use crate::accounts::service::{timestamp, valid_id, Recorder};
 use crate::asking::Shelf;
 use crate::auth::{self, internal, Guard, Principal};
 use crate::connections::store as connections;
-use crate::datasets::archs::Trait;
 use crate::datasets::service::Datasets;
 use crate::datasets::store as datasets;
 use crate::db::Database;
@@ -724,7 +724,7 @@ impl Solutions {
 /// What a solution's proto reads once a call: the model types people
 /// described.
 struct Names {
-    customs: Vec<Trait>,
+    customs: Vec<Architecture>,
 }
 
 impl Names {

@@ -17,6 +17,7 @@ use std::rc::Rc;
 use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use mimir_training::holdout::{freeze, MAX_BENCHMARK_ROWS};
 use serde_json::Value;
@@ -27,7 +28,7 @@ use super::store;
 use crate::accounts::service::{actor, clean_name, timestamp, valid_id, Recorder};
 use crate::auth::{internal, Guard};
 use crate::csv;
-use crate::datasets::archs::{Trait, TABLE};
+use crate::datasets::archs::TABLE;
 use crate::datasets::store as datasets;
 use crate::db::Database;
 use crate::files;
@@ -316,12 +317,12 @@ pub fn fits(
     b: &tables::Benchmark,
     header: &[String],
     m: &tables::MlModel,
-    customs: &[Trait],
+    customs: &[Architecture],
 ) -> std::result::Result<(), String> {
     let Some(a) = models::lookup(&m.architecture, customs) else {
         return Err("its type isn't available on this server".to_owned());
     };
-    if a.input != "table" || models::fixed(a) {
+    if a.input != "table" || a.fixed() {
         return Err("it doesn't read table rows".to_owned());
     }
     let out = a.answers.as_str();
