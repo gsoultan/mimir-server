@@ -10,7 +10,9 @@ pub mod auto;
 mod cells;
 pub mod fitted;
 pub mod groups;
+pub mod nearby;
 pub mod network;
+pub mod recommend;
 pub mod straight;
 pub mod trees;
 
@@ -32,6 +34,8 @@ pub fn learner(name: &str) -> Option<&'static Learner> {
         "find-groups" => &groups::GROUPS,
         "odd-one" => &groups::ODD_ONE,
         "odd-one-local" => &groups::ODD_LOCAL,
+        "recommend" => &recommend::RECOMMENDER,
+        "recommend-nearby" => &nearby::NEARBY,
         _ => return None,
     })
 }
