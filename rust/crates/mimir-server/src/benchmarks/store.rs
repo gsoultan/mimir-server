@@ -119,7 +119,7 @@ pub async fn create(
     db: &AsyncPgDb,
     data: &str,
     b: &New<'_>,
-    rows: &[u8],
+    rows: Vec<u8>,
 ) -> Result<tables::Benchmark> {
     let mut row = tables::Benchmark {
         id: new_id(),
@@ -139,7 +139,10 @@ pub async fn create(
     };
     make_dir(&dir(data)).map_err(|e| internal("benchmark folder", e))?;
     let p = path(data, &row.id);
-    write_atomic(&p, rows).map_err(|e| internal("write benchmark", e))?;
+    let to = p.clone();
+    crate::files::aside(move || write_atomic(&to, &rows))
+        .await
+        .map_err(|e| internal("write benchmark", e))?;
     if let Err(e) = row.insert_async(db).await {
         let _ = std::fs::remove_file(&p);
         return Err(internal("insert benchmark", e));

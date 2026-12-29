@@ -7,7 +7,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.100"
 license-file = "../LICENSE"
 publish = false
 
@@ -35,6 +35,7 @@ base64 = "0.22"
 uuid = { version = "1", default-features = false, features = ["v7", "std"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 mimir-store = { path = "crates/mimir-store" }
+mimir-data = { path = "crates/mimir-data" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -43,3 +44,11 @@ unsafe_code = "forbid"
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
+
+# The server people run: one optimised whole, without the names debuggers
+# read, so it is small and starts fast. A panic still ends only the request
+# it happens in.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true

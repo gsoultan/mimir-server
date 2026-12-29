@@ -8,7 +8,7 @@
 //! 12/31/2026, spreadsheet day numbers, Unix seconds) and
 //! `schema.ParseDate`, read with Go's own layouts.
 
-use super::gotime::{self, parse, GoTime, Tok, Tok::*};
+use crate::gotime::{self, parse, GoTime, Tok, Tok::*};
 use crate::plain::digits;
 
 /// Go's `plain.Style`, for dates.
@@ -264,7 +264,7 @@ fn clock_of(v: &str) -> Option<String> {
 
 /// plain's `months`.
 fn month_named(p: &str) -> i64 {
-    match crate::datasets::schema::go_lower(p).as_str() {
+    match crate::schema::go_lower(p).as_str() {
         "jan" | "january" | "januari" => 1,
         "feb" | "february" | "februari" | "pebruari" | "peb" => 2,
         "mar" | "march" | "maret" => 3,
@@ -284,7 +284,7 @@ fn month_named(p: &str) -> i64 {
 /// plain's `days`: weekdays, which may come before a date.
 fn is_day_name(p: &str) -> bool {
     matches!(
-        crate::datasets::schema::go_lower(p).as_str(),
+        crate::schema::go_lower(p).as_str(),
         "mon"
             | "tue"
             | "wed"
@@ -457,7 +457,7 @@ pub fn serial_date(v: &str) -> Option<String> {
     if b.len() < 5 || !(b'1'..=b'9').contains(&b[0]) {
         return None;
     }
-    let f = crate::datasets::schema::go_float(v)?;
+    let f = crate::schema::go_float(v)?;
     if !(20000.0..80000.0).contains(&f) {
         return None;
     }
@@ -478,7 +478,7 @@ pub fn unix_date(v: &str) -> Option<String> {
     if b.len() < 10 || !(b'1'..=b'9').contains(&b[0]) {
         return None;
     }
-    let mut f = crate::datasets::schema::go_float(v)?;
+    let mut f = crate::schema::go_float(v)?;
     const FROM: f64 = 978_307_200.0;
     const TO: f64 = 4_102_444_800.0;
     if (FROM..TO).contains(&f) {
@@ -499,7 +499,7 @@ mod tests {
     #[test]
     fn dates_read_as_go_reads_them() {
         let all: serde_json::Value =
-            serde_json::from_str(include_str!("../../testdata/tables.json")).unwrap();
+            serde_json::from_str(include_str!("../testdata/tables.json")).unwrap();
         let styles = [
             ("usual", Style::Usual),
             ("comma", Style::Comma),

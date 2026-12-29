@@ -1,0 +1,24 @@
+[package]
+name = "mimir-data"
+description = "Reading tables and the numbers their rows become, as mimir-server does"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[features]
+# Lets tests of other crates pick the path math.Exp takes.
+force-fma = []
+
+[dependencies]
+# Numbers are read exactly, as Go's encoding/json does (stored reports).
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# The Go code's own patterns (RE2 syntax).
+regex = "1"
+
+[dev-dependencies]
+sha2.workspace = true
+
+[lints]
+workspace = true

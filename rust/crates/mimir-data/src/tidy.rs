@@ -12,10 +12,10 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use super::dates::{self, Order, Style};
-use super::schema::{self, go_lower, Column};
 use crate::csv;
+use crate::dates::{self, Order, Style};
 use crate::plain::{self, Mark};
+use crate::schema::{self, go_lower, Column};
 
 /// What a column's cells didn't settle: Go's `tidy.Doubt`.
 pub const THOUSANDS: &str = "thousands";
@@ -651,7 +651,7 @@ mod tests {
     /// testdata/tidy.json holds the Go code's own tidying of tables.
     #[test]
     fn tables_are_tidied_as_go_tidies_them() {
-        let all: Value = serde_json::from_str(include_str!("../../testdata/tidy.json")).unwrap();
+        let all: Value = serde_json::from_str(include_str!("../testdata/tidy.json")).unwrap();
         let mut bad = Vec::new();
         for (n, c) in all["tidy"].as_array().unwrap().iter().enumerate() {
             let csv = c["CSV"].as_str().unwrap();

@@ -766,6 +766,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mimir-data"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "mimir-server"
 version = "0.1.0"
 dependencies = [
@@ -782,6 +791,7 @@ dependencies = [
  "kinetio-http",
  "kinetio-http-service",
  "mimir-api",
+ "mimir-data",
  "mimir-store",
  "regex",
  "serde_json",

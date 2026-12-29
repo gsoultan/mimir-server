@@ -33,6 +33,7 @@ use crate::connections::{conns, fetch, own};
 use crate::csv;
 use crate::datasets::archs::TABLE;
 use crate::datasets::store as datasets;
+use crate::files;
 use crate::front::pass_to_go;
 use crate::scorings::models::{self, caller, invalid};
 use crate::text::go_quote;
@@ -75,14 +76,6 @@ fn failed_precondition(msg: impl Into<String>) -> Error {
 /// Go's `isWorkbook`.
 pub fn is_workbook(b: &[u8]) -> bool {
     b.starts_with(b"PK\x03\x04")
-}
-
-/// Go's `ReadDataset`: a table's CSV, else a photo ZIP.
-fn read_dataset(data: &str, id: &str) -> Option<Vec<u8>> {
-    let dir = std::path::Path::new(data).join("datasets");
-    std::fs::read(dir.join(format!("{id}.csv")))
-        .or_else(|_| std::fs::read(dir.join(format!("{id}.zip"))))
-        .ok()
 }
 
 /// Go's `SolutionRowsPath`.
@@ -138,11 +131,12 @@ fn count_rows(b: &[u8]) -> i64 {
     let mut r = csv::Reader::new(b);
     r.lazy_quotes = true;
     let mut n: i64 = -1;
+    let mut rec = csv::Record::default();
     loop {
-        match r.read() {
-            csv::Read::End => return n.max(0),
-            csv::Read::Broken(_) => continue,
-            csv::Read::Record(_) => n += 1,
+        match r.read_into(&mut rec) {
+            csv::Step::End => return n.max(0),
+            csv::Step::Broken(_) => continue,
+            csv::Step::Record => n += 1,
         }
     }
 }
@@ -384,19 +378,23 @@ impl Solutions {
             };
         }
         if row.dataset_id.is_empty() {
-            return std::fs::read(rows_path(&self.data, &row.id)).map_err(|_| {
+            return files::read(rows_path(&self.data, &row.id))
+                .await
+                .map_err(|_| {
+                    failed_precondition(
+                        "The uploaded rows are gone. Upload the file again under Change.",
+                    )
+                    .into()
+                });
+        }
+        files::dataset(&self.data, &row.dataset_id)
+            .await
+            .map_err(|_| {
                 failed_precondition(
-                    "The uploaded rows are gone. Upload the file again under Change.",
+                    "The dataset these rows came from was deleted. Pick other rows under Change.",
                 )
                 .into()
-            });
-        }
-        read_dataset(&self.data, &row.dataset_id).ok_or_else(|| {
-            failed_precondition(
-                "The dataset these rows came from was deleted. Pick other rows under Change.",
-            )
-            .into()
-        })
+            })
     }
 
     /// Go's `requestRows`, as far as the rows go.
@@ -415,7 +413,8 @@ impl Solutions {
             return Err(invalid("Give the rows one way: a file, a dataset or a query.").into());
         }
         if !in_.csv.is_empty() {
-            return list_file(&in_.csv);
+            let csv = in_.csv.clone();
+            return files::work(csv.len(), move || list_file(&csv)).await;
         }
         if !in_.dataset_id.is_empty() {
             let missing = || Error::new(Code::NOT_FOUND, "No such dataset.");
@@ -435,8 +434,9 @@ impl Solutions {
                     invalid(format!("{} isn't a table; pick a table dataset.", d.name)).into(),
                 );
             }
-            return read_dataset(&self.data, &d.id)
-                .ok_or_else(|| internal("read dataset", "not found").into());
+            return files::dataset(&self.data, &d.id)
+                .await
+                .map_err(|e| internal("read dataset", e).into());
         }
         if from_query {
             return self.query_rows(p, in_).await;
@@ -461,9 +461,9 @@ impl Solutions {
         let name = &l.name;
         let gone = |msg: String| Ok(Err(msg));
         if !l.dataset_id.is_empty() {
-            return match read_dataset(&self.data, &l.dataset_id) {
-                Some(b) => Ok(Ok(b)),
-                None => gone(format!(
+            return match files::dataset(&self.data, &l.dataset_id).await {
+                Ok(b) => Ok(Ok(b)),
+                Err(_) => gone(format!(
                     "The table for {name} was deleted. Pick another one."
                 )),
             };
@@ -508,7 +508,7 @@ impl Solutions {
             let Some(run) = run else {
                 return gone(format!("{} has no result yet. Run it first.", sol.row.name));
             };
-            return match std::fs::read(store::result_path(&self.data, &run)) {
+            return match files::read(store::result_path(&self.data, &run)).await {
                 Ok(b) => Ok(Ok(b)),
                 Err(_) => gone(format!(
                     "{}'s latest result is gone. Run it again.",
@@ -519,7 +519,7 @@ impl Solutions {
         if me.is_empty() {
             return gone(format!("Upload the file for {name}."));
         }
-        match std::fs::read(store::list_path(&self.data, me, name)) {
+        match files::read(store::list_path(&self.data, me, name)).await {
             Ok(b) => Ok(Ok(b)),
             Err(_) => gone(format!("The file for {name} is gone. Upload it again.")),
         }
@@ -537,7 +537,8 @@ impl Solutions {
             if std::str::from_utf8(&b).is_err() {
                 return Err(Unread::Pass("This list is read by the Go server.".into()));
             }
-            match read_list(&l.name, &b) {
+            let name = l.name.clone();
+            match files::work(b.len(), move || read_list(&name, &b)).await {
                 Ok(v) => {
                     out.insert(list_key(&l.name), v);
                 }
@@ -619,10 +620,15 @@ impl Solutions {
         if std::str::from_utf8(&rows).is_err() {
             return Err(pass("These rows are read by the Go server."));
         }
+        let (rows, count) = files::work(rows.len(), move || {
+            let count = count_rows(&rows);
+            (rows, count)
+        })
+        .await;
         let (mut cr, header) = read_header(&rows)?;
         let mut res = pb::CheckSolutionResponse {
             columns: header.clone(),
-            rows: count_rows(&rows),
+            rows: count,
             ..pb::CheckSolutionResponse::default()
         };
         let mut sample: Vec<Vec<String>> = Vec::new();

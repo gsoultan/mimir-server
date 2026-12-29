@@ -343,7 +343,7 @@ fn reverse_range<T>(v: &mut [T], a: usize, b: usize) {
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
-    use crate::visits::gorand::{Pcg, Rand};
+    use crate::gorand::{Pcg, Rand};
     use serde_json::Value;
 
     /// testdata/tidy.json holds Go's own sorts (with many equal keys) and
@@ -351,7 +351,7 @@ mod tests {
     /// `visits::gorand`).
     #[test]
     fn sorts_and_draws_as_go_does() {
-        let all: Value = serde_json::from_str(include_str!("../../testdata/tidy.json")).unwrap();
+        let all: Value = serde_json::from_str(include_str!("../testdata/tidy.json")).unwrap();
         for c in all["sorts"].as_array().unwrap() {
             let keys: Vec<i64> = c["Keys"]
                 .as_array()

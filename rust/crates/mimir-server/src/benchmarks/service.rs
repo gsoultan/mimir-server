@@ -13,7 +13,6 @@
 //! the Go server, which keeps such bytes as they are.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use kakarot::grpcx::{self, Named};
@@ -32,6 +31,7 @@ use crate::csv;
 use crate::datasets::archs::{Trait, TABLE};
 use crate::datasets::store as datasets;
 use crate::db::Database;
+use crate::files;
 use crate::front::pass_to_go;
 use crate::scorings::models::{self, caller, endpoint, invalid, job_status, JOB_SUCCEEDED, NUMBER};
 use crate::text::go_quote;
@@ -157,7 +157,7 @@ impl Benchmarks {
             }
         }
         res.benchmark = Some(bench);
-        let header = self.header(&b.id)?;
+        let header = self.header(&b.id).await?;
         let customs = datasets::customs(&db).await?;
         for m in &ms {
             if reach.contains_key(m.id.as_str())
@@ -175,8 +175,9 @@ impl Benchmarks {
     }
 
     /// Go's `benchmarkHeader`: a benchmark's column names.
-    fn header(&self, id: &str) -> Result<Vec<String>> {
-        let b = std::fs::read(store::path(&self.data, id))
+    async fn header(&self, id: &str) -> Result<Vec<String>> {
+        let b = files::read(store::path(&self.data, id))
+            .await
             .map_err(|e| internal("read benchmark", e))?;
         let mut r = csv::Reader::new(&b);
         r.trim_leading_space = true;
@@ -218,7 +219,9 @@ impl Benchmarks {
                 d.name
             )));
         }
-        let table = self.read_dataset(&d.id)?;
+        let table = files::dataset(&self.data, &d.id)
+            .await
+            .map_err(|e| internal("read dataset", e))?;
         let unread = || pass_to_go(&ctx, "This table is read by the Go server.");
         let (rows, n) = if !req.csv.is_empty() {
             if std::str::from_utf8(&req.csv).is_err() || std::str::from_utf8(&table).is_err() {
@@ -234,7 +237,10 @@ impl Benchmarks {
                 return Err(invalid("Keep between 5% and 50% of the rows aside."));
             }
             let seed = freeze::fnv64a(&format!("{}{name}", d.id));
-            match freeze::freeze(&table, share, seed, freeze::MAX_ROWS) {
+            let frozen = files::work(table.len(), move || {
+                freeze::freeze(&table, share, seed, freeze::MAX_ROWS)
+            });
+            match frozen.await {
                 Ok(v) => v,
                 Err(Refused::Bad(why)) => return Err(invalid(why)),
                 Err(Refused::Unread) => return Err(unread()),
@@ -263,7 +269,7 @@ impl Benchmarks {
                 created_by: &actor(p),
                 team_id: p.team(),
             },
-            &rows,
+            rows,
         )
         .await?;
         self.record
@@ -277,14 +283,6 @@ impl Benchmarks {
         Ok(pb::CreateBenchmarkResponse {
             benchmark: Some(benchmark_proto(&b, &d.name, &[])),
         })
-    }
-
-    /// Go's `ReadDataset`: a table's CSV, else a photo ZIP.
-    fn read_dataset(&self, id: &str) -> Result<Vec<u8>> {
-        let dir = PathBuf::from(&self.data).join("datasets");
-        std::fs::read(dir.join(format!("{id}.csv")))
-            .or_else(|_| std::fs::read(dir.join(format!("{id}.zip"))))
-            .map_err(|e| internal("read dataset", e))
     }
 
     /// Go's `DeleteBenchmark`.

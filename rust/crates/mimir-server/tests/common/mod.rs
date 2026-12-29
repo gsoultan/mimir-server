@@ -20,6 +20,7 @@ pub use std::net::SocketAddr;
 pub use std::rc::Rc;
 pub use std::sync::atomic::{AtomicU64, Ordering};
 pub use std::sync::mpsc;
+pub use std::sync::Arc;
 pub use std::thread::JoinHandle;
 pub use std::time::Duration;
 
@@ -41,6 +42,7 @@ pub use mimir_server::models::{self, Models};
 pub use mimir_server::proxies::Proxies;
 pub use mimir_server::scorings::{self, service::Scorings};
 pub use mimir_server::secret::SecretBox;
+pub use mimir_server::seen::Changes;
 pub use mimir_server::settings::{self, service::Settings};
 pub use mimir_server::solutions::{self, service::Solutions};
 pub use mimir_server::templates::{self, service::Templates};
@@ -79,6 +81,12 @@ pub fn url_of_test() -> String {
     std::env::var("MIMIR_TEST_DATABASE_URL").unwrap_or_default()
 }
 
+/// Waits until the server under test has noticed a change to people or the
+/// security policy made behind its back, as another server makes them.
+pub fn noticed() {
+    std::thread::sleep(mimir_server::seen::KEEP + Duration::from_millis(50));
+}
+
 /// The data folder the test server reads files from.
 pub fn test_data() -> std::path::PathBuf {
     std::env::temp_dir().join("mimir-rs-data")
@@ -95,7 +103,8 @@ pub fn server(url: String) -> Running {
             tx.send(listener.local_addr().unwrap()).unwrap();
             let db = Database::new(Some(url));
             let proxies = Rc::new(Proxies::parse("").unwrap());
-            let guard = Guard::new(db.clone(), proxies.clone());
+            let changes = Arc::new(Changes::default());
+            let guard = Guard::new(db.clone(), proxies.clone(), changes.clone());
             let accounts = Accounts::new(db.clone(), db.clone(), Some(SecretBox::new(&KEY)));
             let hooks = Webhooks::new(
                 db.clone(),
@@ -215,7 +224,8 @@ pub fn server(url: String) -> Running {
             );
             let front = Front::new(local, Ui::new("/nonexistent"), None, proxies)
                 .serving(served)
-                .uploads(uploads::Gate::new(uploads::DEFAULT_MAX_UPLOADS));
+                .uploads(uploads::Gate::new(uploads::DEFAULT_MAX_UPLOADS))
+                .changes(changes);
             serve_on(listener, front, Config::default(), Some(handle))
                 .await
                 .unwrap();

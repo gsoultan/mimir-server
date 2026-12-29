@@ -12,7 +12,6 @@
 //! process's memory or its ML engine are passed to it.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
@@ -32,6 +31,7 @@ use crate::auth::{self, internal, Guard, Principal};
 use crate::csv;
 use crate::datasets::archs::{PHOTO_TABLE, TABLE};
 use crate::db::Database;
+use crate::files;
 use crate::front::pass_to_go;
 use crate::text::go_quote;
 
@@ -431,7 +431,7 @@ impl Models {
         let Some(d) = self.examples_of(&db, &m).await? else {
             return Ok(res);
         };
-        let Some(b) = read_dataset(&self.data, &d.id) else {
+        let Ok(b) = files::dataset(&self.data, &d.id).await else {
             return Ok(res);
         };
         if d.kind == PHOTO_TABLE {
@@ -440,7 +440,9 @@ impl Models {
                 "A photo table's examples aren't read here yet.",
             ));
         }
-        let (header, row) = random_row(&b, &d.target, &mut Pick::new());
+        let target = d.target.clone();
+        let (header, row) =
+            files::work(b.len(), move || random_row(&b, &target, &mut Pick::new())).await;
         let Some(row) = row else {
             return Ok(res);
         };
@@ -1207,14 +1209,6 @@ fn test_proto(q: &tables::TestQuestion) -> pb::TestQuestion {
         note: q.note.clone(),
         create_time: Some(timestamp(q.create_time)),
     }
-}
-
-/// Go's `ReadDataset`: a table's CSV, else a photo ZIP.
-pub(super) fn read_dataset(data: &str, id: &str) -> Option<Vec<u8>> {
-    let dir = PathBuf::from(data).join("datasets");
-    std::fs::read(dir.join(format!("{id}.csv")))
-        .or_else(|_| std::fs::read(dir.join(format!("{id}.zip"))))
-        .ok()
 }
 
 /// Random picks for [`random_row`]: splitmix64 from a random seed.

@@ -170,7 +170,7 @@ fn thousands(n: i64) -> String {
     let start = usize::from(b.first() == Some(&b'-'));
     for (i, c) in s.char_indices() {
         let left = b.len() - i;
-        if i > start && left % 3 == 0 {
+        if i > start && left.is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -1037,8 +1037,11 @@ mod tests {
     #[test]
     fn tables_are_checked_as_go_checks_them() {
         let all: Value = serde_json::from_str(include_str!("../../testdata/check.json")).unwrap();
-        let tables: Value =
-            serde_json::from_str(include_str!("../../testdata/tables.json")).unwrap();
+        let tables: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../mimir-data/testdata/tables.json"
+        )))
+        .unwrap();
         let mut cells: Vec<&str> = all["cells"]
             .as_array()
             .unwrap()

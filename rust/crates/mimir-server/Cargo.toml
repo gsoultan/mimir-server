@@ -18,6 +18,7 @@ kinetio-http.workspace = true
 kinetio-http-service = "0.2.5"
 stormbreaker.workspace = true
 mimir-store.workspace = true
+mimir-data.workspace = true
 mimir-api = { path = "../mimir-api" }
 kakarot.workspace = true
 sha2.workspace = true
@@ -37,6 +38,9 @@ regex = "1"
 # Saved connections reach outside databases through dbio's drivers.
 dbio-postgres = { version = "0.1.1", features = ["kinetio", "tls"] }
 dbio-mysql = { version = "0.1.1", features = ["kinetio", "tls"] }
+
+[dev-dependencies]
+mimir-data = { workspace = true, features = ["force-fma"] }
 
 [lints]
 workspace = true

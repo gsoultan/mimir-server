@@ -14,9 +14,9 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Map, Value};
 
-use super::schema::{go_float, go_lower};
 use crate::csv;
 use crate::plain;
+use crate::schema::{go_float, go_lower};
 use crate::text::go_quote;
 
 /// Go's `cleanup.ErrBad` text, which every error here starts with.
@@ -475,7 +475,7 @@ mod tests {
     /// of fixes on the tables there.
     #[test]
     fn fixes_are_made_as_go_makes_them() {
-        let all: Value = serde_json::from_str(include_str!("../../testdata/tables.json")).unwrap();
+        let all: Value = serde_json::from_str(include_str!("../testdata/tables.json")).unwrap();
         let mut bad = Vec::new();
         for (n, c) in all["fixes"].as_array().unwrap().iter().enumerate() {
             let text = text_of(&all, c);
@@ -515,7 +515,7 @@ mod tests {
     /// And Go's own picks of the rows behind 528 findings.
     #[test]
     fn rows_are_picked_as_go_picks_them() {
-        let all: Value = serde_json::from_str(include_str!("../../testdata/tables.json")).unwrap();
+        let all: Value = serde_json::from_str(include_str!("../testdata/tables.json")).unwrap();
         let mut bad = Vec::new();
         for (n, c) in all["rows"].as_array().unwrap().iter().enumerate() {
             let text = text_of(&all, c);

@@ -238,7 +238,7 @@ pub fn empty(v: &str) -> bool {
         return false;
     }
     matches!(
-        crate::datasets::schema::go_lower(v).as_str(),
+        crate::schema::go_lower(v).as_str(),
         "" | "-"
             | "--"
             | "---"
@@ -266,7 +266,7 @@ pub fn empty(v: &str) -> bool {
 /// of numbers, dates or yes and no.
 pub fn empty_word(v: &str) -> bool {
     matches!(
-        crate::datasets::schema::go_lower(v.trim()).as_str(),
+        crate::schema::go_lower(v.trim()).as_str(),
         "none" | "na" | "nil" | "n.a." | "kosong" | "tidak ada" | "unknown" | "?"
     )
 }
@@ -283,12 +283,12 @@ pub fn clean(v: &str) -> &str {
 }
 
 /// Whether v is digits alone.
-pub(crate) fn digits(v: &str) -> bool {
+pub fn digits(v: &str) -> bool {
     !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Whether body is digits with at most one dot.
-pub(crate) fn valid(body: &str) -> bool {
+pub fn valid(body: &str) -> bool {
     let mut n = 0;
     for b in body.bytes() {
         if b.is_ascii_digit() {
@@ -303,7 +303,7 @@ pub(crate) fn valid(body: &str) -> bool {
 /// Go's `grouped`: digits in groups apart by sep, three in the last one
 /// and two or three in those before it; the first one to three digits,
 /// not starting with 0. Without a sep, any digits will do.
-pub(crate) fn grouped(v: &str, sep: char) -> bool {
+pub fn grouped(v: &str, sep: char) -> bool {
     let parts: Vec<&str> = v.split(sep).collect();
     if parts.len() == 1 {
         return digits(v);
@@ -323,7 +323,7 @@ pub(crate) fn grouped(v: &str, sep: char) -> bool {
 }
 
 /// Go's `write`: body with its sign. An untouched cell stays as written.
-pub(crate) fn write(body: &str, neg: bool, touched: bool, was: &str) -> String {
+pub fn write(body: &str, neg: bool, touched: bool, was: &str) -> String {
     if !touched {
         return was.to_owned();
     }
@@ -348,7 +348,7 @@ pub(crate) fn write(body: &str, neg: bool, touched: bool, was: &str) -> String {
 
 /// Go's `strip`: the sign, the money and the percent sign taken off a
 /// number. touched is whether what is left must be written anew.
-pub(crate) fn strip(v: &str) -> (String, bool, bool) {
+pub fn strip(v: &str) -> (String, bool, bool) {
     let bytes = v.as_bytes();
     let starts = bytes.first().is_some_and(u8::is_ascii_digit);
     let ends = bytes.last().is_some_and(u8::is_ascii_digit);
