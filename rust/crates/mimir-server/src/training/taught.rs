@@ -24,7 +24,8 @@ use crate::accounts::store::new_id;
 use crate::benchmarks::store::make_dir;
 use crate::datasets::fixes::write_file_atomic;
 use crate::files::aside;
-use crate::models::store::{self, link_or_copy, now, version_path, weights_path};
+use crate::models::store::{self, now, version_path, weights_path};
+use crate::models::weights::link_or_copy;
 use crate::webhooks::store::DEFAULT_TEAM;
 
 /// What made a version: a run, or a pass of one that continued the model.

@@ -142,6 +142,12 @@ impl Client {
 
 /// A console set up with an owner, running with `more` arguments.
 pub fn console(db: &Fresh, data: &Folder, port: u16, more: &[&str]) -> Program {
+    set_up(db, data);
+    serve(data, port, more, &[])
+}
+
+/// Sets a console up with an owner.
+pub fn set_up(db: &Fresh, data: &Folder) {
     let made = super::command(&[
         "setup",
         "-data",
@@ -157,10 +163,14 @@ pub fn console(db: &Fresh, data: &Folder, port: u16, more: &[&str]) -> Program {
     .output()
     .unwrap();
     assert!(made.status.success(), "{made:?}");
+}
+
+/// Starts a console that is set up, with `more` arguments and environment.
+pub fn serve(data: &Folder, port: u16, more: &[&str], env: &[(&str, &str)]) -> Program {
     let addr = format!("127.0.0.1:{port}");
     let mut server = Program::start(
         &[&["-data", &data.0, "-addr", &addr][..], more].concat(),
-        &[],
+        env,
     );
     server.wait_for(r#""msg":"listening""#);
     wait_until_up(port);

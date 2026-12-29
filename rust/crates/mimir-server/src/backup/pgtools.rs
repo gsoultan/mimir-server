@@ -147,7 +147,7 @@ fn run(bin: &Path, url: &str, args: &[&str], stopped: impl Fn() -> bool) -> Resu
 }
 
 /// How a program ended, as Go says it.
-fn exit(status: std::process::ExitStatus) -> String {
+pub(crate) fn exit(status: std::process::ExitStatus) -> String {
     use std::os::unix::process::ExitStatusExt as _;
     match (status.code(), status.signal()) {
         (Some(code), _) => format!("exit status {code}"),

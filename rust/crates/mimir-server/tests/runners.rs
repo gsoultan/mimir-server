@@ -12,10 +12,10 @@
 mod common;
 
 use std::future::Future;
-use std::io::Read as _;
 use std::sync::Arc;
 use std::time::Duration;
 
+use common::taught::{csv_of, taught};
 use common::*;
 use mimir_server::accounts::service::Accounts;
 use mimir_server::app::Shared;
@@ -38,69 +38,6 @@ fn with_db<F: Future<Output = ()>>(work: impl FnOnce(PgDb, Database) -> F) {
     kinetio::Runtime::new()
         .unwrap()
         .block_on(work(db, Database::new(Some(url))));
-}
-
-fn unzipped(name: &str) -> Vec<u8> {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../mimir-arch/testdata/models");
-    let file = std::fs::File::open(format!("{dir}/{name}.gz")).unwrap();
-    let mut out = Vec::new();
-    flate2::read::GzDecoder::new(file)
-        .read_to_end(&mut out)
-        .unwrap();
-    out
-}
-
-/// A model Go taught, stored as the server keeps one, with the questions Go
-/// asked it.
-struct Taught {
-    model: tables::MlModel,
-    header: Vec<String>,
-    /// Each question's cells and the number or numbers Go answered.
-    asked: Vec<(Vec<String>, Vec<f32>)>,
-}
-
-fn taught(db: &PgDb, team: &str, name: &str, kind: &str) -> Taught {
-    let about: serde_json::Value =
-        serde_json::from_slice(&unzipped(&format!("{kind}.json"))).unwrap();
-    let list = |k: &str| serde_json::from_value(about[k].clone()).unwrap();
-    let mut m = model(team, name, "", "v7");
-    m.architecture = about["arch"].as_str().unwrap().into();
-    m.features = list("features");
-    m.labels = list("labels");
-    m.columns = about["columns"].clone();
-    m.input_shape = serde_json::from_value(about["shape"].clone()).unwrap();
-    m.insert(db).unwrap();
-    let dir = test_data().join("models");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join(format!("{}.mim", m.id)),
-        unzipped(&format!("{kind}.mim")),
-    )
-    .unwrap();
-    let columns = about["columns"].as_array().unwrap();
-    let header: Vec<String> = columns
-        .iter()
-        .map(|c| c["name"].as_str().unwrap().to_owned())
-        .collect();
-    let asked = about["asked"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|q| {
-            let cell = |h: &String| q["fields"][h].as_str().unwrap_or("").to_owned();
-            let output = serde_json::from_value(q["output"].clone()).ok()?;
-            Some((header.iter().map(cell).collect(), output))
-        })
-        .collect();
-    Taught {
-        model: m,
-        header,
-        asked,
-    }
-}
-
-fn csv_of(header: &[String], rows: &[Vec<String>]) -> String {
-    mimir_server::csv::write_all(header, rows)
 }
 
 fn runs_with(db: &Database) -> Runs {

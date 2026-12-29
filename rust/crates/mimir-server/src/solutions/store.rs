@@ -55,9 +55,14 @@ pub fn open(secrets: Option<&SecretBox>, v: &str, context: &str) -> Result<Strin
     }
 }
 
+/// What the secret of a solution's connection is sealed for.
+pub fn sealed_for(id: &str) -> String {
+    format!("solutions.dsn:{id}")
+}
+
 /// Go's `fromSolution`: a solution whose DSN can't be opened is an error.
-fn of(secrets: Option<&SecretBox>, row: tables::Solution) -> Result<Solution> {
-    let dsn = open(secrets, &row.dsn, &format!("solutions.dsn:{}", row.id))?;
+pub fn of(secrets: Option<&SecretBox>, row: tables::Solution) -> Result<Solution> {
+    let dsn = open(secrets, &row.dsn, &sealed_for(&row.id))?;
     Ok(Solution { row, dsn })
 }
 
@@ -79,6 +84,30 @@ pub fn list_path(data: &str, id: &str, name: &str) -> PathBuf {
         }
     }
     dir(data, id).join(format!("list-{b}.csv"))
+}
+
+/// Go's `SolutionRowsPath`: an upload's saved rows.
+pub fn rows_path(data: &str, id: &str) -> PathBuf {
+    dir(data, id).join("rows.csv")
+}
+
+/// The name a file is written under until its run ends.
+pub fn part(at: &Path) -> PathBuf {
+    let mut name = at.as_os_str().to_owned();
+    name.push(".part");
+    PathBuf::from(name)
+}
+
+/// The files a run makes: every row with its answers, its result, and
+/// where each id is in it.
+pub fn made(data: &str, r: &tables::SolutionRun) -> [PathBuf; 3] {
+    [all_path(data, r), result_path(data, r), keys_path(data, r)]
+}
+
+/// Every file a run may have, ended or not. Go's `runFiles`.
+pub fn run_files(data: &str, r: &tables::SolutionRun) -> Vec<PathBuf> {
+    let all = made(data, r).into_iter().chain([input_path(data, r)]);
+    all.flat_map(|at| [part(&at), at]).collect()
 }
 
 /// Go's `RunResultPath`.
