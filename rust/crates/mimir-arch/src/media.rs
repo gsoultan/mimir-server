@@ -170,6 +170,40 @@ fn shrink(
     out
 }
 
+/// A photo whose dots are looked at one by one, such as a mask painted
+/// over another.
+pub struct Picture(DynamicImage);
+
+impl Picture {
+    /// Reads a JPG, PNG or GIF.
+    pub fn open(b: &[u8]) -> Result<Picture, Unreadable> {
+        decode(b).map(Picture)
+    }
+
+    /// Its width and height.
+    pub fn size(&self) -> (usize, usize) {
+        (self.0.width() as usize, self.0.height() as usize)
+    }
+
+    /// The red, green and blue of a dot; black outside of it.
+    pub fn colour(&self, x: usize, y: usize) -> [u8; 3] {
+        let (w, h) = self.size();
+        if x >= w || y >= h {
+            return [0; 3];
+        }
+        dot(&self.0, x as u32, y as u32).map(|v| (v >> 8) as u8)
+    }
+}
+
+/// The width and height of a JPG, PNG or GIF, from its first bytes.
+pub fn size(b: &[u8]) -> Option<(usize, usize)> {
+    let reader = ImageReader::new(Cursor::new(b))
+        .with_guessed_format()
+        .ok()?;
+    let (w, h) = reader.into_dimensions().ok()?;
+    Some((w as usize, h as usize))
+}
+
 /// A photo's bytes as numbers from 0 to 1.
 pub fn floats(pixels: &[u8]) -> Vec<f32> {
     pixels.iter().map(|&v| f32::from(v) / 255.0).collect()
