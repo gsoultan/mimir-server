@@ -6,8 +6,7 @@
 
 //! Newer example files for a model, as internal/api's renew.go answers
 //! for them: `DatasetService`'s ListExampleFiles and SetRenewal, and what
-//! SetRetrainOnAlert asks of a model. Teaching a model from a newer file
-//! needs the trainer and stays with the Go server.
+//! SetRetrainOnAlert asks of a model.
 
 use std::collections::HashMap;
 use std::rc::Rc;

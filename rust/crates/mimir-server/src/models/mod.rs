@@ -8,11 +8,11 @@
 //! `ModelService` and `TrainingService` calls that read and change rows
 //! and files, and `DatasetService`'s SetRenewal and ListExampleFiles.
 //!
-//! What needs the Go ML engine (making a model from a file, training,
-//! asking a model) or what the Go process keeps in memory (its loaded
-//! models, trials and known answers, the architectures people described,
-//! the training runner) stays with the Go server: those calls are passed
-//! to it.
+//! What changes or asks the models a process has loaded (making a model
+//! from a file, putting a version live, deleting one, describing a model
+//! type, packing one to run on its own, checking one across groups) is in
+//! [`upkeep`], [`standalone`] and [`groups`], for a server on its own. One
+//! in front of the Go server passes those calls to it.
 
 pub mod architectures;
 pub mod archs;
