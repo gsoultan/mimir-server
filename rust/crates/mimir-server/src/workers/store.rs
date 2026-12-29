@@ -255,7 +255,7 @@ pub async fn replace_token(db: &AsyncPgDb, id: &str, token_hash: &str) -> Result
 /// Keeps a minute of a worker's stats. A second sample in the same
 /// millisecond replaces the first.
 pub async fn add_sample(db: &AsyncPgDb, worker_id: &str, x: &Sample) -> Result<(), Error> {
-    WorkerSample {
+    let mut row = WorkerSample {
         worker_id: worker_id.to_owned(),
         time: ms(x.time),
         cpu_percent: x.cpu_percent,
@@ -265,18 +265,37 @@ pub async fn add_sample(db: &AsyncPgDb, worker_id: &str, x: &Sample) -> Result<(
         disk_total: x.disk_total,
         busy: i64::try_from(x.busy).unwrap_or(i64::MAX),
         capacity: i64::from(x.capacity),
-    }
-    .upsert_async(
-        db,
-        stormbreaker::OnConflict::columns([
-            WorkerSample::WORKER_ID.any(),
-            WorkerSample::TIME.any(),
-        ])
-        .update_all(),
-    )
-    .await
-    .map(drop)
-    .map_err(db_err("add worker sample"))
+    };
+    // An upsert can't name a key of two columns as what it conflicts on.
+    let done = match row.insert_async(db).await {
+        Err(e) if is_taken(&e) => replace_sample(db, row).await,
+        done => done,
+    };
+    done.map_err(db_err("add worker sample"))
+}
+
+fn is_taken(e: &stormbreaker::Error) -> bool {
+    use stormbreaker::{ConstraintKind, Error};
+    matches!(e, Error::Constraint(c) if matches!(c.kind, ConstraintKind::Unique))
+}
+
+/// Writes over the sample already there for this moment.
+async fn replace_sample(db: &AsyncPgDb, x: WorkerSample) -> stormbreaker::Result<()> {
+    let set = vec![
+        WorkerSample::CPU_PERCENT.set(x.cpu_percent),
+        WorkerSample::MEMORY_USED.set(x.memory_used),
+        WorkerSample::MEMORY_TOTAL.set(x.memory_total),
+        WorkerSample::DISK_USED.set(x.disk_used),
+        WorkerSample::DISK_TOTAL.set(x.disk_total),
+        WorkerSample::BUSY.set(x.busy),
+        WorkerSample::CAPACITY.set(x.capacity),
+    ];
+    WorkerSample::query()
+        .filter(WorkerSample::WORKER_ID.eq(x.worker_id))
+        .filter(WorkerSample::TIME.eq(x.time))
+        .update_async(db, set)
+        .await
+        .map(drop)
 }
 
 /// A worker's samples since a time, oldest first, averaged into at most
