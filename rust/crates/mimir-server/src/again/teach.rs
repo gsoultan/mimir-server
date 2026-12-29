@@ -95,10 +95,10 @@ impl Again {
             // their own, which the runs from now on read.
             let name = copy_name(&m.name);
             let read = self.datasets.requery(&db, &src.data, query, &name).await;
-            src.data = read.map_err(|why| refresh_error(why))?;
+            src.data = read.map_err(refresh_error)?;
         } else {
             let read = self.datasets.refresh(&db, &mut src.data).await;
-            read.map_err(|why| refresh_error(why))?;
+            read.map_err(refresh_error)?;
         }
         let Source { job, root, data: d } = src;
         // Whichever run learns again on a schedule hands it to this one, so

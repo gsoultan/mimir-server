@@ -379,10 +379,13 @@ fn take(rest: &mut &[u8]) -> Option<i32> {
     Some(i32::from_be_bytes(*n))
 }
 
-/// An array's shape and its elements, none for NULL: Go's `parseArray`.
+/// An element's bytes, none for NULL.
+type Element<'a> = Option<&'a [u8]>;
+
+/// An array's shape and its elements: Go's `parseArray`.
 /// The sizes are what the server says, so nothing is made of them before
 /// its bytes are seen to be there: an element takes four at least.
-fn parts(raw: &[u8]) -> Option<(Vec<usize>, Vec<Option<&[u8]>>)> {
+fn parts(raw: &[u8]) -> Option<(Vec<usize>, Vec<Element<'_>>)> {
     let mut rest = raw;
     let dims = usize::try_from(take(&mut rest)?).ok()?;
     let (_nulls, _type) = (take(&mut rest)?, take(&mut rest)?);

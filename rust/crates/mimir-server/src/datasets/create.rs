@@ -429,9 +429,7 @@ impl Datasets {
                 "These examples were uploaded, so there's nothing to fetch again.",
             ));
         } else {
-            self.refresh(&db, &mut d)
-                .await
-                .map_err(|why| refresh_error(why))?;
+            self.refresh(&db, &mut d).await.map_err(refresh_error)?;
         }
         self.record
             .audit(p, "dataset.refresh", &d.name, &format!("{} rows", d.rows))
