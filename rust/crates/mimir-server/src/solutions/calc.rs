@@ -4,7 +4,6 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-
 //! Math worked out for rows: `mathNode.evalV`, `workList` and the cells it
 //! gives (internal/api's solutionmath.go). A step's math is made ready once,
 //! with the place of every column it reads, then worked for every row.

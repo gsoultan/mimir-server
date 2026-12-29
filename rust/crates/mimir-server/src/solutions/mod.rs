@@ -7,12 +7,19 @@
 //! Solutions: steps people put together over their models, run on lists of
 //! rows (internal/api's solutions*.go).
 
+pub mod answer;
+pub mod calc;
 pub mod check;
 pub mod cond;
 pub mod excel;
+pub mod join;
+pub mod lists;
 pub mod lookup;
 pub mod math;
 pub mod plan;
 pub mod service;
+pub mod step;
 pub mod steps;
 pub mod store;
+
+pub use lists::{List, Lists};

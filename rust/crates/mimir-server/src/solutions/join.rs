@@ -4,7 +4,6 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-
 //! "Add columns from another list" (internal/api's solutionlookup.go): a
 //! lookup brings columns of another list into each row, matched by a key
 //! column, before any question is asked. The list is read once for a run,
@@ -141,13 +140,13 @@ impl Lookup {
         let list = self.list.clone();
         // About as much work as reading this many bytes.
         let size = list.rows.len().saturating_mul(100);
-        let made = crate::scorings::files::work(size, move || Arc::new(index(&list, theirs))).await;
+        let made = crate::files::work(size, move || Arc::new(index(&list, theirs))).await;
         let _ = self.index.set(made);
     }
 
-    /// What the lookup brings into `row`; none when no row of the list
-    /// matches and such rows are left out. Go's `cells`.
-    pub fn cells(&self, row: &[String]) -> Option<Vec<String>> {
+    /// What the lookup brings into `row`, and whether the list has a row
+    /// for it. Go's `cells`.
+    pub fn cells(&self, row: &[String]) -> (Vec<String>, bool) {
         let all: Vec<u32>;
         let found: &[u32] = match self.key {
             None => {
@@ -167,9 +166,9 @@ impl Lookup {
             } else {
                 ""
             };
-            return (!self.drop).then(|| vec![none.to_owned(); self.bring.len()]);
+            return (vec![none.to_owned(); self.bring.len()], false);
         }
-        Some(self.bring.iter().map(|b| self.cell(found, *b)).collect())
+        (self.bring.iter().map(|b| self.cell(found, *b)).collect(), true)
     }
 
     /// The list's column `b` over the rows found.
