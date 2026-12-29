@@ -9,6 +9,7 @@
 pub mod auto;
 mod cells;
 mod daysoff;
+pub mod details;
 pub mod fitted;
 pub mod forecast;
 pub mod groups;
@@ -46,6 +47,7 @@ pub fn learner(name: &str) -> Option<&'static Learner> {
         "goes-together" => &together::TOGETHER,
         "text-topics" => &topics::TOPICS,
         "map-rows" => &maprows::MAP_ROWS,
+        "pull-details" => &details::DETAILS,
         "recommend" => &recommend::RECOMMENDER,
         "recommend-nearby" => &nearby::NEARBY,
         _ => return None,
