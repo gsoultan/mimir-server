@@ -263,21 +263,27 @@ pub async fn key_user(db: &AsyncPgDb, secret_hash: &str) -> Result<Option<(ApiKe
 /// Whether the security policy makes `u` set up two-step verification
 /// before anything else.
 pub async fn must_enroll(db: &AsyncPgDb, u: &User) -> Result<bool, Error> {
+    Ok(match policy(db).await? {
+        3 => true,                   // everyone
+        2 => u.access.role >= ADMIN, // admins and owners
+        _ => false,
+    })
+}
+
+/// Who must use two-step verification: 1 for nobody, 2 for admins and
+/// owners, 3 for everyone. Go's `LoadSecurity`.
+pub async fn policy(db: &AsyncPgDb) -> Result<i32, Error> {
     let row = tables::Setting::query()
         .filter(tables::Setting::KEY.eq(KEY_SECURITY.to_owned()))
         .first_async(db)
         .await
         .map_err(db_err("setting"))?;
-    let policy = match row {
+    match row {
         Some(r) if !r.value.is_empty() => two_factor_policy(&r.value)
-            .ok_or_else(|| internal("security setting", "not the JSON the Go server writes"))?,
-        _ => 1, // optional
-    };
-    Ok(match policy {
-        3 => true,                   // everyone
-        2 => u.access.role >= ADMIN, // admins and owners
-        _ => false,
-    })
+            .and_then(|n| i32::try_from(n).ok())
+            .ok_or_else(|| internal("security setting", "not the JSON the Go server writes")),
+        _ => Ok(1),
+    }
 }
 
 /// The `two_factor` number of the Go server's `{"two_factor":N}`.

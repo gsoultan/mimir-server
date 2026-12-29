@@ -103,6 +103,27 @@ pub static UPLOADS: std::sync::LazyLock<Arc<downloads::upload::Uploads>> =
 
 /// The Rust server with nothing behind it: only what it serves answers.
 pub fn server(url: String) -> Running {
+    serve(Shared {
+        meter: METER.clone(),
+        answers: ANSWERS.clone(),
+        scorings: SCORINGS.clone(),
+        uploads: UPLOADS.clone(),
+        documents: DOCUMENTS.clone(),
+        ..alone(url, &test_data())
+    })
+}
+
+/// What a server over this database and data folder shares.
+pub fn alone(url: String, data: &std::path::Path) -> Shared {
+    Shared {
+        secrets: Some(SecretBox::new(&KEY)),
+        web_dir: "/nonexistent".into(),
+        ..Shared::new(Some(url), &data.display().to_string())
+    }
+}
+
+/// A server whose cores share `shared`.
+pub fn serve(shared: Shared) -> Running {
     let shutdown = Shutdown::new();
     let handle = shutdown.clone();
     let (tx, rx) = mpsc::channel();
@@ -110,16 +131,6 @@ pub fn server(url: String) -> Running {
         kinetio::Runtime::new().unwrap().block_on(async move {
             let listener = kinetio::net::TcpListener::bind("127.0.0.1:0").unwrap();
             tx.send(listener.local_addr().unwrap()).unwrap();
-            let shared = Shared {
-                secrets: Some(SecretBox::new(&KEY)),
-                web_dir: "/nonexistent".into(),
-                meter: METER.clone(),
-                answers: ANSWERS.clone(),
-                scorings: SCORINGS.clone(),
-                uploads: UPLOADS.clone(),
-                documents: DOCUMENTS.clone(),
-                ..Shared::new(Some(url), &test_data().display().to_string())
-            };
             let front = app::front(&Core::new(&shared), &Health::new());
             serve_on(listener, front, Config::default(), Some(handle))
                 .await

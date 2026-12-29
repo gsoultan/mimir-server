@@ -19,6 +19,7 @@ use stormbreaker::prelude::*;
 
 use crate::accounts::store::new_id;
 use crate::auth::internal;
+use crate::scorings::models::{JOB_FAILED, JOB_QUEUED, JOB_RUNNING};
 
 /// Go's `DefaultTeam`.
 const DEFAULT_TEAM: &str = "01900000-0000-7000-8000-000000000001";
@@ -91,6 +92,19 @@ pub async fn list(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::Benchmark>> 
         .map_err(|e| internal("list benchmarks", e))
 }
 
+/// The benchmarks frozen from a dataset, oldest first. Go's
+/// `DatasetBenchmarks`.
+pub async fn of_dataset(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::Benchmark>> {
+    tables::Benchmark::query()
+        .filter(tables::Benchmark::DATASET_ID.eq(id.to_owned()))
+        .order_by(tables::Benchmark::CREATE_TIME.asc())
+        .order_by(tables::Benchmark::ID.asc())
+        .limit(1000)
+        .all_async(db)
+        .await
+        .map_err(|e| internal("dataset benchmarks", e))
+}
+
 /// Every score on a benchmark, in no set order. Go's `BenchmarkScores`.
 pub async fn scores(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::BenchmarkScore>> {
     tables::BenchmarkScore::query()
@@ -99,6 +113,26 @@ pub async fn scores(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::BenchmarkSco
         .all_async(db)
         .await
         .map_err(|e| internal("list scores", e))
+}
+
+/// Marks scores begun before `then` and left waiting or running by a
+/// stopped server as failed, so none waits for ever. Go's
+/// `FailUnfinishedScores`.
+pub async fn fail_unfinished(db: &AsyncPgDb, then: DateTime<Utc>) -> Result<u64> {
+    const WHY: &str = "The server stopped before this score was finished. Score it again.";
+    tables::BenchmarkScore::query()
+        .filter(tables::BenchmarkScore::STATUS.is_in([JOB_QUEUED, JOB_RUNNING]))
+        .filter(tables::BenchmarkScore::CREATE_TIME.lt(then))
+        .update_async(
+            db,
+            vec![
+                tables::BenchmarkScore::STATUS.set(JOB_FAILED),
+                tables::BenchmarkScore::ERROR.set(WHY.to_owned()),
+                tables::BenchmarkScore::SCORED_AT.set(Some(now())),
+            ],
+        )
+        .await
+        .map_err(|e| internal("unfinished scores", e))
 }
 
 /// What a new benchmark is.

@@ -301,7 +301,7 @@ fn histories_are_peeked_and_checked_as_go_does() {
     );
     assert_eq!(
         b["message"],
-        "Reading this kind of database isn't served here yet."
+        "Reading this database isn't served here yet (driver sqlite)."
     );
     // A table that isn't UTF-8 goes to the Go server, which reads it byte
     // by byte; alone, the server says so.
@@ -649,7 +649,7 @@ fn forecast_customers_and_plan_results_are_read_as_go_reads_them() {
         (
             &elsewhere,
             "invalid_argument",
-            "Reading this kind of database isn't served here yet.",
+            "Reading this database isn't served here yet (driver sqlite).",
         ),
     ] {
         let (_, b) = customer(&h.owner, &fc.id, "C-0001", "en");

@@ -644,7 +644,7 @@ mod tests {
             let all = Indexes::default();
             let failed = all.get("c", || async { Err(internal("read", "no")) });
             assert!(failed.await.is_err());
-            let never = all.get("c", || std::future::pending());
+            let never = all.get("c", std::future::pending);
             let short = Duration::from_millis(10);
             assert!(kinetio::time::timeout(short, never).await.is_err());
             assert!(all.get("c", || async { Ok(shop()) }).await.is_ok());

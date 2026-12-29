@@ -15,7 +15,9 @@ use std::process::ExitCode;
 use kinetio_http::grpc::Health;
 use kinetio_http::Shutdown;
 use mimir_server::app::{self, Core, Shared};
+use mimir_server::background::start::{Loops, FINISH};
 use mimir_server::start::{boot, ops};
+use mimir_server::workers::role;
 use mimir_server::{config, config::PROGRAM, health, log, stop};
 
 fn main() -> ExitCode {
@@ -42,8 +44,11 @@ fn main() -> ExitCode {
     }
 }
 
-/// Gets ready and serves until told to stop.
+/// Gets ready and serves, or works for another server, until told to stop.
 fn serve(cfg: config::Config) -> Result<(), String> {
+    if cfg.role == "worker" {
+        return role::run(&cfg);
+    }
     match &cfg.upstream {
         Some(url) => log::info(
             "passing calls not served here to the Go server",
@@ -63,6 +68,7 @@ fn serve(cfg: config::Config) -> Result<(), String> {
     }
     let shared = Shared::of(&ready);
     let memory = ready.memory.clone();
+    let loops = Loops::start(&shared).map_err(|e| format!("background work: {e}"))?;
     let stop = Shutdown::new();
     let result = server.with_shutdown(stop.clone()).serve(|core| {
         if core == 0 {
@@ -76,5 +82,6 @@ fn serve(cfg: config::Config) -> Result<(), String> {
         }
         app::front(&Core::new(&shared), &health)
     });
+    loops.finish(FINISH);
     result.map_err(|e| e.to_string())
 }

@@ -18,6 +18,7 @@ pub mod archs;
 pub mod event;
 pub mod jobs;
 pub mod proto;
+pub mod reminders;
 pub mod renew;
 pub mod service;
 pub mod store;

@@ -11,20 +11,17 @@
 //! from a database or storage are passed to the Go server.
 
 use std::collections::HashMap;
-use std::os::unix::fs::DirBuilderExt;
 
-use chrono::{DateTime, Duration, DurationRound, Utc};
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
-use serde_json::json;
-use stormbreaker::aio::AsyncCrud;
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
 use super::archs;
 use super::check::describe_table;
-use super::fixes::{columns, describe, write_file_atomic};
+use super::fixes::{columns, describe};
+use super::keep::{self, blank};
 use super::reads::{bad_bucket, refresh_error, sample_json};
 use super::sample::By;
 use super::schema::Column;
@@ -40,16 +37,11 @@ use crate::front::pass_to_go;
 use crate::storage;
 use crate::templates::{self, Template, TEAM_CATEGORY};
 use crate::text::go_quote;
-use crate::webhooks::store::DEFAULT_TEAM;
+use crate::visits::partners::Fallback;
+use crate::visits::service::Visits;
 
 fn invalid(msg: impl Into<String>) -> Error {
     Error::new(Code::INVALID, msg)
-}
-
-/// Go's store `now`: the time to the millisecond, in UTC.
-pub(super) fn now() -> DateTime<Utc> {
-    let t = Utc::now();
-    t.duration_trunc(Duration::milliseconds(1)).unwrap_or(t)
 }
 
 /// Go's `withDate`: cols with date as the column a person picked as
@@ -69,37 +61,6 @@ pub fn with_date(cols: &[Column], date: &str) -> Vec<Column> {
         });
     }
     out
-}
-
-/// A dataset row with nothing in it yet but its kind, as Go's zero
-/// `store.Dataset` is written: empty lists, no sample, no fixes.
-pub(super) fn blank(kind: i32) -> tables::Dataset {
-    tables::Dataset {
-        id: String::new(),
-        name: String::new(),
-        kind,
-        rows: 0,
-        features: Vec::new(),
-        labels: Vec::new(),
-        input_shape: Vec::new(),
-        target: String::new(),
-        size_bytes: 0,
-        create_time: DateTime::<Utc>::UNIX_EPOCH,
-        driver: String::new(),
-        dsn: String::new(),
-        source_query: String::new(),
-        refresh_time: None,
-        team_id: None,
-        columns: json!([]),
-        number_target: false,
-        skipped: 0,
-        made_from: String::new(),
-        connection_id: String::new(),
-        version_of: String::new(),
-        forecast_id: String::new(),
-        sample: json!({}),
-        fixes: json!([]),
-    }
 }
 
 /// Go's `kindOf`: the kind of dataset a template learns from.
@@ -411,37 +372,12 @@ impl Datasets {
         file: Option<Vec<u8>>,
     ) -> Result<()> {
         d.id = new_id();
-        d.create_time = now();
         d.dsn = self.seal_dsn(dsn, &d.id)?;
-        if !d.driver.is_empty() || !d.forecast_id.is_empty() {
-            d.refresh_time = d.refresh_time.or(Some(d.create_time));
-        }
-        if d.team_id.as_deref().is_none_or(str::is_empty) {
-            d.team_id = Some(DEFAULT_TEAM.to_owned());
-        }
-        let path = self.table_path(&d.id);
-        if let Some(file) = file {
-            d.size_bytes = i64::try_from(file.len()).unwrap_or(i64::MAX);
-            let (dir, path) = (self.dataset_dir(), path.clone());
-            files::aside(move || {
-                std::fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o750)
-                    .create(dir)?;
-                write_file_atomic(&path, &file)
-            })
-            .await
-            .map_err(|e| internal("write dataset", e))?;
-        }
-        if let Err(e) = d.insert_async(db).await {
-            let _ = std::fs::remove_file(&path);
-            return Err(internal("insert dataset", e));
-        }
-        Ok(())
+        keep::put(db, &self.data, d, file).await
     }
 
     /// Go's `RefreshDataset`: a dataset's rows read again from where they
-    /// came. A history's are built again by the Go server.
+    /// came, or built again from the history they show.
     pub(super) async fn refresh_dataset(
         &self,
         ctx: Ctx,
@@ -457,20 +393,24 @@ impl Datasets {
             ));
         }
         if !d.forecast_id.is_empty() {
-            return Err(pass_to_go(
-                &ctx,
-                "A history's rows are built again by the Go server.",
-            ));
-        }
-        if d.driver.is_empty() {
+            let visits = Visits::new(
+                self.db.clone(),
+                self.secrets.clone(),
+                self.data.clone(),
+                self.record.clone(),
+            );
+            let to = Fallback::Go(&ctx);
+            d = visits.refresh_history_dataset(to, &db, &d).await?;
+        } else if d.driver.is_empty() {
             return Err(Error::new(
                 failed_precondition(),
                 "These examples were uploaded, so there's nothing to fetch again.",
             ));
+        } else {
+            self.refresh(&db, &mut d)
+                .await
+                .map_err(|why| refresh_error(&ctx, why))?;
         }
-        self.refresh(&db, &mut d)
-            .await
-            .map_err(|why| refresh_error(&ctx, why))?;
         self.record
             .audit(p, "dataset.refresh", &d.name, &format!("{} rows", d.rows))
             .await;

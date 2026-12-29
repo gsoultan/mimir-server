@@ -381,7 +381,7 @@ const QUESTIONS: [&str; 16] = [
 ];
 
 fn chat(texts: &[&str]) -> Value {
-    let says = |i: usize| if i % 2 == 0 { "user" } else { "assistant" };
+    let says = |i: usize| if i.is_multiple_of(2) { "user" } else { "assistant" };
     let one = |(i, text): (usize, &&str)| json!({"role": says(i), "content": text});
     texts.iter().enumerate().map(one).collect()
 }

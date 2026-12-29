@@ -1027,6 +1027,7 @@ dependencies = [
  "kinetio-http",
  "kinetio-http-service",
  "kinetio-http-tls",
+ "looma",
  "mimir-api",
  "mimir-arch",
  "mimir-cluster",
@@ -1034,6 +1035,8 @@ dependencies = [
  "mimir-docs",
  "mimir-runtime",
  "mimir-store",
+ "mimir-training",
+ "mimir-visits",
  "regex",
  "rustls",
  "serde",
@@ -1054,15 +1057,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "mimir-teach"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "ferrostat",
+ "flate2",
+ "mim",
+ "mimir-arch",
+ "mimir-data",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mimir-training"
 version = "0.1.0"
 dependencies = [
  "ferrostat",
  "flate2",
+ "looma",
  "mimir-arch",
  "mimir-data",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "mimir-visits"
+version = "0.1.0"
+dependencies = [
+ "mimir-data",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
