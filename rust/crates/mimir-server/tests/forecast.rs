@@ -303,13 +303,11 @@ fn histories_are_peeked_and_checked_as_go_does() {
         b["message"],
         "Reading this database isn't served here yet (driver sqlite)."
     );
-    // A table that isn't UTF-8 goes to the Go server, which reads it byte
-    // by byte; alone, the server says so.
-    let (_, b) = peek(&h.owner, json!({"csvs": ["bmFtZQpKb3PpCg=="]}));
-    assert_eq!(
-        b["message"],
-        "A table that isn't UTF-8 is read by the Go server."
-    );
+    // A table that isn't UTF-8 goes to the Go server where there is one;
+    // alone, it is read with a mark for each letter that isn't known.
+    let (status, b) = peek(&h.owner, json!({"csvs": ["bmFtZQpKb3PpCg=="]}));
+    assert_eq!(status, StatusCode::OK, "{b}");
+    assert_eq!(b["tables"][0]["rows"][0]["cells"], json!(["Jos\u{fffd}"]));
     let (status, b) = peek(
         &h.owner,
         json!({"queries": ["select 1"], "connection": {"connectionId": id()}}),
