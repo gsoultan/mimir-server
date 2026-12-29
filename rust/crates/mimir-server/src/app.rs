@@ -12,7 +12,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use kakarot::grpcx;
 use kinetio_http::grpc::{Health, Routes};
 use kinetio_http::Service;
 
@@ -30,7 +29,7 @@ use crate::downloads::{self, Downloads};
 use crate::front::Front;
 use crate::models::Models;
 use crate::pages::Pages;
-use crate::predict::{self, PredictService};
+use crate::predict::{self, Asks};
 use crate::proxies::Proxies;
 use crate::quality::answers::Answers;
 use crate::scorings::service::Scorings;
@@ -91,6 +90,8 @@ pub struct Shared {
     pub answers: Arc<Answers>,
     /// Model files sent ahead of the calls that use them.
     pub uploads: Arc<Uploads>,
+    /// What the calls that ask models share.
+    pub together: Arc<predict::Together>,
 }
 
 impl Shared {
@@ -120,6 +121,7 @@ impl Shared {
             meter: Meter::new(),
             answers: Answers::new(),
             uploads: Uploads::new(data, DEFAULT_MODEL_BYTES),
+            together: Arc::default(),
         }
     }
 
@@ -165,6 +167,7 @@ impl Shared {
             meter: Meter::new(),
             answers: Answers::new(),
             uploads: Uploads::new(&cfg.data, megabytes(cfg.max_model_mb)),
+            together: Arc::default(),
             data: cfg.data.clone(),
         }
     }
@@ -260,8 +263,8 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     trained.add_dataset_calls(&sets);
     let model_calls = trained.service(guard);
     let training = trained.training_service(guard);
-    let asked = grpcx::Service::<PredictService>::new(&[]);
-    asked.intercept(guard.interceptor());
+    let asks = Asks::new(c);
+    let asked = asks.service(guard);
     let fleet = Workers::new(
         s.machines.clone(),
         db.clone(),
@@ -280,6 +283,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         // counts of predictions are in one process's memory: the Go
         // server's, while there is one behind this.
         fleet.add_model_calls(&model_calls);
+        asks.add_model_calls(&model_calls, &trained);
         workers::remote::through(s.machines.pool());
         quality::service::add_reviews(&model_calls, trained.clone(), s.answers.clone());
         quality::service::add_feedback(&asked, trained.clone(), s.answers.clone());

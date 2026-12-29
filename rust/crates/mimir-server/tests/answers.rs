@@ -1,0 +1,383 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+//! Asking models through the API, against a real database: the models are
+//! ones the Go server taught, and their answers its own. Needs
+//! MIMIR_TEST_DATABASE_URL; without it each test passes untried. With
+//! MIMIR_GO, the address of a Go server on the same database and data
+//! folder, every call is made to both and the answers compared.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod common;
+mod taught;
+
+use common::*;
+use serde_json::{json, Value};
+use taught::{both, both_near, taught, version, Taught};
+
+struct Bench {
+    db: PgDb,
+    s: Running,
+    team: tables::Team,
+    /// Someone who may do everything, signed in.
+    who: String,
+}
+
+fn bench() -> Option<Bench> {
+    let url = url_of_test();
+    if url.is_empty() {
+        return None;
+    }
+    let db = PgDb::connect(&url).unwrap();
+    let team = team(&db, "Answers");
+    let u = user(&db, &team.id, &format!("ask-{}@example.com", id()), 3, "");
+    let (_, who) = session(&db, &u);
+    let s = server(url);
+    Some(Bench { db, s, team, who })
+}
+
+impl Bench {
+    fn taught(&self, name: &str) -> Option<Taught> {
+        taught(&self.db, &self.team.id, name)
+    }
+
+    /// The same model, taking the words of its columns for one another.
+    fn other_reading(&self, name: &str) -> Taught {
+        let mut t = self.taught(name).unwrap();
+        for c in t.row.columns.as_array_mut().unwrap() {
+            if let Some(words) = c["values"].as_array_mut() {
+                words.reverse();
+            }
+        }
+        t.row.update(&self.db).unwrap();
+        t
+    }
+
+    /// A call answered as the Go server answers it.
+    fn call(&self, method: &str, body: Value) -> (u16, Value) {
+        both(self.s.addr, method, &body, &self.who)
+    }
+
+    /// A call to this server alone.
+    fn ours(&self, method: &str, body: Value) -> Value {
+        let signed = taught::signed(&self.who);
+        let (status, body) = call(self.s.addr, method, &body.to_string(), &signed);
+        assert_eq!(status.as_u16(), 200, "{method}: {body}");
+        json(&body)
+    }
+
+    fn refused(&self, method: &str, body: Value) -> String {
+        let (status, body) = self.call(method, body);
+        assert_ne!(status, 200, "{body}");
+        body["message"].as_str().unwrap().to_owned()
+    }
+}
+
+fn numbers(v: &Value) -> Vec<f64> {
+    let all = v.as_array().map(Vec::as_slice).unwrap_or_default();
+    all.iter().map(|v| v.as_f64().unwrap()).collect()
+}
+
+/// How far apart the two servers' answers may be: little more than
+/// rounding, but for nearest neighbours, whose distances Go takes as the
+/// difference of two larger numbers, and photos and sounds, which the two
+/// read a shade apart.
+fn allowed(t: &Taught) -> f64 {
+    match t.row.architecture.as_str() {
+        "number-knn" | "table-knn" => 1e-2,
+        _ if t.asked.iter().any(|q| !q.file.is_empty()) => 5e-2,
+        _ => 2e-4,
+    }
+}
+
+/// Whether numbers are those the Go code gave.
+fn near(got: &[f64], want: &[f32], allowed: f64) -> bool {
+    let close = |(a, b): (&f64, &f32)| {
+        let b = f64::from(*b);
+        (a - b).abs() <= allowed * b.abs().max(1.0)
+    };
+    got.len() == want.len() && got.iter().zip(want).all(close)
+}
+
+#[test]
+fn every_kind_answers_as_the_go_code_does() {
+    let Some(b) = bench() else { return };
+    for name in taught::names() {
+        let Some(t) = b.taught(&name) else { continue };
+        if !t.known {
+            eprintln!("{name}: not asked, this server can't open it yet");
+            continue;
+        }
+        let ask = "PredictService/Predict";
+        for (i, q) in t.asked.iter().enumerate().take(6) {
+            let body = q.body(&t.row.id, t.sound);
+            let (status, a) = both_near(b.s.addr, ask, &body, &b.who, allowed(&t));
+            assert_eq!(status, 200, "{name}: {a}");
+            let said = &a["output"]["values"];
+            match t.answers.as_str() {
+                "outline" => assert!(!a["outline"]["classes"].is_null(), "{name}"),
+                "details" => assert!(!a["details"].is_null(), "{name}"),
+                "class" => assert!(!a["guesses"].is_null(), "{name}"),
+                _ => assert!(
+                    near(&numbers(said), &q.output, allowed(&t)),
+                    "{name} question {i}: {said} is not {:?}",
+                    q.output
+                ),
+            }
+            // The numbers themselves, sent as they are, get the same.
+            if i == 0 && !q.input.is_empty() && t.answers != "details" {
+                let raw = json!({"modelId": t.row.id, "topK": 2, "input": {"values": q.input}});
+                let (status, r) = both_near(b.s.addr, ask, &raw, &b.who, allowed(&t));
+                assert_eq!(status, 200, "{name}: {r}");
+                assert!(taught::same(&r["output"], &a["output"]), "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_question_that_doesnt_fit_says_why() {
+    let Some(b) = bench() else { return };
+    let ask = "PredictService/Predict";
+    let table = b.taught("table-knn").unwrap();
+    let id = &table.row.id;
+    let gone = b.refused(ask, json!({"modelId": "nope"}));
+    assert_eq!(gone, r#"No model with id "nope"."#);
+    b.refused(ask, json!({"modelId": common::id()}));
+    assert_eq!(
+        b.refused(ask, json!({"modelId": id, "topK": 101})),
+        "top_k must be between 1 and 100."
+    );
+    b.refused(ask, json!({"modelId": id, "topK": -1}));
+    let short = b.refused(ask, json!({"modelId": id, "input": {"values": [1, 2]}}));
+    assert!(short.starts_with("Send "), "{short}");
+    let photo = b.taught("photo-cnn").unwrap().row.id;
+    b.refused(ask, json!({"modelId": photo}));
+    b.refused(ask, json!({"modelId": photo, "fields": {"a": "b"}}));
+    b.refused(ask, json!({"modelId": photo, "photo": "bm8gcGhvdG8="}));
+
+    // Kinds asked another way, and one whose type is gone.
+    let mut row = tables::MlModel {
+        architecture: "gone-kind".into(),
+        ..model(&b.team.id, "Old", "", "")
+    };
+    row.insert(&b.db).unwrap();
+    assert_eq!(
+        b.refused(ask, json!({"modelId": row.id})),
+        "This model's type (gone-kind) isn't available on this server anymore."
+    );
+    for kind in [
+        "chat",
+        "speech",
+        "photo-search",
+        "text-embedder",
+        "reranker",
+    ] {
+        let mut row = tables::MlModel {
+            architecture: kind.into(),
+            ..model(&b.team.id, kind, "", "")
+        };
+        row.insert(&b.db).unwrap();
+        b.refused(ask, json!({"modelId": row.id}));
+    }
+
+    // Weights that are no model, and none at all.
+    taught::put(&row.id, b"weights");
+    b.refused(ask, json!({"modelId": row.id}));
+    let mut lost = tables::MlModel {
+        architecture: table.row.architecture.clone(),
+        columns: table.row.columns.clone(),
+        features: table.row.features.clone(),
+        input_shape: table.row.input_shape.clone(),
+        labels: table.row.labels.clone(),
+        ..model(&b.team.id, "Lost", "", "")
+    };
+    lost.insert(&b.db).unwrap();
+    let why = b.refused(ask, json!({"modelId": lost.id}));
+    assert_eq!(why, "Something went wrong on the server. Please try again.");
+    // Someone else's model reads as missing.
+    let other = team(&b.db, "Others");
+    let theirs = taught(&b.db, &other.id, "table-knn").unwrap().row.id;
+    let hidden = b.refused(ask, json!({"modelId": theirs}));
+    assert_eq!(hidden, format!("No model with id \"{theirs}\"."));
+}
+
+#[test]
+fn a_model_on_a_worker_that_is_gone_says_so() {
+    let Some(b) = bench() else { return };
+    let ask = "PredictService/Predict";
+    let mut t = b.taught("table-knn").unwrap();
+    t.row.worker_id = common::id();
+    t.row.update(&b.db).unwrap();
+    let why = b.refused(ask, json!({"modelId": t.row.id}));
+    assert_eq!(why, "This model runs on a worker that was removed, which is offline or full right now. Wait for it, or change where the model runs on its page.");
+}
+
+#[test]
+fn known_answers_come_before_the_model() {
+    let Some(b) = bench() else { return };
+    let ask = "PredictService/Predict";
+    let t = b.taught("table-knn").unwrap();
+    let id = &t.row.id;
+    let q = &t.asked[0];
+    let fields = q.fields.as_object().unwrap();
+    let (column, value) = fields.iter().find(|(_, v)| v.as_str() != Some("")).unwrap();
+    let label = t.row.labels.last().unwrap();
+    let was = b.ours(ask, q.body(id, false));
+    assert!(was["knownAnswerId"].is_null());
+
+    // Wrong ones are refused as Go refuses them.
+    let save = "ModelService/SaveKnownAnswer";
+    let known =
+        |m: Value, label: &str| json!({"modelId": id, "knownAnswer": {"match": m, "label": label}});
+    b.refused(save, known(json!({}), label));
+    b.refused(save, known(json!({"no such": "1"}), label));
+    b.refused(save, known(json!({column: value}), "no such label"));
+    b.refused(save, known(json!({column: "x".repeat(1001)}), label));
+    let mut changed = known(json!({column: value}), label);
+    changed["knownAnswer"]["id"] = json!("nope");
+    assert_eq!(
+        b.refused(save, changed),
+        "No such known answer on this model."
+    );
+
+    let k = b.ours(save, known(json!({column: value}), label));
+    let kid = k["knownAnswer"]["id"].as_str().unwrap();
+    let a = b.ours(ask, q.body(id, false));
+    assert_eq!(a["knownAnswerId"], json!(kid), "{a}");
+    assert_eq!(a["guesses"], json!([{"label": label, "probability": 1}]));
+    assert!(a["predictionId"].is_null());
+    // Changed, it keeps its place; deleted, the model answers again.
+    let mut other = known(json!({column: value}), &t.row.labels[0]);
+    other["knownAnswer"]["id"] = json!(kid);
+    other["knownAnswer"]["note"] = json!(" as Ann said ");
+    let k = b.ours(save, other);
+    assert_eq!(k["knownAnswer"]["note"], json!("as Ann said"));
+    let a = b.ours(ask, q.body(id, false));
+    assert_eq!(a["guesses"][0]["label"], json!(t.row.labels[0]));
+    let delete = json!({"modelId": id, "id": kid});
+    b.ours("ModelService/DeleteKnownAnswer", delete.clone());
+    b.refused("ModelService/DeleteKnownAnswer", delete);
+    let again = b.ours(ask, q.body(id, false));
+    assert!(taught::same(&again, &was), "{again} is not {was}");
+    let audits = audits(&b.db, &b.team.id);
+    let said = format!(
+        "saved a known answer: {column} = {} → {label}",
+        value.as_str().unwrap()
+    );
+    assert!(audits.iter().any(|(_, _, d)| *d == said), "{audits:?}");
+    assert!(audits.iter().any(|(_, _, d)| d == "deleted a known answer"));
+}
+
+#[test]
+fn versions_take_the_models_test_questions() {
+    let Some(b) = bench() else { return };
+    let mut t = b.taught("number-knn").unwrap();
+    let other = b.other_reading("number-knn");
+    let live = version(&b.db, &t.row.id, 1, &t);
+    let old = version(&b.db, &t.row.id, 2, &other);
+    t.row.version_id = live.id.clone();
+    t.row.update(&b.db).unwrap();
+    let id = &t.row.id;
+    for (i, q) in t.asked.iter().take(4).enumerate() {
+        let off = if i == 3 { 1000.0 } else { 0.0 };
+        let question = json!({"fields": q.fields, "value": f64::from(q.output[0]) + off});
+        let save = json!({"modelId": id, "testQuestion": question});
+        b.ours("ModelService/SaveTestQuestion", save);
+    }
+    let run = "ModelService/RunTestQuestions";
+    let (status, r) = b.call(run, json!({"modelId": id}));
+    assert_eq!(status, 200, "{r}");
+    let score = |r: &Value| {
+        (
+            r["right"].clone(),
+            r["total"].clone(),
+            r["versionNumber"].clone(),
+        )
+    };
+    assert_eq!(score(&r), (json!(3), json!(4), json!(1)), "{r}");
+    let (_, r) = b.call(run, json!({"modelId": id, "versionId": old.id}));
+    assert_eq!(r["versionNumber"], json!(2), "{r}");
+    assert_eq!(r["results"].as_array().unwrap().len(), 4);
+    b.refused(run, json!({"modelId": id, "versionId": "nope"}));
+}
+
+#[test]
+fn a_version_on_trial_answers_its_share() {
+    let Some(b) = bench() else { return };
+    let ask = "PredictService/Predict";
+    let mut t = b.taught("number-knn").unwrap();
+    let other = b.other_reading("number-knn");
+    let live = version(&b.db, &t.row.id, 1, &t);
+    let tried = version(&b.db, &t.row.id, 2, &other);
+    t.row.version_id = live.id.clone();
+    t.row.update(&b.db).unwrap();
+    let id = &t.row.id;
+    let answers = |i: usize, of: &Taught| {
+        let body = t.asked[i].body(&of.row.id, false);
+        b.ours(ask, body)["value"].clone()
+    };
+    // A question the two answer differently.
+    let mut all = 0..t.asked.len();
+    let i = all
+        .find(|i| answers(*i, &t) != answers(*i, &other))
+        .unwrap();
+    let (q, ours, theirs) = (&t.asked[i], answers(i, &t), answers(i, &other));
+    let answer = |of: &Taught| answers(i, of);
+
+    let start =
+        |shadow: bool| json!({"modelId": id, "versionId": tried.id, "share": 50, "shadow": shadow});
+    b.ours("ModelService/StartModelTrial", start(false));
+    let said: Vec<Value> = (0..60).map(|_| answer(&t)).collect();
+    let by_theirs = said.iter().filter(|v| **v == theirs).count();
+    assert!((10..50).contains(&by_theirs), "{by_theirs} of 60");
+    assert!(said.iter().all(|v| *v == ours || *v == theirs));
+
+    // Stopped, the live version answers all; a second stop changes nothing.
+    let stop = "ModelService/StopModelTrial";
+    for _ in 0..2 {
+        let m = b.ours(stop, json!({"modelId": id}));
+        assert!(m["model"]["trial"].is_null(), "{m}");
+    }
+    assert!((0..20).all(|_| answer(&t) == ours));
+
+    // In a shadow trial the live version answers, and the other's answer
+    // to the same question is kept beside it.
+    b.ours("ModelService/StartModelTrial", start(true));
+    let a = b.ours(ask, q.body(id, false));
+    assert_eq!(a["value"], ours);
+    let live_id = a["predictionId"].as_str().unwrap().to_owned();
+    let mut shadow = None;
+    for _ in 0..100 {
+        std::thread::sleep(Duration::from_millis(50));
+        let cores = Database::new(Some(url_of_test()));
+        kinetio::Runtime::new().unwrap().block_on(async {
+            ANSWERS.flush(&cores.get().await.unwrap()).await.unwrap();
+        });
+        let kept = tables::Answer::query()
+            .filter(tables::Answer::SHADOW_OF.eq(live_id.clone()))
+            .all(&b.db)
+            .unwrap();
+        shadow = kept.into_iter().next();
+        if shadow.is_some() {
+            break;
+        }
+    }
+    let shadow = shadow.expect("a shadow answer");
+    assert_eq!(shadow.version_id, tried.id);
+    assert!((shadow.value - theirs.as_f64().unwrap()).abs() < 1e-3);
+    let details: Vec<String> = audits(&b.db, &b.team.id).into_iter().map(|a| a.2).collect();
+    assert!(
+        details.contains(&"stopped the trial".to_owned()),
+        "{details:?}"
+    );
+}
