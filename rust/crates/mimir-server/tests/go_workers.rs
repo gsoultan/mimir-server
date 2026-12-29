@@ -36,9 +36,6 @@ use mimir_server::workers::builtin::Builtin;
 use mimir_server::workers::Options;
 use mimir_training::Workers as _;
 
-/// The Go server's own database.
-const GO_DATABASE: &str = "mimir_workers_go";
-
 /// The Go program and the test database, or a word on what is missing.
 fn both() -> Option<(String, String)> {
     let go = std::env::var("MIMIR_GO_SERVER").ok();
@@ -277,12 +274,12 @@ fn go_workers_work_for_this_server() {
     drop_outside(&url);
 }
 
-/// The name of a database only a worker is meant to reach.
-const OUTSIDE: &str = "mimir_workers_beside";
-
 fn drop_outside(url: &str) {
     let mut own = dbio_postgres::Conn::connect(url).unwrap();
-    let gone = format!("DROP DATABASE IF EXISTS {OUTSIDE} WITH (FORCE)");
+    let gone = format!(
+        "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+        beside(url, "beside")
+    );
     own.batch_execute(&gone).unwrap();
 }
 
@@ -296,9 +293,10 @@ fn through_worker<'a>(
 ) -> impl Fn(&str, &str) -> (u16, serde_json::Value) + 'a {
     let mut own = dbio_postgres::Conn::connect(url).unwrap();
     drop_outside(url);
-    own.batch_execute(&format!("CREATE DATABASE {OUTSIDE}"))
+    let name = beside(url, "beside");
+    own.batch_execute(&format!("CREATE DATABASE {name}"))
         .unwrap();
-    let outside = with_database(url, OUTSIDE);
+    let outside = with_database(url, &name);
     dbio_postgres::Conn::connect(&outside)
         .unwrap()
         .batch_execute(
@@ -363,9 +361,10 @@ impl GoServer {
             go: None,
         };
         server.on_test_database(&format!(
-            "DROP DATABASE IF EXISTS {GO_DATABASE} WITH (FORCE)"
+            "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+            beside(&server.url, "go")
         ));
-        server.on_test_database(&format!("CREATE DATABASE {GO_DATABASE}"));
+        server.on_test_database(&format!("CREATE DATABASE {}", beside(&server.url, "go")));
         server.run(folder("go-server"));
         server
     }
@@ -384,7 +383,7 @@ impl GoServer {
     }
 
     fn database(&self) -> String {
-        with_database(&self.url, GO_DATABASE)
+        with_database(&self.url, &beside(&self.url, "go"))
     }
 
     /// Loses its power, and starts again on the same data.
@@ -402,7 +401,8 @@ impl Drop for GoServer {
         self.go = None;
         if !std::thread::panicking() {
             self.on_test_database(&format!(
-                "DROP DATABASE IF EXISTS {GO_DATABASE} WITH (FORCE)"
+                "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+                beside(&self.url, "go")
             ));
         }
     }

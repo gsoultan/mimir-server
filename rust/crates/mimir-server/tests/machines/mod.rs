@@ -76,6 +76,14 @@ pub fn free_port() -> u16 {
     taken.local_addr().unwrap().port()
 }
 
+/// The name of another database beside the test one. It starts with that
+/// one's, so tests run from other checkouts at the same time don't share it.
+pub fn beside(url: &str, what: &str) -> String {
+    let (base, _) = url.split_once('?').unwrap_or((url, ""));
+    let (_, own) = base.rsplit_once('/').unwrap();
+    format!("{own}_{what}")
+}
+
 /// Waits until something listens at `addr`.
 pub fn listens(addr: SocketAddr) {
     until("a listener", || TcpStream::connect(addr).is_ok());
