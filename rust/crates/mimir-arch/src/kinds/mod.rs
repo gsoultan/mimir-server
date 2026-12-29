@@ -16,6 +16,7 @@ pub mod groups;
 pub mod maprows;
 pub mod nearby;
 pub mod network;
+pub mod plan;
 pub mod recommend;
 mod steps;
 pub mod straight;
@@ -48,6 +49,7 @@ pub fn learner(name: &str) -> Option<&'static Learner> {
         "text-topics" => &topics::TOPICS,
         "map-rows" => &maprows::MAP_ROWS,
         "pull-details" => &details::DETAILS,
+        "plan-ahead" => &plan::PLANNER,
         "recommend" => &recommend::RECOMMENDER,
         "recommend-nearby" => &nearby::NEARBY,
         _ => return None,

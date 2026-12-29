@@ -195,3 +195,29 @@ fn map_rows() {
         }
     }
 }
+
+#[test]
+fn plan_ahead() {
+    let Some(t) = teach("plan-ahead") else { return };
+    t.same_names();
+    let figure = |of: &serde_json::Value| of.as_f64().unwrap();
+    let (mine, go) = (&t.learned.report, &t.go.report);
+    for (name, v) in mine {
+        println!("plan-ahead: {name} {v}, Go's {}", go[name]);
+    }
+    // What was done is the same journeys kept aside.
+    assert_eq!(
+        (&mine["kind"], &mine["examples"]),
+        (&go["kind"], &go["examples"])
+    );
+    for name in ["plan_logged", "plan_steps"] {
+        assert!(
+            (figure(&mine[name]) - figure(&go[name])).abs() < 1e-9,
+            "{name}"
+        );
+    }
+    // The plan is as good, by an estimate each made its own way.
+    let (value, best) = (figure(&mine["plan_value"]), figure(&go["plan_value"]));
+    assert!((value - best).abs() < 0.1 * best, "{value}, Go's {best}");
+    assert!(figure(&mine["plan_low"]) < value && value < figure(&mine["plan_high"]));
+}
