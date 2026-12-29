@@ -19,6 +19,7 @@ use mimir_runtime::Cancel;
 
 use crate::accounts::service::{Accounts, Recorder};
 use crate::again::{Again, Turns};
+use crate::askdata::AskData;
 use crate::asking::{Engine, Options, Ready as Asked, Shelf};
 use crate::auth::Guard;
 use crate::background::Queue;
@@ -33,10 +34,13 @@ use crate::documents::service::Documents;
 use crate::downloads::upload::Uploads;
 use crate::downloads::{self, Downloads};
 use crate::front::Front;
+use crate::mcp::toolbox::Toolbox;
+use crate::mcp::Mcp;
 use crate::models::create::Intake;
 use crate::models::signature::Rules;
 use crate::models::Models;
 use crate::obs::{counted, Metrics, Scrape, Watched, Watching};
+use crate::openai::OpenAi;
 use crate::pages::Pages;
 use crate::predict::{self, Asks};
 use crate::proxies::Proxies;
@@ -50,6 +54,7 @@ use crate::solutions::service::Solutions;
 use crate::sso::redirects::Redirects;
 use crate::start::boot::Ready;
 use crate::start::owner::Opening;
+use crate::streamed::Before;
 use crate::templates::service::Templates;
 use crate::training::calls::Training;
 use crate::training::Teacher;
@@ -61,8 +66,9 @@ use crate::visits::service::Visits;
 use crate::webhooks::service::Webhooks;
 use crate::workers::{self, Workers};
 use crate::{
-    benchmarks, connections, datasets, documents, health, limits, memguard, models, quality,
-    scorings, settings, solutions, templates, training, uploads, usage, visits, webhooks,
+    askdata, benchmarks, connections, datasets, documents, health, limits, mcp, memguard, models,
+    openai, quality, scorings, settings, solutions, templates, training, uploads, usage, visits,
+    webhooks,
 };
 
 /// The largest model file an upload may be, unless the settings say
@@ -489,6 +495,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let asks = Asks::new(c);
     let asked = asks.service(guard);
     let media = asks.media_service(guard);
+    let library = Library::new(kept, s.documents.clone(), asks.clone());
     let fleet = c.workers();
     let links = fleet.service(guard);
     let pages = c.pages(&config);
@@ -517,8 +524,8 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         quality::service::add_reviews(&model_calls, trained.clone(), s.answers.clone());
         quality::service::add_feedback(&asked, trained.clone(), s.answers.clone());
         usage::service::add_calls(&accounts.settings, db.clone(), s.meter.clone(), record());
-        scored.add_queue_calls(&scores, tables, s.scorings.clone());
-        Library::new(kept, s.documents.clone(), asks.clone()).add_calls(&docs);
+        scored.add_queue_calls(&scores, tables.clone(), s.scorings.clone());
+        library.add_calls(&docs);
         solved.add_queue_calls(&sols, s.solutions.clone());
     }
 
@@ -591,10 +598,25 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
             .uploads(s.uploads.clone())
             .again(Again::new(c))
             .solved(c.solutions().beside(s.solutions.clone()));
-        plain = downloads::serves_all;
+        plain = |req| {
+            downloads::serves_all(req)
+                || openai::serves(req)
+                || mcp::serves(req)
+                || askdata::serves(req)
+        };
     }
+    // Reached only on a server that is on its own.
+    let tools = Toolbox::new(asks.clone(), library.clone(), trained, tables);
+    let local = Before {
+        calls: vec![
+            Box::new(OpenAi::new(guard.clone(), asks.clone(), library)),
+            Box::new(Mcp::new(guard.clone(), tools.clone())),
+            Box::new(AskData::new(guard.clone(), asks, tools)),
+        ],
+        rest: files.before(local),
+    };
     Front::new(
-        files.before(local),
+        local,
         Ui::new(s.web_dir.clone()),
         upstream,
         c.proxies.clone(),

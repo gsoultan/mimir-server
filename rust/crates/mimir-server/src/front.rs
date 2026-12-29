@@ -91,7 +91,8 @@ pub struct Front<L> {
     /// Of those, the ones served here for some requests only: an answer
     /// carrying [`PASS_HEADER`] goes to the Go server instead.
     partly: HashSet<String>,
-    /// Which plain HTTP calls under /api are served here.
+    /// Which plain HTTP calls under /api and /v1, and at /mcp,
+    /// are served here.
     plain: fn(&Request<'_>) -> bool,
     ui: Ui,
     pages: Pages,
@@ -199,7 +200,8 @@ impl<L: Service> Front<L> {
     /// Who answers `req`.
     fn route(&self, req: &Request<'_>) -> Route {
         let path = req.path();
-        if self.served.contains(path) || (path.starts_with("/api/") && (self.plain)(req)) {
+        let plain = || path.starts_with("/api/") || path.starts_with("/v1/") || path == "/mcp";
+        if self.served.contains(path) || (plain() && (self.plain)(req)) {
             return Route::Local;
         }
         if self.pages.takes(path) {

@@ -9,6 +9,9 @@
 
 use std::ops::Range;
 
+/// The most parts read of a form, as in Go.
+const MAX_PARTS: usize = 1000;
+
 /// The boundary a content type names; none when it isn't a form's.
 fn boundary(content_type: &str) -> Option<String> {
     let (kind, params) = content_type.split_once(';')?;
@@ -152,7 +155,7 @@ pub fn file(content_type: &str, body: &[u8], name: &str) -> Option<Range<usize>>
 }
 
 /// Every field of `body`, a form of this content type, in order; none when
-/// it is no form, or stops before its end.
+/// it is no form, stops before its end or has too many.
 pub fn parts(content_type: &str, body: &[u8]) -> Option<Vec<Part>> {
     let mut parts = Parts::of(content_type, body)?;
     let mut out = Vec::new();
@@ -160,6 +163,9 @@ pub fn parts(content_type: &str, body: &[u8]) -> Option<Vec<Part>> {
         let Some((name, file)) = disposition(&headers) else {
             continue;
         };
+        if out.len() == MAX_PARTS {
+            return None;
+        }
         // Some browsers send the whole path; only its end is a name.
         let last = |f: String| f.rsplit('/').next().unwrap_or_default().to_owned();
         out.push(Part {
@@ -169,6 +175,36 @@ pub fn parts(content_type: &str, body: &[u8]) -> Option<Vec<Part>> {
         });
     }
     Some(out)
+}
+
+/// What was sent in a form, by name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Form(Vec<Part>);
+
+/// Reads the form in `body`; none when it isn't one, or is broken off.
+pub fn form(content_type: &str, body: &[u8]) -> Option<Form> {
+    parts(content_type, body).map(Form)
+}
+
+impl Form {
+    /// Where the first field of this name is.
+    pub fn text(&self, name: &str) -> Option<Range<usize>> {
+        let mut fields = self.0.iter().filter(|p| p.named().is_none());
+        fields.find(|p| p.name == name).map(|p| p.content.clone())
+    }
+
+    /// The name of the first file sent as the field `name`, and where it is.
+    pub fn file(&self, name: &str) -> Option<(&str, Range<usize>)> {
+        let mut sent = self.0.iter().filter(|p| p.name == name);
+        sent.find_map(|p| Some((p.named()?, p.content.clone())))
+    }
+}
+
+impl Part {
+    /// The name of the file it is, if it is one.
+    fn named(&self) -> Option<&str> {
+        self.file_name.as_deref().filter(|name| !name.is_empty())
+    }
 }
 
 /// The names a part's headers give it: the field's, and the file's when it
@@ -257,5 +293,22 @@ mod tests {
             assert!(parts(FORM, &body.as_bytes()[..end]).is_none(), "{end}");
         }
         assert!(is_form("Multipart/form-data ; boundary=x") && !is_form("text/csv"));
+    }
+
+    #[test]
+    fn a_form_gives_its_fields_and_files() {
+        let body = b"--xYz\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ntiny\r\n\
+            --xYz\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\r\nRIFF\r\n\
+            --xYz\r\nContent-Disposition: form-data; name=\"empty\"\r\n\r\n\r\n--xYz--\r\n";
+        let all = form(FORM, body).unwrap();
+        let text = |name: &str| all.text(name).map(|at| &body[at]);
+        assert_eq!(text("model"), Some(&b"tiny"[..]));
+        assert_eq!(text("empty"), Some(&b""[..]));
+        assert_eq!(text("file"), None);
+        let (name, at) = all.file("file").unwrap();
+        assert_eq!((name, &body[at]), ("a.wav", &b"RIFF"[..]));
+        assert_eq!(all.file("model"), None);
+        assert_eq!(form(FORM, &body[..body.len() - 8]), None);
+        assert_eq!(form("application/json", b"{}"), None);
     }
 }

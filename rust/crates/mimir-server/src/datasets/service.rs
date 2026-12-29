@@ -26,7 +26,7 @@ use super::fixes;
 use super::sources;
 use super::store::{self, Use, ORIGIN_FORECAST};
 use crate::accounts::service::{timestamp, valid_id, Recorder};
-use crate::auth::{self, internal, Guard, Principal};
+use crate::auth::{self, internal, Guard, Principal, MODELS_WRITE};
 use crate::connections::service::Connections;
 use crate::csv;
 use crate::db::Database;
@@ -211,6 +211,38 @@ impl Datasets {
             Some(d) if d.team_id.as_deref() == Some(p.team()) => Ok(d),
             _ => Err(missing()),
         }
+    }
+
+    /// The team's datasets that are tables, for tools that read their rows;
+    /// none for someone who may not read datasets. Go's `TableDatasets`.
+    pub(crate) async fn tables(&self, p: &Principal) -> Result<Vec<tables::Dataset>> {
+        if !p.can(MODELS_WRITE) {
+            return Ok(Vec::new());
+        }
+        let mut all = store::list(&self.db().await?, p.team()).await?;
+        all.retain(|d| is_table(d.kind));
+        Ok(all)
+    }
+
+    /// One of those, with its rows as CSV below their header. Go's
+    /// `DatasetTable`.
+    pub(crate) async fn table(
+        &self,
+        p: &Principal,
+        id: &str,
+    ) -> Result<(tables::Dataset, Vec<u8>)> {
+        if !p.can(MODELS_WRITE) {
+            let msg = "Only editors can read datasets.";
+            return Err(Error::new(Code::FORBIDDEN, msg));
+        }
+        let d = self.owned(&self.db().await?, p, id).await?;
+        if !is_table(d.kind) {
+            let msg = format!("{} isn't a table.", d.name);
+            return Err(Error::new(auth::failed_precondition(), msg));
+        }
+        let rows = self.rows_of(&d).await?;
+        let rows = rows.ok_or_else(|| internal("read dataset", "its file is gone"))?;
+        Ok((d, rows))
     }
 
     /// Go's `GetDataset`, with its first rows, and for a dataset from a
@@ -445,6 +477,11 @@ impl Datasets {
         let b = self.read(id).await?;
         Some(files::work(b.len(), move || sample(&b, n)).await)
     }
+}
+
+/// Whether a dataset of `kind` is a table, with photos or without.
+fn is_table(kind: i32) -> bool {
+    matches!(kind, archs::TABLE | archs::PHOTO_TABLE)
 }
 
 /// The names of the model types that can learn from `d`. Go's
