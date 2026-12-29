@@ -27,10 +27,10 @@ use super::{
     DAYS_OFF_UPLOAD, DEFAULT_RETENTION, KEY_COMPANY_DAYS_OFF, KEY_EMAIL, KEY_RETENTION,
     KEY_TELEGRAM,
 };
-use crate::alerts::{self, Notifier};
 use crate::accounts::service::{
     plain_address, Accounts, AuthService, Recorder, Services, SettingsService,
 };
+use crate::alerts::{self, Notifier};
 use crate::auth::{self, internal, Guard, Principal, SETTINGS_MANAGE};
 use crate::connections::service::Connections;
 use crate::connections::store as saved;
