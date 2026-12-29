@@ -58,7 +58,9 @@ pub fn timed_out(e: &(dyn std::error::Error + 'static)) -> bool {
 
 /// What takes a query's rows as they come, a batch at a time.
 pub trait Sink {
-    /// Told the columns, before any row.
+    /// Told the columns, before any row. Told again when the worker that
+    /// reads the database drops and another starts over: whatever came
+    /// before no longer counts.
     fn begin(&mut self, columns: Vec<String>);
 
     /// The most rows wanted in the next batch; none when it has enough.
@@ -83,6 +85,7 @@ struct First {
 impl Sink for First {
     fn begin(&mut self, columns: Vec<String>) {
         self.out.columns = columns;
+        self.out.rows.clear();
     }
 
     fn room(&self) -> usize {
@@ -143,9 +146,6 @@ pub async fn run(
     need: usize,
     wait: Duration,
 ) -> Result<Fetched, Failure> {
-    if driver == REMOTE {
-        return remote::rows(dsn, query, limit).await;
-    }
     let mut first = First {
         out: Fetched::default(),
         limit,
@@ -156,7 +156,8 @@ pub async fn run(
 
 /// Go's `Each`: `query` read-only, its rows handed to `out` as they come,
 /// wanting at least `need` columns. Each wait is bounded by `wait`. Gives
-/// where in a web API's answer the rows were.
+/// where in a web API's answer the rows were. A worker that reads for this
+/// server wants the columns, and bounds the waits, itself.
 pub async fn each<S: Sink>(
     driver: &str,
     dsn: &str,
@@ -166,10 +167,13 @@ pub async fn each<S: Sink>(
     wait: Duration,
     out: &mut S,
 ) -> Result<String, Failure> {
+    if driver == REMOTE {
+        return remote::each(dsn, query, out).await;
+    }
     if driver == webapi::DRIVER {
         return run_api(dsn, query, need, out).await;
     }
-    if !matches!(driver, "postgres" | "mysql" | "sqlite" | REMOTE) {
+    if !matches!(driver, "postgres" | "mysql" | "sqlite") {
         return Err(Failure::Bad("choose postgres, mysql or sqlite".into()));
     }
     if dsn.trim().is_empty() {
@@ -574,6 +578,9 @@ pub async fn preview(
     own: Option<&super::own::OwnDatabase>,
     query: &str,
 ) -> Result<Preview, Failure> {
+    if driver == REMOTE {
+        return remote::preview(dsn, query).await;
+    }
     let query = query.trim().trim_end_matches([';', ' ', '\n', '\t']);
     if query.is_empty() {
         return Err(Failure::Bad("the query is empty".into()));

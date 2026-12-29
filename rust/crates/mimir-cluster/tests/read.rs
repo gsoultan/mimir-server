@@ -11,11 +11,13 @@
 
 mod common;
 
+use std::cell::Cell;
 use std::time::Duration;
 
 use common::{hello, within, worker, Fake};
+use kinetio::time::timeout;
 use mimir_api::mimir::v1 as pb;
-use mimir_cluster::{Error, Options, Pool, Rows, Source, Worker};
+use mimir_cluster::{Error, Options, Pool, Rows, Source, Stop, Why, Worker};
 use pb::link_request::Body as Say;
 
 /// Keeps the rows of a read, or stops after a few.
@@ -42,9 +44,12 @@ impl Rows for Keep {
         Ok(())
     }
 
-    fn add(&mut self, row: &mut [String]) -> bool {
-        self.rows.push(row.iter_mut().map(std::mem::take).collect());
-        self.rows.len() < self.most
+    fn room(&self) -> usize {
+        self.most - self.rows.len()
+    }
+
+    async fn add(&mut self, mut rows: Vec<Vec<String>>) {
+        self.rows.append(&mut rows);
     }
 }
 
@@ -125,6 +130,67 @@ fn rows_arrive_in_order() {
         assert_eq!(kept.columns, ["a", "b"]);
         assert_eq!(kept.rows, [["1", "2"], ["3", "4"], ["5", "6"]]);
         assert!(w.quiet().await, "a finished read is not cancelled");
+    });
+}
+
+/// Takes rows only once it is told to go on.
+struct Busy {
+    go: Stop,
+    rows: usize,
+}
+
+impl Rows for Busy {
+    fn begin(&mut self, _: Vec<String>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    async fn add(&mut self, rows: Vec<Vec<String>>) {
+        self.go.wait().await;
+        for row in rows {
+            assert_eq!(row, [self.rows.to_string()]);
+            self.rows += 1;
+        }
+    }
+}
+
+#[test]
+fn a_busy_reader_holds_the_worker_back() {
+    kinetio::block_on(async {
+        let pool = Pool::default();
+        let mut w = reader(&pool, "w1").await;
+        let (go, reads) = (Stop::new(), pool.clone());
+        let mut busy = Busy {
+            go: go.clone(),
+            rows: 0,
+        };
+        let read = kinetio::spawn(async move {
+            let workers = ["w1".to_owned()];
+            let source = Source {
+                workers: &workers,
+                driver: "postgres",
+                dsn: "postgres://db",
+            };
+            let found = reads.rows(&source, "select 1", &mut busy).await;
+            (found, busy.rows)
+        });
+        let task = w.read().await;
+        let sent = Cell::new(0);
+        let sending = async {
+            for n in 0..500 {
+                let row = n.to_string();
+                w.tell(cells(&task.task_id, &["n"], &[&row], n == 499))
+                    .await;
+                sent.set(n + 1);
+            }
+        };
+        let mut sending = std::pin::pin!(sending);
+        let held = timeout(Duration::from_millis(200), sending.as_mut()).await;
+        // The channel in place of the stream holds 64, the read a few more.
+        assert!(held.is_err() && sent.get() < 80, "{} sent", sent.get());
+        go.stop(Why::Asked);
+        within(sending).await;
+        let (found, rows) = within(read).await.unwrap();
+        assert_eq!((found.unwrap().as_str(), rows), ("9", 500));
     });
 }
 

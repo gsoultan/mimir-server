@@ -107,7 +107,9 @@ struct Sampling {
 
 impl fetch::Sink for Sampling {
     fn begin(&mut self, columns: Vec<String>) {
-        let plan = self.plan.take().unwrap_or_default();
+        // The same plan again when a worker drops and another starts over.
+        let begun = self.sampler.take().map(Sampler::into_plan);
+        let plan = begun.or_else(|| self.plan.take()).unwrap_or_default();
         self.sampler = Some(Sampler::new(&columns, plan));
         self.columns = columns;
     }
@@ -632,5 +634,44 @@ fn count_rows(b: &[u8]) -> i64 {
             csv::Step::Broken(_) => {}
             csv::Step::End => return n.max(0),
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::connections::fetch::Sink;
+
+    fn rows(of: std::ops::Range<u32>) -> Vec<Vec<String>> {
+        of.map(|n| vec![n.to_string(), "yes".to_owned()]).collect()
+    }
+
+    /// A worker that reads drops part way, and another starts over.
+    #[test]
+    fn a_sample_starts_over_with_the_same_plan() {
+        let sampling = |max| Sampling {
+            plan: Some(Plan {
+                max,
+                ..Plan::default()
+            }),
+            sampler: None,
+            columns: Vec::new(),
+        };
+        let columns = || vec!["n".to_owned(), "answer".to_owned()];
+        let picked = |to: Sampling| to.sampler.unwrap().done();
+        let (once, again) = kinetio::block_on(async {
+            let mut once = sampling(50);
+            once.begin(columns());
+            once.add(rows(0..400)).await;
+            let mut again = sampling(50);
+            again.begin(columns());
+            again.add(rows(1000..1300)).await;
+            again.begin(columns());
+            again.add(rows(0..400)).await;
+            (picked(once), picked(again))
+        });
+        assert_eq!((once.1.seen, once.0.len()), (400, 50));
+        assert_eq!(once, again);
     }
 }

@@ -175,11 +175,19 @@ fn front(
         folder.clone(),
     )
     .service(&guard);
+    let sets = Datasets::new(
+        db.clone(),
+        Some(SecretBox::new(&KEY)),
+        folder.clone(),
+        accounts.recorder(),
+    )
+    .service(&guard);
     let model_calls = Models::new(db, folder, accounts.recorder()).service(&guard);
     fleet.add_model_calls(&model_calls);
     workers::remote::through(machines.pool());
     let links = fleet.service(&guard);
     let mut served = connections::service::paths(&saved);
+    served.extend(datasets::service::paths(&sets));
     served.extend(models::service::paths(&model_calls));
     served.extend(workers::paths(&links));
     let small = Routes::new()
@@ -187,6 +195,7 @@ fn front(
         .add_service(saved);
     let large = Routes::new()
         .max_message_size(limits::LARGE)
+        .add_service(sets)
         .add_service(model_calls)
         .add_service(links);
     let local = limits::Split::new(&limits::LARGE_SERVICES, large, small);
