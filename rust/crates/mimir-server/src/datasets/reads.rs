@@ -354,7 +354,7 @@ impl Datasets {
 
     /// Go's `useBucket`: the saved storage a request names, or the
     /// connection as the request gives it, and the saved one's id.
-    pub(super) async fn use_bucket(
+    pub(crate) async fn use_bucket(
         &self,
         p: &Principal,
         bucket: &pb::Bucket,

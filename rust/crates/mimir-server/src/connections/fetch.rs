@@ -24,6 +24,9 @@ use crate::workers::remote;
 /// The most columns a query may give (`dbsource.MaxColumns`).
 pub const MAX_COLUMNS: usize = 1001;
 
+/// The most rows a run reads (`dbsource.MaxRows`).
+const MAX_ROWS: usize = 1_000_000;
+
 /// A query's columns and the rows kept.
 #[derive(Debug, Default)]
 pub struct Fetched {
@@ -154,6 +157,36 @@ pub async fn run(
     Ok(first.out)
 }
 
+/// The rows `query` gives now, as CSV: what a run reads again on its own.
+/// `own` is the server's own database, which is refused. The error is Go's
+/// words after "dbsource: bad query: ".
+pub async fn again(
+    own: Option<&str>,
+    driver: &str,
+    dsn: &str,
+    query: &str,
+) -> Result<Vec<u8>, String> {
+    let own = own.and_then(super::own::OwnDatabase::new);
+    let got = run(
+        driver,
+        dsn,
+        own.as_ref(),
+        query,
+        MAX_ROWS,
+        2,
+        super::source::TIMEOUT,
+    )
+    .await;
+    match got {
+        Ok(r) => {
+            let csv = move || crate::csv::write_all(&r.columns, &r.rows).into_bytes();
+            Ok(crate::files::aside(csv).await)
+        }
+        Err(Failure::Bad(why) | Failure::NotHere(why)) => Err(why),
+        Err(Failure::TimedOut) => Err("context deadline exceeded".into()),
+    }
+}
+
 /// Go's `Each`: `query` read-only, its rows handed to `out` as they come,
 /// wanting at least `need` columns. Each wait is bounded by `wait`. Gives
 /// where in a web API's answer the rows were. A worker that reads for this
@@ -199,11 +232,17 @@ async fn run_api<S: Sink>(
 ) -> Result<String, Failure> {
     let answer = webapi::fetch(dsn, path, webapi::MAX_ROWS, need).await?;
     out.begin(answer.columns);
-    let mut rows = answer.rows.into_iter();
+    hand_all(answer.rows, out).await;
+    Ok(answer.found)
+}
+
+/// Hands over rows already read, a batch at a time.
+async fn hand_all<S: Sink>(rows: Vec<Vec<String>>, out: &mut S) {
+    let mut rows = rows.into_iter();
     loop {
         let batch: Vec<_> = rows.by_ref().take(out.room()).collect();
         if batch.is_empty() {
-            return Ok(answer.found);
+            return;
         }
         out.add(batch).await;
     }
