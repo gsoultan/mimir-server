@@ -213,6 +213,9 @@ fn housekeeping(loops: &Background, shared: &Shared) {
         reminders::run(at.clone(), stop, reminders::EVERY)
     });
 
+    let waiting = shared.uploads.clone();
+    loops.start("unused uploads", move |stop| waiting.clone().run(stop));
+
     // Scores are worked out in memory, so those a stopped server left never
     // end by themselves. One begun from now on isn't one of them.
     let (at, now) = (db, Utc::now());

@@ -247,7 +247,7 @@ pub fn agent_hash(device: &str) -> String {
     hex(&Sha256::digest(device.as_bytes())[..8])
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
     for b in bytes {

@@ -17,6 +17,7 @@ use kinetio_http::grpc::{Health, Routes};
 use kinetio_http::Service;
 
 use crate::accounts::service::{Accounts, Recorder};
+use crate::again::{Again, Turns};
 use crate::asking::{Engine, Options, Shelf};
 use crate::auth::Guard;
 use crate::background::Queue;
@@ -100,6 +101,8 @@ pub struct Shared {
     pub uploads: Arc<Uploads>,
     /// Wakes the runner of scorings, and cuts one short.
     pub scorings: Queue,
+    /// Which models are being given newer examples.
+    pub turns: Turns,
 }
 
 /// What the workers tell the rest of this server.
@@ -158,6 +161,7 @@ impl Shared {
             answers: Answers::new(),
             uploads: Uploads::new(data, DEFAULT_MODEL_BYTES),
             scorings: Queue::new(),
+            turns: Turns::default(),
         }
     }
 
@@ -213,6 +217,7 @@ impl Shared {
             answers: Answers::new(),
             uploads: Uploads::new(&cfg.data, megabytes(cfg.max_model_mb)),
             scorings: Queue::new(),
+            turns: Turns::default(),
             data: cfg.data.clone(),
         }
     }
@@ -335,6 +340,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         // queue of runs: the Go server's, while there is one behind this.
         fleet.add_model_calls(&model_calls);
         Training::new(c).add_calls(&training);
+        Again::new(c).add_calls(&model_calls, &sets);
         workers::remote::through(s.machines.pool());
         quality::service::add_reviews(&model_calls, trained.clone(), s.answers.clone());
         quality::service::add_feedback(&asked, trained.clone(), s.answers.clone());
