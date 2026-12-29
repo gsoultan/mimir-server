@@ -66,6 +66,9 @@ impl Training {
         svc.unary("CancelJob", endpoint(&s, Training::cancel_job));
         svc.unary("ResumeJob", endpoint(&s, Training::resume_job));
         svc.unary("StartStudy", endpoint(&s, Training::start_study));
+        svc.unary("AdviseKind", endpoint(&s, Training::advise_kind));
+        svc.unary("EstimateJob", endpoint(&s, Training::estimate_job));
+        svc.unary("QuickTest", endpoint(&s, Training::quick_test));
     }
 
     /// Refuses a person who has as many runs waiting or learning as they

@@ -331,6 +331,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         // queue of runs: the Go server's, while there is one behind this.
         fleet.add_model_calls(&model_calls);
         Training::new(c).add_calls(&training);
+        training::settings::add_calls(&accounts.settings, config.clone(), s.clone());
         workers::remote::through(s.machines.pool());
         quality::service::add_reviews(&model_calls, trained.clone(), s.answers.clone());
         quality::service::add_feedback(&asked, trained.clone(), s.answers.clone());

@@ -1026,6 +1026,7 @@ dependencies = [
  "kinetio-http",
  "kinetio-http-service",
  "kinetio-http-tls",
+ "looma",
  "mimir-api",
  "mimir-arch",
  "mimir-cluster",
