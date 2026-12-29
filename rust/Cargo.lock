@@ -920,6 +920,7 @@ dependencies = [
  "mimir-api",
  "mimir-data",
  "mimir-store",
+ "mimir-visits",
  "regex",
  "serde_json",
  "sha1 0.10.7",
@@ -935,6 +936,15 @@ dependencies = [
  "chrono",
  "serde_json",
  "stormbreaker",
+]
+
+[[package]]
+name = "mimir-visits"
+version = "0.1.0"
+dependencies = [
+ "mimir-data",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

@@ -10,20 +10,19 @@
 //! internal/history's `Example`, drawn from Go's math/rand/v2 with the
 //! same seeds so the same day gives the same rows.
 
-use super::gorand::{Pcg, Rand};
+use mimir_data::gorand::{Pcg, Rand};
+use mimir_data::gotime;
 
-/// Go's `forecast.Date`: a day counted from 1970-01-01 as YYYY-MM-DD.
-pub fn date(d: i64) -> String {
-    chrono::DateTime::from_timestamp(d.saturating_mul(86400), 0)
-        .map(|t| t.format("%Y-%m-%d").to_string())
-        .unwrap_or_default()
-}
+pub use crate::daysoff::date;
 
 /// Go's `forecast.Day(time.Now())`: the days from 1970-01-01 to today's
 /// date where the server runs (Go's local zone: `TZ`, else /etc/localtime).
 pub fn today() -> i64 {
-    use chrono::Datelike;
-    i64::from(chrono::Local::now().date_naive().num_days_from_ce()) - 719_163
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let t = gotime::local(now);
+    gotime::days_from_civil(t.year, t.month, t.day)
 }
 
 /// Go's `strconv.FormatFloat(v, 'f', prec, 64)`.
@@ -601,7 +600,7 @@ mod tests {
     #[test]
     fn makes_the_examples_go_makes() {
         let t: serde_json::Value =
-            serde_json::from_str(include_str!("../../testdata/visit_examples.json")).unwrap();
+            serde_json::from_str(include_str!("../testdata/visit_examples.json")).unwrap();
         for c in t["rand"].as_array().unwrap() {
             let mut r = Rand::new(Pcg::new(
                 c["seed1"].as_u64().unwrap(),

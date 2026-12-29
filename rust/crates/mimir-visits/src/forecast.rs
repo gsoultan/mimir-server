@@ -11,11 +11,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::reasons::{self, Part};
-use crate::datasets::tidy;
-use crate::settings::daysoff::{
-    self, cell, column_index, column_name, parse_day, read_csv, DayOff, Unread,
-};
+use mimir_data::plain::go_parse_float;
+use mimir_data::tidy;
+
+use crate::daysoff::{self, cell, column_index, column_name, parse_day, read_csv, DayOff, Unread};
+use crate::reasons::{self, Part};
 
 /// Go's `never`: "no order yet" or "no visit yet", in days.
 pub const NEVER: f64 = 365.0;
@@ -317,7 +317,7 @@ pub fn parse_amount(s: &str) -> Option<f64> {
     {
         return None;
     }
-    let a = crate::plain::go_parse_float(&s)?;
+    let a = go_parse_float(&s)?;
     if a.is_nan() || !(-1e300..=1e300).contains(&a) {
         return None;
     }

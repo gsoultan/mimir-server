@@ -14,11 +14,12 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use super::forecast::{equal_fold, go_lower, MONTH_DAYS};
-use super::history::{who_columns, Cond, Spec};
-use crate::datasets::tidy;
-use crate::plain::{go_parse_float, yes_no};
-use crate::settings::daysoff::{self, parse_day, read_csv};
+use mimir_data::plain::{go_parse_float, yes_no};
+use mimir_data::{table, tidy};
+
+use crate::daysoff::{self, parse_day, read_csv};
+use crate::forecast::{equal_fold, go_lower, MONTH_DAYS};
+use crate::history::{who_columns, Cond, Spec};
 
 /// Go's `history.Plainly`.
 pub const PLAINLY: i64 = 1;
@@ -904,9 +905,9 @@ impl History {
             let then = both - now;
             let mut trend = 0.0;
             if then > 0.0 {
-                trend = super::forecast::go_max(
+                trend = crate::forecast::go_max(
                     -100.0,
-                    super::forecast::go_min(300.0, (now - then) / then * 100.0),
+                    crate::forecast::go_min(300.0, (now - then) / then * 100.0),
                 );
             } else if now > 0.0 && evs.first().is_some_and(|ev| ev.day < day - l.longer) {
                 trend = 100.0;
@@ -919,7 +920,7 @@ impl History {
             let (mut since, mut gap) = (never, never);
             if let Some(lastev) = evs.last() {
                 let n = evs.len();
-                since = super::forecast::go_min((day - lastev.day) as f64, never);
+                since = crate::forecast::go_min((day - lastev.day) as f64, never);
                 let j = evs.partition_point(|ev| ev.day < day - l.usual);
                 let c = n - j;
                 if c >= 2 && lastev.day > evs[j].day {
@@ -929,7 +930,7 @@ impl History {
             nums.push(since);
             nums.push(gap);
         }
-        nums.push(super::forecast::go_min((day - e.first) as f64, never));
+        nums.push(crate::forecast::go_min((day - e.first) as f64, never));
         for &(li, slot) in &self.keep_at {
             let evs = before(e.logs[li].as_slice(), day);
             let v = evs
@@ -1170,48 +1171,7 @@ fn leaks(xs: &[Vec<f64>], ys: &[bool], j: usize) -> bool {
         .iter()
         .map(|x| x.get(j).copied().unwrap_or(f64::NAN))
         .collect();
-    cut(&col, ys)
-}
-
-/// internal/leak's `Cut`: whether one cut-off of xs splits ys right for
-/// 99.5% of the rows, while both answers are common.
-pub fn cut(xs: &[f64], ys: &[bool]) -> bool {
-    const MIN_CUT: usize = 200;
-    const CUT_RIGHT: f64 = 0.995;
-    const COMMON: f64 = 0.05;
-    let mut idx: Vec<usize> = Vec::with_capacity(xs.len());
-    let mut yes = 0usize;
-    for (i, &x) in xs.iter().enumerate() {
-        if i >= ys.len() || x.is_nan() {
-            continue;
-        }
-        idx.push(i);
-        if ys[i] {
-            yes += 1;
-        }
-    }
-    let n = idx.len();
-    if n < MIN_CUT || (yes as f64) < COMMON * n as f64 || ((n - yes) as f64) < COMMON * n as f64 {
-        return false;
-    }
-    idx.sort_by(|&a, &b| {
-        xs[a]
-            .partial_cmp(&xs[b])
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let (mut best, mut below_yes) = (0usize, 0usize);
-    for k in 0..n {
-        if ys[idx[k]] {
-            below_yes += 1;
-        }
-        if k + 1 < n && xs[idx[k + 1]] == xs[idx[k]] {
-            continue;
-        }
-        let below = k + 1;
-        let right = (below - below_yes) + (yes - below_yes);
-        best = best.max(right).max(n - right);
-    }
-    best as f64 >= CUT_RIGHT * n as f64
+    table::cut(&col, ys)
 }
 
 #[cfg(test)]

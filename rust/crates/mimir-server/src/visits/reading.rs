@@ -19,7 +19,7 @@ use mimir_store as tables;
 use serde_json::Value;
 
 use super::forecast::{self, go_lower, History, GO_PANICS, MAX_PROMOS};
-use super::history::Spec;
+use super::history::{self, Spec};
 use super::records::{self, capital, PLAINLY};
 use super::results::{self, Person};
 use super::service::{caller, from_history, invalid, Visits};
@@ -713,7 +713,7 @@ impl Visits {
 /// The spec of a `CheckHistory` request, read plainly, or why it can't
 /// be used.
 fn spec_of(p: Option<&pb::HistorySpec>) -> Result<Spec> {
-    let mut spec = Spec::from_proto(p);
+    let mut spec = history::spec_from_proto(p);
     spec.reads = PLAINLY;
     spec.check()
         .map_err(|e| invalid(format!("{}.", capital(&e))))?;

@@ -19,6 +19,7 @@ kinetio-http-service = "0.2.5"
 stormbreaker.workspace = true
 mimir-store.workspace = true
 mimir-data.workspace = true
+mimir-visits.workspace = true
 mimir-api = { path = "../mimir-api" }
 kakarot.workspace = true
 sha2.workspace = true
