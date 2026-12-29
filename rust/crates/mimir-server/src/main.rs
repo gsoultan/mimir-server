@@ -88,7 +88,7 @@ fn serve(cfg: config::Config) -> Result<bool, String> {
     let stop = Shutdown::new();
     let mut shared = Shared::of(&ready);
     shared.upkeep = Some(Upkeep::of(&ready, stop.clone()));
-    cpus::compute().map_err(|e| format!("threads: {e}"))?;
+    cpus::start_pool().map_err(|e| format!("threads: {e}"))?;
     let loops = Loops::start(&shared).map_err(|e| format!("background work: {e}"))?;
     let memory = ready.memory.clone();
     let critical = shedding::watch(&memory, shared.engine.cache());

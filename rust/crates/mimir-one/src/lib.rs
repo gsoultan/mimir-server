@@ -13,7 +13,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::Duration;
 
 use base64::prelude::{Engine, BASE64_STANDARD};
 use kinetio_http::routing::{get, post};
@@ -88,7 +88,7 @@ struct Inner {
     about: String,
     token: String,
     model: Loaded,
-    /// How long the last answer took, in microseconds.
+    /// How long the last answer took one thread, in microseconds.
     took: AtomicU64,
 }
 
@@ -211,10 +211,10 @@ impl App {
     }
 
     fn ask(&self, q: &Question) -> Result<Answer, String> {
-        let start = Instant::now();
-        let a = self.0.model.ask(q).map_err(|e| e.0);
-        let took = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+        let before = Duration::from_micros(self.0.took.load(Ordering::Relaxed));
+        let (a, took) = cpus::compute(before, || self.0.model.ask(q));
+        let took = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
         self.0.took.store(took, Ordering::Relaxed);
-        a
+        a.map_err(|e| e.0)
     }
 }

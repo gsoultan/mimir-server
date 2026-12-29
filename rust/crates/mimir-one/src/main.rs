@@ -104,7 +104,7 @@ fn run(f: &Flags) -> Result<(), String> {
         .config(config)
         .with_shutdown(stop.clone());
     eprintln!("mimir-one: answering with {name} on {}", f.addr);
-    cpus::compute().map_err(|e| format!("can't start threads: {e}"))?;
+    cpus::start_pool().map_err(|e| format!("can't start threads: {e}"))?;
     server
         .serve(|core| {
             if core == 0 {

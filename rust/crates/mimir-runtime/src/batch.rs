@@ -536,10 +536,11 @@ impl Batcher {
     /// that fails runs again one question at a time, so that one bad
     /// question fails alone.
     fn run(&self, batch: Vec<Question>) {
+        let row = lock(&self.queue).pace.row;
         let start = Instant::now();
-        let got = self.answers(&batch);
+        let (got, alone) = cpus::compute(row, || self.answers(&batch));
         let took = start.elapsed();
-        lock(&self.queue).pace.ran(batch.len(), took);
+        lock(&self.queue).pace.ran(batch.len(), alone);
         if let Some(o) = self.shared.observer() {
             let waited: Vec<Duration> = batch
                 .iter()
