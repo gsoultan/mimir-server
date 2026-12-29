@@ -50,8 +50,10 @@
 //! down should do so once a second or so.
 
 pub mod boxes;
+pub mod boxreport;
 pub mod error;
 pub mod files;
+mod json;
 pub mod language;
 pub mod lora;
 pub mod masks;

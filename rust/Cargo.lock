@@ -941,9 +941,9 @@ dependencies = [
 name = "mimir-teach"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "ferrostat",
  "flate2",
- "image",
  "mim",
  "mimir-arch",
  "mimir-data",

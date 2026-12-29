@@ -23,7 +23,7 @@ pub enum Error {
     Other(String),
 }
 
-pub type Result<T> = std::result::Result<T, Error>;
+pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// Fails with [`Error::Table`], saying this.
 pub(crate) fn bad_table<T>(message: impl Into<String>) -> Result<T> {
