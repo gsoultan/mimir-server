@@ -88,6 +88,7 @@ impl Datasets {
         svc.unary("DeleteDataset", endpoint(&s, Datasets::delete_dataset));
         svc.unary("DeleteDatasets", endpoint(&s, Datasets::delete_datasets));
         svc.unary("TestQuery", endpoint(&s, Datasets::test_query));
+        svc.unary("TestBucket", endpoint(&s, Datasets::test_bucket));
         svc.unary("ListModelData", endpoint(&s, Datasets::list_model_data));
         svc.unary("FixDataset", endpoint(&s, Datasets::fix_dataset));
         svc.unary("ProfileDataset", endpoint(&s, Datasets::profile_dataset));

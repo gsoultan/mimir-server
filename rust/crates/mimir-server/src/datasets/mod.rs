@@ -14,6 +14,8 @@ pub mod fixes;
 pub mod pictures;
 pub mod profile;
 mod profiles;
+mod reads;
+pub mod sample;
 pub mod service;
 pub mod sources;
 pub mod store;

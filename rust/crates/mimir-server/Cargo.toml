@@ -22,6 +22,9 @@ kinetio-http-tls = "0.2.5"
 stormbreaker.workspace = true
 mimir-store.workspace = true
 mimir-data.workspace = true
+mimir-arch.workspace = true
+mimir-runtime.workspace = true
+mimir-cluster.workspace = true
 mimir-api = { path = "../mimir-api" }
 kakarot.workspace = true
 sha2.workspace = true
@@ -36,6 +39,7 @@ chrono.workspace = true
 # Template bodies, kept as JSON as the Go server keeps them. float_roundtrip
 # reads numbers exactly, as Go's encoding/json does (stored reports).
 serde_json = { version = "1", features = ["float_roundtrip"] }
+serde = { version = "1", features = ["derive"] }
 # Query plans and tips are read with the Go code's own patterns (RE2 syntax).
 regex = "1"
 # Saved connections reach outside databases through dbio's drivers.
@@ -50,6 +54,7 @@ flate2 = "1"
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 
 [dev-dependencies]
+flate2 = "1"
 mimir-data = { workspace = true, features = ["force-fma"] }
 
 [lints]

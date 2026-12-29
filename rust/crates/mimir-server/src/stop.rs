@@ -23,8 +23,9 @@ pub fn block() -> std::io::Result<()> {
 }
 
 /// Stops the server on a signal: no new connections, and the requests in
-/// flight get time to finish. A second signal ends it at once.
-pub async fn on_signal(stop: Shutdown) {
+/// flight get time to finish; `also` ends what would last longer than
+/// them. A second signal ends it at once.
+pub async fn on_signal(stop: Shutdown, also: impl FnOnce()) {
     let mut signals = match Signals::new(&STOP) {
         Ok(signals) => signals,
         Err(err) => {
@@ -35,6 +36,7 @@ pub async fn on_signal(stop: Shutdown) {
     if signals.recv().await.is_ok() {
         log::info("shutting down", &[]);
         stop.shutdown();
+        also();
     }
     if signals.recv().await.is_ok() {
         std::process::exit(1);

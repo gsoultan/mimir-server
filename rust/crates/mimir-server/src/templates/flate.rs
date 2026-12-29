@@ -48,30 +48,61 @@ const CODEGEN_ORDER: [usize; 19] = [
 /// `data` deflated as Go's `flate.NewWriter(w, 5)` deflates it in one
 /// `Write` and a `Close`.
 pub fn compress(data: &[u8]) -> Vec<u8> {
-    let mut c = Compressor {
-        w: BitWriter::new(),
-        window: vec![0; MAX_STORE_BLOCK_SIZE],
-        window_end: 0,
-        tokens: Tokens::new(),
-        fast: L5::new(),
-        sync: false,
-    };
-    let mut b = data;
-    while !b.is_empty() {
-        if c.window_end == c.window.len() || c.sync {
-            c.step();
-        }
-        let n = b.len().min(c.window.len() - c.window_end);
-        c.window[c.window_end..c.window_end + n].copy_from_slice(&b[..n]);
-        c.window_end += n;
-        b = &b[n..];
+    let mut c = Deflate::new();
+    c.write(data);
+    c.finish()
+}
+
+/// Deflates what comes a piece at a time, as [`compress`] deflates it
+/// whole, holding one window of it.
+pub struct Deflate(Compressor);
+
+impl Default for Deflate {
+    fn default() -> Self {
+        Deflate::new()
     }
-    // Close.
-    c.sync = true;
-    c.step();
-    c.w.write_stored_header(0, true);
-    c.w.flush();
-    c.w.out
+}
+
+impl Deflate {
+    pub fn new() -> Deflate {
+        Deflate(Compressor {
+            w: BitWriter::new(),
+            window: vec![0; MAX_STORE_BLOCK_SIZE],
+            window_end: 0,
+            tokens: Tokens::new(),
+            fast: L5::new(),
+            sync: false,
+        })
+    }
+
+    pub fn write(&mut self, data: &[u8]) {
+        let c = &mut self.0;
+        let mut b = data;
+        while !b.is_empty() {
+            if c.window_end == c.window.len() || c.sync {
+                c.step();
+            }
+            let n = b.len().min(c.window.len() - c.window_end);
+            c.window[c.window_end..c.window_end + n].copy_from_slice(&b[..n]);
+            c.window_end += n;
+            b = &b[n..];
+        }
+    }
+
+    /// What is deflated so far and not taken yet.
+    pub fn take(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.0.w.out)
+    }
+
+    /// The end of the stream, after what was taken.
+    pub fn finish(self) -> Vec<u8> {
+        let mut c = self.0;
+        c.sync = true;
+        c.step();
+        c.w.write_stored_header(0, true);
+        c.w.flush();
+        c.w.out
+    }
 }
 
 struct Compressor {
@@ -1551,6 +1582,15 @@ mod tests {
                 .find(|w| w["kind"] == *kind && w["len"].as_u64() == Some(input.len() as u64))
                 .unwrap();
             let out = compress(input);
+            // In pieces it comes out the same.
+            let mut pieces = Deflate::new();
+            let mut taken = Vec::new();
+            for piece in input.chunks(700) {
+                pieces.write(piece);
+                taken.append(&mut pieces.take());
+            }
+            taken.append(&mut pieces.finish());
+            assert!(out == taken, "{kind} {} in pieces", input.len());
             if let Some(h) = w["hex"].as_str() {
                 assert_eq!(hex(&out), h, "{kind} {}", input.len());
             }

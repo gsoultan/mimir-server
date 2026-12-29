@@ -122,19 +122,15 @@ struct Boost {
 }
 
 impl Boost {
-    fn new(d: &Data, task: Task, of: &Inputs<'_>, mut settings: Settings) -> Result<Boost> {
-        let mut rows = d.rows();
-        if of.group.is_some() {
-            rows *= of.parts.max(1); // those of every worker of the group
-        }
-        // Some rows are held back to stop once more trees no longer help
-        // them. In a group each worker holds back some of its own.
-        let (train, held) = if rows >= 50 {
-            let (train, held) = d.split(HOLD_BACK, settings.seed);
-            (train, Some(held))
-        } else {
-            (d.clone(), None)
-        };
+    /// Learns from train and watches held, when there is one, to know when
+    /// more trees stop helping. rows is how many there are in all.
+    fn new(
+        (train, held): (Data, Option<Data>),
+        rows: usize,
+        task: Task,
+        of: &Inputs<'_>,
+        mut settings: Settings,
+    ) -> Result<Boost> {
         if settings.leaf > 0.0 && rows > ALL_ROWS {
             settings.rows = settings.rows.min(0.5);
         }
@@ -149,8 +145,8 @@ impl Boost {
         Ok(Boost {
             settings,
             weight,
-            ways: rules::ways(&of.rules, of.columns, d.features, task.classes())?,
-            categories: categories(of.columns, d.features),
+            ways: rules::ways(&of.rules, of.columns, train.features, task.classes())?,
+            categories: categories(of.columns, train.features),
             train,
             held,
         })
@@ -217,15 +213,47 @@ pub(super) fn boosted_on(
     s: Settings,
     loss: Loss,
 ) -> Result<Made> {
+    let mut rows = d.rows();
+    if of.group.is_some() {
+        rows *= of.parts.max(1); // those of every worker of the group
+    }
+    // Some rows are held back to stop once more trees no longer help
+    // them. In a group each worker holds back some of its own.
+    let parts = if rows >= 50 {
+        let (train, held) = d.split(HOLD_BACK, s.seed);
+        (train, Some(held))
+    } else {
+        (d.clone(), None)
+    };
+    grown(Boost::new(parts, rows, task, of, s)?, task, of, w, loss)
+}
+
+/// Boosted trees that learn from all of train, and stop once more of them
+/// no longer help held; all of them are kept when there is none.
+pub(super) fn boosted_beside(
+    train: Data,
+    held: Option<Data>,
+    task: Task,
+    of: &Inputs<'_>,
+    w: &dyn Watch,
+    s: Settings,
+) -> Result<Made> {
+    let rows = train.rows();
+    let b = Boost::new((train, held), rows, task, of, s)?;
+    grown(b, task, of, w, Loss::SquaredError)
+}
+
+/// Grows the trees as b says.
+fn grown(b: Boost, task: Task, of: &Inputs<'_>, w: &dyn Watch, loss: Loss) -> Result<Made> {
     go_on(w)?;
-    let b = Boost::new(d, task, of, s)?;
     let made = match task {
         Task::Regression => {
-            let m = set_up!(GradientBoostingRegressor::new(s.trees), b).loss(loss);
+            let m = set_up!(GradientBoostingRegressor::new(b.settings.trees), b).loss(loss);
             keep(&fit!(m, b, of, values))
         }
         Task::Classification(k) => {
-            let m = set_up!(GradientBoostingClassifier::new(s.trees), b).n_classes(k.max(2));
+            let m =
+                set_up!(GradientBoostingClassifier::new(b.settings.trees), b).n_classes(k.max(2));
             keep(&fit!(m, b, of, labels))
         }
     }?;

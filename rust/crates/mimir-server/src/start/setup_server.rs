@@ -146,7 +146,7 @@ pub fn serve(console: Console) -> std::result::Result<Outcome, String> {
         .spawn(move || {
             let result = server.serve(|core| {
                 if core == 0 {
-                    kinetio::spawn(crate::stop::on_signal(ending.clone()));
+                    kinetio::spawn(crate::stop::on_signal(ending.clone(), || {}));
                 }
                 front(&shared)
             });

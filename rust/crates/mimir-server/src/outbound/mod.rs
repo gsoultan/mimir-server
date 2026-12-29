@@ -91,6 +91,16 @@ pub enum Error {
     TimedOut { reading: bool },
     /// More redirects than are followed.
     Redirects,
+    /// The answer began well, then stopped short for this reason.
+    Cut(Box<Error>),
+}
+
+impl Error {
+    /// Whether an answer had begun: the other side was reached, and what
+    /// failed is reading what it sent.
+    pub fn began(&self) -> bool {
+        matches!(self, Error::Cut(_) | Error::TimedOut { reading: true })
+    }
 }
 
 impl fmt::Display for Error {
@@ -125,6 +135,7 @@ impl fmt::Display for Error {
                 "context deadline exceeded (Client.Timeout or context cancellation while reading body)",
             ),
             Error::Redirects => f.write_str("too many redirects"),
+            Error::Cut(why) => why.fmt(f),
         }
     }
 }

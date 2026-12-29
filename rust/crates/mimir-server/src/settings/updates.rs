@@ -16,6 +16,7 @@ use std::time::Duration;
 use kakarot::grpcx;
 use kakarot::{Code, Ctx, Error, Result};
 use kinetio::sync::mpsc;
+use kinetio_http::Shutdown;
 use mimir_api::mimir::v1 as pb;
 
 use super::service::{caller, endpoint, Settings};
@@ -23,6 +24,7 @@ use super::store;
 use crate::accounts::service::{timestamp, SettingsService};
 use crate::auth;
 use crate::log;
+use crate::start::boot::Ready;
 use crate::update::version::bare;
 use crate::update::{self, launch, Block, State, Updater};
 
@@ -58,18 +60,39 @@ pub struct Upkeep {
     /// Asks [`Settings::run_updates`] to look now.
     kick: mpsc::Sender<()>,
     kicked: Mutex<Option<mpsc::Receiver<()>>>,
+    /// Set when the server is to start again on a new version.
+    restart: Arc<AtomicBool>,
 }
 
 impl Upkeep {
-    /// `auto` is the stored setting.
-    pub fn new(updater: Option<Updater>, auto: bool) -> Arc<Upkeep> {
+    /// The updates of a server that got ready. One that is to start again
+    /// on a new version is stopped with `stop`, the way a signal stops it.
+    pub fn of(ready: &Ready, stop: Shutdown) -> Arc<Upkeep> {
+        let restart = Arc::new(AtomicBool::new(false));
+        let again = restart.clone();
+        let updater = Updater::new(crate::VERSION, &ready.cfg.data, move || {
+            log::info("shutting down", &[]);
+            again.store(true, Ordering::Relaxed);
+            stop.shutdown();
+        });
+        let updater = ready.cfg.updates.then_some(updater);
+        Arc::new(Upkeep::new(updater, ready.auto_updates, restart))
+    }
+
+    fn new(updater: Option<Updater>, auto: bool, restart: Arc<AtomicBool>) -> Upkeep {
         let (kick, kicked) = mpsc::channel(1);
-        Arc::new(Upkeep {
+        Upkeep {
             updater: updater.map(Arc::new),
             auto: AtomicBool::new(auto),
             kick,
             kicked: Mutex::new(Some(kicked)),
-        })
+            restart,
+        }
+    }
+
+    /// Whether the server stopped to start again on a new version.
+    pub fn restarting(&self) -> bool {
+        self.restart.load(Ordering::Relaxed)
     }
 
     /// Whether automatic updates are on.
@@ -258,15 +281,11 @@ impl Settings {
     /// Installs new versions as they come out while automatic updates are
     /// on: it looks soon after start and when they are turned on, then
     /// every `interval`. It ends when the server restarts on a new version,
-    /// and at once when another core runs it already. `notify` tells the
-    /// people who get alerts that an update failed, with a subject and a
-    /// body.
-    pub async fn run_updates(
-        &self,
-        upkeep: &Upkeep,
-        interval: Duration,
-        notify: impl AsyncFn(&str, &str),
-    ) {
+    /// and at once when another core runs it already.
+    pub async fn run_updates(&self, interval: Duration) {
+        let Some(upkeep) = &self.upkeep else {
+            return;
+        };
         let kicked = upkeep
             .kicked
             .lock()
@@ -279,7 +298,7 @@ impl Settings {
         loop {
             let _ = kinetio::time::timeout(wait, kicked.recv()).await;
             wait = interval;
-            if upkeep.auto() && self.update_now(updater, &notify).await {
+            if upkeep.auto() && self.update_now(updater).await {
                 return;
             }
         }
@@ -287,7 +306,7 @@ impl Settings {
 
     /// Looks for a new version and installs it. True when the server is
     /// restarting on it.
-    async fn update_now(&self, updater: &Updater, notify: &impl AsyncFn(&str, &str)) -> bool {
+    async fn update_now(&self, updater: &Updater) -> bool {
         match updater.check().await {
             Ok(()) => {}
             Err(update::Error::Busy) => return false,
@@ -324,7 +343,7 @@ impl Settings {
             "mimir-server {from} couldn't update itself to {to}: {}\n\nIt keeps running the version it has and tries again later. You can also try now from the About page.",
             sentence(&why)
         );
-        notify(&subject, &body).await;
+        self.notifier.notify(&subject, &body).await;
         false
     }
 
@@ -385,7 +404,7 @@ mod tests {
     /// Go's `TestUpdates` with updates turned off: nothing to check.
     #[test]
     fn updates_turned_off() {
-        let upkeep = Upkeep::new(None, true);
+        let upkeep = Upkeep::new(None, true, Arc::default());
         assert!(!upkeep.auto());
         let told = upkeep.proto();
         assert_eq!(told.blocked, pb::UpdateBlock::TurnedOff);
@@ -404,7 +423,7 @@ mod tests {
     /// it can't update itself.
     #[test]
     fn a_development_build() {
-        let upkeep = Upkeep::new(Some(Updater::new("dev", "", || {})), true);
+        let upkeep = Upkeep::new(Some(Updater::new("dev", "", || {})), true, Arc::default());
         let told = upkeep.proto();
         assert!(upkeep.auto() && told.auto && told.checked.is_none());
         assert_eq!(told.current_version, "dev");

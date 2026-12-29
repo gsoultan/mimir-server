@@ -10,7 +10,7 @@
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use kakarot::Error;
 use mimir_store as tables;
-use stormbreaker::aio::AsyncCrud;
+use stormbreaker::aio::{AsyncCrud, AsyncDatabase, AsyncTransaction};
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
@@ -26,8 +26,8 @@ pub const PENDING: i32 = 1;
 pub const DELIVERED: i32 = 2;
 pub const FAILED: i32 = 3;
 
-/// An endpoint that gets told about events. The secret is not read here:
-/// only the Go server's dispatcher signs with it.
+/// An endpoint that gets told about events. The secret is read only by
+/// [`with_secret`], for the dispatcher that signs with it.
 #[derive(Clone, Debug)]
 pub struct Webhook {
     pub id: String,
@@ -123,6 +123,30 @@ pub async fn get(db: &AsyncPgDb, id: &str) -> Result<Option<Webhook>, Error> {
         .await
         .map_err(db_err("get webhook"))?;
     Ok(row.map(webhook_of))
+}
+
+/// One webhook and the secret its deliveries are signed with, for the
+/// dispatcher.
+pub async fn with_secret(
+    db: &AsyncPgDb,
+    box_: Option<&SecretBox>,
+    id: &str,
+) -> Result<Option<(Webhook, String)>, Error> {
+    let row = tables::Webhook::query()
+        .filter(tables::Webhook::ID.eq(id.to_owned()))
+        .first_async(db)
+        .await
+        .map_err(db_err("get webhook"))?;
+    let Some(row) = row else { return Ok(None) };
+    let secret = match box_ {
+        Some(b) => b
+            .open(&row.secret, &format!("webhooks.secret:{id}"))
+            .map_err(|e| internal("open webhook secret", e))?,
+        // Plaintext from before sealing reads as it is.
+        None if !row.secret.starts_with(crate::secret::PREFIX) => row.secret.clone(),
+        None => return Err(internal("webhook secret", "no secret key yet")),
+    };
+    Ok(Some((webhook_of(row), secret)))
 }
 
 /// What a new webhook is made of.
@@ -244,6 +268,69 @@ pub async fn enqueue(
         }
     }
     Ok(n)
+}
+
+/// Up to `limit` pending deliveries whose time has come, oldest first,
+/// leaving out those of the webhooks in `skip`: Go's `DueDeliveries`.
+pub async fn due(
+    db: &AsyncPgDb,
+    limit: u64,
+    skip: impl IntoIterator<Item = String>,
+) -> Result<Vec<Delivery>, Error> {
+    let rows = tables::Delivery::query()
+        .filter(tables::Delivery::STATUS.eq(PENDING))
+        .filter(tables::Delivery::NEXT_ATTEMPT.le(Some(Utc::now())))
+        .filter(tables::Delivery::WEBHOOK_ID.not_in(skip))
+        .order_by(tables::Delivery::NEXT_ATTEMPT.asc())
+        .order_by(tables::Delivery::ID.asc())
+        .limit(limit)
+        .all_async(db)
+        .await
+        .map_err(db_err("due deliveries"))?;
+    Ok(rows.into_iter().map(delivery_of).collect())
+}
+
+/// How one attempt at a delivery went.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outcome {
+    pub status: i32,
+    pub code: i64,
+    pub error: String,
+    /// When to try again, for one still pending.
+    pub next: Option<DateTime<Utc>>,
+}
+
+/// Stores the outcome of one attempt and counts it: Go's `RecordAttempt`.
+/// The row is held while it is counted, so no attempt is lost.
+pub async fn record_attempt(db: &AsyncPgDb, id: &str, out: &Outcome) -> Result<(), Error> {
+    let failed = db_err("record attempt");
+    let tx = db.begin().await.map_err(&failed)?;
+    let row = tables::Delivery::query()
+        .filter(tables::Delivery::ID.eq(id.to_owned()))
+        .for_update()
+        .first_async(&tx)
+        .await
+        .map_err(&failed)?;
+    // One deleted meanwhile, with its webhook, has nothing to record.
+    let Some(row) = row else {
+        return tx.rollback().await.map_err(&failed);
+    };
+    tables::Delivery::query()
+        .filter(tables::Delivery::ID.eq(id.to_owned()))
+        .update_async(
+            &tx,
+            vec![
+                tables::Delivery::STATUS.set(out.status),
+                tables::Delivery::ATTEMPTS.set(row.attempts.saturating_add(1)),
+                tables::Delivery::RESPONSE_CODE.set(out.code),
+                tables::Delivery::ERROR.set(out.error.clone()),
+                tables::Delivery::LAST_ATTEMPT.set(Some(ms(Utc::now()))),
+                tables::Delivery::NEXT_ATTEMPT.set(out.next.map(ms)),
+            ],
+        )
+        .await
+        .map_err(&failed)?;
+    tx.commit().await.map_err(&failed)
 }
 
 /// One delivery.

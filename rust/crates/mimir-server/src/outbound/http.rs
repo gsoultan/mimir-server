@@ -157,6 +157,11 @@ pub fn status_text(status: u16) -> &'static str {
     }
 }
 
+/// The Host header a request for `url` is sent with, for what signs it.
+pub fn authority(url: &str) -> Option<String> {
+    Target::parse(url).ok().map(|to| to.authority)
+}
+
 /// Where a request goes: the parts of its address.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Target {
@@ -434,7 +439,10 @@ impl Client {
         reading.set(true);
         let status_line = status_line(&buf);
         buf.drain(..head.head_len.min(buf.len()));
-        let body = read_body(stream, buf, head.framing, max).await?;
+        let cut = |why| Error::Cut(Box::new(why));
+        let body = read_body(stream, buf, head.framing, max)
+            .await
+            .map_err(cut)?;
         let mut answer = Response {
             status: head.status.as_u16(),
             status_line,
@@ -442,7 +450,7 @@ impl Client {
             body: body.bytes,
             more: body.more,
         };
-        unzip(&mut answer, max).await?;
+        unzip(&mut answer, max).await.map_err(cut)?;
         Ok((Tried::Answered(answer), head.keep_alive && body.clean))
     }
 }

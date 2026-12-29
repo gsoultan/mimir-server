@@ -25,13 +25,16 @@ use super::fetch;
 use super::own;
 use super::source;
 use super::store::{self, Connection, Delete, New, Write};
+use super::webapi;
 use super::{summary, Settings};
 use crate::accounts::service::{actor, clean_name, timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal};
 use crate::db::Database;
 use crate::front::pass_to_go;
 use crate::secret::SecretBox;
+use crate::storage;
 use crate::text::go_quote;
+use crate::workers::remote;
 
 kakarot::grpc_service!(pub ConnectionService = "mimir.v1.ConnectionService");
 
@@ -428,7 +431,7 @@ impl Connections {
         if query.is_empty() {
             return Err(invalid("Write or build a query first."));
         }
-        if driver != "postgres" && driver != "mysql" {
+        if !fetch::reads(&driver) {
             return Err(pass_to_go(
                 &ctx,
                 "Reading this kind of database isn't served here yet.",
@@ -480,7 +483,7 @@ impl Connections {
             Err(f) => return Err(self.query_failed(&ctx, f)),
         };
         let tips = check::advise(&check::Advice {
-            driver: &driver,
+            driver: &remote::dialect(&driver, &dsn),
             query,
             plan: &plan,
             tables: &tables,
@@ -528,8 +531,8 @@ impl Connections {
 
     /// Go's `TestConnection`: connects and says what it found. A connection
     /// that doesn't work is a result, not an error, so people can read
-    /// why. Databases read through workers, SQLite files, storage and web
-    /// APIs are still tried by the Go server.
+    /// why. Databases read through workers and SQLite files are still
+    /// tried by the Go server.
     async fn test_connection(
         &self,
         ctx: Ctx,
@@ -552,36 +555,29 @@ impl Connections {
             (None, Some(c)) => c.settings.clone(),
             _ => clean_connection(&kind, req.settings.as_ref(), &secret)?,
         };
-        if !conns::is_database(&kind) {
-            if conns::is_storage(&kind) || kind == "webapi" {
-                return Err(pass_to_go(
-                    &ctx,
-                    "Testing this kind of connection isn't served here yet.",
-                ));
+        let path = req.path.trim();
+        let res = if conns::is_storage(&kind) {
+            try_storage(&conns::storage(&kind, &settings, &secret), path).await
+        } else if kind == webapi::DRIVER {
+            let (_, dsn) = conns::source(&kind, &settings, &secret);
+            match webapi::fetch(&dsn, path, webapi::MAX_ROWS, 1).await {
+                Ok(answer) => Ok(read_api(answer)),
+                Err(source::Failure::Bad(why) | source::Failure::NotHere(why)) => Err(why),
+                Err(source::Failure::TimedOut) => Err("the API took too long to answer".into()),
             }
+        } else if conns::is_database(&kind) {
+            let (driver, dsn) = conns::source(&kind, &settings, &secret);
+            self.check_source(&driver, &dsn)?;
+            self.tables(&ctx, &driver, &dsn)
+                .await?
+                .map(|t| read_tables(t.len()))
+        } else {
             return Err(invalid("Choose what to connect."));
-        }
-        let (driver, dsn) = conns::source(&kind, &settings, &secret);
-        self.check_source(&driver, &dsn)?;
-        let res = match self.tables(&ctx, &driver, &dsn).await? {
-            Ok(tables) => {
-                let n = tables.len();
-                pb::TestConnectionResponse {
-                    ok: true,
-                    message: if n == 1 {
-                        "Connected. This user can read 1 table.".to_owned()
-                    } else {
-                        format!("Connected. This user can read {n} tables.")
-                    },
-                    tables: i32::try_from(n).unwrap_or(i32::MAX),
-                    ..Default::default()
-                }
-            }
-            Err(msg) => pb::TestConnectionResponse {
-                message: sentence(&msg),
-                ..Default::default()
-            },
         };
+        let res = res.unwrap_or_else(|why| pb::TestConnectionResponse {
+            message: sentence(&why),
+            ..Default::default()
+        });
         // Recorded only when it was a test of the connection as saved.
         if let Some(c) = &saved {
             if req.settings.is_none() || (settings == c.settings && secret == c.secret) {
@@ -602,7 +598,7 @@ impl Connections {
         driver: &str,
         dsn: &str,
     ) -> Result<std::result::Result<Vec<source::Table>, String>> {
-        if driver != "postgres" && driver != "mysql" {
+        if !fetch::reads(driver) {
             return Err(pass_to_go(
                 ctx,
                 "Reading this kind of database isn't served here yet.",
@@ -653,6 +649,61 @@ fn name_taken(name: &str) -> Error {
             go_quote(name)
         ),
     )
+}
+
+/// Whether storage lets the key list `path`, and how many files it finds.
+async fn try_storage(
+    conn: &conns::Storage,
+    path: &str,
+) -> std::result::Result<pb::TestConnectionResponse, String> {
+    let files = storage::Client::new(conn)?.list(path, 1000).await?.len();
+    Ok(pb::TestConnectionResponse {
+        ok: true,
+        message: match files {
+            1 => "Connected. Found 1 file.".to_owned(),
+            n if n >= 1000 => "Connected. Found more than 1,000 files.".to_owned(),
+            n => format!("Connected. Found {n} files."),
+        },
+        files: i64::try_from(files).unwrap_or(i64::MAX),
+        ..Default::default()
+    })
+}
+
+/// What a web API's answer says of the connection.
+fn read_api(answer: webapi::Answer) -> pb::TestConnectionResponse {
+    let rows = answer.rows.len();
+    pb::TestConnectionResponse {
+        ok: true,
+        message: if rows == 1 {
+            "Connected. Read 1 row.".to_owned()
+        } else {
+            format!("Connected. Read {rows} rows.")
+        },
+        columns: answer.columns,
+        rows: i64::try_from(rows).unwrap_or(i64::MAX),
+        found: answer.found,
+        sample: answer
+            .rows
+            .into_iter()
+            .take(5)
+            .map(|values| pb::Row { values })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+/// What reading a database's tables says of the connection.
+fn read_tables(tables: usize) -> pb::TestConnectionResponse {
+    pb::TestConnectionResponse {
+        ok: true,
+        message: if tables == 1 {
+            "Connected. This user can read 1 table.".to_owned()
+        } else {
+            format!("Connected. This user can read {tables} tables.")
+        },
+        tables: i32::try_from(tables).unwrap_or(i32::MAX),
+        ..Default::default()
+    }
 }
 
 /// Go's `sentence`: trimmed, a capital first and a full stop last.

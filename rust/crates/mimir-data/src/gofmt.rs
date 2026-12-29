@@ -52,9 +52,62 @@ pub fn duration_secs(secs: i64) -> String {
     }
 }
 
+/// n of `unit` as a decimal without trailing zeros.
+fn decimal(n: u128, unit: u128) -> String {
+    let (whole, mut part) = (n / unit, n % unit);
+    if part == 0 {
+        return whole.to_string();
+    }
+    let mut digits = String::new();
+    let mut scale = unit / 10;
+    while part > 0 && scale > 0 {
+        digits.push_str(&(part / scale).to_string());
+        part %= scale;
+        scale /= 10;
+    }
+    format!("{whole}.{digits}")
+}
+
+/// A duration as Go's `time.Duration.String` writes it: "45s", "1m0s",
+/// "1.5s", "2ms".
+pub fn duration(d: std::time::Duration) -> String {
+    let nanos = d.as_nanos();
+    let (unit, name) = match nanos {
+        0 => return "0s".to_owned(),
+        1..1_000 => (1, "ns"),
+        1_000..1_000_000 => (1_000, "\u{b5}s"),
+        1_000_000..1_000_000_000 => (1_000_000, "ms"),
+        _ => (1_000_000_000, "s"),
+    };
+    let minutes = nanos / 60_000_000_000;
+    if minutes == 0 {
+        return decimal(nanos, unit) + name;
+    }
+    let seconds = decimal(nanos % 60_000_000_000, 1_000_000_000);
+    if minutes < 60 {
+        return format!("{minutes}m{seconds}s");
+    }
+    format!("{}h{}m{seconds}s", minutes / 60, minutes % 60)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
+    #[test]
+    fn any_duration_as_go_prints_it() {
+        use std::time::Duration;
+        for (d, want) in [
+            (Duration::ZERO, "0s"),
+            (Duration::from_nanos(1_500), "1.5\u{b5}s"),
+            (Duration::from_millis(20), "20ms"),
+            (Duration::from_millis(1_050), "1.05s"),
+            (Duration::from_secs(60), "1m0s"),
+            (Duration::from_millis(3_661_500), "1h1m1.5s"),
+        ] {
+            assert_eq!(duration(d), want);
+        }
+    }
+
     use super::*;
 
     #[test]
