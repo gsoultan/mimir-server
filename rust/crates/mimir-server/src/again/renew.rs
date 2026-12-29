@@ -24,7 +24,7 @@ use crate::datasets::cleanup::fixes_of;
 use crate::models::event::emit_in;
 use crate::models::proto::{file_proto, job_proto};
 use crate::models::renew::Source;
-use crate::models::service::{caller, invalid, precondition};
+use crate::models::service::{caller, precondition};
 use crate::models::store as models;
 use crate::training::done::job_event;
 use crate::{files, log};
@@ -60,7 +60,7 @@ impl Again {
     ) -> Result<pb::RenewExamplesResponse> {
         let db = self.models.db().await?;
         let m = self.models.get(&db, p, &req.model_id).await?;
-        let how = how_of(&req, &m)?;
+        let how = how_of(&req, &m);
         let _turn = match req.check_only {
             true => None,
             false => Some(self.turn(&m).await?),
@@ -232,17 +232,17 @@ impl Again {
 
 /// How the file's rows join the examples. One sent without saying follows
 /// the model's setting, and else replaces them, as a file sent on a
-/// schedule usually has every row; a check picks for itself.
-fn how_of(req: &pb::RenewExamplesRequest, m: &tables::MlModel) -> Result<pb::FileUse> {
-    let how = pb::FileUse::from_number(req.r#use.number())
-        .ok_or_else(|| invalid("Choose to replace the examples or add to them."))?;
-    if how != pb::FileUse::Unspecified || req.check_only {
-        return Ok(how);
+/// schedule usually has every row; a check picks for itself. A number that
+/// is no way to join them never gets here: reading the request leaves it
+/// out, where Go refuses it.
+fn how_of(req: &pb::RenewExamplesRequest, m: &tables::MlModel) -> pb::FileUse {
+    if req.r#use != pb::FileUse::Unspecified || req.check_only {
+        return req.r#use;
     }
-    Ok(match pb::FileUse::from_number(m.renew_use) {
+    match pb::FileUse::from_number(m.renew_use) {
         None | Some(pb::FileUse::Unspecified) => pb::FileUse::Replace,
         Some(set) => set,
-    })
+    }
 }
 
 /// A file's base name for the list of files: Go's `cleanFileName`.
