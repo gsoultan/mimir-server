@@ -33,7 +33,6 @@ use crate::csv;
 use crate::datasets::archs::TABLE;
 use crate::datasets::tidy;
 use crate::files;
-use crate::front::pass_to_go;
 use crate::scorings::models::invalid;
 use crate::settings::company;
 use crate::settings::daysoff::{self, DayOff};
@@ -104,26 +103,23 @@ pub fn gives_rows(r: &pb::SolutionRows) -> bool {
 
 /// A list sent as CSV or as an Excel workbook, its first sheet, as CSV.
 /// Go's `listFile`.
-pub async fn list_file(ctx: &Ctx, b: Vec<u8>) -> Result<Vec<u8>> {
+pub async fn list_file(b: Vec<u8>) -> Result<Vec<u8>> {
     if b.len() > MAX_CSV_BYTES {
         return Err(invalid(format!(
             "That file is too big. Lists up to {} MB work here.",
             MAX_CSV_BYTES >> 20
         )));
     }
-    if !b.starts_with(b"PK\x03\x04") {
+    if !b.starts_with(b"PK\x03\x04") && !b.starts_with(excel::OLE) {
         return Ok(files::work(b.len(), move || tidy::commas(&b)).await);
     }
-    let unread =
-        |why: &str| format!("That Excel file can't be read: {why}. Save it as CSV and send that.");
-    match files::work(b.len(), move || excel::workbook_csv(&b, MAX_CSV_BYTES)).await {
-        Ok(csv) => Ok(csv),
-        Err(excel::Bad::Why(why)) => Err(invalid(unread(&why))),
-        Err(excel::Bad::NotHere(_)) => Err(pass_to_go(
-            ctx,
-            &unread("it uses something this server doesn't read"),
-        )),
-    }
+    files::work(b.len(), move || excel::workbook_csv(&b, MAX_CSV_BYTES))
+        .await
+        .map_err(|excel::Bad(why)| {
+            invalid(format!(
+                "That Excel file can't be read: {why}. Save it as CSV and send that."
+            ))
+        })
 }
 
 /// The CSV of a query's rows.
@@ -174,7 +170,7 @@ impl Solutions {
         }
         if !rows.csv.is_empty() {
             return Ok(Given {
-                rows: list_file(ctx, rows.csv).await?,
+                rows: list_file(rows.csv).await?,
                 from: Origin::Upload,
             });
         }
@@ -306,7 +302,6 @@ impl Solutions {
     /// Go's `listsOf`.
     pub(super) async fn lists_of(
         &self,
-        ctx: &Ctx,
         p: &Principal,
         lists: Vec<pb::SolutionList>,
         me: &str,
@@ -320,7 +315,7 @@ impl Solutions {
             let rows = l.rows.unwrap_or_default();
             let mut kept = Object::default().always("name", name.as_str());
             if !rows.csv.is_empty() {
-                let csv = list_file(ctx, rows.csv).await?;
+                let csv = list_file(rows.csv).await?;
                 let called = name.clone();
                 let read = move || List::read(&called, &csv).map(|list| (list, csv));
                 let (list, csv) = files::aside(read).await.map_err(invalid)?;

@@ -310,9 +310,19 @@ fn solutions_rows_are_checked_as_go_checks_them() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         assert!(body.contains(want), "{body}");
     }
-    // Date cells go to the Go server (no Go server here: refused).
+    // Date cells read as Excel's numbers, and as dates in a date's format.
     let dates = r#"<row><c t="inlineStr"><is><t>when</t></is></c></row><row><c t="d"><v>2026-01-02T00:00:00Z</v></c></row>"#;
     let (status, body) = check(&workbook(dates, None, one_sheet));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.starts_with(r#"{"columns":["when"],"rows":"1","first":["46024"]"#),
+        "{body}"
+    );
+    // An older Excel file isn't taken for CSV.
+    let (status, body) = check(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 and more");
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.contains("read by the Go server"), "{body}");
+    assert!(
+        body.contains("That Excel file can't be read: it isn't an Excel workbook. Save it as CSV and send that."),
+        "{body}"
+    );
 }

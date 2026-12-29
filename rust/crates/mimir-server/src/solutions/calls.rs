@@ -190,7 +190,7 @@ impl Solved {
         let me = &req.solution_id;
         let rows = req.rows.unwrap_or_default();
         let rows = s.request_rows(&ctx, p, rows, me).await?.rows;
-        let Made { steps, sent } = s.steps_of(&ctx, p, req.steps, me).await?;
+        let Made { steps, sent } = s.steps_of(p, req.steps, me).await?;
         let Checked {
             rows: list,
             plan,
@@ -246,7 +246,7 @@ impl Solved {
             ));
         };
         let got = s.request_rows(&ctx, p, rows, "").await?;
-        let made = s.steps_of(&ctx, p, req.steps, "").await?;
+        let made = s.steps_of(p, req.steps, "").await?;
         if empty(&made.steps) {
             return Err(invalid(NOTHING));
         }
@@ -323,7 +323,7 @@ impl Solved {
                 (rows.map_err(|why| before(&why))?, Origin::Kept)
             }
         };
-        let made = s.steps_of(&ctx, p, req.steps, &id).await?;
+        let made = s.steps_of(p, req.steps, &id).await?;
         if empty(&made.steps) {
             return Err(invalid(NOTHING));
         }
@@ -411,7 +411,6 @@ impl Solved {
     /// `sentList`.
     pub(crate) async fn sent_list(
         &self,
-        ctx: &Ctx,
         p: &Principal,
         sol: &Solution,
         file: Vec<u8>,
@@ -421,7 +420,7 @@ impl Solved {
                 "Send the list: a CSV file with a header row, or an Excel workbook.",
             ));
         }
-        let rows = list_file(ctx, file).await?;
+        let rows = list_file(file).await?;
         let none = AllSent::new();
         self.solutions
             .check_plan(p, rows.clone(), sol.steps(), &none, &sol.row.id)
@@ -438,7 +437,7 @@ impl Solved {
         let p = caller(&ctx)?;
         let db = self.solutions.db().await?;
         let sol = self.solutions.owned(&db, p, &req.id).await?;
-        let rows = self.sent_list(&ctx, p, &sol, req.file).await?;
+        let rows = self.sent_list(p, &sol, req.file).await?;
         let run = self.begin(&db, p, &sol, Some(rows)).await?;
         Ok(pb::StartSolutionRunResponse {
             run: Some(run_proto(&run)),

@@ -249,7 +249,7 @@ impl Make for Archive {
 #[allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 pub(crate) mod tests {
     use super::*;
-    use crate::solutions::excel::zip::files;
+    use crate::solutions::excel::zip::Zip;
     use chrono::TimeZone;
 
     /// All of what `make` makes, asked for a little at a time.
@@ -287,11 +287,11 @@ pub(crate) mod tests {
             made,
         ));
         std::fs::remove_file(at).unwrap();
-        let got = files(&zip).unwrap();
-        assert_eq!(got.len(), 3);
-        assert_eq!(got["a/one.txt"], b"one");
-        assert_eq!(got["a/run"], big);
-        assert!(got["a/none"].is_empty());
+        let got = Zip::open(&zip).ok().unwrap();
+        let part = |name: &str| got.part(name).ok().unwrap();
+        assert_eq!(part("a/one.txt"), b"one");
+        assert_eq!(part("a/run"), big);
+        assert!(part("a/none").is_empty());
     }
 
     #[test]

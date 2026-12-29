@@ -297,7 +297,7 @@ impl Downloads {
             Page::Runs | Page::Answers => {
                 let solved = self.solved.as_ref().ok_or_else(nothing)?;
                 if page == Page::Runs {
-                    solutions::runs(solved, &ctx, req, body, p, id).await
+                    solutions::runs(solved, req, body, p, id).await
                 } else {
                     solutions::answers(solved, body, p, id).await
                 }
