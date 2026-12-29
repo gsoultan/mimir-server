@@ -15,9 +15,9 @@ use ferrostat::tensor::{Tape, Tensor};
 use ferrostat::vision::{average_precision, Detector, TinyBackbone, DETECTOR_STRIDE};
 use serde::{Deserialize, Serialize};
 
+use super::chain::{plain, Chain, Layout, Step, Window};
 use super::network::{photo_of, Net, Network};
 use super::scenes::{ask, teach, Boxed, Lessons, Scored};
-use super::chain::{plain, Chain, Layout, Step, Window};
 use crate::error::{Error, Result};
 use crate::learner::{How, Learned, Learner, Watch};
 use crate::media::{SCENE_PIXELS, SCENE_SIZE};

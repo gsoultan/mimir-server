@@ -33,7 +33,6 @@ use machines::*;
 use mimir_api::mimir::v1 as pb;
 use mimir_cluster::{Failed, Guard, Pool, Question, Split, Stop, Trained, Why};
 use mimir_server::workers::builtin::Builtin;
-use mimir_server::workers::teachers::Teachers;
 use mimir_server::workers::Options;
 use mimir_training::Workers as _;
 
@@ -215,7 +214,8 @@ fn go_workers_work_for_this_server() {
     assert!(why.contains("nothing"), "{why}");
 
     // The queue's runs go to it too, and come back as it made them.
-    let teachers = Teachers::new(pool.clone(), |_| None);
+    let queue = Queue::of(&console, &url);
+    let teachers = &queue.crew;
     let (source, listener) = (examples("bought"), Listener::default());
     for architecture in ["table-mlp", "table-forest"] {
         let kind = mimir_arch::lookup(architecture).unwrap();

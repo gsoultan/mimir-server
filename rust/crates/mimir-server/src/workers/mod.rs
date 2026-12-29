@@ -31,7 +31,6 @@ pub mod role;
 pub mod service;
 pub mod store;
 pub mod tasks;
-pub mod teachers;
 pub mod warm;
 
 use std::fmt;

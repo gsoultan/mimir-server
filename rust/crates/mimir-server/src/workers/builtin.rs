@@ -24,6 +24,7 @@ use mimir_training::memory::BUDGET_SHARE;
 use mimir_training::{DatasetKind, Epoch, Error, Follow, Task};
 
 use super::{digits, tasks};
+use crate::training::wire;
 
 /// The models loaded on this worker, and what its runs keep on its disk.
 ///
@@ -183,7 +184,7 @@ impl Teaches for Builtin {
                 arch,
                 source: &source,
                 settings,
-                history: tasks::history(&task.history),
+                history: wire::history(task.history),
                 checkpoints: checkpoints.as_deref(),
                 base: base.as_ref(),
                 group: group.as_ref().map(|g| g as &dyn mimir_training::Group),
@@ -198,7 +199,7 @@ impl Teaches for Builtin {
             // Nothing carries on from them any more.
             let _ = std::fs::remove_dir_all(folder);
         }
-        tasks::made_to_link(made)
+        Ok(tasks::made(made))
     }
 }
 
@@ -215,7 +216,7 @@ impl Follow for Following<'_> {
             epoch: small(epoch),
             step: small(step),
             steps: small(steps),
-            history: tasks::history_to_link(history),
+            history: wire::epochs(history),
         });
     }
 
