@@ -223,12 +223,7 @@ impl Spec {
                 l.usual
             ));
         }
-        if q.ahead < 1 || q.ahead > MAX_AHEAD {
-            return Err(format!(
-                "the question looks {} days ahead; pick 1 to {MAX_AHEAD}",
-                q.ahead
-            ));
-        }
+        q.check_window(MAX_AHEAD)?;
         if s.months < 0 || s.months > 120 {
             return Err("learn from up to 120 months back, or from all of it".into());
         }
@@ -278,7 +273,7 @@ impl Spec {
     }
 
     fn need(&self) -> i64 {
-        self.look.longer + self.question.ahead + LEARN_DAYS
+        self.look.longer + self.question.reach() + LEARN_DAYS
     }
 
     /// By index.
@@ -934,6 +929,7 @@ impl History {
             nums.push(gap);
         }
         nums.push(crate::forecast::go_min((day - e.first) as f64, never));
+        nums.extend(s.question.period_clues(day));
         for &(li, slot) in &self.keep_at {
             let evs = before(e.logs[li].as_slice(), day);
             let v = evs
@@ -951,13 +947,16 @@ impl History {
         (nums, texts)
     }
 
+    /// What happened to e in the days the question asks about as of `day`:
+    /// 1 or 0 for yes or no, else the count or total.
     fn answer(&self, e: &Entity, day: i64) -> f64 {
         let q = &self.spec.question;
+        let (from, to) = q.window(day);
         let evs = idx(q.log, e.logs.len()).map_or(&[][..], |i| e.logs[i].as_slice());
-        let i = evs.partition_point(|ev| ev.day < day);
+        let i = evs.partition_point(|ev| ev.day < from);
         let (mut count, mut sum) = (0usize, 0.0);
         for ev in &evs[i..] {
-            if ev.day >= day + q.ahead {
+            if ev.day >= to {
                 break;
             }
             if let Some(c) = self.question.cond {
@@ -1135,6 +1134,7 @@ impl History {
             need_days: s.need(),
             ..Findings::default()
         };
+        let ahead = s.question.reach();
         if f.days < f.need_days {
             f.problem = format!(
                 "The history covers {} days, from {} to {}. Looking back {} days and then {} days ahead needs {} days, and two more weeks of dates to learn from: {} days in all.",
@@ -1142,24 +1142,24 @@ impl History {
                 f.from,
                 f.to,
                 s.look.longer,
-                s.question.ahead,
-                s.look.longer + s.question.ahead,
+                ahead,
+                s.look.longer + ahead,
                 f.need_days
             );
             f.ready_on = daysoff::date(self.first + f.need_days);
-            let mut l = f.days - s.question.ahead - LEARN_DAYS;
+            let mut l = f.days - ahead - LEARN_DAYS;
             if l > s.look.recent && l >= 14 {
                 l = l / 7 * 7;
                 if l > s.look.recent {
                     f.fixes.push(Fix {
                         kind: "longer".into(),
                         days: l,
-                        dates: dates(f.days, l, s.question.ahead),
+                        dates: dates(f.days, l, ahead),
                     });
                 }
             }
             let a = f.days - s.look.longer - LEARN_DAYS;
-            if a >= 1 {
+            if a >= 1 && s.question.period.is_empty() {
                 f.fixes.push(Fix {
                     kind: "ahead".into(),
                     days: a,
@@ -1189,13 +1189,16 @@ impl History {
 
     /// Every step days (a week, or more for large histories) from when
     /// the longer window fits, each id seen by then as on that day, and
-    /// what happened in the days ahead. Dates whose answer would reach
-    /// past the last row, or past today, are left out: what happens then
-    /// isn't known yet.
+    /// what happened in the days the question asks about. Dates whose answer
+    /// would reach past the last row, or past today, are left out: what
+    /// happens then isn't known yet.
     fn make_examples(&self, today: i64, keep: bool) -> Result<Examples, String> {
         let s = &self.spec;
-        let end = (self.q_last + 1).min(today + 1) - s.question.ahead;
+        // The first day not known yet, and the first date asked too late to
+        // have its answer known.
+        let known = (self.q_last + 1).min(today + 1);
         let start = self.first + s.look.longer;
+        let end = s.question.known_before(known, self.first);
         if end - start < 1 {
             return Err(format!(
                 "too little history to learn from: it needs {} days",
@@ -1415,6 +1418,7 @@ fn leaks(xs: &[Vec<f64>], ys: &[bool], j: usize) -> bool {
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::history::{Log, Measure, Question};
 
     #[test]
     fn capital_as_expected() {
@@ -1426,5 +1430,124 @@ mod tests {
         assert_eq!(num(-0.001), "-0");
         assert_eq!(num(2.5), "2.5");
         assert_eq!(words(&["a".into(), "b".into(), "c".into()]), "a, b and c");
+    }
+
+    /// A spec of invoices by day, asked `question`.
+    fn invoices(question: Question) -> Spec {
+        Spec {
+            logs: vec![Log {
+                name: "invoices".into(),
+                who: "who".into(),
+                when: "day".into(),
+                ..Log::default()
+            }],
+            measures: vec![Measure {
+                agg: COUNT.into(),
+                ..Measure::default()
+            }],
+            question,
+            ..Spec::default()
+        }
+        .normal()
+    }
+
+    fn asked(kind: &str, period: &str, count: i64) -> Question {
+        Question {
+            kind: kind.into(),
+            period: period.into(),
+            count,
+            ..Question::default()
+        }
+    }
+
+    fn day(s: &str) -> i64 {
+        daysoff::parse_day(s).unwrap()
+    }
+
+    #[test]
+    fn answers_for_calendar_periods() {
+        let log = "who,day,amount\na,2026-01-05,10\na,2026-01-31,1\na,2026-02-01,7\na,2026-02-28,2\na,2026-03-01,100\n";
+        let amount = |count: i64, rest: bool| Question {
+            column: "amount".into(),
+            rest,
+            ..asked(NUMBER, "month", count)
+        };
+        // Asked on 20 January.
+        let on = day("2026-01-20");
+        for (count, rest, column, want) in [
+            // All of February, not 1 March.
+            (0, false, "amount_next_month", 9.0),
+            (2, false, "amount_next_2_months", 109.0),
+            // 31 January only.
+            (0, true, "amount_rest_of_month", 1.0),
+        ] {
+            let s = invoices(amount(count, rest));
+            s.check().unwrap();
+            assert_eq!(s.answer_column(), column);
+            assert_eq!(Spec::of(&s.to_json()), s);
+            let h = History::read(&s, &[log.into()], b"", day("2026-07-01")).unwrap();
+            assert_eq!(h.answer(&h.ents["a"], on), want, "{column}");
+        }
+        let s = invoices(amount(0, false));
+        assert!(s
+            .columns()
+            .join(",")
+            .contains("days_until_next_month,next_month_days"));
+        let h = History::read(&s, &[log.into()], b"", day("2026-07-01")).unwrap();
+        let (clues, _) = h.at(on, &["a".into()]);
+        assert_eq!(clues["days_until_next_month"], "12");
+        assert_eq!(clues["next_month_days"], "28");
+    }
+
+    #[test]
+    fn says_what_is_wrong_with_a_period() {
+        let month = |count, skip, rest| Question {
+            skip,
+            rest,
+            ..asked(YES_NO, "month", count)
+        };
+        for (q, want) in [
+            (asked(YES_NO, "fortnight", 0), "half year"),
+            (month(20, 5, false), "at most 24"),
+            (month(1, i64::MAX, false), "at most 24"),
+            (month(0, 1, true), "can't skip"),
+            (asked(YES_NO, "", 2), "pick a calendar period"),
+        ] {
+            let why = invoices(q.clone()).check().unwrap_err();
+            assert!(why.contains(want), "{q:?}: {why}");
+        }
+        let s = invoices(Question {
+            rest: true,
+            ..asked(YES_NO, "quarter", 2)
+        });
+        s.check().unwrap();
+        assert_eq!(s.answer_column(), "invoice_rest_of_quarter_and_1_more");
+    }
+
+    /// A date is an example only once its whole calendar window has passed.
+    #[test]
+    fn examples_end_when_their_period_is_known() {
+        let (start, days) = (day("2025-01-01"), 500);
+        let mut log = "who,day,amount\n".to_owned();
+        for d in (start..start + days).step_by(3) {
+            for (k, who) in ('a'..='j').enumerate() {
+                if (d / 3 + k as i64) % 4 != 0 {
+                    log.push_str(&format!("{who},{},5\n", daysoff::date(d)));
+                }
+            }
+        }
+        let s = invoices(asked(MANY, "quarter", 0));
+        let end = start + days;
+        let h = History::read(&s, &[log.into_bytes()], b"", end).unwrap();
+        let table = String::from_utf8(h.examples(end).unwrap().table).unwrap();
+        let dates = table.lines().skip(1).filter_map(|l| l.split(',').nth(1));
+        let last = day(dates.max().unwrap());
+        assert!(s.question.window(last).1 <= h.q_last + 1);
+        // A week later it would have been whole too.
+        assert!(s.question.window(last + 7).1 > h.q_last + 1);
+        // More days ahead can't mend a history too short for a period.
+        let few = h.find(start + 100);
+        assert!(!few.problem.is_empty());
+        assert!(few.fixes.iter().all(|f| f.kind != "ahead"));
     }
 }

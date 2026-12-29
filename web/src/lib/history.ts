@@ -1,5 +1,5 @@
 import type { HistorySpec, VisitForecast } from "../api/gen/mimir/v1/visit_pb";
-import { t } from "../i18n";
+import { locale, t } from "../i18n";
 import { isDay, yesNo } from "./cells";
 
 // A model from a history is taught from raw records, one row per thing
@@ -97,8 +97,82 @@ export function columnWords(column: string, spec?: HistorySpec, answer?: string)
   if (column.startsWith("days_since_last_")) return t("days since the last");
   if (column.startsWith("avg_days_between_")) return t("usual days between");
   if (column.startsWith("days_since_first_")) return t("days known");
+  if (column.startsWith("days_until_")) return t("days until the period starts");
+  if (column.endsWith("_days_left")) return t("days left in the period");
+  if (/^(next|rest)_.*_days$/.test(column)) return t("days in the period");
   return t("detail");
 }
+
+// The calendar periods a question can answer for, instead of a number
+// of days; "" is a number of days.
+export const periods = ["day", "week", "month", "quarter", "semester", "year"] as const;
+export type Period = (typeof periods)[number];
+const periodOne: Record<Period, string> = { day: t("day"), week: t("week"), month: t("month"), quarter: t("quarter"), semester: t("half year"), year: t("year") };
+const periodMany: Record<Period, string> = { day: t("days"), week: t("weeks"), month: t("months"), quarter: t("quarters"), semester: t("half years"), year: t("years") };
+// periodName names a period, or several: "month", "months".
+export const periodName = (p: string, n = 1) => (n === 1 ? periodOne : periodMany)[p as Period] ?? p;
+
+// The window of a question: ahead days, or count calendar periods after
+// skipping skip, or the rest of the period a date is in and count-1 more.
+export type Span = { aheadDays: number; period: string; count: number; skip: number; rest: boolean };
+
+// spanWords says a question's window: "the next 30 days", "next month",
+// "the next 3 months", "the rest of this month".
+export function spanWords(q: Span): string {
+  if (!q.period) return t("the next {n} days", { n: q.aheadDays || 30 });
+  const n = Math.max(q.count, 1);
+  const p = periodName(q.period);
+  if (q.rest) return n === 1 ? t("the rest of this {period}", { period: p }) : t("the rest of this {period} and the {n} after it", { period: p, n: n - 1 });
+  const s = q.skip > 0 ? (q.skip === 1 ? t(", after skipping the next one") : t(", after skipping the next {k}", { k: q.skip })) : "";
+  return (n === 1 ? t("the next calendar {period}", { period: p }) : t("the next {n} calendar {periods}", { n, periods: periodName(q.period, n) })) + s;
+}
+
+// The first day of the period p that holds d, and the first day of the
+// one after it; a week runs Monday to Sunday.
+const startOf = (p: string, d: Date): Date => {
+  const y = d.getFullYear(), m = d.getMonth();
+  switch (p) {
+    case "week": return new Date(y, m, d.getDate() - ((d.getDay() + 6) % 7));
+    case "month": return new Date(y, m, 1);
+    case "quarter": return new Date(y, m - (m % 3), 1);
+    case "semester": return new Date(y, m - (m % 6), 1);
+    case "year": return new Date(y, 0, 1);
+  }
+  return new Date(y, m, d.getDate());
+};
+const nextOf = (p: string, d: Date): Date => {
+  const s = startOf(p, d);
+  const months: Record<string, number> = { month: 1, quarter: 3, semester: 6, year: 12 };
+  if (months[p]) return new Date(s.getFullYear(), s.getMonth() + months[p]!, 1);
+  return new Date(s.getFullYear(), s.getMonth(), s.getDate() + (p === "week" ? 7 : 1));
+};
+
+// spanOn is the first and last day a question answers for when asked on
+// day: the same rules as the server's Question.Window.
+export function spanOn(q: Span, day: Date): [Date, Date] {
+  const d = new Date(day.getFullYear(), day.getMonth(), day.getDate());
+  let from: Date, to: Date;
+  if (!q.period) {
+    from = d;
+    to = new Date(d.getFullYear(), d.getMonth(), d.getDate() + (q.aheadDays || 30));
+  } else {
+    let n = Math.max(q.count, 1);
+    if (q.rest) {
+      from = d;
+      to = nextOf(q.period, d);
+      n--;
+    } else {
+      from = nextOf(q.period, d);
+      for (let i = 0; i < q.skip; i++) from = nextOf(q.period, from);
+      to = from;
+    }
+    for (let i = 0; i < n; i++) to = nextOf(q.period, to);
+  }
+  return [from, new Date(to.getFullYear(), to.getMonth(), to.getDate() - 1)];
+}
+
+// dateWords says a day for people: "1 Oct 2026".
+export const dateWords = (d: Date) => d.toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" });
 
 // questionWords says what a model from a history answers, as a sentence.
 export function questionWords(spec: HistorySpec): string {
@@ -107,12 +181,12 @@ export function questionWords(spec: HistorySpec): string {
   const who = joined(whoOf(spec));
   const rows = (spec.logs[q.log]?.name || "rows").replaceAll("_", " ");
   const where = q.where?.column ? (q.where.not ? t(" where {column} is not {value}", { column: q.where.column, value: q.where.value }) : t(" where {column} is {value}", { column: q.where.column, value: q.where.value })) : "";
-  const n = q.aheadDays || 30;
+  const span = spanWords(q);
   switch (q.kind) {
-    case "number": return t("How much {column} each {who}'s {rows} add up to in the next {n} days{where}.", { column: q.column, who, rows, n, where });
-    case "count": return t("How many {rows} each {who} will have in the next {n} days{where}.", { rows, who, n, where });
+    case "number": return t("How much {column} each {who}'s {rows} add up to in {span}{where}.", { column: q.column, who, rows, span, where });
+    case "count": return t("How many {rows} each {who} will have in {span}{where}.", { rows, who, span, where });
   }
   return q.none
-    ? t("Whether each {who} has no {rows} in the next {n} days{where}.", { who, rows, n, where })
-    : t("Whether each {who} has any {rows} in the next {n} days{where}.", { who, rows, n, where });
+    ? t("Whether each {who} has no {rows} in {span}{where}.", { who, rows, span, where })
+    : t("Whether each {who} has any {rows} in {span}{where}.", { who, rows, span, where });
 }

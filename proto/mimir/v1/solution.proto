@@ -221,8 +221,9 @@ message SolutionList {
   int64 rows_count = 6;
 }
 
-// SolutionSchedule runs a solution again on its own: every hour, day or
-// week (on weekday, 0 is Sunday) at at (HH:MM in time_zone), and each time
+// SolutionSchedule runs a solution again on its own: every hour, day,
+// week (on weekday, 0 is Sunday), month, quarter, semester or year (on
+// day and month) at at (HH:MM in time_zone), and each time
 // the solution after names finishes a run. Empty every and after: only
 // when asked.
 message SolutionSchedule {
@@ -231,6 +232,12 @@ message SolutionSchedule {
   int32 weekday = 3;
   string time_zone = 4;
   string after = 5;
+  // For every "month", "quarter", "semester" or "year": day is the day of
+  // the month to run, 1 to 31 (a shorter month runs on its last day), 0
+  // for the last day; month is which month of the quarter, half year or
+  // year, 1 to its length, 0 for the last one.
+  int32 day = 6;
+  int32 month = 7;
 }
 
 // SolutionAdd puts the rows of the list called list under the main

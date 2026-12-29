@@ -63,6 +63,16 @@ pub struct Question {
     pub none: bool,
     pub ahead: i64,
     pub name: String,
+    /// A calendar period to answer for instead of the `ahead` days: "day",
+    /// "week", "month", "quarter", "semester" or "year" (see
+    /// [`window`](Question::window)).
+    pub period: String,
+    /// How many of them, 1 when 0.
+    pub count: i64,
+    /// How many to pass over first.
+    pub skip: i64,
+    /// Whether to answer for the rest of the one a date is in.
+    pub rest: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -252,6 +262,10 @@ impl Spec {
                 none: q["none"].as_bool().unwrap_or(false),
                 ahead: n(q, "ahead"),
                 name: s(q, "name"),
+                period: s(q, "period"),
+                count: n(q, "count"),
+                skip: n(q, "skip"),
+                rest: q["rest"].as_bool().unwrap_or(false),
             },
             look: Look {
                 recent: n(&v["look"], "recent"),
@@ -274,6 +288,13 @@ impl Spec {
         question.cond("where", &q.r#where);
         question.yes("none", q.none);
         question.set("ahead", q.ahead);
+        question.some("period", &q.period);
+        for (k, v) in [("count", q.count), ("skip", q.skip)] {
+            if v != 0 {
+                question.set(k, v);
+            }
+        }
+        question.yes("rest", q.rest);
         question.some("name", &q.name);
         let mut look = Doc::default();
         look.set("recent", self.look.recent);
@@ -423,6 +444,7 @@ impl Spec {
             cols.push(format!("avg_days_between_{r}"));
         }
         cols.push(format!("days_since_first_{}", one(&s.log_name(0))));
+        cols.extend(s.question.period_columns());
         for k in &s.keep {
             cols.push(slug(&k.column));
         }
@@ -455,7 +477,10 @@ impl Spec {
         if q.kind == YES_NO && q.none {
             b = format!("no_{b}");
         }
-        format!("{b}_next_{}d", q.ahead)
+        match q.span() {
+            Some(span) => format!("{b}_{span}"),
+            None => format!("{b}_next_{}d", q.ahead),
+        }
     }
 
     /// internal/api's `historyColumns`: the columns the spec reads from

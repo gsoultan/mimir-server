@@ -292,9 +292,10 @@ fn forecast(c: &Cells, w: &dyn Watch) -> Result<Learned> {
         None => Histories::in_order(c, value),
     };
     let longest = history.longest();
-    if longest < FEWEST {
+    let fewest = cadence.map_or(FEWEST, Cadence::fewest);
+    if longest < fewest {
         return table_error(format!(
-            "a forecast needs at least {FEWEST} steps of history; the longest series has {longest}"
+            "a forecast needs at least {fewest} steps of history; the longest series has {longest}"
         ));
     }
     go_on(w)?;
@@ -420,6 +421,34 @@ mod tests {
         let next = ask(&l, &[3.0, 4.0, 5.0, 13.0]);
         assert!(next[1] < 40.0 && next[3] < 40.0, "{next:?}");
         assert!(next[0] > 60.0 && next[2] > 60.0, "{next:?}");
+    }
+
+    /// Forecasts by quarter, fewer than the dozen steps shorter ones need,
+    /// stay near the values taught.
+    #[test]
+    fn forecasts_by_quarter() {
+        for years in [3, 4, 6, 10] {
+            let mut rows = Vec::new();
+            for (y, q) in (0..years).flat_map(|y| (0..4).map(move |q| (y, q))) {
+                for (k, who) in ["andi", "budi", "citra"].into_iter().enumerate() {
+                    let sold = 1000 + 200 * q + 50 * y + 100 * k + (y * 7 + q * 3 + k) % 5 * 10;
+                    let day = format!("{}-{:02}-01", 2015 + y, q * 3 + 1);
+                    rows.push(vec![day, who.to_owned(), sold.to_string()]);
+                }
+            }
+            let c = table(&["quarter", "salesman", "sales"], rows, "sales");
+            let l = forecast(&c, &Unwatched).unwrap();
+            assert_eq!(l.columns.len(), 2);
+            assert_eq!(l.columns[1].name, "quarters ahead");
+            for who in 0..3 {
+                let asked: Vec<f32> = (1..=8).flat_map(|step| [who as f32, step as f32]).collect();
+                let next = ask(&l, &asked);
+                assert!(
+                    next.iter().all(|v| (500.0..3000.0).contains(v)),
+                    "{years} years: {next:?}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -104,7 +104,7 @@ function Build() {
   const setPlan = (p: Partial<Result>) => setResult((r) => ({ ...r, ...p }));
   const [schedule, setSchedule] = useState<Schedule>(() => {
     const sc = editing?.steps?.schedule;
-    return { every: sc?.every ?? "", at: sc?.at || "06:00", weekday: sc?.weekday ?? 1, after: sc?.after ?? "", timeZone: sc?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone };
+    return { every: sc?.every ?? "", at: sc?.at || "06:00", weekday: sc?.weekday ?? 1, day: sc?.day ?? 0, month: sc?.month ?? 0, after: sc?.after ?? "", timeZone: sc?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone };
   });
   // A plan's people and days off can come from lists of their own.
   const savedLists = new Map((editing?.steps?.lists ?? []).map((l) => [l.name, listOf(l)]));
