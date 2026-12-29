@@ -35,7 +35,7 @@ use crate::benchmarks::store::fail_unfinished;
 use crate::models::reminders;
 use crate::webhooks::dispatch::{self, Dispatcher};
 use crate::workers::{self, Workers};
-use crate::{scorings, solutions, usage};
+use crate::{documents, scorings, solutions, usage};
 
 /// How long the loops have to finish what they are doing once the server
 /// has answered its last call. What is cut short waits in its queue for the
@@ -80,8 +80,8 @@ impl Loops {
         }
         all.own("scorings", shared, scorings::runner::serve)?;
         all.own("solutions", shared, solutions::runner::serve)?;
-        // The other runners go here, a line each: visit plans and
-        // documents.
+        all.own("documents", shared, documents::reader::serve)?;
+        // The runner of visit plans goes here.
         Ok(all)
     }
 
