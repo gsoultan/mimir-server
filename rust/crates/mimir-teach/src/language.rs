@@ -526,15 +526,27 @@ fn whole_model(tensors: Vec<Named>, metadata: Metadata) -> Result<Vec<u8>> {
     built.map_err(|e| Error::Other(format!("couldn't build the language model: {e}")))
 }
 
+/// A small model taught a few steps from texts, for the tests of what
+/// takes a language model.
+#[cfg(test)]
+pub(crate) fn tiny(texts: &[String]) -> Result<Vec<u8>> {
+    let plan = Plan {
+        shape: SMALL,
+        steps: 4,
+        epochs: 1,
+    };
+    Ok(taught(texts, &[], &plan, &mimir_arch::Unwatched)?.file)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ferrostat::llm::Pretrained;
     use ferrostat::map::Map;
 
     /// Some writing: the lines of the repository's README.
-    fn lines() -> Vec<String> {
+    pub(crate) fn lines() -> Vec<String> {
         let readme = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../README.md");
         let text = std::fs::read_to_string(readme).unwrap();
         text.lines()
