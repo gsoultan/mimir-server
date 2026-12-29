@@ -365,6 +365,50 @@ fn grpc_says_so_in_its_own_way() {
     });
 }
 
+/// An empty item of a list is two bytes of a message, or three of JSON, but
+/// far more in memory.
+#[test]
+fn a_small_request_may_not_ask_for_a_lot_of_memory() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let rust = server(url.clone());
+    let db = PgDb::connect(&url).unwrap();
+    let email = format!("lists-{}@example.com", id());
+    let who = user(&db, &team(&db, "Lists").id, &email, 3, "");
+    let (_, cookie) = session(&db, &who);
+    let told = |kind: &str, body: &[u8]| {
+        let headers = [
+            ("content-type", kind),
+            ("cookie", cookie.as_str()),
+            ("user-agent", CHROME),
+        ];
+        let path = "/mimir.v1.SolutionService/AnswerSolution";
+        let got = http(rust.addr, kinetio_http::Method::Post, path, body, &headers);
+        (got.status, got.text().to_owned())
+    };
+    // Rows for a solution that isn't there, none of which says anything.
+    let packed = |rows: usize| told("application/proto", &[0x12, 0].repeat(rows));
+    let written = |rows: usize| {
+        let list = "{},".repeat(rows - 1);
+        told(
+            "application/json",
+            format!(r#"{{"rows":[{list}{{}}]}}"#).as_bytes(),
+        )
+    };
+    for few in [packed(100), written(100)] {
+        assert_ne!(few.0, 429, "{few:?}");
+        assert_ne!(few.0, 200, "{few:?}");
+    }
+    for many in [packed(1_000_000), written(1_000_000)] {
+        assert_eq!(many.0, 429, "{many:?}");
+        assert!(many.1.contains("resource_exhausted"), "{many:?}");
+        assert!(many.1.contains("too much memory"), "{many:?}");
+    }
+}
+
 #[test]
 fn compressed_requests_are_refused() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {

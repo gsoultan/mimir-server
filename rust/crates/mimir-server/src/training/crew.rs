@@ -23,6 +23,7 @@ use super::datasets::from_api;
 use super::side::{Side, SOON};
 use super::{wire, Teacher};
 use crate::asking::kind;
+use crate::log;
 
 /// How often a run on a worker looks whether it should stop.
 const LOOK: Duration = Duration::from_millis(100);
@@ -147,7 +148,11 @@ impl Workers for Crew {
                 found.map_err(from_api)
             })
         });
-        found.ok().flatten()
+        found.unwrap_or_else(|e| {
+            let of = ("architecture", architecture.into());
+            log::error("custom model type", &[of, ("error", e.to_string().into())]);
+            None
+        })
     }
 
     fn training_only(&self, worker: &str) -> bool {

@@ -24,11 +24,22 @@ use mimir_cluster::{Hooks, Incoming, Join, Outgoing, Pool, Sample, Worker, PROOF
 use pb::link_request::Body as Say;
 use pb::link_response::Body as Hear;
 
-struct In(Receiver<pb::LinkRequest>);
+struct In {
+    said: Receiver<pb::LinkRequest>,
+    silence: Option<Duration>,
+}
 
 impl Incoming for In {
     async fn next(&mut self) -> Result<Option<pb::LinkRequest>, Status> {
-        Ok(self.0.recv().await)
+        let Some(limit) = self.silence else {
+            return Ok(self.said.recv().await);
+        };
+        let said = timeout(limit, self.said.recv()).await;
+        said.map_err(|_| Status::deadline_exceeded("nothing arrived"))
+    }
+
+    fn limit_silence(&mut self, limit: Duration) {
+        self.silence = Some(limit);
     }
 }
 
@@ -139,7 +150,11 @@ impl Fake {
                 addr: "test".to_owned(),
                 ..Join::default()
             };
-            pool.serve(In(from_worker), Out(to_worker), join, &Welcome)
+            let from_worker = In {
+                said: from_worker,
+                silence: None,
+            };
+            pool.serve(from_worker, Out(to_worker), join, &Welcome)
                 .await
         });
         Fake { say, hear, served }

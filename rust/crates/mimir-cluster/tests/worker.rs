@@ -20,10 +20,13 @@ use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use kinetio::time::{sleep, timeout};
 use kinetio::JoinHandle;
-use kinetio_http::grpc::{Call, GrpcService, Routes, Sink, Status, Streaming};
-use kinetio_http::{serve_on, Config as ServerConfig, Shutdown};
+use kinetio_http::client::{Http2Client, Http2Stream};
+use kinetio_http::grpc::{Call, Code, GrpcService, Routes, Sink, Status, Streaming};
+use kinetio_http::protobuf::Message;
+use kinetio_http::{serve_on, Config as ServerConfig, HeaderList, Shutdown};
 use mimir_api::mimir::v1 as pb;
 use mimir_cluster::worker::{
     self, Answers, Config, Crew, Key, Model, Prediction, Progress, ReadDone, ReadFailed, Reading,
@@ -31,7 +34,7 @@ use mimir_cluster::worker::{
 };
 use mimir_cluster::{
     Error, Failed, Hooks, Join, Options, Pool, Question, Rows, Sample, Source, Split, Stop, Why,
-    Worker,
+    Worker, PROOF_CONTEXT,
 };
 use pb::link_request::Body as Say;
 use pb::link_response::Body as Order;
@@ -107,12 +110,20 @@ impl Server {
     }
 
     fn at(listener: TcpListener) -> Server {
+        let read_wait = Duration::from_millis(200);
+        Server::with(
+            listener,
+            Options {
+                read_wait,
+                ..Options::default()
+            },
+        )
+    }
+
+    fn with(listener: TcpListener, options: Options) -> Server {
         let addr = listener.local_addr().unwrap();
         let shutdown = Shutdown::new();
-        let pool = Pool::new(Options {
-            read_wait: Duration::from_millis(200),
-            ..Options::default()
-        });
+        let pool = Pool::new(options);
         serve(Links(pool.clone()), listener, shutdown.clone());
         Server {
             pool,
@@ -831,5 +842,96 @@ async fn a_worker_nobody_knows_keeps_away() {
     assert!(server.pool.statuses().is_empty());
     stop.stop(Why::Asked);
     assert_eq!(within(run).await.unwrap(), Ok(Why::Asked));
+    server.shutdown.shutdown();
+}
+
+/// A message as it goes over the line.
+fn framed(body: Say) -> Vec<u8> {
+    let mut frame = vec![0; 5];
+    pb::LinkRequest { body: Some(body) }.encode(&mut frame);
+    let length = u32::try_from(frame.len() - 5).unwrap();
+    frame[1..5].copy_from_slice(&length.to_be_bytes());
+    frame
+}
+
+/// The next thing the server says on a link that is spoken by hand.
+async fn heard(link: &Http2Stream, came: &mut Vec<u8>) -> Order {
+    loop {
+        if let Some((head, rest)) = came.split_at_checked(5) {
+            let length = u32::from_be_bytes(head[1..].try_into().unwrap()) as usize;
+            if let Some(message) = rest.get(..length) {
+                let said = pb::LinkResponse::decode(message).unwrap();
+                came.drain(..5 + length);
+                return said.body.unwrap();
+            }
+        }
+        assert_ne!(within(link.read(came)).await.unwrap(), 0, "it ended");
+    }
+}
+
+/// A large result over a slow line takes longer than a worker may be silent.
+/// It is waited for as long as some of it keeps coming, and no longer.
+#[kinetio::test]
+async fn a_slow_line_is_no_silence() {
+    let idle = Duration::from_secs(1);
+    let options = Options {
+        idle,
+        ..Options::default()
+    };
+    let server = Server::with(TcpListener::bind("127.0.0.1:0").unwrap(), options);
+    let url = format!("http://{}", server.addr);
+    let client = Http2Client::connect_with(&url, None, idle).await.unwrap();
+    let mut headers = HeaderList::new();
+    for (name, value) in [
+        ("content-type", "application/grpc+proto"),
+        ("te", "trailers"),
+        ("authorization", "Bearer one"),
+    ] {
+        headers.insert(name, value).unwrap();
+    }
+    let path = "/mimir.v1.WorkerService/Link";
+    let link = client.request("POST", path, &headers, false).await.unwrap();
+    let key = Ed25519KeyPair::generate().unwrap();
+    let hello = pb::Hello {
+        public_key: key.public_key().as_ref().to_vec(),
+        ..pb::Hello::default()
+    };
+    link.write(&framed(Say::Hello(hello))).await.unwrap();
+    within(link.response()).await.unwrap();
+    let mut came = Vec::new();
+    let Order::Challenge(ask) = heard(&link, &mut came).await else {
+        panic!("no challenge");
+    };
+    let signature = key.sign(&[PROOF_CONTEXT, &ask.nonce].concat());
+    let proof = pb::Proof {
+        signature: signature.as_ref().to_vec(),
+    };
+    link.write(&framed(Say::Proof(proof))).await.unwrap();
+    assert!(matches!(heard(&link, &mut came).await, Order::Welcome(_)));
+
+    let result = framed(Say::TrainResult(pb::TrainResult {
+        task_id: "nobody waits for it".to_owned(),
+        weights: vec![7; 500_000],
+        ..pb::TrainResult::default()
+    }));
+    let began = Instant::now();
+    for piece in result.chunks(result.len() / 15) {
+        sleep(idle / 10).await;
+        link.write(piece).await.unwrap();
+    }
+    assert!(began.elapsed() > idle);
+    sleep(idle / 10).await;
+    assert!(server.pool.online("one"));
+
+    // It falls silent in the middle of the next one.
+    let rest = result.get(..100_000).unwrap();
+    link.write(rest).await.unwrap();
+    let began = Instant::now();
+    while within(link.read(&mut came)).await.unwrap() > 0 {}
+    assert!(began.elapsed() > idle / 2);
+    let end = Status::from_headers(&link.trailers().unwrap()).unwrap();
+    assert_eq!(end.code(), Code::DeadlineExceeded);
+    assert_eq!(end.message(), "The worker stopped sending heartbeats.");
+    assert!(!server.pool.online("one"));
     server.shutdown.shutdown();
 }

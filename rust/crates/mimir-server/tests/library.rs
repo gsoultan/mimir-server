@@ -1051,6 +1051,41 @@ fn stopping_the_server_is_not_held_against_a_document() {
     assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
 }
 
+/// What the database couldn't say while a document was read isn't held
+/// against the document.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_document_is_read_once_the_database_answers() {
+    let Some(b) = bench() else { return };
+    let _one = serial();
+    let c = b.shop();
+    let model = tables::Collection::find(&b.db, c.clone()).unwrap().unwrap();
+    let mut model = tables::MlModel::find(&b.db, model.embedding_model_id)
+        .unwrap()
+        .unwrap();
+    let hours = b.add(&c, "hours.html", HOURS.as_bytes());
+    let columns = std::mem::replace(&mut model.columns, unreadable());
+    model.update(&b.db).unwrap();
+    let try_for = |time| {
+        let shared = shared(b.url.clone());
+        kinetio::Runtime::new().unwrap().block_on(async {
+            let reading = reader::Reading::new(&Core::new(&shared));
+            let reading = reader::run(reading, Stop::new(), Duration::from_millis(20));
+            let _ = kinetio::time::timeout(time, reading).await;
+        });
+    };
+    try_for(Duration::from_millis(500));
+    let waits = status(&b, &hours);
+    model.columns = columns;
+    model.update(&b.db).unwrap();
+    assert!(
+        ["JOB_STATUS_QUEUED", "JOB_STATUS_RUNNING"].contains(&waits.as_str()),
+        "{waits}"
+    );
+    let _reader = Reader::start(&b.url);
+    assert_eq!(b.read(&hours)["document"]["status"], "JOB_STATUS_SUCCEEDED");
+}
+
 #[test]
 fn what_is_deleted_leaves_nothing_behind() {
     let Some(b) = bench() else { return };

@@ -46,6 +46,15 @@ impl<L, F> CountedRoutes<Routes<L, F>> {
         }
     }
 
+    /// [`Routes::max_message_memory`].
+    #[must_use]
+    pub fn max_message_memory(self, bytes: usize) -> CountedRoutes<Routes<L, F>> {
+        CountedRoutes {
+            routes: self.routes.max_message_memory(bytes),
+            metrics: self.metrics,
+        }
+    }
+
     /// [`Routes::add_service`].
     #[must_use]
     pub fn add_service<S: GrpcService>(

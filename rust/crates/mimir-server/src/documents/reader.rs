@@ -187,8 +187,8 @@ impl Reader {
         Ok(db)
     }
 
-    /// Reads one claimed document and records how it went; false when that
-    /// couldn't be recorded.
+    /// Reads one claimed document and records how it went; false when it
+    /// is to be read again, as the database failed.
     async fn read(&self, db: &AsyncPgDb, d: &tables::Document) -> bool {
         let began = Instant::now();
         let one = One {
@@ -197,9 +197,17 @@ impl Reader {
             d,
         };
         let done = caught("reading a document", one.passages()).await;
-        let done = done.unwrap_or_else(|| Err(BROKE.to_owned()));
-        let count = done.as_ref().ok().map(Vec::len);
         let id = || ("document_id", (&d.id).into());
+        let done = match done {
+            Some(Ok(all)) => Ok(all),
+            Some(Err(Unread::Because(why))) => Err(why),
+            Some(Err(Unread::NotNow(e))) => {
+                log::error("documents: read", &[id(), ("error", e.message.into())]);
+                return false;
+            }
+            None => Err(BROKE.to_owned()),
+        };
+        let count = done.as_ref().ok().map(Vec::len);
         if let Err(e) = self.ended(db, d, done).await {
             log::error("documents: finish", &[id(), ("error", e.message.into())]);
             return false;
@@ -240,6 +248,32 @@ impl Reader {
     }
 }
 
+/// Why a document has no passages.
+enum Unread {
+    /// In plain words, for whoever added it.
+    Because(String),
+    /// The database failed, which says nothing about the document.
+    NotNow(kakarot::Error),
+}
+
+impl From<String> for Unread {
+    fn from(why: String) -> Unread {
+        Unread::Because(why)
+    }
+}
+
+impl From<&str> for Unread {
+    fn from(why: &str) -> Unread {
+        Unread::Because(why.to_owned())
+    }
+}
+
+impl From<kakarot::Error> for Unread {
+    fn from(e: kakarot::Error) -> Unread {
+        Unread::NotNow(e)
+    }
+}
+
 /// A document being read.
 struct One<'a> {
     with: &'a Reading,
@@ -248,12 +282,11 @@ struct One<'a> {
 }
 
 impl One<'_> {
-    /// The document's passages with their embeddings, or in plain words why
-    /// there are none.
-    async fn passages(&self) -> Result<Vec<Read>, String> {
-        let c = store::get_collection(self.db, &self.d.collection_id).await;
-        let c = c.ok().flatten().ok_or(NO_COLLECTION)?;
-        let model = self.model(&c.embedding_model_id).await;
+    /// The document's passages with their embeddings, or why there are none.
+    async fn passages(&self) -> Result<Vec<Read>, Unread> {
+        let c = store::get_collection(self.db, &self.d.collection_id).await?;
+        let c = c.ok_or(NO_COLLECTION)?;
+        let model = self.model(&c.embedding_model_id).await?;
         let model = model.ok_or("The collection's embedding model is gone.")?;
         let path = store::document_path(&self.with.data, &c.id, &self.d.id);
         match Kind::named(&self.d.kind) {
@@ -266,22 +299,22 @@ impl One<'_> {
                 let said = text_of(kind, path).await?;
                 self.embed(&model, &c.id, said).await
             }
-            None => Err("It couldn't be read: docread: unknown kind.".to_owned()),
+            None => Err("It couldn't be read: docread: unknown kind.".into()),
         }
     }
 
     /// A model by its id, whoever may use it.
-    async fn model(&self, id: &str) -> Option<Rc<Shelved>> {
-        self.with.shelf.get(self.db, id).await.ok().flatten()
+    async fn model(&self, id: &str) -> kakarot::Result<Option<Rc<Shelved>>> {
+        self.with.shelf.get(self.db, id).await
     }
 
     /// What is said in a recording, in passages that know when.
-    async fn hear(&self, c: &tables::Collection, path: PathBuf) -> Result<Vec<Said>, String> {
+    async fn hear(&self, c: &tables::Collection, path: PathBuf) -> Result<Vec<Said>, Unread> {
         let recording = file(path).await?;
         if c.speech_model_id.is_empty() {
-            return Err("The collection has no model that writes down recordings; choose one in its settings and add it again.".to_owned());
+            return Err("The collection has no model that writes down recordings; choose one in its settings and add it again.".into());
         }
-        let m = self.model(&c.speech_model_id).await.ok_or("The model that writes down the collection's recordings is gone; choose another in its settings and add it again.")?;
+        let m = self.model(&c.speech_model_id).await?.ok_or("The model that writes down the collection's recordings is gone; choose another in its settings and add it again.")?;
         let asks = &self.with.asks;
         asks.check_media(&m.row, TRANSCRIPT)
             .map_err(|e| e.message)?;
@@ -293,7 +326,8 @@ impl One<'_> {
             end: s.end,
             text: s.text,
         });
-        split_said(&said.collect::<Vec<_>>(), MOST_PASSAGES).ok_or_else(too_many)
+        let said = split_said(&said.collect::<Vec<_>>(), MOST_PASSAGES);
+        Ok(said.ok_or_else(too_many)?)
     }
 
     /// The passages with their embeddings, a batch at a time.
@@ -302,13 +336,14 @@ impl One<'_> {
         model: &Shelved,
         collection: &str,
         said: Vec<Said>,
-    ) -> Result<Vec<Read>, String> {
+    ) -> Result<Vec<Read>, Unread> {
         if said.is_empty() {
-            return Err("Nothing is said in it.".to_owned());
+            return Err("Nothing is said in it.".into());
         }
         let n = said.len();
-        if self.count(collection).await?.saturating_add(n as u64) > MAX_PASSAGES {
-            return Err(format!("Its {n} passages would take the collection past {MAX_PASSAGES}; make another collection for more."));
+        let there = store::count_passages(self.db, collection).await?;
+        if there.saturating_add(n as u64) > MAX_PASSAGES {
+            return Err(format!("Its {n} passages would take the collection past {MAX_PASSAGES}; make another collection for more.").into());
         }
         let mut out = Vec::with_capacity(n);
         let mut left = said.into_iter();
@@ -331,11 +366,6 @@ impl One<'_> {
         }
     }
 
-    async fn count(&self, collection: &str) -> Result<u64, String> {
-        let n = store::count_passages(self.db, collection).await;
-        n.map_err(|_| BROKE.to_owned())
-    }
-
     /// A photo's passage: its embedding, and its name as its text, so its
     /// words can be found too. Keeps a thumbnail to show it by.
     async fn photo(
@@ -343,7 +373,7 @@ impl One<'_> {
         model: &Shelved,
         collection: &str,
         path: PathBuf,
-    ) -> Result<Vec<Read>, String> {
+    ) -> Result<Vec<Read>, Unread> {
         let data = file(path).await?;
         let asks = &self.with.asks;
         asks.check_media(&model.row, MATCHES)
@@ -356,8 +386,8 @@ impl One<'_> {
         let (photo, thumbnail) = made.await.ok_or(
             "It isn't a JPG, PNG or GIF photo of at most 50 megapixels that the server can read.",
         )?;
-        if self.count(collection).await? >= MAX_PASSAGES {
-            return Err(format!("The collection holds {MAX_PASSAGES} photos, the most it can; make another collection for more."));
+        if store::count_passages(self.db, collection).await? >= MAX_PASSAGES {
+            return Err(format!("The collection holds {MAX_PASSAGES} photos, the most it can; make another collection for more.").into());
         }
         let looking = photos::embed_photo(asks, model, photo);
         let vector = in_time(LONGEST, looking).await;

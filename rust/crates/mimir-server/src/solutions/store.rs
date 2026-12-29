@@ -247,7 +247,8 @@ pub enum Deleted {
     Missing,
 }
 
-/// Not while a run runs; then its API settings and its folder.
+/// Not while a run runs. Its API settings go with it, and its folder after
+/// that.
 pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<Deleted> {
     let tx = db.begin().await.map_err(|e| internal("begin", e))?;
     let busy = tables::SolutionRun::query()
@@ -281,12 +282,15 @@ pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<Deleted> {
         let _ = tx.rollback().await;
         return Ok(Deleted::Missing);
     }
-    tx.commit().await.map_err(|e| internal("commit", e))?;
-    tables::Setting::query()
+    let settings = tables::Setting::query()
         .filter(tables::Setting::KEY.eq(api_setting(id)))
-        .delete_async(db)
-        .await
-        .map_err(|e| internal("delete solution", e))?;
+        .delete_async(&tx)
+        .await;
+    if let Err(e) = settings {
+        let _ = tx.rollback().await;
+        return Err(internal("delete solution", e));
+    }
+    tx.commit().await.map_err(|e| internal("commit", e))?;
     match files::remove([dir(data, id)]).await {
         Ok(()) => Ok(Deleted::Done),
         Err(e) => Err(internal("delete solution", e)),

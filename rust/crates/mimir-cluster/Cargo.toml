@@ -14,7 +14,7 @@ mimir-api = { path = "../mimir-api" }
 mimir-log.workspace = true
 mimir-os.workspace = true
 mimir-trace.workspace = true
-kinetio-http-tls = "0.2.5"
+kinetio-http-tls = "0.2.6"
 # Ed25519 for the proof a worker signs, RSA for Google's tokens. It is the
 # library the TLS above already runs on.
 aws-lc-rs = { version = "1", default-features = false }

@@ -186,6 +186,7 @@ fn front(shared: &Arc<Shared>) -> impl kinetio_http::Service {
         .collect();
     let local = Routes::new()
         .max_message_size(limits::SMALL)
+        .max_message_memory(limits::LISTS)
         .add_service(auth)
         .fallback(crate::health::live_only());
     let front = Front::new(local, Ui::new(&shared.console.web_dir), proxies)

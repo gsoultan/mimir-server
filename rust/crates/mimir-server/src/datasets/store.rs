@@ -366,8 +366,11 @@ pub async fn delete_with_runs(db: &AsyncPgDb, data: &str, id: &str) -> Result<De
     tx.commit().await.map_err(db_err("commit"))?;
     // Beside the models directory.
     let runs = std::path::Path::new(data).join("training");
-    let _ = crate::files::remove(jobs.iter().map(|j| runs.join(j))).await;
-    remove_files(data, id).await?;
+    let runs = crate::files::remove(jobs.iter().map(|j| runs.join(j)));
+    // Both are handed over at once, so that a caller who leaves now leaves
+    // nothing of it behind.
+    let (_, gone) = kinetio::future::join(runs, remove_files(data, id)).await;
+    gone?;
     Ok(done)
 }
 

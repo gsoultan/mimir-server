@@ -16,9 +16,10 @@ use super::session::Link;
 use super::ReadFailed;
 
 /// Rows travel in chunks of at most this many rows or about this many
-/// bytes, whichever comes first: big enough that a message's cost is
-/// spread over many rows, small enough that the server starts on them at
-/// once and a chunk stays far under the link's limit.
+/// bytes of memory, whichever comes first: big enough that a message's cost
+/// is spread over many rows, small enough that the server starts on them at
+/// once and a chunk stays far under the link's limits, on its size and on
+/// the memory of its cells.
 const CHUNK_ROWS: usize = 4096;
 const CHUNK_BYTES: usize = 1 << 20;
 
@@ -57,9 +58,9 @@ impl RowsOut {
     /// it keep their places. False means nobody wants more.
     pub async fn add(&mut self, row: &mut Vec<String>) -> bool {
         row.resize_with(self.width, String::new);
-        self.bytes = row
-            .iter()
-            .fold(self.bytes, |n, c| n.saturating_add(c.len()));
+        self.bytes = row.iter().fold(self.bytes, |n, c| {
+            n.saturating_add(c.len() + size_of::<String>())
+        });
         self.cells.append(row);
         let full = self.cells.len() >= CHUNK_ROWS.saturating_mul(self.width);
         if (full && self.width > 0) || self.bytes >= CHUNK_BYTES {
@@ -121,5 +122,35 @@ impl Link {
             },
         };
         rows.send(last).await;
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use kinetio::sync::mpsc::channel;
+
+    use super::*;
+
+    /// A table of many columns that hold next to nothing still takes the
+    /// memory of its cells on the other side.
+    #[test]
+    fn a_wide_table_travels_in_small_chunks() {
+        kinetio::block_on(async {
+            let (out, mut sent) = channel(1);
+            let mut rows = RowsOut::new("1".to_owned(), out);
+            rows.begin(vec!["a".to_owned(); 1000]);
+            let mut taken = None;
+            for _ in 0..CHUNK_ROWS {
+                assert!(rows.add(&mut Vec::new()).await);
+                let said = sent.try_recv().unwrap().and_then(|m| m.body);
+                if let Some(Say::ReadReply(chunk)) = said {
+                    taken = Some(chunk.cells.len() * size_of::<String>());
+                    break;
+                }
+            }
+            let taken = taken.unwrap();
+            assert!((CHUNK_BYTES..CHUNK_BYTES + (32 << 10)).contains(&taken));
+        });
     }
 }

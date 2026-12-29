@@ -580,6 +580,7 @@ pub fn front(c: &Core) -> Front<impl Service> {
     // Each set reads messages up to the limit for its services.
     let small = counted(s.metrics.clone())
         .max_message_size(limits::SMALL)
+        .max_message_memory(limits::LISTS)
         .add_service(Health::new(db.clone(), c.log.clone()))
         .add_service(accounts.auth)
         .add_service(accounts.users)
@@ -596,18 +597,24 @@ pub fn front(c: &Core) -> Front<impl Service> {
         .fallback(health::router(db.clone(), c.log.clone(), s.memory.clone()));
     let large = counted(s.metrics.clone())
         .max_message_size(limits::LARGE)
+        .max_message_memory(limits::LISTS)
         .add_service(sets)
         .add_service(benches)
         .add_service(scores)
         .add_service(sols)
         .add_service(model_calls)
-        .add_service(plans)
+        .add_service(plans);
+    let links = counted(s.metrics.clone())
+        .max_message_size(limits::LARGE)
+        .max_message_memory(limits::WORKER_LISTS)
         .add_service(links);
     let documents = counted(s.metrics.clone())
         .max_message_size(limits::DOCUMENTS)
+        .max_message_memory(limits::LISTS)
         .add_service(docs);
     let media = counted(s.metrics.clone())
         .max_message_size(limits::MEDIA)
+        .max_message_memory(limits::LISTS)
         .add_service(media);
     let small = limits::Split::new(&limits::MEDIA_SERVICES, media, small);
     let local = limits::Split::new(
@@ -615,6 +622,7 @@ pub fn front(c: &Core) -> Front<impl Service> {
         large,
         limits::Split::new(&limits::DOCUMENT_SERVICES, documents, small),
     );
+    let local = limits::Split::new(&limits::WORKER_SERVICES, links, local);
     let local = fleet.program_before(local);
     let files = Downloads {
         guard: guard.clone(),

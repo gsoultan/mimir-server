@@ -10,6 +10,7 @@
 //! dataset was made from (Go's `historyOfDataset` and `madeFromQueries`).
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::time::Duration;
 
 use kakarot::{Code, Ctx, Error, Result};
@@ -343,21 +344,36 @@ impl Datasets {
                 (id, read)
             })
             .collect();
-        let fcs = tables::VisitForecast::query()
-            .filter(tables::VisitForecast::TEAM_ID.eq(team))
-            .order_by(tables::VisitForecast::CREATE_TIME.desc())
-            .order_by(tables::VisitForecast::ID.desc())
+        type F = tables::VisitForecast;
+        let kept = (
+            F::CHANCE_MODEL_ID,
+            F::AMOUNT_MODEL_ID,
+            F::DRIVER,
+            F::CONNECTION_ID,
+            F::SPEC,
+            F::ORDERS_QUERY,
+        );
+        let fcs = F::query()
+            .filter(F::TEAM_ID.eq(team))
+            .order_by(F::CREATE_TIME.desc())
+            .order_by(F::ID.desc())
             .limit(1000)
-            .all_async(&db)
+            .project_async(&db, kept)
             .await
             .map_err(db_err("list visit forecasts"))?;
         // A model a forecast or a history teaches reads the forecast's
         // raw records, not the examples made from them.
-        let mut forecast_of: HashMap<String, &tables::VisitForecast> = HashMap::new();
-        for fc in &fcs {
-            for id in [&fc.chance_model_id, &fc.amount_model_id] {
+        let mut forecast_of: HashMap<String, Rc<Records>> = HashMap::new();
+        for (chance, amount, driver, connection_id, spec, orders_query) in fcs {
+            let records = Rc::new(Records {
+                driver,
+                connection_id,
+                spec,
+                orders_query,
+            });
+            for id in [chance, amount] {
                 if !id.is_empty() {
-                    forecast_of.insert(id.clone(), fc);
+                    forecast_of.insert(id, records.clone());
                 }
             }
         }
@@ -367,7 +383,7 @@ impl Datasets {
                 continue;
             }
             let d = match forecast_of.get(&id) {
-                Some(fc) => forecast_data(fc),
+                Some(records) => forecast_data(records),
                 None => dataset_of
                     .get(&job)
                     .and_then(|id| datasets.get(id))
@@ -396,9 +412,17 @@ impl Datasets {
     }
 }
 
+/// Where the records of a forecast or a history came from.
+struct Records {
+    driver: String,
+    connection_id: String,
+    spec: Value,
+    orders_query: String,
+}
+
 /// Go's `forecastData`: where a forecast's or a history's main records
 /// came from, when they weren't uploaded.
-fn forecast_data(fc: &tables::VisitForecast) -> Option<pb::ModelData> {
+fn forecast_data(fc: &Records) -> Option<pb::ModelData> {
     if fc.driver.is_empty() || fc.connection_id.is_empty() {
         return None;
     }

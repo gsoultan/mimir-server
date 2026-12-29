@@ -7,7 +7,7 @@
 //! How large a request message each service reads. They are what the versions before 0.8 took, so an upload that worked still does.
 //!
 //! One set of gRPC routes has one limit, so the services are split over
-//! four: [`Split`] sends each request to the set that serves its service.
+//! five: [`Split`] sends each request to the set that serves its service.
 //! A call that carries no file, whichever service it is of, is held to
 //! [`SMALL`] before that, and one that anyone may make to [`OPEN`]
 //! ([`most`]).
@@ -38,6 +38,18 @@ pub const OPEN: usize = 64 << 10;
 
 /// The health check: the name of a service.
 pub const HEALTH: usize = 1 << 10;
+
+/// The most memory that the lists in one request may take. An empty item of
+/// a list is two bytes of a message but up to a few hundred in memory, so a
+/// message of a few megabytes could ask for gigabytes.
+pub const LISTS: usize = 16 << 20;
+
+/// The same for what a worker sends. One of a version before 0.8 sends 4096
+/// rows of a table at a time, however many columns it has.
+pub const WORKER_LISTS: usize = 128 << 20;
+
+/// The services that workers call.
+pub const WORKER_SERVICES: [&str; 1] = ["mimir.v1.WorkerService"];
 
 /// The services Go reads [`LARGE`] messages for, of those served here.
 pub const LARGE_SERVICES: [&str; 7] = [
