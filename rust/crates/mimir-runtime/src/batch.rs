@@ -954,7 +954,7 @@ mod tests {
     fn a_model_that_turns_slow_goes_to_a_runner() {
         let (b, runs) = quick();
         let (cancel, woken) = (Cancel::new(), Arc::default());
-        let mut runs_slow = || {
+        let runs_slow = || {
             let mut slow = b.ask(vec![99.0], &cancel).unwrap();
             assert!(poll(&mut slow, &woken).is_pending());
             assert_eq!(poll(&mut slow, &woken), Poll::Ready(Ok(vec![99.0])));
