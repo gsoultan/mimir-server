@@ -89,6 +89,11 @@ pub static ANSWERS: std::sync::LazyLock<Arc<quality::answers::Answers>> =
 pub static SCORINGS: std::sync::LazyLock<mimir_server::background::Queue> =
     std::sync::LazyLock::new(mimir_server::background::Queue::new);
 
+/// What the servers under test share of the documents, so a test can read
+/// those added. No reader runs unless a test starts one.
+pub static DOCUMENTS: std::sync::LazyLock<mimir_server::documents::Together> =
+    std::sync::LazyLock::new(mimir_server::documents::Together::default);
+
 /// The uploads the servers under test keep, of up to three megabytes.
 pub static UPLOADS: std::sync::LazyLock<Arc<downloads::upload::Uploads>> =
     std::sync::LazyLock::new(|| {
@@ -112,6 +117,7 @@ pub fn server(url: String) -> Running {
                 answers: ANSWERS.clone(),
                 scorings: SCORINGS.clone(),
                 uploads: UPLOADS.clone(),
+                documents: DOCUMENTS.clone(),
                 ..Shared::new(Some(url), &test_data().display().to_string())
             };
             let front = app::front(&Core::new(&shared), &Health::new());
