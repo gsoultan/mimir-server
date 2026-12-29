@@ -236,7 +236,9 @@ fn waiting_scorings_are_answered_and_told() {
                 .exists()
         };
         assert!(left(".in.csv"), "an upload is kept");
-        assert!(!left(".part") && !left(".csv.prev"));
+        assert!(!left(".part"));
+        // The result it replaced goes once the new one is recorded.
+        until(|| !left(".csv.prev")).await;
 
         // The repeating one is due: its database can't be reached.
         tables::Scoring::query()
