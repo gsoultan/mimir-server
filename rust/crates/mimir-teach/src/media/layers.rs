@@ -34,7 +34,13 @@ pub(super) struct Heads {
 
 impl Heads {
     /// count heads over d features; Whisper's keys have no bias.
-    fn new(tape: &mut Tape<f32>, d: usize, count: usize, key_bias: bool, rng: &mut Rng) -> Result<Self> {
+    fn new(
+        tape: &mut Tape<f32>,
+        d: usize,
+        count: usize,
+        key_bias: bool,
+        rng: &mut Rng,
+    ) -> Result<Self> {
         Ok(Heads {
             q: Linear::new(tape, d, d, rng)?,
             k: Linear::with_bias(tape, d, d, key_bias, rng)?,
@@ -79,7 +85,12 @@ impl Heads {
     }
 
     fn write(&self, out: &mut Named, tape: &Tape<f32>, name: &str) -> Result<()> {
-        for (l, part) in [(&self.q, "q"), (&self.k, "k"), (&self.v, "v"), (&self.out, "out")] {
+        for (l, part) in [
+            (&self.q, "q"),
+            (&self.k, "k"),
+            (&self.v, "v"),
+            (&self.out, "out"),
+        ] {
             out.linear(&format!("{name}.{part}_proj"), tape, l)?;
         }
         Ok(())
@@ -89,7 +100,9 @@ impl Heads {
 fn dims(tape: &Tape<f32>, x: Var) -> Result<[usize; 3]> {
     match *tape.value(x)?.dims() {
         [b, t, d] => Ok([b, t, d]),
-        _ => Err(crate::error::Error::Other("attention needs [batch, time, features]".into())),
+        _ => Err(crate::error::Error::Other(
+            "attention needs [batch, time, features]".into(),
+        )),
     }
 }
 
@@ -154,7 +167,13 @@ impl Layer {
 
     /// The layer over x, [b, t, d], with the features heard, [b, t', d],
     /// for a layer that looks at them.
-    pub fn forward(&mut self, tape: &mut Tape<f32>, x: Var, causal: bool, heard: Option<Var>) -> Result<Var> {
+    pub fn forward(
+        &mut self,
+        tape: &mut Tape<f32>,
+        x: Var,
+        causal: bool,
+        heard: Option<Var>,
+    ) -> Result<Var> {
         let h = self.norm.forward(tape, x)?;
         let h = self.heads.attend(tape, h, h, causal)?;
         let mut x = tape.add(x, h)?;
@@ -180,7 +199,8 @@ impl Layer {
     /// Its weights under prefix, by the family's names.
     pub fn write(&self, out: &mut Named, tape: &Tape<f32>, prefix: &str, n: &Names) -> Result<()> {
         out.norm(&format!("{prefix}{}", n.norm), tape, &self.norm)?;
-        self.heads.write(out, tape, &format!("{prefix}{}", n.attention))?;
+        self.heads
+            .write(out, tape, &format!("{prefix}{}", n.attention))?;
         if let Some((norm, heads)) = &self.cross {
             out.norm(&format!("{prefix}{}", n.cross_norm), tape, norm)?;
             heads.write(out, tape, &format!("{prefix}{}", n.cross))?;

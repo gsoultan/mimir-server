@@ -92,7 +92,9 @@ impl Named {
     /// Values in a shape.
     pub fn floats(&mut self, name: &str, values: &[f32], shape: &[usize]) -> Result<()> {
         if shape.iter().product::<usize>() != values.len() {
-            return Err(Error::Other(format!("{name} is of another size than its shape")));
+            return Err(Error::Other(format!(
+                "{name} is of another size than its shape"
+            )));
         }
         let shape = shape.iter().map(|&d| d as u64).collect();
         let bytes = values.iter().flat_map(|v| v.to_le_bytes()).collect();

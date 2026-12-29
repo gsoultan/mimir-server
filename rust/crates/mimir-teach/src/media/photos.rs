@@ -135,7 +135,10 @@ pub(super) fn score(file: &[u8], words: &[String], photos: &[(&[u8], usize)]) ->
         at
     };
     let rows = scores.chunks(words.len().max(1));
-    let right = rows.zip(photos).filter(|(s, (_, c))| best(s) == Some(*c)).count();
+    let right = rows
+        .zip(photos)
+        .filter(|(s, (_, c))| best(s) == Some(*c))
+        .count();
     Ok(right as f64 / photos.len().max(1) as f64)
 }
 
@@ -158,7 +161,13 @@ type Prepared = (Vec<f32>, Vec<u32>);
 
 /// Teaches the network by CLIP's loss over each batch: AdamW warms up,
 /// then follows half a cosine to 0. Photos are mirrored at random.
-fn learn(tape: &mut Tape<f32>, net: &mut Net, photos: &[Prepared], o: &Options, watch: &dyn Watch) -> Result<()> {
+fn learn(
+    tape: &mut Tape<f32>,
+    net: &mut Net,
+    photos: &[Prepared],
+    o: &Options,
+    watch: &dyn Watch,
+) -> Result<()> {
     let mut opt = Optimizer::adamw(LEARNING_RATE)
         .weight_decay(0.1)
         .clip_grad_norm(1.0);
@@ -205,7 +214,8 @@ fn learn(tape: &mut Tape<f32>, net: &mut Net, photos: &[Prepared], o: &Options, 
 
 /// Prepared pixels, [3, s, s], mirrored left to right.
 fn flipped(px: &[f32], s: usize) -> impl Iterator<Item = f32> + '_ {
-    px.chunks(s.max(1)).flat_map(|row| row.iter().rev().copied())
+    px.chunks(s.max(1))
+        .flat_map(|row| row.iter().rev().copied())
 }
 
 /// A CLIP whose every weight learns.
@@ -254,7 +264,9 @@ impl Net {
         };
         let norm = |tape: &mut Tape<f32>| LayerNorm::new(tape, t.embed).map(|n| n.eps(EPS));
         let mut stack = |tape: &mut Tape<f32>| -> Result<Vec<Layer>> {
-            (0..t.layers).map(|_| Layer::new(tape, &shape, &mut rng)).collect()
+            (0..t.layers)
+                .map(|_| Layer::new(tape, &shape, &mut rng))
+                .collect()
         };
         let (before, vision, after) = (norm(tape)?, stack(tape)?, norm(tape)?);
         let (text, last) = (stack(tape)?, norm(tape)?);
@@ -364,22 +376,52 @@ impl Net {
         let vocab = tape.value(self.words)?.dims().first().copied().unwrap_or(0);
         let mut out = Named::default();
         let patch = [t.embed, 3, PATCH_SIZE, PATCH_SIZE];
-        out.add(&format!("{e}.patch_embedding.weight"), tape, self.patch, &patch)?;
-        out.add(&format!("{e}.class_embedding"), tape, self.class, &[t.embed])?;
+        out.add(
+            &format!("{e}.patch_embedding.weight"),
+            tape,
+            self.patch,
+            &patch,
+        )?;
+        out.add(
+            &format!("{e}.class_embedding"),
+            tape,
+            self.class,
+            &[t.embed],
+        )?;
         let places = [1 + grid * grid, t.embed];
-        out.add(&format!("{e}.position_embedding.weight"), tape, self.places, &places)?;
+        out.add(
+            &format!("{e}.position_embedding.weight"),
+            tape,
+            self.places,
+            &places,
+        )?;
         out.norm("vision_model.pre_layrnorm", tape, &self.before)?;
         out.norm("vision_model.post_layernorm", tape, &self.after)?;
         out.linear("visual_projection", tape, &self.to_shared)?;
-        out.add(&format!("{v}.token_embedding.weight"), tape, self.words, &[vocab, t.embed])?;
+        out.add(
+            &format!("{v}.token_embedding.weight"),
+            tape,
+            self.words,
+            &[vocab, t.embed],
+        )?;
         let places = [CONTEXT, t.embed];
-        out.add(&format!("{v}.position_embedding.weight"), tape, self.word_places, &places)?;
+        out.add(
+            &format!("{v}.position_embedding.weight"),
+            tape,
+            self.word_places,
+            &places,
+        )?;
         out.norm("text_model.final_layer_norm", tape, &self.last)?;
         out.linear("text_projection", tape, &self.text_to_shared)?;
         out.add("logit_scale", tape, self.scale, &[])?;
         for (tower, layers) in [("vision_model", &self.vision), ("text_model", &self.text)] {
             for (i, l) in layers.iter().enumerate() {
-                l.write(&mut out, tape, &format!("{tower}.encoder.layers.{i}."), &NAMES)?;
+                l.write(
+                    &mut out,
+                    tape,
+                    &format!("{tower}.encoder.layers.{i}."),
+                    &NAMES,
+                )?;
             }
         }
         out.write(md)
@@ -434,16 +476,32 @@ mod tests {
 
     /// The photo Go's test makes too: class c, number i.
     fn planes(c: usize, i: usize) -> Vec<u8> {
-        (0..PHOTO_PIXELS).map(|k| ((c * 80 + i * 3 + k * 7) % 256) as u8).collect()
+        (0..PHOTO_PIXELS)
+            .map(|k| ((c * 80 + i * 3 + k * 7) % 256) as u8)
+            .collect()
     }
 
     #[test]
     fn writes_the_file_go_writes() {
         let words = ["red dress", "blue shoe", "green hat"];
         let photos: Vec<(Vec<u8>, usize)> = (0..16).map(|i| (planes(i % 3, i), i % 3)).collect();
-        let pairs: Vec<Pair<'_>> = photos.iter().map(|(p, c)| (p.as_slice(), words[*c])).collect();
-        let small = Tower { embed: 32, layers: 1, heads: 2, hidden: 64 };
-        let o = Options { tower: small, projection: 16, vocab: 600, epochs: 1, seed: 42 };
+        let pairs: Vec<Pair<'_>> = photos
+            .iter()
+            .map(|(p, c)| (p.as_slice(), words[*c]))
+            .collect();
+        let small = Tower {
+            embed: 32,
+            layers: 1,
+            heads: 2,
+            hidden: 64,
+        };
+        let o = Options {
+            tower: small,
+            projection: 16,
+            vocab: 600,
+            epochs: 1,
+            seed: 42,
+        };
         let file = teach(&pairs, &o, &Unwatched).unwrap();
         same_as_go(&file, "clip");
 
@@ -452,7 +510,10 @@ mod tests {
         let (tokens, merges) = learn_photo_words(&texts, 600);
         let go = PhotoWords::new(&tokens, &merges, CONTEXT);
         let clip = Clip::from_map(Map::from_bytes(&file).unwrap()).unwrap();
-        for w in words.iter().chain(&["A red SHOE!", "unseen words, 42 of them"]) {
+        for w in words
+            .iter()
+            .chain(&["A red SHOE!", "unseen words, 42 of them"])
+        {
             assert_eq!(clip.tokens(w), go.encode(w), "{w}");
         }
 
@@ -466,8 +527,19 @@ mod tests {
     fn too_few_photos() {
         let px = planes(0, 0);
         let pairs = vec![(px.as_slice(), "red dress"); 7];
-        let small = Tower { embed: 32, layers: 1, heads: 2, hidden: 64 };
-        let o = Options { tower: small, projection: 16, vocab: 600, epochs: 1, seed: 42 };
+        let small = Tower {
+            embed: 32,
+            layers: 1,
+            heads: 2,
+            hidden: 64,
+        };
+        let o = Options {
+            tower: small,
+            projection: 16,
+            vocab: 600,
+            epochs: 1,
+            seed: 42,
+        };
         let e = teach(&pairs, &o, &Unwatched).unwrap_err();
         assert_eq!(
             e.to_string(),

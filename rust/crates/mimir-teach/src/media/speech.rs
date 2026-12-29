@@ -129,7 +129,12 @@ pub(super) fn teach(recs: &[Recording<'_>], o: &Options, watch: &dyn Watch) -> R
 
 /// The share of the recordings whose words the model taught writes down
 /// exactly, but for case and spaces, at most most tokens of each.
-pub(super) fn score(file: &[u8], recs: &[Recording<'_>], most: usize, watch: &dyn Watch) -> Result<f64> {
+pub(super) fn score(
+    file: &[u8],
+    recs: &[Recording<'_>],
+    most: usize,
+    watch: &dyn Watch,
+) -> Result<f64> {
     let mut whisper = Whisper::from_map(Map::from_bytes(file)?)?;
     let how = Speech {
         language: Some("en"),
@@ -247,7 +252,9 @@ impl Net {
             cross,
         };
         let mut stack = |tape: &mut Tape<f32>, n: usize, cross: bool| -> Result<Vec<Layer>> {
-            (0..n).map(|_| Layer::new(tape, &shape(cross), &mut rng)).collect()
+            (0..n)
+                .map(|_| Layer::new(tape, &shape(cross), &mut rng))
+                .collect()
         };
         let encoder = stack(tape, o.encoder_layers, false)?;
         let decoder = stack(tape, o.decoder_layers, true)?;
@@ -284,10 +291,21 @@ impl Net {
 
     /// The mean cross-entropy of each next token the decoder writes, from
     /// the first word on: the token after the start is always the same.
-    fn loss(&mut self, tape: &mut Tape<f32>, mels: &[f32], rows: &[&[u32]], pad: u32) -> Result<Var> {
+    fn loss(
+        &mut self,
+        tape: &mut Tape<f32>,
+        mels: &[f32],
+        rows: &[&[u32]],
+        pad: u32,
+    ) -> Result<Var> {
         let heard = self.hear(tape, mels)?;
         let (n, d) = (rows.len(), self.o.embed);
-        let s = rows.iter().map(|r| r.len().saturating_sub(1)).max().unwrap_or(0).max(1);
+        let s = rows
+            .iter()
+            .map(|r| r.len().saturating_sub(1))
+            .max()
+            .unwrap_or(0)
+            .max(1);
         let mut ids = vec![pad as usize; n * s];
         let (mut kept, mut next) = (Vec::new(), Vec::new());
         for (i, r) in rows.iter().enumerate() {
@@ -328,11 +346,26 @@ impl Net {
             }
         }
         let a = self.o.audio_context();
-        out.add(&format!("{e}.embed_positions.weight"), tape, self.audio_places, &[a, d])?;
+        out.add(
+            &format!("{e}.embed_positions.weight"),
+            tape,
+            self.audio_places,
+            &[a, d],
+        )?;
         let vocab = tape.value(self.words)?.dims().first().copied().unwrap_or(0);
-        out.add("model.decoder.embed_tokens.weight", tape, self.words, &[vocab, d])?;
+        out.add(
+            "model.decoder.embed_tokens.weight",
+            tape,
+            self.words,
+            &[vocab, d],
+        )?;
         let places = [self.o.text_context, d];
-        out.add("model.decoder.embed_positions.weight", tape, self.word_places, &places)?;
+        out.add(
+            "model.decoder.embed_positions.weight",
+            tape,
+            self.word_places,
+            &places,
+        )?;
         for (side, layers) in [("encoder", &self.encoder), ("decoder", &self.decoder)] {
             for (i, l) in layers.iter().enumerate() {
                 l.write(&mut out, tape, &format!("model.{side}.layers.{i}."), &NAMES)?;
@@ -366,7 +399,13 @@ fn sinusoids(n: usize, d: usize) -> Vec<f32> {
 fn metadata(o: &Options, tokens: &[String]) -> Metadata {
     let int = |n: usize| Value::Int(i64::try_from(n).unwrap_or(i64::MAX));
     let kinds = (0..tokens.len())
-        .map(|i| if i + SPECIALS.len() >= tokens.len() { CONTROL } else { 1 })
+        .map(|i| {
+            if i + SPECIALS.len() >= tokens.len() {
+                CONTROL
+            } else {
+                1
+            }
+        })
         .collect();
     let mut md = Metadata::new();
     md.insert("general.architecture", Value::String("whisper".into()))
@@ -406,11 +445,17 @@ mod tests {
         let tone = |c: usize| -> Vec<f32> {
             let f = (200 + 100 * c) as f64;
             (0..8000)
-                .map(|k| (0.5 * (2.0 * std::f64::consts::PI * f * k as f64 / 16_000.0).sin()) as f32)
+                .map(|k| {
+                    (0.5 * (2.0 * std::f64::consts::PI * f * k as f64 / 16_000.0).sin()) as f32
+                })
                 .collect()
         };
         let sounds: Vec<Vec<f32>> = (0..9).map(|i| tone(i % 3)).collect();
-        let recs: Vec<Recording<'_>> = sounds.iter().enumerate().map(|(i, s)| (s.as_slice(), said[i % 3])).collect();
+        let recs: Vec<Recording<'_>> = sounds
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.as_slice(), said[i % 3]))
+            .collect();
         let o = Options {
             embed: 32,
             encoder_layers: 1,

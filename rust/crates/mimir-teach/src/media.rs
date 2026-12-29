@@ -76,9 +76,19 @@ pub fn photo_search(
         .collect();
     let o = photos::Options {
         tower: if pairs.len() < LARGE {
-            photos::Tower { embed: 128, layers: 3, heads: 4, hidden: 512 }
+            photos::Tower {
+                embed: 128,
+                layers: 3,
+                heads: 4,
+                hidden: 512,
+            }
         } else {
-            photos::Tower { embed: 192, layers: 4, heads: 3, hidden: 768 }
+            photos::Tower {
+                embed: 192,
+                layers: 4,
+                heads: 3,
+                hidden: 768,
+            }
         },
         projection: if pairs.len() < LARGE { 96 } else { 128 },
         vocab: if pairs.len() < LARGE { 1_000 } else { 4_000 },
@@ -86,7 +96,12 @@ pub fn photo_search(
         seed,
     };
     let file = photos::teach(&pairs, &o, watch).map_err(teaching)?;
-    let mut got = Taught { file, examples: pairs.len(), held, accuracy: 0.0 };
+    let mut got = Taught {
+        file,
+        examples: pairs.len(),
+        held,
+        accuracy: 0.0,
+    };
     if held > 0 {
         let test: Vec<_> = test.iter().filter_map(pair).collect();
         got.accuracy = photos::score(&got.file, &words, &test)?;
@@ -98,7 +113,12 @@ pub fn photo_search(
 /// folder, and scores it on the recordings kept aside by how often it
 /// writes their words exactly. seed is 42 for the runs of the server. It
 /// holds every recording read, at most 30 seconds of each, 1.9 MB.
-pub fn speech(files: &dyn Files, folders: &Folders, seed: u64, watch: &dyn Watch) -> Result<Taught> {
+pub fn speech(
+    files: &dyn Files,
+    folders: &Folders,
+    seed: u64,
+    watch: &dyn Watch,
+) -> Result<Taught> {
     let mut recs: Vec<(Vec<f32>, String)> = Vec::new();
     for (label, names) in folders.iter().filter(|(_, names)| !names.is_empty()) {
         let words = folder_words(label);
@@ -138,7 +158,12 @@ pub fn speech(files: &dyn Files, folders: &Folders, seed: u64, watch: &dyn Watch
         seed,
     };
     let file = speech::teach(&train, &o, watch).map_err(teaching)?;
-    let mut got = Taught { file, examples: train.len(), held, accuracy: 0.0 };
+    let mut got = Taught {
+        file,
+        examples: train.len(),
+        held,
+        accuracy: 0.0,
+    };
     if held > 0 {
         let test: Vec<_> = test.iter().filter_map(rec).collect();
         got.accuracy = speech::score(&got.file, &test, o.text_context - 3, watch)?;

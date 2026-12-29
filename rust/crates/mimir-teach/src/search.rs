@@ -72,11 +72,19 @@ pub fn teach(cells: &Cells, rerank: bool, watch: &dyn Watch) -> Result<Taught> {
     let mut ex = examples(cells)?;
     let mut r = Rand::new(Pcg::new(SEED, 0));
     r.shuffle(&mut ex);
-    let held = if ex.len() >= 40 { (ex.len() / 10).min(MAX_HELD) } else { 0 };
+    let held = if ex.len() >= 40 {
+        (ex.len() / 10).min(MAX_HELD)
+    } else {
+        0
+    };
     let (test, learn) = ex.split_at(held);
     let o = Options {
         rerank,
-        shape: if learn.len() >= LARGE { BertConfig::MINI } else { BertConfig::TINY },
+        shape: if learn.len() >= LARGE {
+            BertConfig::MINI
+        } else {
+            BertConfig::TINY
+        },
         epochs: (3_000 / (learn.len() / BATCH).max(1)).clamp(5, 40),
     };
     let texts: Vec<&str> = ex.iter().map(|e| e.passage.as_str()).collect();
@@ -85,7 +93,12 @@ pub fn teach(cells: &Cells, rerank: bool, watch: &dyn Watch) -> Result<Taught> {
         Error::Stopped => Error::Stopped,
         e => Error::Table(e.to_string()),
     })?;
-    let mut got = Taught { file, examples: learn.len(), held, accuracy: 0.0 };
+    let mut got = Taught {
+        file,
+        examples: learn.len(),
+        held,
+        accuracy: 0.0,
+    };
     if held > 0 {
         got.accuracy = score(&got.file, test, &ex, rerank, &mut r)?;
     }
@@ -98,12 +111,16 @@ fn examples(cells: &Cells) -> Result<Vec<Example>> {
     let Some(p) = cells.find(&cells.target) else {
         return table("pick the column of passages, like answers or articles".into());
     };
-    let text = |(j, h): &(usize, &String)| *j != p && cells.kinds.get(*h).is_some_and(|k| k == "text");
+    let text =
+        |(j, h): &(usize, &String)| *j != p && cells.kinds.get(*h).is_some_and(|k| k == "text");
     let q = cells.header.iter().enumerate().find(text).map(|(j, _)| j);
     let mut out = match q {
         None => {
             let passages = cells.rows.iter().filter_map(|r| r.get(p));
-            let passages: Vec<&str> = passages.filter(|s| !s.trim().is_empty()).map(String::as_str).collect();
+            let passages: Vec<&str> = passages
+                .filter(|s| !s.trim().is_empty())
+                .map(String::as_str)
+                .collect();
             self_examples(&passages, SEED)
         }
         Some(q) => asked(cells, q, p),
@@ -136,7 +153,10 @@ fn asked(cells: &Cells, q: usize, p: usize) -> Vec<Example> {
         if query.is_empty() || passage.is_empty() || !seen.insert((query, passage)) {
             continue;
         }
-        out.push(Example { query: query.to_owned(), passage: passage.to_owned() });
+        out.push(Example {
+            query: query.to_owned(),
+            passage: passage.to_owned(),
+        });
     }
     out
 }
@@ -157,7 +177,10 @@ fn self_examples(passages: &[&str], seed: u64) -> Vec<Example> {
         let (before, rest) = words.split_at(at);
         let (run, after) = rest.split_at(n);
         let passage: Vec<&str> = before.iter().chain(after).copied().collect();
-        out.push(Example { query: run.join(" "), passage: passage.join(" ") });
+        out.push(Example {
+            query: run.join(" "),
+            passage: passage.join(" "),
+        });
     }
     out
 }
@@ -171,7 +194,12 @@ struct Options {
 
 /// Teaches a BERT from the examples, with a vocabulary learned from them
 /// and from texts too, and returns its file (Go's `embed.Teach`).
-fn teach_bert(examples: &[Example], texts: &[&str], o: &Options, watch: &dyn Watch) -> Result<Vec<u8>> {
+fn teach_bert(
+    examples: &[Example],
+    texts: &[&str],
+    o: &Options,
+    watch: &dyn Watch,
+) -> Result<Vec<u8>> {
     let ex: Vec<&Example> = examples
         .iter()
         .filter(|e| !e.query.trim().is_empty() && !e.passage.trim().is_empty())
@@ -189,7 +217,10 @@ fn teach_bert(examples: &[Example], texts: &[&str], o: &Options, watch: &dyn Wat
     let tok = Tokenizer::new(&build_vocab(&corpus, VOCAB)?);
     let mut tape = Tape::new();
     let mut net = Bert::new(&mut tape, o, tok.vocab().len(), tok.pad_id())?;
-    let mut t = Teacher { tok: &tok, rng: Rand::new(Pcg::new(SEED, 0x5eed)) };
+    let mut t = Teacher {
+        tok: &tok,
+        rng: Rand::new(Pcg::new(SEED, 0x5eed)),
+    };
     let mut opt = Optimizer::adamw(LEARNING_RATE).clip_grad_norm(1.0);
     for epoch in 0..o.epochs {
         let order = t.rng.perm(ex.len());
@@ -286,7 +317,9 @@ impl Teacher<'_> {
         let n = rows.len();
         let mut w = vec![0.0; n * s];
         for (r, w) in rows.iter().zip(w.chunks_mut(s)) {
-            w.iter_mut().take(r.len()).for_each(|v| *v = 1.0 / r.len() as f32);
+            w.iter_mut()
+                .take(r.len())
+                .for_each(|v| *v = 1.0 / r.len() as f32);
         }
         let z = net.encode(tape, &ids, n)?;
         let w = tape.input_slice(&[n, s, 1], &w)?;
@@ -317,7 +350,13 @@ impl Teacher<'_> {
     /// A re-ranker's loss: each question with its passage and with
     /// passages of others drawn at random, the softmax over them and each
     /// pair's own sigmoid.
-    fn rank_loss(&mut self, tape: &mut Tape<f32>, net: &mut Bert, part: &[&Example], all: &[&Example]) -> Result<Var> {
+    fn rank_loss(
+        &mut self,
+        tape: &mut Tape<f32>,
+        net: &mut Bert,
+        part: &[&Example],
+        all: &[&Example],
+    ) -> Result<Var> {
         let k = NEGATIVES + 1;
         let mut rows = Vec::with_capacity(part.len() * k);
         let mut labels = Vec::with_capacity(part.len() * k);
@@ -344,7 +383,9 @@ impl Teacher<'_> {
     /// this one.
     fn other_passage<'e>(&mut self, all: &[&'e Example], passage: &str) -> &'e str {
         for _ in 0..8 {
-            let other = all.get(self.rng.int_n(all.len())).map(|e| e.passage.as_str());
+            let other = all
+                .get(self.rng.int_n(all.len()))
+                .map(|e| e.passage.as_str());
             if let Some(other) = other.filter(|o| *o != passage) {
                 return other;
             }
@@ -375,7 +416,8 @@ impl Bert {
         let mut table = |tape: &mut Tape<f32>, n: usize| -> Result<Var> {
             Ok(tape.param(Tensor::from_vec(&[n, d], normal(&mut draw, 0.02, n * d))?)?)
         };
-        let (words, positions, types) = (table(tape, vocab)?, table(tape, CONTEXT)?, table(tape, 1)?);
+        let (words, positions, types) =
+            (table(tape, vocab)?, table(tape, CONTEXT)?, table(tape, 1)?);
         let norm = LayerNorm::new(tape, d)?.eps(EPS);
         let mut rng = Rng::seed_from_u64(SEED);
         let layers = (0..o.shape.depth)
@@ -385,11 +427,23 @@ impl Bert {
             })
             .collect::<Result<Vec<_>>>()?;
         let score = if o.rerank {
-            Some((Linear::new(tape, d, d, &mut rng)?, Linear::new(tape, d, 1, &mut rng)?))
+            Some((
+                Linear::new(tape, d, d, &mut rng)?,
+                Linear::new(tape, d, 1, &mut rng)?,
+            ))
         } else {
             None
         };
-        Ok(Bert { words, positions, types, norm, layers, score, shape: o.shape, pad })
+        Ok(Bert {
+            words,
+            positions,
+            types,
+            norm,
+            layers,
+            score,
+            shape: o.shape,
+            pad,
+        })
     }
 
     /// Each token's features, [n, s, d], of n rows of ids; padding is
@@ -439,9 +493,24 @@ impl Bert {
         let mut out = Named::default();
         let e = "embeddings";
         let vocab = tape.value(self.words)?.dims().first().copied().unwrap_or(0);
-        out.add(&format!("{e}.word_embeddings.weight"), tape, self.words, &[vocab, d])?;
-        out.add(&format!("{e}.position_embeddings.weight"), tape, self.positions, &[CONTEXT, d])?;
-        out.add(&format!("{e}.token_type_embeddings.weight"), tape, self.types, &[1, d])?;
+        out.add(
+            &format!("{e}.word_embeddings.weight"),
+            tape,
+            self.words,
+            &[vocab, d],
+        )?;
+        out.add(
+            &format!("{e}.position_embeddings.weight"),
+            tape,
+            self.positions,
+            &[CONTEXT, d],
+        )?;
+        out.add(
+            &format!("{e}.token_type_embeddings.weight"),
+            tape,
+            self.types,
+            &[1, d],
+        )?;
         out.norm(&format!("{e}.LayerNorm"), tape, &self.norm)?;
         for (i, l) in self.layers.iter().enumerate() {
             let p = format!("encoder.layer.{i}.");
@@ -477,7 +546,10 @@ fn metadata(o: &Options, tokens: &[String]) -> Metadata {
         .insert("bert.feed_forward_length", int(c.hidden))
         .insert("bert.context_length", int(CONTEXT))
         .insert("bert.token_type_count", Value::Int(1))
-        .insert("bert.pooling_type", Value::Int(if o.rerank { RANK } else { MEAN }))
+        .insert(
+            "bert.pooling_type",
+            Value::Int(if o.rerank { RANK } else { MEAN }),
+        )
         .insert("bert.attention.layer_norm_epsilon", Value::Float(EPS))
         .insert("tokenizer.ggml.model", Value::String("bert".into()))
         .insert("tokenizer.ggml.tokens", Value::Strings(tokens.to_vec()))
@@ -488,7 +560,13 @@ fn metadata(o: &Options, tokens: &[String]) -> Metadata {
 /// The share of the examples kept aside that the model taught gets right:
 /// a search finds the question's own passage first of up to
 /// [`MAX_SCORED`]; a re-ranker puts it first of 10, drawn by r.
-fn score(file: &[u8], test: &[Example], all: &[Example], rerank: bool, r: &mut Rand) -> Result<f64> {
+fn score(
+    file: &[u8],
+    test: &[Example],
+    all: &[Example],
+    rerank: bool,
+    r: &mut Rand,
+) -> Result<f64> {
     let mut m = Encoder::from_map(Map::from_bytes(file)?)?;
     let mut seen = HashSet::new();
     let mut passages: Vec<&str> = Vec::new();
@@ -550,13 +628,18 @@ mod tests {
 
     /// The examples Go's test teaches from too.
     fn colours() -> (Vec<Example>, Vec<String>) {
-        let colours = ["red", "blue", "green", "yellow", "black", "white", "pink", "grey", "brown", "orange"];
+        let colours = [
+            "red", "blue", "green", "yellow", "black", "white", "pink", "grey", "brown", "orange",
+        ];
         let ex: Vec<Example> = colours
             .iter()
             .enumerate()
             .map(|(i, c)| Example {
                 query: format!("Where is the {c} thing?"),
-                passage: format!("Item {i} is a {c} thing, kept on shelf {} of the store.", i % 4),
+                passage: format!(
+                    "Item {i} is a {c} thing, kept on shelf {} of the store.",
+                    i % 4
+                ),
             })
             .collect();
         let passages = ex.iter().map(|e| e.passage.clone()).collect();
@@ -568,8 +651,18 @@ mod tests {
         let (ex, passages) = colours();
         let texts: Vec<&str> = passages.iter().map(String::as_str).collect();
         for (rerank, which) in [(false, "embed"), (true, "rerank")] {
-            let shape = BertConfig { dim: 32, depth: 1, heads: 2, hidden: 64, ..BertConfig::TINY };
-            let o = Options { rerank, shape, epochs: 1 };
+            let shape = BertConfig {
+                dim: 32,
+                depth: 1,
+                heads: 2,
+                hidden: 64,
+                ..BertConfig::TINY
+            };
+            let o = Options {
+                rerank,
+                shape,
+                epochs: 1,
+            };
             let file = teach_bert(&ex, &texts, &o, &Unwatched).unwrap();
             same_as_go(&file, which);
             let mut r = Rand::new(Pcg::new(SEED, 0));

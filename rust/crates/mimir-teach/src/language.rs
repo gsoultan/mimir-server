@@ -464,12 +464,15 @@ fn weights(tape: &Tape<f32>, llm: &Llm, s: &Shape) -> Result<Named> {
 /// the forward pass that a GGUF model gets when it is converted, so it
 /// runs and fine-tunes as one does (Go's `convert.Language`).
 fn whole_model(tensors: Named, metadata: Metadata) -> Result<Vec<u8>> {
-    let tensors = tensors.0.into_iter().map(|(name, shape, data)| SourceTensor {
-        name,
-        dtype: DType::F32,
-        shape,
-        data: Cow::Owned(data),
-    });
+    let tensors = tensors
+        .0
+        .into_iter()
+        .map(|(name, shape, data)| SourceTensor {
+            name,
+            dtype: DType::F32,
+            shape,
+            data: Cow::Owned(data),
+        });
     let mut source = Source {
         format: Format::Gguf,
         tensors: tensors.collect(),
