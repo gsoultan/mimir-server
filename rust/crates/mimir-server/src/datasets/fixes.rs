@@ -20,6 +20,7 @@ use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
+use super::archives::is_archive;
 use super::archs;
 use super::cleanup::{self, Fix, Match};
 use super::gotime;
@@ -157,6 +158,16 @@ impl Datasets {
         self.dataset_dir().join(format!("{id}.csv"))
     }
 
+    /// Go's `datasetFile`: where `d`'s examples are kept, a table's CSV or
+    /// a ZIP.
+    pub(super) fn file_path(&self, d: &tables::Dataset) -> PathBuf {
+        if is_archive(d.kind) {
+            self.dataset_dir().join(format!("{}.zip", d.id))
+        } else {
+            self.table_path(&d.id)
+        }
+    }
+
     /// Go's `ReadRawDataset`: a table's rows before its fixes, when it has
     /// fixes and they are kept, else its file.
     async fn read_raw(&self, d: &tables::Dataset) -> std::io::Result<Vec<u8>> {
@@ -190,7 +201,7 @@ impl Datasets {
         .await
     }
 
-    /// Go's `RenewDataset` for a table: file stored as its rows, and d's
+    /// Go's `RenewDataset`: file stored as `d`'s examples, and `d`'s
     /// description, fixes and size kept with it.
     pub(super) async fn renew(
         &self,
@@ -199,7 +210,7 @@ impl Datasets {
         file: Vec<u8>,
     ) -> Result<()> {
         d.size_bytes = i64::try_from(file.len()).unwrap_or(i64::MAX);
-        let path = self.table_path(&d.id);
+        let path = self.file_path(d);
         files::aside(move || write_file_atomic(&path, &file))
             .await
             .map_err(|e| internal("write dataset", e))?;

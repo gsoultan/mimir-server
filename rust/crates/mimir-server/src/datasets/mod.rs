@@ -7,6 +7,7 @@
 //! Datasets: the examples models learn from (internal/api's training.go,
 //! the dataset half).
 
+pub mod archives;
 pub mod archs;
 pub mod check;
 mod create;

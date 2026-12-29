@@ -29,10 +29,10 @@ use super::store::{self, CaseWrite, VersionDelete};
 use crate::accounts::service::{actor, clean_name, timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal};
 use crate::csv;
+use crate::datasets::archives::rows_in;
 use crate::datasets::archs::{PHOTO_TABLE, TABLE};
 use crate::db::Database;
 use crate::files;
-use crate::front::pass_to_go;
 use crate::text::go_quote;
 
 kakarot::grpc_service!(pub ModelService = "mimir.v1.ModelService");
@@ -417,8 +417,7 @@ impl Models {
     }
 
     /// Go's `GetModelExample`: one row of the examples the model learned
-    /// from, by the columns it asks for. A photo table's is read by the Go
-    /// server, which opens its archive.
+    /// from, by the columns it asks for.
     async fn get_model_example(
         &self,
         ctx: Ctx,
@@ -434,12 +433,7 @@ impl Models {
         let Ok(b) = files::dataset(&self.data, &d.id).await else {
             return Ok(res);
         };
-        if d.kind == PHOTO_TABLE {
-            return Err(pass_to_go(
-                &ctx,
-                "A photo table's examples aren't read here yet.",
-            ));
-        }
+        let b = rows_in(d.kind, b).await?;
         let target = d.target.clone();
         let (header, row) =
             files::work(b.len(), move || random_row(&b, &target, &mut Pick::new())).await;
@@ -1305,12 +1299,6 @@ pub fn paths(svc: &grpcx::Service<ModelService>) -> Vec<String> {
         .into_iter()
         .map(|m| format!("/{}/{m}", ModelService::NAME))
         .collect()
-}
-
-/// The methods served here for some requests only (see
-/// [`crate::front::Front::partly`]).
-pub fn partly() -> Vec<String> {
-    vec![format!("/{}/GetModelExample", ModelService::NAME)]
 }
 
 pub(crate) fn endpoint<Req, Resp, F>(s: &Rc<Models>, f: F) -> Endpoint<Req, Resp>

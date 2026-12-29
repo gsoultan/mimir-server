@@ -413,7 +413,6 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     .partly(settings::service::partly())
     .partly(documents::service::partly())
     .partly(benchmarks::service::partly())
-    .partly(models::service::partly())
     .partly(visits::service::partly())
     .partly(templates::service::partly())
     .partly(solutions::service::partly())
