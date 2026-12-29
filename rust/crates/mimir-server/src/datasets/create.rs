@@ -16,7 +16,6 @@ use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
 use mimir_training::archive::MAX_ARCHIVE_BYTES;
-use serde_json::json;
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
