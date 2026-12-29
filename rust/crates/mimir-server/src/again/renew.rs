@@ -117,14 +117,13 @@ impl Again {
         let team = m.team_id.as_deref().unwrap_or_default();
         emit_in(&db, team, "training.queued", job_event(&j, &d.name)).await;
         let mut job = job_proto(&j, &d.name);
-        job.file = Some(file_proto(&f, None, &m.version_id)).into();
+        job.file = Some(file_proto(&f, None, &m.version_id));
         Ok(pb::RenewExamplesResponse {
             check: Some(check),
             job: Some(job),
             after_running: waiting.running,
             replaced_waiting: waiting.replaced,
             own_copy,
-            ..pb::RenewExamplesResponse::default()
         })
     }
 

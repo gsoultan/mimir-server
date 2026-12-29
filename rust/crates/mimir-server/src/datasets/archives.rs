@@ -303,12 +303,10 @@ fn check_folders(
             name: name.clone(),
             photos: n,
             expected: t.is_some_and(|t| t.folders.iter().any(|f| f.name == *name)),
-            ..pb::FolderCheck::default()
         });
         c.0.answers.push(pb::AnswerCount {
             value: name.clone(),
             count: n,
-            ..pb::AnswerCount::default()
         });
     }
     let mut names = folders.keys();

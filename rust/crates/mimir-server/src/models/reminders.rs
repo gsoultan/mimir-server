@@ -21,6 +21,7 @@ use super::store;
 use crate::auth::internal;
 use crate::background::{Every, Stop};
 use crate::db::Database;
+use crate::log;
 
 /// How often the models are looked at.
 pub const EVERY: Duration = Duration::from_secs(15 * 60);
@@ -31,7 +32,7 @@ pub async fn run(db: Database, stop: Stop, every: Duration) {
     loop {
         match stop.or(look(&db)).await {
             Some(Ok(())) => {}
-            Some(Err(e)) => eprintln!("file reminders: {}", e.message),
+            Some(Err(e)) => log::error("file reminders", &[("error", e.message.as_str().into())]),
             None => return,
         }
         if !every.beat(&stop).await {
@@ -50,7 +51,13 @@ async fn look(db: &Database) -> Result<(), Error> {
 pub async fn remind(db: &AsyncPgDb, now: DateTime<Utc>) -> Result<(), Error> {
     for m in store::renewing(db).await? {
         if let Err(e) = remind_of(db, &m, now).await {
-            eprintln!("file reminders: model {}: {}", m.id, e.message);
+            log::error(
+                "file reminders: claim",
+                &[
+                    ("model_id", (&m.id).into()),
+                    ("error", e.message.as_str().into()),
+                ],
+            );
         }
     }
     Ok(())

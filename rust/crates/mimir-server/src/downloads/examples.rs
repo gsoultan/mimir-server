@@ -86,7 +86,7 @@ pub async fn take(
         model_id: id.to_owned(),
         file,
         file_name: if name.is_empty() { file_name } else { name },
-        r#use: r#use,
+        r#use,
         check_only: matches!(said.get("check").as_str(), "true" | "1"),
         ..pb::RenewExamplesRequest::default()
     };

@@ -136,7 +136,6 @@ impl Again {
         Ok(pb::TeachAgainResponse {
             job_id: j.id,
             rows: d.rows,
-            ..pb::TeachAgainResponse::default()
         })
     }
 
@@ -219,7 +218,6 @@ impl Again {
             after_running: renewed.after_running,
             own_copy: renewed.own_copy,
             job: renewed.job,
-            ..pb::TeachCheckedAnswersResponse::default()
         })
     }
 
