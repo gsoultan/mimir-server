@@ -152,6 +152,11 @@ fn unsupported(setting: impl std::fmt::Display, instead: &str) -> String {
 /// The settings a connection string spells out, and the environment's for
 /// those it leaves out.
 pub(super) fn settings(text: &str) -> Result<Settings, String> {
+    settings_in(text, |name| std::env::var(name).ok())
+}
+
+/// The same with an environment of the caller's.
+fn settings_in(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
     let url = text.starts_with("postgres://") || text.starts_with("postgresql://");
     let mut all = if url {
         from_url(text).ok_or_else(|| "invalid connection string".to_owned())?
@@ -160,7 +165,7 @@ pub(super) fn settings(text: &str) -> Result<Settings, String> {
     };
     for (name, key) in ENVIRONMENT {
         if !all.contains_key(*key) {
-            if let Ok(v) = std::env::var(name) {
+            if let Some(v) = env(name) {
                 all.insert((*key).to_owned(), v);
             }
         }
@@ -365,14 +370,17 @@ struct Reader<'a> {
 
 /// dbio's settings for a connection string.
 pub(super) fn config(dsn: &str) -> Result<Config, String> {
-    let all = settings(dsn)?;
+    config_of(&settings(dsn)?)
+}
+
+fn config_of(all: &Settings) -> Result<Config, String> {
     for (key, instead) in REFUSED {
         if all.get(*key).is_some_and(|v| !v.is_empty()) {
             return Err(unsupported(key, instead));
         }
     }
     let mut r = Reader {
-        all: &all,
+        all,
         cfg: Config::new(),
     };
     r.login()?;
@@ -723,6 +731,27 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
+    /// What the string alone says, whatever the environment of the tests.
+    fn alone(dsn: &str) -> Result<Settings, String> {
+        settings_in(dsn, |_| None)
+    }
+
+    fn config(dsn: &str) -> Result<Config, String> {
+        config_of(&alone(dsn)?)
+    }
+
+    #[test]
+    fn the_environment_fills_in_what_is_left_out() {
+        let env = |name: &str| match name {
+            "PGHOST" => Some("db".to_owned()),
+            "PGUSER" => Some("eva".to_owned()),
+            _ => None,
+        };
+        let all = settings_in("host=a dbname=shop", env).unwrap();
+        assert_eq!(all["host"], "a");
+        assert_eq!(login(&all).unwrap(), ("eva".into(), "shop".into()));
+    }
+
     /// testdata/dsns.json holds what caduceus reads in connection strings,
     /// or why it refuses them.
     #[test]
@@ -737,7 +766,7 @@ mod tests {
                 continue;
             }
             got.unwrap();
-            let read = settings(dsn).unwrap();
+            let read = alone(dsn).unwrap();
             let ends = ends(&read).unwrap();
             let ends: Vec<_> = ends
                 .iter()

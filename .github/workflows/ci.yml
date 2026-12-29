@@ -90,7 +90,7 @@ jobs:
           createdb mimir_test
           openssl rand -base64 32 > "$RUNNER_TEMP/secret.key"
           cargo run --locked -p mimir-server -- migrate -database-url "$MIMIR_TEST_DATABASE_URL" -secret-key-file "$RUNNER_TEMP/secret.key"
-          cargo test --locked
+          cargo test --locked --no-fail-fast
       - name: Models in a browser's runtime
         run: |
           cargo build --locked -p mimir-wasm --target wasm32-unknown-unknown
