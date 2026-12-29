@@ -75,10 +75,14 @@ pub(super) struct Settings {
     pub cols: f64,
     /// Part the rows held back by.
     pub seed: u64,
+    /// The most trees, and how many may go by without the held-back rows
+    /// improving.
+    pub trees: usize,
+    pub patience: usize,
 }
 
 /// This server's own way of boosting.
-const OURS: Settings = Settings {
+pub(super) const OURS: Settings = Settings {
     rate: 0.05,
     depth: 6,
     leaf: 5.0,
@@ -86,6 +90,17 @@ const OURS: Settings = Settings {
     rows: 1.0,
     cols: 1.0,
     seed: 7,
+    trees: MOST_TREES,
+    patience: PATIENCE,
+};
+
+/// Shallow trees, for outcomes as noisy as whether a deal closes: deep ones
+/// learn the noise first (Go's `boostOn`).
+pub(super) const SHALLOW: Settings = Settings {
+    leaf: 20.0,
+    depth: 4,
+    patience: 200,
+    ..OURS
 };
 
 /// XGBoost's.
@@ -158,7 +173,7 @@ macro_rules! set_up {
             m = m.monotone(&$b.ways);
         }
         if $b.held.is_some() {
-            m = m.early_stopping(PATIENCE);
+            m = m.early_stopping(s.patience);
         }
         m
     }};
@@ -190,15 +205,27 @@ pub(super) fn boosted(
     w: &dyn Watch,
     s: Settings,
 ) -> Result<Made> {
+    boosted_on(d, task, of, w, s, Loss::SquaredError)
+}
+
+/// The same, for a number whose errors are weighed by loss.
+pub(super) fn boosted_on(
+    d: &Data,
+    task: Task,
+    of: &Inputs<'_>,
+    w: &dyn Watch,
+    s: Settings,
+    loss: Loss,
+) -> Result<Made> {
     go_on(w)?;
     let b = Boost::new(d, task, of, s)?;
     let made = match task {
         Task::Regression => {
-            let m = set_up!(GradientBoostingRegressor::new(MOST_TREES), b);
+            let m = set_up!(GradientBoostingRegressor::new(s.trees), b).loss(loss);
             keep(&fit!(m, b, of, values))
         }
         Task::Classification(k) => {
-            let m = set_up!(GradientBoostingClassifier::new(MOST_TREES), b).n_classes(k.max(2));
+            let m = set_up!(GradientBoostingClassifier::new(s.trees), b).n_classes(k.max(2));
             keep(&fit!(m, b, of, labels))
         }
     }?;
@@ -237,13 +264,7 @@ fn counts(d: &Data, _: Task, of: &Inputs<'_>, w: &dyn Watch) -> Result<Made> {
     } else {
         Loss::Tweedie(COUNT_POWER)
     };
-    go_on(w)?;
-    let b = Boost::new(d, Task::Regression, of, OURS)?;
-    let m = set_up!(GradientBoostingRegressor::new(MOST_TREES), b).loss(loss);
-    let made = keep(&fit!(m, b, of, values))?;
-    go_on(w)?;
-    w.progress(1, 1);
-    Ok(made)
+    boosted_on(d, Task::Regression, of, w, OURS, loss)
 }
 
 /// The fewest rows a leaf of a forest's tree may hold: 2, until there are

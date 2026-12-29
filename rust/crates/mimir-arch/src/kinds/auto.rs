@@ -365,6 +365,7 @@ impl Candidate {
                     rows: self.get("Subsample", 1.0),
                     cols: self.get("ColSample", 1.0),
                     seed: SEED + 7,
+                    ..trees::OURS
                 };
                 trees::boosted(d, task, &of, w, s)
             }

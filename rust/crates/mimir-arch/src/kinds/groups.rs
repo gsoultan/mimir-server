@@ -18,6 +18,7 @@ use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::schema::{self, Column, CATEGORY, TEXT, YES_NO};
 use serde::{Deserialize, Serialize};
 
+use super::cells::table_error;
 use super::fitted::{keep, table, Scaler};
 use crate::error::{Error, Result};
 use crate::learner::{go_on, matrix, Cells, How, Learned, Learner, Watch};
@@ -39,10 +40,6 @@ const SCORED_ROWS: usize = 5000;
 const LOCAL_ROWS: usize = 5000;
 /// How many trees an isolation forest has.
 const ISOLATION_TREES: usize = 200;
-
-fn table_error<T>(m: impl Into<String>) -> Result<T> {
-    Err(Error::Table(m.into()))
-}
 
 /// The shape of a grouping, as the file notes it.
 #[derive(Serialize, Deserialize)]

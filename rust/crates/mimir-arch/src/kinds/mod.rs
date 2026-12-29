@@ -7,6 +7,7 @@
 //! How each kind of model is taught and opened, a file for each family.
 
 pub mod auto;
+mod cells;
 pub mod fitted;
 pub mod groups;
 pub mod network;
