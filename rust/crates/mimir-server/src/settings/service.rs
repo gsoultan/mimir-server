@@ -9,8 +9,9 @@
 //! them, and `SignInService` (see [`super::signin`]).
 //!
 //! Here: `UpdateAlerts`, `SendTestAlert`, `UpdateRetention`, `GetCompanyDaysOff`,
-//! `UpdateCompanyDaysOff`, `GetSetupState`, `CheckDatabase` and, once the
-//! server has its owner, `Setup`. The rest of `SettingsService` is beside
+//! `UpdateCompanyDaysOff`, `GetSetupState`, `CheckDatabase` and `Setup`
+//! (behind a Go server, which holds the setup token, it makes the first
+//! owner). The rest of `SettingsService` is beside
 //! what it is about: the update calls in [`super::updates`], `GetAbout` in
 //! [`super::about`], `GetDatabaseInfo` in [`super::database`], `GetSettings`
 //! and `UpdateTraining` in [`crate::training::settings`], `UpdateLimits` and
@@ -61,12 +62,11 @@ pub struct Settings {
     pub(super) secrets: Option<SecretBox>,
     /// The saved connections, for the company's days off read by a query.
     conns: Connections,
-    /// What makes the first owner, on a server that stands alone.
-    first: Option<(Accounts, Opening)>,
+    /// What makes the first owner, on a server that stands alone; none
+    /// when there is a Go server behind this one, which makes it.
+    alone: Option<(Accounts, Opening)>,
     /// The sign-in providers, as this core knows them.
     pub(crate) sso: Client,
-    /// Whether there is no Go server behind this one.
-    alone: bool,
     /// The server's own updates, on one that stands alone.
     pub(super) upkeep: Option<Arc<Upkeep>>,
     /// The connected workers' versions, for `GetAbout`.
@@ -90,10 +90,9 @@ impl Settings {
             record,
             secrets,
             conns,
-            first: None,
+            alone: None,
             sso: Client::new(),
             notifier,
-            alone: false,
             upkeep: None,
             workers: None,
         }
@@ -105,11 +104,6 @@ impl Settings {
         Settings { upkeep, ..self }
     }
 
-    /// The same calls, with no Go server behind them when `alone`.
-    pub fn alone(self, alone: bool) -> Settings {
-        Settings { alone, ..self }
-    }
-
     /// Who knows the connected workers' versions.
     pub fn worker_versions(self, workers: WorkerVersions) -> Settings {
         Settings {
@@ -118,11 +112,12 @@ impl Settings {
         }
     }
 
-    /// The same calls on a server that makes its own first owner, for
-    /// whoever knows the token `opening` holds.
-    pub fn first_owner(self, accounts: Accounts, opening: Opening) -> Settings {
+    /// The same calls with no Go server behind them, so that every one is
+    /// answered here. The first owner is made for whoever knows the token
+    /// `opening` holds.
+    pub fn alone(self, accounts: Accounts, opening: Opening) -> Settings {
         Settings {
-            first: Some((accounts, opening)),
+            alone: Some((accounts, opening)),
             ..self
         }
     }
@@ -309,19 +304,24 @@ impl Settings {
         })
     }
 
-    /// Go's `GetSetupState`. A server with no database yet is the Go
-    /// server's first-run setup's to answer.
+    /// Passes the calls about first-run setup to the Go server while there
+    /// is no database yet. Alone, such a server never gets this far:
+    /// [`crate::start::setup_server`] answers until it has one.
+    fn has_database(&self, ctx: &Ctx) -> Result<()> {
+        if self.alone.is_some() || self.db.configured() {
+            return Ok(());
+        }
+        let why = "A server without a database is set up by the Go server.";
+        Err(pass_to_go(ctx, why))
+    }
+
+    /// Go's `GetSetupState`.
     async fn get_setup_state(
         &self,
         ctx: Ctx,
         _req: pb::GetSetupStateRequest,
     ) -> Result<pb::GetSetupStateResponse> {
-        if !self.db.configured() {
-            return Err(pass_to_go(
-                &ctx,
-                "A server without a database is set up by the Go server.",
-            ));
-        }
+        self.has_database(&ctx)?;
         let db = self.db().await?;
         let n = store::count_users(&db).await?;
         let mut res = pb::GetSetupStateResponse {
@@ -340,12 +340,7 @@ impl Settings {
         ctx: Ctx,
         _req: pb::CheckDatabaseRequest,
     ) -> Result<pb::CheckDatabaseResponse> {
-        if !self.db.configured() {
-            return Err(pass_to_go(
-                &ctx,
-                "A server without a database is set up by the Go server.",
-            ));
-        }
+        self.has_database(&ctx)?;
         Err(Error::new(
             auth::failed_precondition(),
             "This server already has its database.",
@@ -357,12 +352,7 @@ impl Settings {
     /// when it stands alone, else the Go server, which the call is passed
     /// to.
     async fn setup(&self, ctx: Ctx, req: pb::SetupRequest) -> Result<pb::SetupResponse> {
-        if !self.db.configured() {
-            return Err(pass_to_go(
-                &ctx,
-                "A server without a database is set up by the Go server.",
-            ));
-        }
+        self.has_database(&ctx)?;
         let db = self.db().await?;
         if store::count_users(&db).await? > 0 {
             return Err(Error::new(
@@ -371,7 +361,7 @@ impl Settings {
             ));
         }
         drop(db);
-        match &self.first {
+        match &self.alone {
             Some((accounts, opening)) => owner::make(accounts, opening, &ctx, req).await,
             None => Err(pass_to_go(
                 &ctx,
@@ -390,7 +380,7 @@ impl Settings {
         match company::read(&self.db, self.secrets.as_ref(), c).await {
             Ok(days) => Ok((days, String::new())),
             Err(Unread::Why(why)) => Ok((Vec::new(), why)),
-            Err(Unread::NotHere(why)) if self.alone => Ok((Vec::new(), why)),
+            Err(Unread::NotHere(why)) if self.alone.is_some() => Ok((Vec::new(), why)),
             Err(Unread::NotHere(why)) => Err(pass_to_go(ctx, &why)),
             Err(Unread::Failed(e)) => Err(e),
         }

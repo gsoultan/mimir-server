@@ -375,16 +375,19 @@ impl Core {
                 .map(|w| w.hello.version.clone())
                 .collect()
         };
-        Settings::new(
+        let settings = Settings::new(
             self.db.clone(),
             self.record.clone(),
             s.secrets.clone(),
             s.data.clone(),
         )
-        .first_owner(self.accounts.clone(), s.opening.clone())
-        .alone(s.alone())
         .upkeep(s.upkeep.clone())
-        .worker_versions(Rc::new(versions))
+        .worker_versions(Rc::new(versions));
+        if s.alone() {
+            settings.alone(self.accounts.clone(), s.opening.clone())
+        } else {
+            settings
+        }
     }
 
     fn scrape(&self) -> Option<Scrape> {
