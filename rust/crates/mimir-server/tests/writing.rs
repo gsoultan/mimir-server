@@ -373,6 +373,7 @@ fn other_parts_ask_models_by_the_name_apps_send() {
         }
 
         let r = asks.rerank_model(p, "ranker").await.unwrap();
+        assert_eq!(r.row.id, ranker.id);
         let ranks = asks.rank(Asker::Server, &r, "Who?", texts()).await.unwrap();
         assert!(ranks.len() == 2 && ranks.iter().all(|v| (0.0..=1.0).contains(v)));
         let none = asks.rank(Asker::Server, &r, "Who?", Vec::new()).await;

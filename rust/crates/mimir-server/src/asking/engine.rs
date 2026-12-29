@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use kinetio::future::{select, Either};
 use kinetio::sync::oneshot;
 use kinetio::time::sleep_until;
+use mimir_arch::registry::output;
 use mimir_cluster::{Pool, Question};
 use mimir_runtime::{Answer, Cache, Cancel, Reply};
 
@@ -63,6 +64,9 @@ impl Options {
     }
 }
 
+/// Those who wait for one load to end.
+type Waiting = Vec<oneshot::Sender<()>>;
+
 struct Inner {
     data: String,
     local: bool,
@@ -71,7 +75,7 @@ struct Inner {
     pool: Option<Pool>,
     /// The loads going on, by model and weights: whoever needs one waits
     /// for it without a thread of its own.
-    loading: Mutex<HashMap<(String, String), Vec<oneshot::Sender<()>>>>,
+    loading: Mutex<HashMap<(String, String), Waiting>>,
     pullers: Pullers,
 }
 
@@ -290,6 +294,11 @@ impl Engine {
     /// Loads the model into this process on a thread that may block. Those
     /// who need the same one meanwhile wait for the same load.
     pub async fn load(&self, m: &Ready, cancel: &Cancel) -> Result<(), Fault> {
+        if m.kind.answers == output::DETAILS {
+            // It isn't run from the cache; the log says if it can't be read.
+            let _ = self.puller(m).await;
+            return Ok(());
+        }
         let key = (m.key.clone(), m.weights.clone());
         if let Some(ended) = self.going(&key) {
             // What the load came to, the next ask finds out.
