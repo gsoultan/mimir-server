@@ -10,12 +10,11 @@
 
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use kakarot::grpcx;
 use kakarot::{Code, Ctx, Error, Result};
-use kinetio::sync::mpsc;
 use kinetio_http::Shutdown;
 use mimir_api::mimir::v1 as pb;
 
@@ -23,6 +22,7 @@ use super::service::{caller, endpoint, Settings};
 use super::store;
 use crate::accounts::service::{timestamp, SettingsService};
 use crate::auth;
+use crate::background::Kick;
 use crate::log;
 use crate::start::boot::Ready;
 use crate::update::version::bare;
@@ -58,33 +58,9 @@ pub struct Upkeep {
     updater: Option<Arc<Updater>>,
     auto: AtomicBool,
     /// Asks [`Settings::run_updates`] to look now.
-    kick: mpsc::Sender<()>,
-    kicked: Mutex<Option<mpsc::Receiver<()>>>,
+    kick: Kick,
     /// Set when the server is to start again on a new version.
     restart: Arc<AtomicBool>,
-}
-
-/// The kicks while one loop hears them. Another can after it ended, even by
-/// a panic.
-struct Kicked<'a> {
-    upkeep: &'a Upkeep,
-    /// None when another loop has them.
-    kicks: Option<mpsc::Receiver<()>>,
-}
-
-impl Kicked<'_> {
-    fn taken(upkeep: &Upkeep) -> Kicked<'_> {
-        let kicks = upkeep.kicked().take();
-        Kicked { upkeep, kicks }
-    }
-}
-
-impl Drop for Kicked<'_> {
-    fn drop(&mut self) {
-        if let Some(kicks) = self.kicks.take() {
-            *self.upkeep.kicked() = Some(kicks);
-        }
-    }
 }
 
 impl Upkeep {
@@ -103,18 +79,12 @@ impl Upkeep {
     }
 
     fn new(updater: Option<Updater>, auto: bool, restart: Arc<AtomicBool>) -> Upkeep {
-        let (kick, kicked) = mpsc::channel(1);
         Upkeep {
             updater: updater.map(Arc::new),
             auto: AtomicBool::new(auto),
-            kick,
-            kicked: Mutex::new(Some(kicked)),
+            kick: Kick::default(),
             restart,
         }
-    }
-
-    fn kicked(&self) -> MutexGuard<'_, Option<mpsc::Receiver<()>>> {
-        self.kicked.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether the server stopped to start again on a new version.
@@ -291,8 +261,7 @@ impl Settings {
         drop(db);
         upkeep.auto.store(auto, Ordering::Relaxed);
         let what = if auto {
-            // Full when it was asked already and hasn't looked yet.
-            let _ = upkeep.kick.try_send(());
+            upkeep.kick.kick();
             "on: new versions are installed as they come out"
         } else {
             "off: new versions are installed only when someone presses Update"
@@ -307,19 +276,18 @@ impl Settings {
 
     /// Installs new versions as they come out while automatic updates are
     /// on: it looks soon after start and when they are turned on, then
-    /// every `interval`. It ends when the server restarts on a new version,
-    /// and at once when another core runs it already.
+    /// every `interval`. It ends when the server restarts on a new version.
+    /// One loop of a server runs it.
     pub async fn run_updates(&self, interval: Duration) {
         let Some(upkeep) = &self.upkeep else {
             return;
         };
-        let mut kicked = Kicked::taken(upkeep);
-        let (Some(updater), Some(kicks)) = (&upkeep.updater, &mut kicked.kicks) else {
+        let Some(updater) = &upkeep.updater else {
             return;
         };
         let mut wait = FIRST_LOOK;
         loop {
-            let _ = kinetio::time::timeout(wait, kicks.recv()).await;
+            let _ = kinetio::time::timeout(wait, upkeep.kick.kicked()).await;
             wait = interval;
             if upkeep.auto() && self.update_now(updater).await {
                 return;
@@ -440,17 +408,6 @@ mod tests {
                 "Updates are turned off on this server (-updates=false).".into()
             ))
         );
-    }
-
-    #[test]
-    fn one_loop_hears_the_kicks_and_the_next_after_it() {
-        let upkeep = Upkeep::new(None, true, Arc::default());
-        let first = Kicked::taken(&upkeep);
-        assert!(first.kicks.is_some());
-        drop(Kicked::taken(&upkeep));
-        assert!(Kicked::taken(&upkeep).kicks.is_none());
-        drop(first);
-        assert!(Kicked::taken(&upkeep).kicks.is_some());
     }
 
     /// Before a check nothing is known, and a development build says why

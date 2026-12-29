@@ -103,15 +103,16 @@ fn the_update_calls() {
     assert_eq!(got["code"], "failed_precondition");
     assert_eq!(got["message"], failed);
 
+    let (_, got) = owner.call("SettingsService/GetUpdates", json!({}));
+    let last = got["updates"]["checked"].clone();
     let on = json!({"auto": true});
     let (status, got) = owner.call("SettingsService/UpdateAutoUpdates", on);
     assert_eq!(status, 200, "{got}");
     assert_eq!(got["updates"]["auto"], true);
     // Turning them on has the loop look at once, which fails again.
-    let first = got["updates"]["checked"].clone();
     let looked = || {
         let (_, got) = owner.call("SettingsService/GetUpdates", json!({}));
-        got["updates"]["checked"] != first
+        got["updates"]["checked"] != last
     };
     let end = Instant::now() + Duration::from_secs(20);
     while !looked() {
