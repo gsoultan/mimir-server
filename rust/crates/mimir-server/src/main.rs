@@ -21,6 +21,7 @@ use mimir_server::datasets::{self, service::Datasets};
 use mimir_server::documents::{self, service::Documents};
 use mimir_server::models::{self, Models};
 use mimir_server::scorings::{self, service::Scorings};
+use mimir_server::seen::Changes;
 use mimir_server::settings::{self, service::Settings};
 use mimir_server::solutions::{self, service::Solutions};
 use mimir_server::templates::{self, service::Templates};
@@ -32,12 +33,23 @@ use mimir_server::{
 
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::Arc;
 
+use kinetio::signal::{self, Signal, Signals};
 use kinetio_http::grpc::{Health, Routes};
-use kinetio_http::Server;
+use kinetio_http::{Server, Shutdown};
 use stormbreaker::driver::postgres::PgDb;
 
+/// The signals that stop the server.
+const STOP: [Signal; 2] = [Signal::Interrupt, Signal::Terminate];
+
 fn main() -> ExitCode {
+    // Before any other thread starts, so that every one leaves them to the
+    // task below, which lets the requests in flight finish.
+    if let Err(err) = signal::block(&STOP) {
+        eprintln!("mimir-server-rs: signals: {err}");
+        return ExitCode::FAILURE;
+    }
     let cfg = match config::Config::from_env_and_args(std::env::args().skip(1)) {
         Ok(cfg) => cfg,
         Err(config::Error::Help) => {
@@ -112,7 +124,13 @@ fn main() -> ExitCode {
     let standalone = cfg.role == "standalone";
     // One gate for every core, as the Go server has one.
     let gate = uploads::Gate::new(cfg.max_uploads);
-    let result = server.serve(|_core| {
+    // What the cores remember of their callers is shared by all of them.
+    let changes = Arc::new(Changes::default());
+    let stop = Shutdown::new();
+    let result = server.with_shutdown(stop.clone()).serve(|core| {
+        if core == 0 {
+            kinetio::spawn(stop_on_signal(stop.clone()));
+        }
         // Each core keeps its own pool and its own connection to the Go
         // server: a kinetio connection stays on the core that opened it.
         let db = db::Database::new(database_url.clone());
@@ -121,7 +139,7 @@ fn main() -> ExitCode {
         let upstream = upstream_url
             .as_deref()
             .map(|url| upstream::Upstream::new(url, proxies.clone()));
-        let guard = Guard::new(db.clone(), proxies.clone());
+        let guard = Guard::new(db.clone(), proxies.clone(), changes.clone());
         let accounts = Accounts::new(db.clone(), log, secrets.clone());
         let hooks = Webhooks::new(
             db.clone(),
@@ -239,6 +257,7 @@ fn main() -> ExitCode {
             .partly(templates::service::partly())
             .partly(solutions::service::partly())
             .uploads(gate.clone())
+            .changes(changes.clone())
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -246,6 +265,25 @@ fn main() -> ExitCode {
             eprintln!("mimir-server-rs: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Stops the server on Ctrl-C or SIGTERM: no new connections, and the
+/// requests in flight get time to finish. A second signal ends it at once.
+async fn stop_on_signal(stop: Shutdown) {
+    let mut signals = match Signals::new(&STOP) {
+        Ok(signals) => signals,
+        Err(err) => {
+            eprintln!("mimir-server-rs: signals: {err}");
+            return;
+        }
+    };
+    if signals.recv().await.is_ok() {
+        eprintln!("mimir-server-rs: stopping");
+        stop.shutdown();
+    }
+    if signals.recv().await.is_ok() {
+        std::process::exit(1);
     }
 }
 

@@ -364,7 +364,7 @@ impl Documents {
         let db = self.db().await?;
         let d = seen_document(&db, p, &req.id).await?;
         let path = store::document_path(&self.data, &d.collection_id, &d.id);
-        let data = match std::fs::read(&path) {
+        let data = match crate::files::read(&path).await {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Err(Error::new(Code::NOT_FOUND, "The document's file is gone."))
@@ -402,7 +402,7 @@ impl Documents {
                 Err(e) => return Err(e),
             };
             let path = store::thumbnail_path(&self.data, &d.collection_id, &d.id);
-            let Ok(jpg) = std::fs::read(path) else {
+            let Ok(jpg) = crate::files::read(path).await else {
                 continue; // not read yet, or not a photo
             };
             out.thumbnails.push(pb::Thumbnail {

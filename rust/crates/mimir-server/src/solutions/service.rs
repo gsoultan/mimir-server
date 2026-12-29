@@ -619,8 +619,11 @@ impl Solutions {
                 pl.source = "upload".to_owned();
                 pl.source_detail = "an uploaded file".to_owned();
                 // A kept file is small and here, so say what is in it.
-                if let Ok(b) = std::fs::read(store::list_path(&self.data, &sol.row.id, &name)) {
-                    if let Some((header, n)) = read_list(&b) {
+                if let Ok(b) =
+                    crate::files::read(store::list_path(&self.data, &sol.row.id, &name)).await
+                {
+                    let kept = crate::files::work(b.len(), move || read_list(&b)).await;
+                    if let Some((header, n)) = kept {
                         pl.columns = header;
                         pl.rows_count = i64::try_from(n).unwrap_or(i64::MAX);
                     }

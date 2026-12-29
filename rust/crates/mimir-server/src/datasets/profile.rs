@@ -1674,9 +1674,16 @@ mod tests {
     /// of every table in testdata/tables.json.
     #[test]
     fn tables_are_profiled_as_go_profiles_them() {
-        let all: Value = serde_json::from_str(include_str!("../../testdata/tidy.json")).unwrap();
-        let tables: Value =
-            serde_json::from_str(include_str!("../../testdata/tables.json")).unwrap();
+        let all: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../mimir-data/testdata/tidy.json"
+        )))
+        .unwrap();
+        let tables: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../mimir-data/testdata/tables.json"
+        )))
+        .unwrap();
         let mut bad = Vec::new();
         let cases = all["profiles"].as_array().unwrap();
         for (n, c) in cases.iter().enumerate() {

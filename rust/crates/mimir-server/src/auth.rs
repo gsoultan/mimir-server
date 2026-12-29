@@ -10,7 +10,10 @@
 //! from the same tables the Go server writes, so a sign-in on either server
 //! counts on both.
 
+use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use kakarot::{Code, Ctx, Error};
@@ -20,6 +23,7 @@ use sha2::{Digest, Sha256};
 use crate::accounts::store::{self, Lookup};
 use crate::db::Database;
 use crate::proxies::Proxies;
+use crate::seen::{self, Change, Changes, Seen, TokenHash};
 
 /// The session cookies. Over HTTPS only the `__Host-` one counts.
 pub const SESSION_COOKIE: &str = "mimir_session";
@@ -49,28 +53,38 @@ pub const WORKERS_MANAGE: &str = "workers.manage";
 pub const TEAMS_MANAGE: &str = "teams.manage";
 pub const DATABASE_QUERY: &str = "databases.query";
 
+/// Each permission and the least role that has it, in the Go server's
+/// order.
+const GRANTED: [(&str, i32); 13] = [
+    (MODELS_READ, VIEWER),
+    (MODELS_PREDICT, VIEWER),
+    (KEYS_MANAGE, VIEWER),
+    (MODELS_WRITE, EDITOR),
+    (USERS_READ, ADMIN),
+    (USERS_WRITE, ADMIN),
+    (AUDIT_READ, ADMIN),
+    (WEBHOOKS_MANAGE, ADMIN),
+    (DATABASE_QUERY, ADMIN),
+    (USERS_ADMIN, OWNER),
+    (SETTINGS_MANAGE, OWNER),
+    (WORKERS_MANAGE, OWNER),
+    (TEAMS_MANAGE, OWNER),
+];
+
 /// What a role may do, in the Go server's order.
 pub fn permissions(role: i32) -> Vec<&'static str> {
-    let mut ps = Vec::new();
-    if role >= VIEWER {
-        ps.extend([MODELS_READ, MODELS_PREDICT, KEYS_MANAGE]);
-    }
-    if role >= EDITOR {
-        ps.push(MODELS_WRITE);
-    }
-    if role >= ADMIN {
-        ps.extend([
-            USERS_READ,
-            USERS_WRITE,
-            AUDIT_READ,
-            WEBHOOKS_MANAGE,
-            DATABASE_QUERY,
-        ]);
-    }
-    if role >= OWNER {
-        ps.extend([USERS_ADMIN, SETTINGS_MANAGE, WORKERS_MANAGE, TEAMS_MANAGE]);
-    }
-    ps
+    GRANTED
+        .iter()
+        .filter(|(_, least)| role >= *least)
+        .map(|(perm, _)| *perm)
+        .collect()
+}
+
+/// Whether `role` has `perm`.
+pub fn may(role: i32, perm: &str) -> bool {
+    GRANTED
+        .iter()
+        .any(|(name, least)| *name == perm && role >= *least)
 }
 
 /// A role and the models it applies to.
@@ -177,12 +191,33 @@ pub struct Principal {
     pub session: Option<Session>,
     /// The key's access capped by the user's, or the user's.
     pub access: Access,
+    /// Whether they must set up two-step verification before anything
+    /// else.
+    pub must_enroll: bool,
+    /// The name of their team, once something has asked for it.
+    pub team_name: OnceCell<Option<String>>,
 }
 
 impl Principal {
+    pub fn new(
+        user: User,
+        key: Option<ApiKey>,
+        session: Option<Session>,
+        access: Access,
+    ) -> Principal {
+        Principal {
+            user,
+            key,
+            session,
+            access,
+            must_enroll: false,
+            team_name: OnceCell::new(),
+        }
+    }
+
     /// Whether the caller has `perm`.
     pub fn can(&self, perm: &str) -> bool {
-        permissions(self.access.role).contains(&perm)
+        may(self.access.role, perm)
     }
 
     /// The team the caller acts in.
@@ -193,12 +228,17 @@ impl Principal {
 
 /// The caller of the call `ctx` belongs to, once [`Guard`] let it in.
 pub fn principal(ctx: &Ctx) -> Option<&Principal> {
-    kakarot::auth::from::<Principal>(ctx)
+    kakarot::auth::from::<Rc<Principal>>(ctx).map(|p| &**p)
+}
+
+/// The hash the store keeps for a secret, before it is written out.
+pub fn token_hash(secret: &str) -> TokenHash {
+    Sha256::digest(secret.as_bytes()).into()
 }
 
 /// The hash the store keeps for a secret.
 pub fn hash_token(secret: &str) -> String {
-    hex(&Sha256::digest(secret.as_bytes()))
+    hex(&token_hash(secret))
 }
 
 /// What binds a session to one browser: the first 8 bytes of the
@@ -661,11 +701,20 @@ pub fn forbidden() -> Error {
 pub struct Guard {
     db: Database,
     proxies: Rc<Proxies>,
+    /// The callers this core has just seen.
+    seen: Seen,
+    /// [`REQUIRED`], by procedure.
+    required: Rc<HashMap<&'static str, &'static str>>,
 }
 
 impl Guard {
-    pub fn new(db: Database, proxies: Rc<Proxies>) -> Guard {
-        Guard { db, proxies }
+    pub fn new(db: Database, proxies: Rc<Proxies>, changes: Arc<Changes>) -> Guard {
+        Guard {
+            db,
+            proxies,
+            seen: Seen::new(changes),
+            required: Rc::new(REQUIRED.iter().copied().collect()),
+        }
     }
 
     /// An interceptor for a gRPC service built on this guard.
@@ -679,9 +728,19 @@ impl Guard {
     /// The caller signed in and allowed to call `req`'s procedure, or why
     /// not.
     pub async fn check(&self, ctx: Ctx, req: &Request<'_>) -> Result<Ctx, Error> {
-        let ctx = ctx.with_value(Caller::of(req, &self.proxies));
         let proc = req.path();
-        let mut p = self.authenticate(req).await?;
+        // Only calls that change something say where they came from.
+        let ctx = if seen::change(proc) == Change::Nothing {
+            ctx
+        } else {
+            ctx.with_value(Caller::of(req, &self.proxies))
+        };
+        let mut p = match self.recall(req)? {
+            Known::Caller(p) => p,
+            // Boxed: this is rare and large, and every call makes room for
+            // what it awaits.
+            Known::Ask(ask) => Box::pin(self.look_up(ask)).await?,
+        };
         if p.as_ref()
             .is_some_and(|p| p.session.as_ref().is_some_and(|s| s.pending))
             && !PENDING_ALLOWED.contains(&proc)
@@ -695,7 +754,7 @@ impl Guard {
         if PUBLIC.contains(&proc) {
             return Ok(ctx);
         }
-        let Some(perm) = REQUIRED.iter().find(|(name, _)| *name == proc).map(|r| r.1) else {
+        let Some(perm) = self.required.get(proc).copied() else {
             return Err(forbidden());
         };
         let Some(p) = p else {
@@ -704,34 +763,64 @@ impl Guard {
         if !perm.is_empty() && !p.can(perm) {
             return Err(forbidden());
         }
-        if p.session.is_some() && !p.user.two_factor && !ENROLL_ALLOWED.contains(&proc) {
-            let db = self.db.get().await.map_err(|e| internal("database", e))?;
-            if store::must_enroll(&db, &p.user).await? {
-                return Err(Error::new(
-                    must_enroll_code(),
-                    "Set up two-step verification to continue.",
-                ));
-            }
+        if p.must_enroll && !ENROLL_ALLOWED.contains(&proc) {
+            return Err(Error::new(
+                must_enroll_code(),
+                "Set up two-step verification to continue.",
+            ));
         }
         Ok(ctx)
     }
 
-    /// The caller, `None` when anonymous, or an error when credentials were
-    /// offered but are wrong. A session counts only from the browser that
-    /// started it: a token replayed elsewhere ends the session.
-    async fn authenticate(&self, req: &Request<'_>) -> Result<Option<Principal>, Error> {
-        if let Some(a) = req.header("authorization").filter(|a| !a.is_empty()) {
-            let secret = match a.strip_prefix("Bearer ") {
-                Some(s) if s.starts_with(KEY_PREFIX) => s,
-                _ => {
-                    return Err(Error::new(
-                        Code::UNAUTHORIZED,
-                        "Use an API key: Authorization: Bearer mimir_...",
-                    ))
+    /// The caller, `None` when anonymous, if that can be told without
+    /// asking the store, or an error when credentials were offered but are
+    /// wrong.
+    fn recall<'a>(&self, req: &'a Request<'_>) -> Result<Known<'a>, Error> {
+        let (token, agent, is_key) =
+            if let Some(a) = req.header("authorization").filter(|a| !a.is_empty()) {
+                match a.strip_prefix("Bearer ") {
+                    // A key works from anywhere, so the app it came from
+                    // says nothing.
+                    Some(s) if s.starts_with(KEY_PREFIX) => (s, "", true),
+                    _ => {
+                        return Err(Error::new(
+                            Code::UNAUTHORIZED,
+                            "Use an API key: Authorization: Bearer mimir_...",
+                        ))
+                    }
                 }
+            } else {
+                let name = if https(req, &self.proxies) {
+                    SECURE_SESSION_COOKIE
+                } else {
+                    SESSION_COOKIE
+                };
+                let token = cookie(req, name);
+                if token.is_empty() {
+                    return Ok(Known::Caller(None));
+                }
+                (token, req.header("user-agent").unwrap_or(""), false)
             };
-            let db = self.db.get().await.map_err(|e| internal("database", e))?;
-            let Some((key, user)) = store::key_user(&db, &hash_token(secret)).await? else {
+        let hash = token_hash(token);
+        if let Some(p) = self.seen.get(&hash, agent) {
+            return Ok(Known::Caller(Some(p)));
+        }
+        Ok(Known::Ask(Ask {
+            hash,
+            agent,
+            is_key,
+            ticket: self.seen.ticket(),
+        }))
+    }
+
+    /// The caller the store knows by a token. A session counts only from
+    /// the browser that started it: a token replayed elsewhere ends the
+    /// session.
+    async fn look_up(&self, ask: Ask<'_>) -> Result<Option<Rc<Principal>>, Error> {
+        let db = self.db.get().await.map_err(|e| internal("database", e))?;
+        let hash = hex(&ask.hash);
+        let p = if ask.is_key {
+            let Some((key, user)) = store::key_user(&db, &hash).await? else {
                 return Err(Error::new(
                     Code::UNAUTHORIZED,
                     "That API key isn't valid. It may have been revoked.",
@@ -741,38 +830,39 @@ impl Guard {
                 return Err(Error::new(Code::UNAUTHORIZED, "This account is disabled."));
             }
             let access = effective(&user.access, &key.access);
-            return Ok(Some(Principal {
-                user,
-                key: Some(key),
-                session: None,
-                access,
-            }));
-        }
-        let name = if https(req, &self.proxies) {
-            SECURE_SESSION_COOKIE
+            Principal::new(user, Some(key), None, access)
         } else {
-            SESSION_COOKIE
-        };
-        let token = cookie(req, name);
-        if token.is_empty() {
-            return Ok(None);
-        }
-        let db = self.db.get().await.map_err(|e| internal("database", e))?;
-        let ua = req.header("user-agent").unwrap_or("");
-        match store::lookup_session(&db, &hash_token(token), &device(ua)).await? {
-            Lookup::Found(found) if !found.1.disabled => {
-                let (session, user) = *found;
-                let access = user.access.clone();
-                Ok(Some(Principal {
-                    user,
-                    key: None,
-                    session: Some(session),
-                    access,
-                }))
+            let found = match store::lookup_session(&db, &hash, &device(ask.agent)).await? {
+                Lookup::Found(found) if !found.1.disabled => found,
+                _ => return Ok(None),
+            };
+            let (session, user) = *found;
+            let access = user.access.clone();
+            let mut p = Principal::new(user, None, Some(session), access);
+            if !p.user.two_factor {
+                p.must_enroll = store::must_enroll(&db, &p.user).await?;
             }
-            _ => Ok(None),
-        }
+            p
+        };
+        let p = Rc::new(p);
+        self.seen.keep(ask.ticket, ask.hash, ask.agent, &p);
+        Ok(Some(p))
     }
+}
+
+/// What a request's credentials say before the store is asked.
+enum Known<'a> {
+    Caller(Option<Rc<Principal>>),
+    Ask(Ask<'a>),
+}
+
+/// A token to look up in the store.
+struct Ask<'a> {
+    hash: TokenHash,
+    agent: &'a str,
+    is_key: bool,
+    /// Taken before the store is asked.
+    ticket: seen::Ticket,
 }
 
 #[cfg(test)]
@@ -833,6 +923,8 @@ mod tests {
         );
         assert_eq!(permissions(OWNER).len(), 13);
         assert!(permissions(0).is_empty());
+        assert!(may(ADMIN, USERS_READ) && !may(EDITOR, USERS_READ));
+        assert!(!may(OWNER, "nothing.known"));
     }
 
     #[test]

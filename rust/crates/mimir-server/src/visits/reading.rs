@@ -28,6 +28,7 @@ use crate::auth::{failed_precondition, internal, Principal, DATABASE_QUERY};
 use crate::connections::store as saved;
 use crate::connections::{conns, fetch, own, source};
 use crate::datasets::tidy;
+use crate::files;
 use crate::front::pass_to_go;
 use crate::settings::daysoff::{self, DayOff, MAX_DAYS_OFF};
 use crate::settings::{CompanyDaysOff, DAYS_OFF_QUERY, DAYS_OFF_UPLOAD, KEY_COMPANY_DAYS_OFF};
@@ -441,18 +442,18 @@ impl Visits {
             ));
         }
         let dir = std::path::Path::new(&self.data).join("visit_forecasts");
-        let file = |kind: &str| std::fs::read(dir.join(format!("{}.{kind}.csv", fc.id)));
-        let mut promos = file("promos").unwrap_or_default();
-        let mut days_off = file("daysoff").unwrap_or_default();
+        let file = async |kind: &str| files::read(dir.join(format!("{}.{kind}.csv", fc.id))).await;
+        let mut promos = file("promos").await.unwrap_or_default();
+        let mut days_off = file("daysoff").await.unwrap_or_default();
         let (orders, visits);
         if fc.driver.is_empty() {
-            let Ok(o) = file("orders") else {
+            let Ok(o) = file("orders").await else {
                 return Ok(Err(
                     "The uploaded orders are gone. Make a new forecast with the files.".into(),
                 ));
             };
             orders = o;
-            visits = file("visits").unwrap_or_default();
+            visits = file("visits").await.unwrap_or_default();
         } else {
             let secrets = self
                 .secrets
@@ -501,7 +502,11 @@ impl Visits {
         if !all_utf8([&orders[..], &visits, &promos, &days_off]) {
             return Err(pass_to_go(ctx, NOT_UTF8));
         }
-        let mut h = match read_forecast(&orders, &visits, &promos, fc.history_months) {
+        let months = fc.history_months;
+        let read = files::work(orders.len() + visits.len() + promos.len(), move || {
+            read_forecast(&orders, &visits, &promos, months)
+        });
+        let mut h = match read.await {
             Ok(h) => h,
             Err(e) if e == GO_PANICS => {
                 return Err(pass_to_go(
@@ -697,7 +702,11 @@ impl Visits {
                 conn.as_ref(),
             )
             .await?;
-        checked(&spec, months, &logs, &det, example::today())
+        let size = logs.iter().map(Vec::len).sum::<usize>() + det.len();
+        files::work(size, move || {
+            checked(&spec, months, &logs, &det, example::today())
+        })
+        .await
     }
 }
 

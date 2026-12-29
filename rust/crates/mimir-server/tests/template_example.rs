@@ -79,8 +79,11 @@ fn examples_answer_as_go_does() {
         )
     };
 
-    let want: serde_json::Value =
-        serde_json::from_str(include_str!("../testdata/template_examples.json")).unwrap();
+    let want: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../mimir-data/testdata/template_examples.json"
+    )))
+    .unwrap();
     let (_, all) = mimir_server::templates::all();
     // One template of each kind of data.
     let mut checked = 0;

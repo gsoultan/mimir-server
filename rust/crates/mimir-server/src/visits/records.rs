@@ -1105,7 +1105,7 @@ impl History {
                     });
                     rs.push(row);
                 }
-                if yes_no && ex.rows % stride == 0 {
+                if yes_no && ex.rows.is_multiple_of(stride) {
                     for v in nums.iter_mut() {
                         if v.is_nan() {
                             *v = f64::NEG_INFINITY;

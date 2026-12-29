@@ -19,6 +19,7 @@ use super::service::{caller, Datasets};
 use super::table::MAX_TABLE_BYTES;
 use super::tidy;
 use crate::auth::failed_precondition;
+use crate::files;
 use crate::front::pass_to_go;
 
 fn now() -> i64 {
@@ -47,18 +48,22 @@ impl Datasets {
             }
             _ => return Ok(res),
         }
-        let Some(b) = self.read(&d.id) else {
+        let Some(b) = self.read(&d.id).await else {
             return Err(Error::new(
                 Code::NOT_FOUND,
                 format!("The rows of {} are missing from the server.", d.name),
             ));
         };
-        let o = Options {
-            answer: &d.target,
-            now: now(),
-            read: &[],
-        };
-        match profile::of(&b, &o) {
+        let answer = d.target;
+        let profiled = files::work(b.len(), move || {
+            let o = Options {
+                answer: &answer,
+                now: now(),
+                read: &[],
+            };
+            profile::of(&b, &o)
+        });
+        match profiled.await {
             Ok(pr) => res.profile = Some(pr),
             Err(e) => {
                 return Err(Error::new(
@@ -99,13 +104,16 @@ impl Datasets {
                 "Give a table to look at: a CSV file or a query.",
             ));
         }
-        let t = tidy::read(&req.csv, false, &[]);
-        let o = Options {
-            answer: req.answer.trim(),
-            now: now(),
-            read: &t.columns,
-        };
-        match profile::of(&t.csv, &o) {
+        let profiled = files::work(req.csv.len(), move || {
+            let t = tidy::read(&req.csv, false, &[]);
+            let o = Options {
+                answer: req.answer.trim(),
+                now: now(),
+                read: &t.columns,
+            };
+            profile::of(&t.csv, &o)
+        });
+        match profiled.await {
             Ok(pr) => Ok(pb::ProfileDataResponse { profile: Some(pr) }),
             Err(e) => Err(Error::new(
                 Code::INVALID,

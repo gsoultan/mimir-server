@@ -216,6 +216,7 @@ fn accounts_answer_as_go_does() {
             stormbreaker::OnConflict::columns([tables::Setting::KEY.any()]).update_all(),
         )
         .unwrap();
+    noticed();
     let (status, body) = call(a, "AuthService/WhoAmI", "{}", &as_owner);
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains(r#""mustSetUpTwoFactor":true"#), "{body}");
@@ -235,6 +236,7 @@ fn accounts_answer_as_go_does() {
             policy.delete(&db).unwrap();
         }
     }
+    noticed();
 
     // A call not served here answers 404 with no server behind.
     let (status, _) = call(a, "ModelService/DeleteModel", "{}", &as_owner);

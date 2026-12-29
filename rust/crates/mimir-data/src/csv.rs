@@ -73,6 +73,48 @@ pub struct Reader<'a> {
     /// Go's `Comma`: the byte between fields.
     pub comma: u8,
     num_line: usize,
+    /// The line being read, kept so that its memory is used again.
+    line: Vec<u8>,
+}
+
+/// A record that keeps its memory for the next one, for reading a long
+/// table without holding it.
+#[derive(Debug, Default)]
+pub struct Record {
+    fields: Vec<String>,
+    len: usize,
+}
+
+impl Record {
+    pub fn fields(&self) -> &[String] {
+        self.fields.get(..self.len).unwrap_or(&[])
+    }
+
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    /// Adds a field: b as text, with what isn't UTF-8 replaced.
+    fn push(&mut self, b: &[u8]) {
+        let value = String::from_utf8_lossy(b);
+        match self.fields.get_mut(self.len) {
+            Some(field) => {
+                field.clear();
+                field.push_str(&value);
+            }
+            None => self.fields.push(value.into_owned()),
+        }
+        self.len += 1;
+    }
+}
+
+/// What one [`Reader::read_into`] gives.
+#[derive(Debug, PartialEq)]
+pub enum Step {
+    /// The record is filled.
+    Record,
+    Broken(ParseError),
+    End,
 }
 
 /// What one read gives: a record, a broken one, or the end.
@@ -111,10 +153,6 @@ fn leading_space(b: &[u8]) -> Option<usize> {
     None
 }
 
-fn text(b: &[u8]) -> String {
-    String::from_utf8_lossy(b).into_owned()
-}
-
 impl<'a> Reader<'a> {
     pub fn new(b: &'a [u8]) -> Reader<'a> {
         Reader {
@@ -124,6 +162,7 @@ impl<'a> Reader<'a> {
             fields_per_record: -1,
             comma: b',',
             num_line: 0,
+            line: Vec::new(),
         }
     }
 
@@ -135,44 +174,60 @@ impl<'a> Reader<'a> {
 
     /// Go's `readLine`: the next line with its \n, \r\n read as \n, and a
     /// \r before the end dropped; empty at the end.
-    fn read_line(&mut self) -> Vec<u8> {
+    fn read_line(&mut self, line: &mut Vec<u8>) {
+        line.clear();
         self.num_line += 1;
         if self.rest.is_empty() {
-            return Vec::new();
+            return;
         }
-        let (line, rest) = match self.rest.iter().position(|&c| c == b'\n') {
+        let (next, rest) = match self.rest.iter().position(|&c| c == b'\n') {
             Some(i) => self.rest.split_at(i + 1),
             None => (self.rest, &[][..]),
         };
         self.rest = rest;
-        let mut line = line.to_vec();
-        if line.last() != Some(&b'\n') && line.last() == Some(&b'\r') {
-            line.pop();
+        match next {
+            [start @ .., b'\r', b'\n'] => {
+                line.extend_from_slice(start);
+                line.push(b'\n');
+            }
+            [start @ .., b'\r'] => line.extend_from_slice(start),
+            _ => line.extend_from_slice(next),
         }
-        let n = line.len();
-        if n >= 2 && line[n - 2] == b'\r' && line[n - 1] == b'\n' {
-            line.truncate(n - 2);
-            line.push(b'\n');
-        }
-        line
     }
 
     /// Go's `Read`.
     pub fn read(&mut self) -> Read {
+        let mut rec = Record::default();
+        match self.read_into(&mut rec) {
+            Step::Record => Read::Record(rec.fields),
+            Step::Broken(e) => Read::Broken(e),
+            Step::End => Read::End,
+        }
+    }
+
+    /// Go's `Read`, into a record whose memory is used again.
+    pub fn read_into(&mut self, rec: &mut Record) -> Step {
+        let mut line = std::mem::take(&mut self.line);
+        let step = self.read_record(rec, &mut line);
+        self.line = line;
+        step
+    }
+
+    fn read_record(&mut self, fields: &mut Record, line: &mut Vec<u8>) -> Step {
+        fields.clear();
         // Empty lines are skipped.
-        let mut line = loop {
-            let l = self.read_line();
-            if l.is_empty() {
-                return Read::End;
+        loop {
+            self.read_line(line);
+            if line.is_empty() {
+                return Step::End;
             }
-            if l.len() != length_nl(&l) {
-                break l;
+            if line.len() != length_nl(line) {
+                break;
             }
-        };
+        }
         let rec_line = self.num_line;
         let mut pos_line = self.num_line;
         let mut col = 1usize;
-        let mut fields: Vec<String> = Vec::new();
         let mut at = 0usize;
         let mut err: Option<ParseError> = None;
         let fail = |line, column, kind| ParseError {
@@ -208,7 +263,7 @@ impl<'a> Reader<'a> {
                         break 'field;
                     }
                 }
-                fields.push(text(field));
+                fields.push(field);
                 match i {
                     Some(i) => {
                         at += i + 1;
@@ -238,11 +293,11 @@ impl<'a> Reader<'a> {
                         Some(&c) if c == self.comma => {
                             at += 1;
                             col += 1;
-                            fields.push(text(&buf));
+                            fields.push(&buf);
                             continue 'field;
                         }
                         _ if length_nl(after) == after.len() => {
-                            fields.push(text(&buf));
+                            fields.push(&buf);
                             break 'field;
                         }
                         _ if self.lazy_quotes => buf.push(b'"'),
@@ -254,7 +309,7 @@ impl<'a> Reader<'a> {
                 } else if !cur.is_empty() {
                     buf.extend_from_slice(cur);
                     col += cur.len();
-                    line = self.read_line();
+                    self.read_line(line);
                     at = 0;
                     if !line.is_empty() {
                         pos_line += 1;
@@ -266,13 +321,13 @@ impl<'a> Reader<'a> {
                         err = Some(fail(pos_line, col, ErrorKind::Quote));
                         break 'field;
                     }
-                    fields.push(text(&buf));
+                    fields.push(&buf);
                     break 'field;
                 }
             }
         }
         if self.fields_per_record > 0 {
-            if err.is_none() && i64::try_from(fields.len()).ok() != Some(self.fields_per_record) {
+            if err.is_none() && i64::try_from(fields.len).ok() != Some(self.fields_per_record) {
                 err = Some(ParseError {
                     start_line: rec_line,
                     line: rec_line,
@@ -281,11 +336,11 @@ impl<'a> Reader<'a> {
                 });
             }
         } else if self.fields_per_record == 0 {
-            self.fields_per_record = i64::try_from(fields.len()).unwrap_or(i64::MAX);
+            self.fields_per_record = i64::try_from(fields.len).unwrap_or(i64::MAX);
         }
         match err {
-            Some(e) => Read::Broken(e),
-            None => Read::Record(fields),
+            Some(e) => Step::Broken(e),
+            None => Step::Record,
         }
     }
 

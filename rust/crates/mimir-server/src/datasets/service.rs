@@ -12,7 +12,6 @@
 //! every call not served here is passed to it.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use kakarot::grpcx::{self, Named};
@@ -31,6 +30,7 @@ use crate::auth::{self, internal, Guard, Principal};
 use crate::connections::service::Connections;
 use crate::csv;
 use crate::db::Database;
+use crate::files;
 use crate::front::pass_to_go;
 use crate::secret::SecretBox;
 
@@ -100,11 +100,11 @@ impl Datasets {
 
     /// Go's `datasetProto`: the dataset as the API shows it, never its
     /// connection string.
-    pub(super) fn proto(&self, d: &tables::Dataset, customs: &[Trait]) -> pb::Dataset {
+    pub(super) fn proto(&self, d: tables::Dataset, customs: &[Trait]) -> pb::Dataset {
         let columns = columns_of(&d.columns);
-        let pairs: Vec<(String, String)> = columns
+        let pairs: Vec<(&str, &str)> = columns
             .iter()
-            .map(|c| (c.name.clone(), c.kind.clone()))
+            .map(|c| (c.name.as_str(), c.kind.as_str()))
             .collect();
         let architectures = archs::architectures(
             &Shape {
@@ -118,33 +118,8 @@ impl Datasets {
             },
             customs,
         );
-        let mut out = pb::Dataset {
-            id: d.id.clone(),
-            name: d.name.clone(),
-            kind: kind(d.kind),
-            rows: d.rows,
-            features: d.features.clone(),
-            labels: d.labels.clone(),
-            input_shape: d.input_shape.clone(),
-            target: d.target.clone(),
-            size_bytes: d.size_bytes,
-            create_time: Some(timestamp(d.create_time)),
-            architectures,
-            driver: d.driver.clone(),
-            query: d.source_query.clone(),
-            columns,
-            number_target: d.number_target,
-            skipped: d.skipped,
-            made_from: d.made_from.clone(),
-            version_of: d.version_of.clone(),
-            fixes: fixes_of(&d.fixes),
-            refresh_time: d.refresh_time.map(timestamp),
-            sample: sample_of(&d.sample),
-            ..pb::Dataset::default()
-        };
-        if d.driver == "s3" {
+        let storage = (d.driver == "s3").then(|| {
             // The path is in storage, not a query; the keys stay here.
-            out.query = String::new();
             let dsn = self
                 .secrets
                 .as_ref()
@@ -152,14 +127,42 @@ impl Datasets {
                 .unwrap_or_default();
             let c: Value = serde_json::from_str(&dsn).unwrap_or_default();
             let s = |k: &str| c[k].as_str().unwrap_or("").to_owned();
-            out.storage = Some(pb::StorageSource {
+            pb::StorageSource {
                 provider: s("provider"),
                 endpoint: s("endpoint"),
                 bucket: s("bucket"),
                 path: d.source_query.clone(),
-            });
+            }
+        });
+        pb::Dataset {
+            kind: kind(d.kind),
+            rows: d.rows,
+            size_bytes: d.size_bytes,
+            create_time: Some(timestamp(d.create_time)),
+            architectures,
+            query: if storage.is_some() {
+                String::new()
+            } else {
+                d.source_query
+            },
+            storage,
+            columns,
+            number_target: d.number_target,
+            skipped: d.skipped,
+            fixes: fixes_of(&d.fixes),
+            refresh_time: d.refresh_time.map(timestamp),
+            sample: sample_of(&d.sample),
+            id: d.id,
+            name: d.name,
+            features: d.features,
+            labels: d.labels,
+            input_shape: d.input_shape,
+            target: d.target,
+            driver: d.driver,
+            made_from: d.made_from,
+            version_of: d.version_of,
+            ..pb::Dataset::default()
         }
-        out
     }
 
     /// Go's `ListDatasets`: a version shows as the dataset it is a version
@@ -188,13 +191,15 @@ impl Datasets {
             uses: uses_proto(&lead_uses(&usage.uses, &lead)),
             ..pb::ListDatasetsResponse::default()
         };
-        for d in &ds {
+        for d in ds {
             if lead.contains_key(&d.id) {
                 continue;
             }
+            let count = versions.get(&d.id).copied().unwrap_or(0);
+            let origin = store::origin(&d, &usage).to_owned();
             let mut dp = self.proto(d, &customs);
-            dp.versions = versions.get(&d.id).copied().unwrap_or(0);
-            dp.origin = store::origin(d, &usage).to_owned();
+            dp.versions = count;
+            dp.origin = origin;
             // The examples an order forecast taught its models with are its
             // own, not lists people brought: say so, so pickers can leave
             // them out.
@@ -240,19 +245,19 @@ impl Datasets {
             return Err(pass_to_go(&ctx, "A photo table isn't served here yet."));
         }
         let customs = store::customs(&db).await?;
-        let mut dataset = self.proto(&d, &customs);
+        let mut dataset = self.proto(d.clone(), &customs);
         dataset.origin = origin.to_owned();
         let mut res = pb::GetDatasetResponse {
             uses: uses_proto(&usage.uses),
             ..pb::GetDatasetResponse::default()
         };
         let versions = store::versions(&db, &d.id).await?;
-        for v in &versions {
+        dataset.versions = i32::try_from(versions.len()).unwrap_or(i32::MAX);
+        for v in versions {
             let vu = store::uses(&db, p.team(), Some(&v.id)).await?;
             res.versions.push(self.proto(v, &customs));
             res.version_uses.extend(uses_proto(&vu.uses));
         }
-        dataset.versions = i32::try_from(versions.len()).unwrap_or(i32::MAX);
         res.dataset = Some(dataset);
         if !d.forecast_id.is_empty() && d.version_of.is_empty() {
             sources::history_of_dataset(&db, p, &mut res, &d).await?;
@@ -268,11 +273,8 @@ impl Datasets {
             sources::made_from_queries(&db, p, &mut res, &usage.uses).await?;
         }
         if d.kind == archs::TABLE {
-            if let Some(b) = self.read(&d.id) {
-                res.sample = sample(&b, 5)
-                    .into_iter()
-                    .map(|values| pb::Row { values })
-                    .collect();
+            if let Some(rows) = self.first_rows(&d.id, 5).await {
+                res.sample = rows.into_iter().map(|values| pb::Row { values }).collect();
             }
         }
         Ok(res)
@@ -307,7 +309,7 @@ impl Datasets {
             }
             _ => return Ok(res), // photos and sounds have no rows to show
         }
-        let Some(b) = self.read(&d.id) else {
+        let Some(b) = self.read(&d.id).await else {
             return Err(Error::new(
                 Code::NOT_FOUND,
                 format!("The rows of {} are missing from the server.", d.name),
@@ -319,10 +321,12 @@ impl Datasets {
             res.text_cut = cut;
             return Ok(res);
         }
-        let (header, rows, total) = match req.r#match.as_ref().filter(|m| !m.finding.is_empty()) {
-            Some(m) => fixes::matched_rows(&b, m, offset, limit)?,
-            None => page(&b, offset, limit),
-        };
+        let picked = req.r#match.filter(|m| !m.finding.is_empty());
+        let (header, rows, total) = files::work(b.len(), move || match &picked {
+            Some(m) => fixes::matched_rows(&b, m, offset, limit),
+            None => Ok(page(&b, offset, limit)),
+        })
+        .await?;
         res.columns = header;
         res.total = i64::try_from(total).unwrap_or(i64::MAX);
         res.rows = rows.into_iter().map(|values| pb::Row { values }).collect();
@@ -441,11 +445,24 @@ impl Datasets {
     }
 
     /// Go's `ReadDataset`: a table's CSV, else a photo ZIP.
-    pub(super) fn read(&self, id: &str) -> Option<Vec<u8>> {
-        let dir = PathBuf::from(&self.data).join("datasets");
-        std::fs::read(dir.join(format!("{id}.csv")))
-            .or_else(|_| std::fs::read(dir.join(format!("{id}.zip"))))
-            .ok()
+    pub(super) async fn read(&self, id: &str) -> Option<Vec<u8>> {
+        files::dataset(&self.data, id).await.ok()
+    }
+
+    /// [`sample`] of a table's file, reading only its start when the rows
+    /// are all in it.
+    async fn first_rows(&self, id: &str, n: usize) -> Option<Vec<Vec<String>>> {
+        if let Ok(start) = files::start(self.table_path(id), files::SMALL).await {
+            // One record more than asked for shows that the last one asked
+            // for isn't cut short.
+            let mut rows = sample(&start, n + 1);
+            if rows.len() == n + 2 {
+                rows.truncate(n + 1);
+                return Some(rows);
+            }
+        }
+        let b = self.read(id).await?;
+        Some(files::work(b.len(), move || sample(&b, n)).await)
     }
 }
 
@@ -476,22 +493,26 @@ pub(super) fn page(
 ) -> (Vec<String>, Vec<Vec<String>>, usize) {
     let mut r = csv::Reader::new(b);
     r.trim_leading_space = true;
+    let trimmed = |rec: &csv::Record| -> Vec<String> {
+        rec.fields().iter().map(|c| c.trim().to_owned()).collect()
+    };
     let mut header: Option<Vec<String>> = None;
     let mut rows = Vec::new();
     let mut total = 0;
+    // Only the page is kept; the other rows are read to be counted.
+    let mut rec = csv::Record::default();
     loop {
-        let rec = match r.read() {
-            csv::Read::Record(rec) => rec,
-            csv::Read::Broken(_) => continue,
-            csv::Read::End => break,
-        };
-        let rec: Vec<String> = rec.into_iter().map(|c| c.trim().to_owned()).collect();
+        match r.read_into(&mut rec) {
+            csv::Step::Record => {}
+            csv::Step::Broken(_) => continue,
+            csv::Step::End => break,
+        }
         if header.is_none() {
-            header = Some(rec);
+            header = Some(trimmed(&rec));
             continue;
         }
         if total >= offset && rows.len() < limit {
-            rows.push(rec);
+            rows.push(trimmed(&rec));
         }
         total += 1;
     }

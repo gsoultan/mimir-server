@@ -16,11 +16,11 @@
 
 pub mod archs;
 pub mod event;
-pub mod gofmt;
 pub mod jobs;
 pub mod proto;
 pub mod renew;
 pub mod service;
 pub mod store;
 
+pub use mimir_data::gofmt;
 pub use service::Models;
