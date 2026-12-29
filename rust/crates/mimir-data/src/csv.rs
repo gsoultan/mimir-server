@@ -376,7 +376,12 @@ fn needs_quotes(field: &str) -> bool {
 
 /// Go's `csv.Writer.Write`: one record, ending in \n.
 pub fn write_record(out: &mut String, record: &[String]) {
-    for (n, field) in record.iter().enumerate() {
+    write_cells(out, record.iter().map(String::as_str));
+}
+
+/// [`write_record`] for a record whose cells are wherever they are.
+pub fn write_cells<'a>(out: &mut String, record: impl Iterator<Item = &'a str>) {
+    for (n, field) in record.enumerate() {
         if n > 0 {
             out.push(',');
         }

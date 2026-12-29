@@ -31,7 +31,7 @@ use crate::datasets::reads::bad_bucket;
 use crate::datasets::service::Datasets;
 use crate::datasets::{store as datasets, tidy};
 use crate::rows::Held;
-use crate::solutions::check::MAX_CSV_BYTES;
+use crate::solutions::sources::MAX_CSV_BYTES;
 use crate::{csv, files, storage};
 
 /// The most rows a query gives.

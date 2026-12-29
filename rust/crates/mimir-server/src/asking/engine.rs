@@ -122,10 +122,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Takes the question back when whoever asked it is gone.
-struct Asking(Cancel);
+/// Takes questions back when whoever asked them is gone: the word to stop
+/// is given when this is dropped.
+pub struct Stopping(pub Cancel);
 
-impl Drop for Asking {
+impl Drop for Stopping {
     fn drop(&mut self) {
         self.0.cancel();
     }
@@ -220,7 +221,7 @@ impl Engine {
         if !self.may_run(m) {
             return Err(Fault::Nobody);
         }
-        let asking = Asking(Cancel::until(until));
+        let asking = Stopping(Cancel::until(until));
         let reply = self.ask(m, &input, &asking.0).await?;
         by(until, reply).await
     }
@@ -371,7 +372,7 @@ impl Engine {
         out: &mut Vec<Result<Answer, Fault>>,
     ) {
         let until = Instant::now() + self.0.timeout;
-        let asking = Asking(Cancel::until(until));
+        let asking = Stopping(Cancel::until(until));
         let mut waiting = Vec::with_capacity(inputs.len());
         for x in &inputs {
             waiting.push(self.ask(m, x, &asking.0).await);

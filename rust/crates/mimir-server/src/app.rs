@@ -117,6 +117,8 @@ pub struct Shared {
     pub metrics_token: String,
     /// Wakes the runner of scorings, and cuts one short.
     pub scorings: Queue,
+    /// The same for the runner of solutions.
+    pub solutions: Queue,
     /// The passages of the collections searched last, and what wakes the
     /// reader of added documents.
     pub documents: documents::Together,
@@ -184,6 +186,7 @@ impl Shared {
             metrics: None,
             metrics_token: String::new(),
             scorings: Queue::new(),
+            solutions: Queue::new(),
             documents: documents::Together::default(),
         }
     }
@@ -257,6 +260,7 @@ impl Shared {
             metrics,
             metrics_token: cfg.metrics_token.clone(),
             scorings: Queue::new(),
+            solutions: Queue::new(),
             documents: documents::Together::default(),
             data: cfg.data.clone(),
         }
@@ -344,6 +348,18 @@ impl Core {
         Some(Scrape::new(metrics, engine, memory, &s.metrics_token))
     }
 
+    /// The solutions, as this core reads and asks them.
+    pub fn solutions(&self) -> Solutions {
+        Solutions::new(
+            self.db.clone(),
+            self.shared.secrets.clone(),
+            self.shared.data.clone(),
+            self.record.clone(),
+            self.shelf.clone(),
+            self.shared.histories.clone(),
+        )
+    }
+
     /// The pages and downloads outside the API.
     fn pages(&self, settings: &Settings) -> Pages {
         let Some(url) = &self.shared.database_url else {
@@ -409,7 +425,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let scores = scored.service(guard);
     let planned = Visits::new(db.clone(), secrets.clone(), data.clone(), record());
     let plans = planned.service(guard);
-    let solved = Solutions::new(db.clone(), secrets.clone(), data.clone(), record());
+    let solved = c.solutions();
     let sols = solved.service(guard);
     let trained = Models::new(db.clone(), data.clone(), record());
     trained.add_dataset_calls(&sets);
@@ -437,6 +453,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         usage::service::add_calls(&accounts.settings, db.clone(), s.meter.clone(), record());
         scored.add_queue_calls(&scores, tables, s.scorings.clone());
         Library::new(kept, s.documents.clone(), asks.clone()).add_calls(&docs);
+        solved.add_queue_calls(&sols, s.solutions.clone());
     }
 
     let mut served = accounts.paths();

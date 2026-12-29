@@ -6,9 +6,8 @@
 
 //! Time zones as Go's `time.LoadLocation` finds them: the IANA files
 //! under $ZONEINFO or the system's zoneinfo folders, with the rule in a
-//! file's last line for the times after its list. A name this host has no
-//! file for isn't known to be wrong (Go also carries every zone in its
-//! binary), so its caller leaves that request to the Go server.
+//! file's last line for the times after its list, and for a host without
+//! them the copy of every zone the server carries.
 
 use chrono::{DateTime, Datelike, Days, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 
@@ -66,8 +65,10 @@ pub fn find(name: &str) -> Found {
             return parse(&b).map_or(Found::Unknown, Found::Zone);
         }
     }
-    // Go would look in its own copy of the zones (time/tzdata) next.
-    Found::Elsewhere
+    // No file on this host: the copy the server carries, as Go's does.
+    jiff_tzdb::get(name)
+        .and_then(|(_, b)| parse(b))
+        .map_or(Found::Unknown, Found::Zone)
 }
 
 /// Go's `time.Location`: the parts that turn times into local ones.
@@ -90,6 +91,24 @@ struct Span {
 }
 
 impl Zone {
+    /// The server's own zone, by $TZ or the host's setting: Go's
+    /// `time.Local`. UTC when neither can be read.
+    pub fn here() -> Zone {
+        let file = |at: &str| std::fs::read(at).ok().and_then(|b| parse(&b));
+        let named = match std::env::var("TZ") {
+            Err(_) => return file("/etc/localtime").unwrap_or_else(Zone::utc),
+            Ok(tz) => tz,
+        };
+        let name = named.strip_prefix(':').unwrap_or(&named);
+        if name.starts_with('/') {
+            return file(name).unwrap_or_else(Zone::utc);
+        }
+        match find(name) {
+            Found::Zone(z) => z,
+            _ => Zone::utc(),
+        }
+    }
+
     pub fn utc() -> Zone {
         Zone {
             tx: vec![(i64::MIN, 0)],
@@ -486,7 +505,7 @@ mod tests {
         assert!(matches!(find(""), Found::Zone(_)));
         assert!(matches!(find("../etc/passwd"), Found::Unknown));
         assert!(matches!(find("Local"), Found::Elsewhere));
-        assert!(matches!(find("Nowhere/Atall"), Found::Elsewhere));
+        assert!(matches!(find("Nowhere/Atall"), Found::Unknown));
     }
 
     /// testdata/visit_zones.json holds what Go's time package makes of

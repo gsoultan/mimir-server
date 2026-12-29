@@ -12,6 +12,7 @@
 //! meter, the notifier, the updater) stays with it; see docs/rust-port.md.
 
 pub mod about;
+pub mod company;
 pub mod gojson;
 pub mod service;
 pub mod signin;
