@@ -33,7 +33,7 @@ pub mod finding;
 mod flips;
 mod known;
 pub mod media;
-mod places;
+pub(crate) mod places;
 mod remembered;
 pub mod search;
 mod trials;

@@ -15,7 +15,7 @@ use kinetio::future::{select, Either};
 use kinetio::time::sleep;
 use mimir_api::mimir::v1 as pb;
 use mimir_arch::Architecture;
-use mimir_cluster::{Failed, Pool, Split, Stop, Trained, Why};
+use mimir_cluster::{Failed, Pool, Split, Stop, Trained, Why, MAX_TASK_BYTES};
 use mimir_training::jobs::Ran;
 use mimir_training::{Error, Follow, Task, Workers};
 
@@ -93,8 +93,8 @@ impl Workers for Crew {
     }
 
     fn train(&self, job: &str, worker: &str, t: &Task<'_>, follow: &dyn Follow) -> Ran {
-        if !self.pool.can_train(&t.arch.name, worker) {
-            // Spares copying the examples for nobody.
+        // The task holds a copy of the examples: make none for nobody.
+        if wire::weight(t) > MAX_TASK_BYTES || !self.can_train(&t.arch.name, worker) {
             return None;
         }
         let stop = Stop::new();
@@ -115,7 +115,8 @@ impl Workers for Crew {
         t: &Task<'_>,
         follow: &dyn Follow,
     ) -> Ran {
-        if self.pool.group_workers(&t.arch.name).len() < 2 {
+        let could = self.pool.group_workers(&t.arch.name).len();
+        if wire::weight(t) > MAX_TASK_BYTES || could < 2 {
             return None;
         }
         let stop = Stop::new();

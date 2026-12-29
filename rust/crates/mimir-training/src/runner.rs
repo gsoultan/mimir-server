@@ -32,7 +32,7 @@ use crate::jobs::{Datasets, Host, Job, JobStatus, Jobs, Level, Models, Origin, W
 use crate::refresh::{
     fetch_need, next_job, refresh, waits, CLAIM_LEASE, MEMORY_RETRY, REFRESHES_AT_ONCE,
 };
-use crate::settings::Epoch;
+use crate::settings::{DatasetKind, Epoch};
 use crate::task::{self, Follow, Outcome, Task};
 
 /// The fewest jobs that run at once when no number is set.
@@ -634,6 +634,9 @@ impl Runner {
         // Memory may have run short while it waited.
         if !self.ready_here() {
             return Err(Error::HeldBack);
+        }
+        if t.source.kind == DatasetKind::Mnist {
+            self.at.host.digits(&t.source.digits, follow)?;
         }
         catch_unwind(AssertUnwindSafe(|| (self.fit)(t, follow))).unwrap_or_else(|p| {
             let what = said(&*p);

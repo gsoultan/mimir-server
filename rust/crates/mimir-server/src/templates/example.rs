@@ -59,14 +59,8 @@ pub struct Example {
     pub data: Vec<u8>,
 }
 
-/// Whether this server makes the template's example as the Go server
-/// does. Go's math is matched as amd64 works it out, so elsewhere the Go
-/// server makes them all.
-pub fn made_here(_t: &Template) -> bool {
-    cfg!(target_arch = "x86_64")
-}
-
-/// Go's `templates.Example`: the same template always gives the same data.
+/// Go's `templates.Example`: the same template always gives the same data,
+/// on every machine as Go works it out on amd64.
 pub fn example(t: &Template) -> Example {
     example_seeded(t, fnv64a(t.id.as_bytes()))
 }
@@ -1319,7 +1313,7 @@ mod tests {
         let (_, all) = super::super::all();
         let mut bad = Vec::new();
         let mut made = 0;
-        for t in all.iter().filter(|t| made_here(t)) {
+        for t in all.iter() {
             let want = &d["fma"]["examples"][&t.id];
             let got = example(t);
             if got.file_name != want["name"].as_str().unwrap()
@@ -1346,7 +1340,7 @@ mod tests {
         let mut checked = 0;
         for (seed, want) in seeds {
             let seed: u64 = seed.parse().unwrap();
-            for t in all.iter().filter(|t| made_here(t)) {
+            for t in all.iter() {
                 let Some(want) = want.get(&t.id) else {
                     continue;
                 };
@@ -1364,7 +1358,7 @@ mod tests {
         // (with details or without) from seed 1.
         assert_eq!(checked, 3 * 85 + 15);
         crate::gomath::with_fma(false, || {
-            for t in all.iter().filter(|t| made_here(t)) {
+            for t in all.iter() {
                 let want = &d["nofma"]["examples"][&t.id];
                 let got = example(t);
                 assert_eq!(

@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
+use mimir_runtime::Map;
 use mimir_training::exam::Question;
 use mimir_training::jobs::{
     Benchmark, Dataset, Job, JobStatus, Level, Model, Origin, Sample, Version,
@@ -328,10 +329,11 @@ impl Models for Office {
         m.map(|(m, _)| m.clone()).ok_or(Error::NotFound)
     }
 
-    fn weights(&self, id: &str) -> Result<Vec<u8>> {
+    fn weights(&self, id: &str) -> Result<Map> {
         let shelf = self.shelf();
         let m = shelf.models.iter().find(|(m, _)| m.id == id);
-        m.map(|(_, w)| w.clone()).ok_or(Error::NotFound)
+        let (_, w) = m.ok_or(Error::NotFound)?;
+        Ok(Map::from_bytes(w)?)
     }
 
     fn create(&self, m: &Model, weights: &[u8]) -> Result<String> {

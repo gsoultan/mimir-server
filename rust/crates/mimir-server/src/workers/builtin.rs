@@ -174,7 +174,7 @@ impl Teaches for Builtin {
         if source.kind == DatasetKind::Mnist {
             digits::fetch(&digits, run.stop())?;
         }
-        let base = tasks::base(&mut task);
+        let base = tasks::base(&mut task)?;
         let group = run.group().map(|group| Together { group, run });
         let mut settings = tasks::settings(task.settings.take().unwrap_or_default());
         settings.budget = self.budget(group.as_ref().map_or(1, |g| g.group.size));

@@ -25,10 +25,11 @@ use mimir_training::archive::{
 use super::archs;
 use super::check::{balance, check_table, parse_matched, plural, Check, BAD, INFO, WARN};
 use super::pictures::pictures;
+use super::scenes;
 use super::schema::{self, Column};
 use super::service::Datasets;
 use super::table::{Described, MIN_ROWS};
-use crate::auth::{failed_precondition, internal};
+use crate::auth::internal;
 use crate::files;
 use crate::templates::Template;
 
@@ -85,10 +86,7 @@ impl Upload {
             archs::PHOTOS => photos(&self.file, self.template.as_ref()),
             archs::PHOTO_TABLE => self.photo_table(),
             archs::SOUNDS => sounds(&self.file),
-            _ => Err(Error::new(
-                failed_precondition(),
-                "This server can't read photos with boxes or outlines yet.",
-            )),
+            _ => scenes::boxes(&self.file),
         }
     }
 
@@ -449,14 +447,5 @@ mod tests {
                 case["Dataset"]
             );
         }
-    }
-
-    #[test]
-    fn photos_with_boxes_are_refused_for_now() {
-        let e = Upload {
-            kind: archs::BOXES,
-            ..Upload::default()
-        };
-        assert!(e.describe().is_err());
     }
 }

@@ -411,7 +411,7 @@ fn a_fine_tune_starts_from_the_language_model() {
     let bases = bases.lock().unwrap();
     let adapters: std::collections::BTreeSet<&[u8]> = bases.iter().map(|b| &*b.adapter).collect();
     assert_eq!(adapters, [&b""[..], b"adapter"].into());
-    assert!(bases.iter().all(|b| b.weights == b"language"));
+    assert!(bases.iter().all(|b| b.weights.bytes() == b"language"));
     let made = &shelf.models[2..];
     assert_eq!(made.len(), 2);
     for (m, _) in made {

@@ -12,11 +12,14 @@
 mod common;
 
 use std::fmt::Write as _;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use common::*;
+use mimir_server::templates::jpeg::{self, Rgba};
+use mimir_server::templates::zip::Writer;
 use mimir_server::training::{Teaching, LEAVE};
 use serde_json::{json, Value};
 
@@ -31,6 +34,7 @@ struct School {
     data: PathBuf,
     cookie: String,
     team: String,
+    addr: SocketAddr,
     /// What runs, in the order it stops: the calls, then the queue.
     open: Option<(Running, Teaching)>,
 }
@@ -54,16 +58,24 @@ impl School {
             data,
             cookie,
             team,
+            addr: SocketAddr::from(([127, 0, 0, 1], 0)),
             open: None,
         };
-        school.start();
+        // To write testdata/taught.json: a Go server that teaches, on the
+        // test database.
+        match std::env::var("MIMIR_GO_SERVER") {
+            Ok(go) => school.addr = go.parse().unwrap(),
+            Err(_) => school.start(),
+        }
         Some(school)
     }
 
     fn start(&mut self) {
         let shared = alone(self.url.clone(), &self.data);
         let teaching = shared.teacher.start(&shared).unwrap();
-        self.open = Some((serve(shared), teaching));
+        let calls = serve(shared);
+        self.addr = calls.addr;
+        self.open = Some((calls, teaching));
     }
 
     /// Stops the server as a signal would, and says whether the queue
@@ -75,9 +87,8 @@ impl School {
     }
 
     fn call(&self, method: &str, req: &Value) -> Result<Value, Value> {
-        let addr = self.open.as_ref().unwrap().0.addr;
         let headers = [("cookie", self.cookie.as_str()), ("user-agent", CHROME)];
-        let (status, body) = call(addr, method, &req.to_string(), &headers);
+        let (status, body) = call(self.addr, method, &req.to_string(), &headers);
         match status == StatusCode::OK {
             true => Ok(json(&body)),
             false => Err(json(&body)),
@@ -120,6 +131,20 @@ impl School {
         }
     }
 
+    /// What the audit log says of this, once it does: a run is over a
+    /// moment before the log says so.
+    fn told(&self, what: &str) -> String {
+        let until = Instant::now() + LONG;
+        loop {
+            let said = audits(&self.db, &self.team);
+            if let Some(a) = said.into_iter().find(|a| a.0 == what) {
+                return a.2;
+            }
+            assert!(Instant::now() < until, "nothing said of {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn finished(&self, id: &str) -> Value {
         let j = self.wait(id, |j| {
             !["JOB_STATUS_QUEUED", "JOB_STATUS_RUNNING"].contains(&j["status"].as_str().unwrap())
@@ -134,6 +159,13 @@ impl Drop for School {
         drop(self.open.take());
         let _ = std::fs::remove_dir_all(&self.data);
     }
+}
+
+/// Asks a model, as the console does.
+fn asked(school: &School, model: &str, what: Value) -> Value {
+    let mut req = what;
+    req["modelId"] = json!(model);
+    school.call("PredictService/Predict", &req).unwrap()
 }
 
 /// Loans paid back by those who earn enough.
@@ -173,10 +205,11 @@ fn a_table_model_is_taught_and_kept() {
         kept.size_bytes as u64
     );
 
-    let said = audits(&school.db, &school.team);
-    let of = |what: &str| said.iter().find(|a| a.0 == what).unwrap().clone();
-    assert_eq!(of("training.create").2, "Boosted trees on Loans, 1 epochs");
-    assert!(of("training.succeeded").2.ends_with("% right"));
+    assert_eq!(
+        school.told("training.create"),
+        "Boosted trees on Loans, 1 epochs"
+    );
+    assert!(school.told("training.succeeded").ends_with("% right"));
 
     // It is a table with enough rows to study, and one study at a time.
     let study = |school: &School| {
@@ -199,6 +232,184 @@ fn a_table_model_is_taught_and_kept() {
     assert_eq!(guess["estimates"][0]["runs"], 1, "{guess}");
     assert_eq!(guess["rows"], "300");
     assert!(guess["memory"]["need"].is_string(), "{guess}");
+}
+
+/// What homes of a size sell for.
+fn homes(rows: usize) -> String {
+    let mut csv = String::from("size,rooms,price\n");
+    for i in 0..rows {
+        let (size, rooms) = (30 + (i * 37) % 200, 1 + i % 5);
+        writeln!(csv, "{size},{rooms},{}", size * 1000 + rooms * 500).unwrap();
+    }
+    csv
+}
+
+/// Reviews that say how they like it.
+fn reviews(rows: usize) -> String {
+    let mut csv = String::from("review,liked\n");
+    let (good, bad) = (
+        ["great", "lovely", "tasty", "perfect"],
+        ["awful", "cold", "slow", "broken"],
+    );
+    for i in 0..rows {
+        let (words, liked) = if i % 2 == 0 {
+            (good, "yes")
+        } else {
+            (bad, "no")
+        };
+        let what = ["soup", "phone", "room"][i % 3];
+        let (a, b) = (words[i / 2 % 4], words[i / 5 % 4]);
+        writeln!(csv, "the {what} was {a} and {b},{liked}").unwrap();
+    }
+    csv
+}
+
+/// A photo of one colour, a little different each time.
+fn photo(of: [u8; 3], i: usize) -> Vec<u8> {
+    let mut m = Rgba::new(32, 32);
+    for x in 0..32 {
+        for y in 0..32 {
+            let shade = |c: u8| c.saturating_sub(((x * 3 + y * 5 + i * 11) % 40) as u8);
+            m.set(x, y, [shade(of[0]), shade(of[1]), shade(of[2]), 255]);
+        }
+    }
+    jpeg::encode(&m, 90)
+}
+
+const RED: [u8; 3] = [230, 40, 40];
+const BLUE: [u8; 3] = [40, 40, 230];
+
+#[test]
+fn a_new_model_is_scored_on_its_benchmarks_and_asked() {
+    let _one = serial();
+    let Some(school) = School::new("Score a model") else {
+        return;
+    };
+    let loans = school.table("Loans", &loans(400), "paid");
+    let made = school.call(
+        "BenchmarkService/CreateBenchmark",
+        &json!({"name": "Fair test", "datasetId": loans}),
+    );
+    let bench = made.unwrap()["benchmark"]["id"].take();
+    let run = school.queue(&loans, "table-boost", json!({})).unwrap();
+    let model = school.finished(&run)["modelId"].take();
+    let scored = || {
+        let until = Instant::now() + LONG;
+        loop {
+            let got = school.call("BenchmarkService/GetBenchmark", &json!({ "id": bench }));
+            let got = got.unwrap();
+            let score = &got["scores"][0];
+            match score["status"].as_str() {
+                Some("JOB_STATUS_SUCCEEDED") => return score.clone(),
+                Some("JOB_STATUS_FAILED") => panic!("{score}"),
+                _ => assert!(Instant::now() < until, "not scored: {got}"),
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let by_itself = scored();
+    assert_eq!(by_itself["modelId"], model);
+    assert!(by_itself["headline"].as_f64().unwrap() > 0.9, "{by_itself}");
+    assert_eq!(by_itself["report"]["examples"], "80", "{by_itself}");
+
+    let again = school.call(
+        "BenchmarkService/ScoreModels",
+        &json!({"benchmarkId": bench, "modelIds": [model, model]}),
+    );
+    let again = again.unwrap();
+    assert_eq!(again["scores"].as_array().unwrap().len(), 1, "{again}");
+    assert_eq!(again["scores"][0]["status"], "JOB_STATUS_QUEUED");
+    assert_eq!(scored()["headline"], by_itself["headline"]);
+
+    let model = model.as_str().unwrap();
+    for (income, paid) in [("9500", "yes"), ("1200", "no")] {
+        let said = asked(
+            &school,
+            model,
+            json!({"fields": {"income": income, "age": "30", "city": "Medan"}}),
+        );
+        assert_eq!(said["guesses"][0]["label"], paid, "{said}");
+    }
+}
+
+#[test]
+fn numbers_words_and_photos_are_taught_and_asked() {
+    let _one = serial();
+    let Some(school) = School::new("Teach the rest") else {
+        return;
+    };
+    let homes = school.table("Homes", &homes(400), "price");
+    let run = school.queue(&homes, "number-boost", json!({})).unwrap();
+    let model = school.finished(&run)["modelId"].take();
+    let home = json!({"fields": {"size": "100", "rooms": "3"}});
+    let said = asked(&school, model.as_str().unwrap(), home);
+    assert_eq!(said["number"], true, "{said}");
+    let price = said["value"].as_f64().unwrap();
+    assert!((85_000.0..118_000.0).contains(&price), "{said}");
+
+    let reviews = school.table("Reviews", &reviews(200), "liked");
+    let run = school.queue(&reviews, "text-mlp", json!({})).unwrap();
+    let model = school.finished(&run)["modelId"].take();
+    for (words, liked) in [
+        ("the soup was tasty and great", "yes"),
+        ("the room was cold and awful", "no"),
+    ] {
+        let review = json!({"fields": {"review": words}});
+        let said = asked(&school, model.as_str().unwrap(), review);
+        assert_eq!(said["guesses"][0]["label"], liked, "{said}");
+    }
+
+    let mut zip = Writer::new();
+    for (name, of) in [("red", RED), ("blue", BLUE)] {
+        for i in 0..24 {
+            let b = photo(of, i);
+            zip.add(&format!("{name}/{i}.jpg"), 0, &b, &b);
+        }
+    }
+    let zip = base64::engine::general_purpose::STANDARD.encode(zip.finish());
+    let made = school.call(
+        "DatasetService/CreateDataset",
+        &json!({"name": "Colours", "kind": "DATASET_KIND_PHOTOS", "archive": zip}),
+    );
+    let colours = made.unwrap()["dataset"]["id"].take();
+    let few = json!({"epochs": 2, "batchSize": 8});
+    let run = school
+        .queue(colours.as_str().unwrap(), "photo-cnn", few)
+        .unwrap();
+    let j = school.finished(&run);
+    let model = j["modelId"].as_str().unwrap();
+    for (name, of) in [("red", RED), ("blue", BLUE)] {
+        let photo = base64::engine::general_purpose::STANDARD.encode(photo(of, 99));
+        let said = asked(&school, model, json!({ "photo": photo }));
+        assert_eq!(said["guesses"][0]["label"], name, "{said}");
+    }
+}
+
+#[test]
+fn rows_are_made_up_like_a_tables_own() {
+    let _one = serial();
+    let Some(school) = School::new("Make rows") else {
+        return;
+    };
+    let loans = school.table("Loans", &loans(200), "paid");
+    let make = |rows: &str| {
+        let req = json!({"datasetId": loans, "rows": rows});
+        school.call("DatasetService/MakeRows", &req)
+    };
+    assert_eq!(
+        make("5").unwrap_err()["message"],
+        "Make between 10 and 1000000 rows."
+    );
+    let made = make("90").unwrap();
+    assert_eq!(made["dataset"]["name"], "Loans (made up)", "{made}");
+    assert_eq!(made["dataset"]["madeFrom"], loans);
+    assert_eq!(made["dataset"]["rows"], "90");
+    assert_eq!(made["dataset"]["target"], "paid");
+    assert_eq!(made["check"]["answerColumn"], "paid");
+    assert_eq!(
+        school.told("dataset.make_rows"),
+        "90 rows made up like Loans"
+    );
 }
 
 #[test]
@@ -439,5 +650,193 @@ fn a_taught_model_is_scored_and_checked_across_groups() {
     assert_eq!(
         gone["message"],
         "The examples have no \"colour\" column to split by."
+    );
+}
+
+/// What the database holds of a run, its model and the model's version,
+/// without ids and times.
+fn stored(school: &School, run: &str) -> Value {
+    let db = &school.db;
+    let mut j = tables::TrainingJob::find(db, run.to_owned())
+        .unwrap()
+        .unwrap();
+    let m = tables::MlModel::find(db, j.model_id.clone())
+        .unwrap()
+        .unwrap();
+    let of = tables::ModelVersion::MODEL_ID.eq(m.id.clone());
+    let v = tables::ModelVersion::query().filter(of).all(db).unwrap();
+    assert_eq!(v.len(), 1);
+    let v = &v[0];
+    assert_eq!((&v.id, &v.sha256), (&m.version_id, &m.sha256));
+    assert_eq!((&v.job_id, &m.job_id), (&j.id, &j.id));
+    assert!(j.start_time.is_some() && j.end_time >= j.start_time);
+    for pass in j.history.as_array_mut().unwrap() {
+        assert!(pass.as_object_mut().unwrap().remove("millis").is_some());
+    }
+    let report = j.report.as_object_mut().unwrap();
+    report.remove("ms_per_example");
+    json!({
+        "job": {
+            "name": j.name, "description": j.description, "architecture": j.architecture,
+            "epochs": j.epochs, "batch_size": j.batch_size, "learning_rate": j.learning_rate,
+            "hold_out": j.hold_out, "status": j.status, "error": j.error, "epoch": j.epoch,
+            "step": j.step, "steps_per_epoch": j.steps_per_epoch, "history": j.history,
+            "worker": j.worker, "repeat_seconds": j.repeat_seconds, "note": j.note,
+            "run_on": j.run_on, "layers": j.layers, "min_new_rows": j.min_new_rows,
+            "trained_rows": j.trained_rows, "check_note": j.check_note, "report": j.report,
+            "start_from": j.start_from, "balance": j.balance, "rules": j.rules,
+        },
+        "model": {
+            "name": m.name, "description": m.description, "architecture": m.architecture,
+            "size_bytes": m.size_bytes, "input_shape": m.input_shape, "labels": m.labels,
+            "features": m.features, "accuracy": m.accuracy, "worker_id": m.worker_id,
+            "columns": m.columns, "instructions": m.instructions, "temperature": m.temperature,
+            "max_tokens": m.max_tokens, "on_device": m.on_device, "base_model_id": m.base_model_id,
+        },
+        "version": {
+            "number": v.number, "source": v.source, "size_bytes": v.size_bytes,
+            "input_shape": v.input_shape, "labels": v.labels, "features": v.features,
+            "columns": v.columns, "accuracy": v.accuracy, "note": v.note,
+        },
+    })
+}
+
+/// What a run learns by itself: the two servers start networks from other
+/// weights and grow trees in another order, so only the kind of value is the
+/// same.
+const LEARNED: [&str; 22] = [
+    "loss",
+    "val_loss",
+    "log_loss",
+    "mae",
+    "mae_low",
+    "mae_high",
+    "mape",
+    "rmse",
+    "accuracy_low",
+    "accuracy_high",
+    "size_bytes",
+    "learned",
+    "confusion",
+    "curves",
+    "drawn",
+    "trees",
+    "weights",
+    "guess",
+    "precision",
+    "recall",
+    "f1",
+    "macro_f1",
+];
+
+/// How good it became. Three passes of a network end 0.3 apart from one run
+/// to the next on the Go server too; how near the two are after a whole run
+/// is tried in mimir-training.
+const SCORES: [&str; 5] = ["accuracy", "balanced_accuracy", "auc", "r2", "within10"];
+
+/// The kind of a value, for one that is learned.
+fn kind(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "nothing",
+        Value::Bool(_) => "yes or no",
+        Value::Number(_) => "a number",
+        Value::String(_) => "text",
+        Value::Array(_) => "a list",
+        Value::Object(_) => "a map",
+    }
+}
+
+/// The real answers of a report's points, in order of size: which comes
+/// first follows the shuffling.
+fn reals(points: &Value) -> Vec<f64> {
+    let points = points.as_array().map_or(&[][..], Vec::as_slice);
+    let mut reals: Vec<f64> = points.iter().filter_map(|p| p["real"].as_f64()).collect();
+    reals.sort_by(f64::total_cmp);
+    reals
+}
+
+/// Where `got` isn't what `want` is, with numbers up to `off` apart.
+fn apart(at: &str, got: &Value, want: &Value, off: f64, out: &mut Vec<String>) {
+    match (got, want) {
+        (Value::Object(g), Value::Object(w)) => {
+            for k in g.keys().chain(w.keys().filter(|k| !g.contains_key(*k))) {
+                let null = Value::Null;
+                let (g, w) = (g.get(k).unwrap_or(&null), w.get(k).unwrap_or(&null));
+                let at = format!("{at}.{k}");
+                match k.as_str() {
+                    k if LEARNED.contains(&k) => {
+                        if kind(g) != kind(w) {
+                            out.push(format!("{at}: {}, want {}", kind(g), kind(w)));
+                        }
+                    }
+                    k if SCORES.contains(&k) => apart(&at, g, w, 0.3, out),
+                    "points" => {
+                        if reals(g) != reals(w) {
+                            out.push(format!("{at}: other answers"));
+                        }
+                    }
+                    _ => apart(&at, g, w, off, out),
+                }
+            }
+        }
+        (Value::Array(g), Value::Array(w)) if g.len() == w.len() => {
+            for (i, (g, w)) in g.iter().zip(w).enumerate() {
+                apart(&format!("{at}[{i}]"), g, w, off, out);
+            }
+        }
+        (Value::Number(g), Value::Number(w)) => {
+            let (g, w) = (g.as_f64().unwrap(), w.as_f64().unwrap());
+            if (g - w).abs() > off * w.abs().max(1.0) {
+                out.push(format!("{at}: {g}, want {w}"));
+            }
+        }
+        (g, w) if g == w => {}
+        (g, w) => out.push(format!("{at}: {g}, want {w}")),
+    }
+}
+
+/// The runs, models and versions of the same data are what the Go server left
+/// (testdata/taught.json), but for what was learned. A Go server wrote that:
+///
+///     MIMIR_GO_SERVER=127.0.0.1:8080 cargo test -p mimir-server --test training what_is_stored
+#[test]
+fn what_is_stored_is_what_go_stores() {
+    let _one = serial();
+    let Some(school) = School::new("Stored") else {
+        return;
+    };
+    let loans = school.table("Loans", &loans(300), "paid");
+    let homes = school.table("Homes", &homes(300), "price");
+    let mut got = serde_json::Map::new();
+    for (of, arch, settings) in [
+        (&loans, "table-boost", json!({})),
+        (&loans, "table-linear", json!({"balance": true})),
+        (
+            &loans,
+            "table-mlp",
+            json!({"epochs": 3, "layers": [{"kind": "dense", "units": 16}]}),
+        ),
+        (&homes, "number-boost", json!({"holdOut": 0.3})),
+        (&homes, "number-forest", json!({})),
+        (&homes, "number-mlp", json!({"epochs": 3})),
+    ] {
+        let run = school.queue(of, arch, settings).unwrap();
+        school.finished(&run);
+        got.insert(arch.to_owned(), stored(&school, &run));
+    }
+    let got = Value::Object(got);
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/taught.json");
+    if std::env::var("MIMIR_GO_SERVER").is_ok() {
+        std::fs::write(file, serde_json::to_string(&got).unwrap()).unwrap();
+        return;
+    }
+    let want: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let mut wrong = Vec::new();
+    apart("", &got, &want, 1e-6, &mut wrong);
+    assert!(
+        wrong.is_empty(),
+        "{} apart:\n{}",
+        wrong.len(),
+        wrong.join("\n")
     );
 }

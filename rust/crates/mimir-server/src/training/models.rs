@@ -7,9 +7,11 @@
 //! The models runs start from and make: the rows of `models` and their
 //! versions, and their files in the data folder.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use mimir_runtime::{open_weights, Map};
 use mimir_store as tables;
 use mimir_training::exam::{Cutoff, Question};
 use mimir_training::jobs::{Model, Version};
@@ -19,11 +21,13 @@ use serde_json::{json, Value};
 use super::datasets::from_api;
 use super::rows::read;
 use super::side::{Side, SOON};
-use super::taught::{self, Chat, Taught};
+use super::taught::add_version;
 use super::wire::sized;
 use crate::datasets::fixes::columns;
 use crate::datasets::schema::Column;
+use crate::models::keep::{self, Chat, NewModel};
 use crate::models::store::{self, weights_path};
+use crate::models::weights::{spill, Weights};
 
 /// How long storing a model may take.
 const STORE: Duration = Duration::from_secs(5 * 60);
@@ -81,24 +85,32 @@ fn chat(v: &Value) -> Chat {
     }
 }
 
-fn taught(m: &Model, weights: &[u8]) -> Taught {
+/// What a run knows of the model it made.
+fn taught(m: &Model) -> NewModel {
     let side = |&n: &usize| i64::try_from(n).unwrap_or(i64::MAX);
-    Taught {
+    NewModel {
         name: m.name.clone(),
         description: m.description.clone(),
         architecture: m.architecture.clone(),
         team_id: m.team_id.clone(),
-        job_id: m.job_id.clone(),
-        worker_id: m.worker_id.clone(),
-        base_model_id: m.base_model_id.clone(),
-        accuracy: m.accuracy,
         input_shape: m.input_shape.iter().map(side).collect(),
         labels: m.labels.clone(),
         features: m.features.clone(),
         columns: Value::Array(m.columns.iter().map(Column::to_json).collect()),
+        job_id: m.job_id.clone(),
+        accuracy: m.accuracy,
+        worker_id: m.worker_id.clone(),
+        base_model_id: m.base_model_id.clone(),
         chat: chat(&m.language),
-        weights: Arc::new(weights.to_vec()),
     }
+}
+
+/// Writes weights beside the models, to be moved to their place. This is
+/// the queue's own thread, which may wait for the disk.
+fn spilled(data: &str, b: &[u8]) -> Result<Weights> {
+    let written = std::fs::create_dir_all(Path::new(data).join("models"));
+    let written = written.and_then(|()| spill(data, b));
+    written.map_err(|e| Error::other(format!("store: write weights: {e}")))
 }
 
 /// A saved test question as the exam asks it.
@@ -121,17 +133,20 @@ impl Models for StoredModels {
         })
     }
 
-    fn weights(&self, id: &str) -> Result<Vec<u8>> {
-        std::fs::read(weights_path(&self.data, id)).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => Error::NotFound,
-            _ => Error::other(e.to_string()),
-        })
+    fn weights(&self, id: &str) -> Result<Map> {
+        let path = weights_path(&self.data, id);
+        match path.try_exists() {
+            Ok(false) => Err(Error::NotFound),
+            Err(e) => Err(Error::other(e.to_string())),
+            Ok(true) => open_weights(&path).map_err(|e| Error::other(e.to_string())),
+        }
     }
 
     fn create(&self, m: &Model, weights: &[u8]) -> Result<String> {
-        let taught = taught(m, weights);
+        let (new, w) = (taught(m), spilled(&self.data, weights)?);
         self.side.ask(STORE, async move |desk| {
-            let made = taught::create(&desk.db().await?, desk.data(), taught).await?;
+            let made = keep::create(&desk.db().await?, desk.data(), new, w).await;
+            let made = made.map_err(from_api)?;
             desk.core.shared.changes.bump();
             Ok(made.id)
         })
@@ -145,10 +160,12 @@ impl Models for StoredModels {
         live: bool,
         note: &str,
     ) -> Result<Version> {
-        let (id, note, taught) = (id.to_owned(), note.to_owned(), taught(m, weights));
+        let (id, note) = (id.to_owned(), note.to_owned());
+        let made = (taught(m), spilled(&self.data, weights)?);
         self.side.ask(STORE, async move |desk| {
             let db = desk.db().await?;
-            let made = taught::add_version(&db, desk.data(), &id, taught, live, note).await?;
+            let made = add_version(&db, desk.data(), &id, made, live, note).await;
+            let made = made.map_err(from_api)?.ok_or(Error::NotFound)?;
             desk.core.shared.changes.bump();
             Ok(Version {
                 id: made.id,

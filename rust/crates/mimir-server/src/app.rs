@@ -483,7 +483,8 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let templates = Templates::new(db.clone(), record()).service(guard);
     let saved =
         Connections::new(db.clone(), record(), secrets.clone(), data.clone()).service(guard);
-    let tables = Datasets::new(db.clone(), secrets.clone(), data.clone(), record());
+    let tables =
+        Datasets::new(db.clone(), secrets.clone(), data.clone(), record()).within(s.memory.clone());
     let sets = tables.service(guard);
     let kept = Documents::new(db.clone(), record(), data.clone(), s.standalone);
     let docs = kept.service(guard);

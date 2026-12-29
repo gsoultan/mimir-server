@@ -205,7 +205,7 @@ impl Runner {
         let from = models
             .model(&j.base_model_id)
             .map_err(|e| e.during("the language model to fine-tune is gone"))?;
-        let mut base = Base::default();
+        let mut adapter = Vec::new();
         let mut root = Cow::Borrowed(&from.id);
         if !from.base_model_id.is_empty() {
             let gone = format!(
@@ -214,15 +214,22 @@ impl Runner {
             );
             let first = models.model(&from.base_model_id);
             root = Cow::Owned(first.map_err(|e| e.during(&gone))?.id);
-            base.adapter = models
-                .weights(&from.id)
-                .map_err(|e| e.during("couldn't read the fine-tune to continue from"))?;
+            let learned = models.weights(&from.id);
+            adapter = learned
+                .map_err(|e| e.during("couldn't read the fine-tune to continue from"))?
+                .bytes()
+                .to_vec();
         }
-        base.weights = models
+        let weights = models
             .weights(&root)
             .map_err(|e| e.during("couldn't read the language model to fine-tune"))?;
         Ok(Start {
-            base: Some(base),
+            base: Some(Base {
+                weights,
+                labels: Vec::new(),
+                features: Vec::new(),
+                adapter,
+            }),
             replaces: None,
             tunes: Some(from),
         })
@@ -494,16 +501,16 @@ impl Runner {
             now.right, now.total
         );
         let weights = match p.base {
-            Some(b) => Cow::Borrowed(&b.weights),
+            Some(b) => b.weights.clone(),
             None => match models.weights(&p.was.id) {
-                Ok(w) => Cow::Owned(w),
+                Ok(w) => w,
                 Err(e) => {
                     couldnt("the version answering now for its test questions", e);
                     return Exam::Passed(how);
                 }
             },
         };
-        let was = score(&was, &weights);
+        let was = score(&was, weights.bytes());
         if now.fewer(&was) {
             return Exam::Failed(format!(
                 "Kept the previous version: it got {} of the {} test questions right, this pass {}.",

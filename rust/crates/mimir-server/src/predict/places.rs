@@ -26,7 +26,7 @@ struct Room {
 
 /// The places the cores share.
 #[derive(Clone, Debug)]
-pub(super) struct Places(Arc<Mutex<Room>>);
+pub(crate) struct Places(Arc<Mutex<Room>>);
 
 impl Default for Places {
     fn default() -> Places {
@@ -41,7 +41,7 @@ fn lock(room: &Mutex<Room>) -> MutexGuard<'_, Room> {
 
 /// A place taken, given on when dropped.
 #[derive(Debug)]
-pub(super) struct Place(Option<Arc<Mutex<Room>>>);
+pub(crate) struct Place(Option<Arc<Mutex<Room>>>);
 
 impl Drop for Place {
     fn drop(&mut self) {
