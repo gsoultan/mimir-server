@@ -18,6 +18,7 @@ pub mod recommend;
 mod steps;
 pub mod straight;
 pub mod together;
+pub mod topics;
 pub mod trees;
 pub mod unusual;
 
@@ -42,6 +43,7 @@ pub fn learner(name: &str) -> Option<&'static Learner> {
         "forecast" => &forecast::FORECASTER,
         "unusual-days" => &unusual::UNUSUAL_DAYS,
         "goes-together" => &together::TOGETHER,
+        "text-topics" => &topics::TOPICS,
         "recommend" => &recommend::RECOMMENDER,
         "recommend-nearby" => &nearby::NEARBY,
         _ => return None,

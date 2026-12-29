@@ -150,3 +150,18 @@ fn goes_together() {
     assert!((mine - go).abs() < 1e-9, "{mine}, Go's {go}");
     assert!(t.off() < 1e-5);
 }
+
+#[test]
+fn text_topics() {
+    let Some(t) = teach("text-topics") else {
+        return;
+    };
+    t.same_names();
+    let (mine, go) = (t.learned.accuracy, t.go_figure("accuracy"));
+    println!(
+        "text-topics: {mine} right, Go's {go}; from Go's answers {}",
+        t.off()
+    );
+    assert!((mine - go).abs() < 1e-9, "{mine}, Go's {go}");
+    assert!(t.off() < 1e-3);
+}
