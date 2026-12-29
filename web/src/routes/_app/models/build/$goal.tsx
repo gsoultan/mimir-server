@@ -209,7 +209,7 @@ function Learn({ goal }: { goal: Goal }) {
       </Card>
       <PathOption
         title={t("Write your own model")}
-        hint={t("Need something this doesn't do? A developer can write the model in Go and connect it as a worker.")}
+        hint={t("Need something this doesn't do? A developer can write the model in Rust and connect it as a worker.")}
         action={<ButtonLink variant="default" to="/models/build/code" search={{ goal: goal.id }}>{t("See how")}</ButtonLink>}
       />
     </Page>
@@ -254,7 +254,7 @@ function Code({ goal }: { goal: Goal }) {
   const sample = goal.sample!;
   return (
     <Page title={goal.title} crumbs={[{ label: t("Build a model"), to: "/models/build" }, { label: goal.title }]} intro={goal.intro}>
-      <Alert color="grape" variant="light" title={t("mimir can't teach this one by itself yet")}>{t("You can still run it here. A developer writes the model in Go and connects it as a worker. mimir then handles the rest: keys, limits, the Try page, usage and retraining on new data.")}</Alert>
+      <Alert color="grape" variant="light" title={t("mimir can't teach this one by itself yet")}>{t("You can still run it here. A developer writes the model in Rust and connects it as a worker. mimir then handles the rest: keys, limits, the Try page, usage and retraining on new data.")}</Alert>
       <SimpleGrid cols={{ base: 1, md: 3 }}>
         <Card withBorder radius="lg" padding="lg" className="md:col-span-2">
           <Text fw={700} mb="sm">{t("What it takes")}</Text>

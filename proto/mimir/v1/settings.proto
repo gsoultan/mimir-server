@@ -282,7 +282,9 @@ message GetAboutResponse {
   bool modified = 3;
   // Built is when that revision was committed, unset when unknown.
   google.protobuf.Timestamp built = 4;
-  string go_version = 5;
+  // The Go server said which Go it was built with.
+  reserved 5;
+  reserved "go_version";
   // Started is when this server process started.
   google.protobuf.Timestamp started = 6;
   int32 schema_version = 7;
@@ -290,12 +292,14 @@ message GetAboutResponse {
   // it reported when it joined.
   repeated string worker_versions = 8;
   // Parts are the mimir projects the server is built on; dependencies are
-  // every other module compiled in.
+  // every other crate compiled in.
   repeated AboutModule parts = 9;
   repeated AboutModule dependencies = 10;
+  // Built_with is the compiler, such as "Rust 1.100.0".
+  string built_with = 11;
 }
 
-// AboutModule is one Go module compiled into the server.
+// AboutModule is one project or crate compiled into the server.
 message AboutModule {
   string path = 1;
   string version = 2;

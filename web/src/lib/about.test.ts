@@ -9,6 +9,6 @@ describe("workers", () => {
 });
 
 test("details reads as a bug report", () => {
-  const text = details({ version: "0.2.0", commit: "7f3c2a1e9b", modified: false, goVersion: "1.27.3", schemaVersion: 42, workerVersions: [], parts: [{ path: "github.com/gsoultan/mimir", version: "0.4.2" } as never] });
-  expect(text).toBe("mimir-server 0.2.0\ncommit 7f3c2a1e9b\nGo 1.27.3\ndatabase schema 42\nworkers: None connected\ngithub.com/gsoultan/mimir 0.4.2");
+  const text = details({ version: "0.2.0", commit: "7f3c2a1e9b", modified: false, builtWith: "Rust 1.100.0", schemaVersion: 42, workerVersions: [], parts: [{ path: "github.com/gsoultan/ferrostat", version: "0.4.2" } as never] });
+  expect(text).toBe("mimir-server 0.2.0\ncommit 7f3c2a1e9b\nRust 1.100.0\ndatabase schema 42\nworkers: None connected\ngithub.com/gsoultan/ferrostat 0.4.2");
 });

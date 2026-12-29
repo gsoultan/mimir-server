@@ -6,16 +6,29 @@
 
 //! Puts the built web app (web/dist) inside the server, so one file is all
 //! there is to install. Without one, as in a build for tests, the server
-//! says that the web app isn't built.
+//! says that the web app isn't built. It also notes which compiler built
+//! the server, for the About page.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::{env, fs, io};
 
 fn main() {
+    println!("cargo::rustc-env=MIMIR_BUILT_WITH={}", compiler());
     if let Err(err) = embed() {
         println!("cargo::error=the web app: {err}");
     }
+}
+
+/// The compiler, such as "Rust 1.100.0"; empty when it doesn't say.
+fn compiler() -> String {
+    let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let said = Command::new(rustc).arg("--version").output();
+    let said = said.map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
+    let said = said.unwrap_or_default();
+    let version = said.split_whitespace().nth(1);
+    version.map(|v| format!("Rust {v}")).unwrap_or_default()
 }
 
 fn embed() -> io::Result<()> {

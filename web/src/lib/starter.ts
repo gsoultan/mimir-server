@@ -22,7 +22,12 @@ impl Predict for MyModel {
     }
 
     /// Answers one example. input is what people send, as numbers.
-    fn predict(&self, _model: &Vec<u8>, _about: &About, _input: &[f32]) -> Result<Prediction, String> {
+    fn predict(
+        &self,
+        _model: &Vec<u8>,
+        _about: &About,
+        _input: &[f32],
+    ) -> Result<Prediction, String> {
         // Return one score per label in about.labels as probabilities, or
         // plain numbers as output.
         Err("predict: not written yet".to_owned())

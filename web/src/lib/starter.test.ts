@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 
 import { mainRs, setup } from "./starter";
 

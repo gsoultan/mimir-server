@@ -12,11 +12,11 @@ export function workers(about: Pick<GetAboutResponse, "version" | "workerVersion
 }
 
 // details is the version as text, for a bug report.
-export function details(about: Pick<GetAboutResponse, "version" | "commit" | "modified" | "goVersion" | "schemaVersion" | "workerVersions" | "parts">): string {
+export function details(about: Pick<GetAboutResponse, "version" | "commit" | "modified" | "builtWith" | "schemaVersion" | "workerVersions" | "parts">): string {
   return [
     `mimir-server ${about.version}`,
     about.commit && t("commit {commit}{n2}", { commit: about.commit, n2: about.modified ? t(" (changed)") : "" }),
-    about.goVersion && `Go ${about.goVersion}`,
+    about.builtWith,
     t("database schema {schemaVersion}", { schemaVersion: about.schemaVersion }),
     `workers: ${workers(about)}`,
     ...about.parts.map((p) => `${p.path} ${p.version}`),
