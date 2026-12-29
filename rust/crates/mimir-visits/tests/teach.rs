@@ -11,43 +11,17 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod common;
+
+use common::{int, sum, text, yes, Lcg};
 use mimir_visits::forecast::{read_days_off, read_promos, History, Look, Sampled};
 use mimir_visits::offers::{Place, Scope};
 use mimir_visits::proof::{self, prove};
 use mimir_visits::reasons::word;
 use mimir_visits::{daysoff::date, example, history::Spec, records};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fmt::Write;
-
-/// The SHA-256 of `text`, kept in $MIMIR_VISITS_DUMP too when it is set,
-/// to compare one that differs with Go's.
-fn sum(name: &str, text: &[u8]) -> String {
-    if let Ok(dir) = std::env::var("MIMIR_VISITS_DUMP") {
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(format!("{dir}/{name}"), text).unwrap();
-    }
-    let mut out = String::new();
-    for b in Sha256::digest(text) {
-        write!(out, "{b:02x}").unwrap();
-    }
-    out
-}
-
-/// A steady stream of numbers, the same as the one Go's tables were made
-/// with.
-struct Lcg(u64);
-
-impl Lcg {
-    fn n(&mut self, n: i64) -> i64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        ((self.0 >> 33) % n as u64) as i64
-    }
-}
 
 /// A small company's tables from a seed: kinds, branches, promos and
 /// products that repeat, and cells that can't be read.
@@ -113,18 +87,6 @@ fn messy(seed: u64, customers: i64, today: i64) -> [String; 4] {
         writeln!(d, "{},{end},Off {i},{who}", date(start)).unwrap();
     }
     [o, v, p, d]
-}
-
-fn int(v: &Value, k: &str) -> i64 {
-    v[k].as_i64().unwrap()
-}
-
-fn text<'a>(v: &'a Value, k: &str) -> &'a str {
-    v[k].as_str().unwrap()
-}
-
-fn yes(v: &Value, k: &str) -> bool {
-    v[k].as_bool().unwrap()
 }
 
 /// The tables case `c` was made from: orders, visits, promos, days off.

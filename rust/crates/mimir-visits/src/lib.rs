@@ -14,6 +14,7 @@
 //! internal/drift).
 
 pub mod daysoff;
+pub mod drift;
 pub mod example;
 pub mod forecast;
 pub mod gosort;
@@ -23,5 +24,7 @@ pub mod proof;
 pub mod reasons;
 pub mod records;
 pub mod route;
+pub mod sample;
+pub mod synth;
 mod table;
 pub mod teach;
