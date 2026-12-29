@@ -186,15 +186,34 @@ mod tests {
     #[test]
     fn circles_reach_as_far_as_they_say() {
         for (name, a, b, km) in [
-            ("London to Paris", (51.5074, -0.1278), (48.8566, 2.3522), 343.556),
-            ("Monas to Bandung", (-6.1754, 106.8272), (-6.9175, 107.6191), 120.258),
-            ("0.018 degrees of latitude", (-6.1754, 106.8272), (-6.1574, 106.8272), 2.0015),
-            ("near the equator", (-6.1754, 106.8272), (-6.1754, 106.8995), 7.9927),
+            (
+                "London to Paris",
+                (51.5074, -0.1278),
+                (48.8566, 2.3522),
+                343.556,
+            ),
+            (
+                "Monas to Bandung",
+                (-6.1754, 106.8272),
+                (-6.9175, 107.6191),
+                120.258,
+            ),
+            (
+                "0.018 degrees of latitude",
+                (-6.1754, 106.8272),
+                (-6.1574, 106.8272),
+                2.0015,
+            ),
+            (
+                "near the equator",
+                (-6.1754, 106.8272),
+                (-6.1754, 106.8995),
+                7.9927,
+            ),
             ("across the date line", (0.0, 179.9), (0.0, -179.9), 22.239),
         ] {
-            let read = |(lat, lon): (f64, f64)| {
-                Place::read(&lat.to_string(), &lon.to_string()).unwrap()
-            };
+            let read =
+                |(lat, lon): (f64, f64)| Place::read(&lat.to_string(), &lon.to_string()).unwrap();
             let (a, b) = (read(a), read(b));
             for (km, has) in [(km + 0.001, true), (km - 0.001, false)] {
                 let c = Circle::new(a, km);

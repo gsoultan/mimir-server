@@ -170,7 +170,8 @@ impl Timeline {
 
     pub fn apply<'a>(&self, cols: &Columns, mut next: Reader<'a>) -> Result<Shaped<'a>, String> {
         let n = self.periods.len();
-        let period: HashMap<&str, usize> = self.periods.iter().map(String::as_str).zip(0..).collect();
+        let period: HashMap<&str, usize> =
+            self.periods.iter().map(String::as_str).zip(0..).collect();
         let mut at: HashMap<String, usize> = HashMap::new();
         let mut names: Vec<String> = Vec::new();
         // Each id's values, one for each period, after each other.
@@ -221,4 +222,3 @@ impl Timeline {
         })
     }
 }
-

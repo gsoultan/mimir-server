@@ -18,6 +18,7 @@ pub mod lookup;
 pub mod math;
 pub mod plan;
 pub mod service;
+pub mod shape;
 pub mod step;
 pub mod steps;
 pub mod store;

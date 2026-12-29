@@ -53,7 +53,7 @@ pub enum From {
     /// Typed or from a list, with what of their days off didn't fit.
     Known(Vec<Person>, Vec<String>),
     /// From the rows, read when they come.
-    Rows(FromRows),
+    Rows(Box<FromRows>),
 }
 
 /// The rows' columns people are read from.
@@ -93,12 +93,16 @@ pub fn of_settings(c: &Checking<'_>) -> Result<(From, Option<usize>), String> {
         name: c.find.any(&r.people_name, "with each person's name")?,
         lat: c.find.any(&r.people_lat, place)?,
         lon: c.find.any(&r.people_lon, place)?,
-        start: c.find.any(&r.people_start, "with when each person starts")?,
-        end: c.find.any(&r.people_end, "with when each person finishes")?,
+        start: c
+            .find
+            .any(&r.people_start, "with when each person starts")?,
+        end: c
+            .find
+            .any(&r.people_end, "with when each person finishes")?,
         settings: r.clone(),
         lists: Arc::clone(c.lists),
     };
-    Ok((From::Rows(from), Some(takes)))
+    Ok((From::Rows(Box::new(from)), Some(takes)))
 }
 
 impl From {
@@ -175,7 +179,12 @@ fn typed_and_listed(r: &Settings, lists: &Lists) -> Result<(Vec<Person>, Vec<Str
             name: p.name.clone(),
             of: p.r#match.clone(),
             limit: p.limit.into(),
-            off: p.off.iter().filter_map(|d| parse_date(d)).map(|t| day_of(&t)).collect(),
+            off: p
+                .off
+                .iter()
+                .filter_map(|d| parse_date(d))
+                .map(|t| day_of(&t))
+                .collect(),
             lat: p.lat,
             lon: p.lon,
             start: p.start.clone(),
@@ -198,7 +207,8 @@ fn typed_and_listed(r: &Settings, lists: &Lists) -> Result<(Vec<Person>, Vec<Str
 }
 
 fn read_list(r: &Settings, l: &List, people: &mut Vec<Person>) -> Result<(), String> {
-    let find = |set: &str, names: &[&str], what: &str| column(l, or(set, guess(&l.header, names)), what);
+    let find =
+        |set: &str, names: &[&str], what: &str| column(l, or(set, guess(&l.header, names)), what);
     let name = find(
         &r.people_name,
         &["name", "salesperson", "person", "employee"],
@@ -314,11 +324,17 @@ fn days_off(
                 go_quote(&r.days_off_person)
             ));
         }
-        add_days_off(l, &OffColumns { date, who, end }, &by_name, &mut people, &mut |who| {
-            if !unknown.contains(who) {
-                unknown.insert(who.to_owned());
-            }
-        });
+        add_days_off(
+            l,
+            &OffColumns { date, who, end },
+            &by_name,
+            &mut people,
+            &mut |who| {
+                if !unknown.contains(who) {
+                    unknown.insert(who.to_owned());
+                }
+            },
+        );
     }
     if let Some(l) = lists.get(&list_key(COMPANY_DAYS_OFF)) {
         if !r.ignore_company_days_off {
@@ -369,7 +385,10 @@ fn add_days_off(
             }
             continue;
         }
-        match by_name.get(lower(who).as_ref()).and_then(|i| people.get_mut(*i)) {
+        match by_name
+            .get(lower(who).as_ref())
+            .and_then(|i| people.get_mut(*i))
+        {
             Some(p) => p.off.extend(days),
             None => unknown(who),
         }

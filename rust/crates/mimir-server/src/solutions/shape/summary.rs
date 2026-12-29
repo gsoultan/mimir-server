@@ -184,7 +184,11 @@ impl Summary {
         let rows = made.into_iter().map(|(name, values)| {
             let mut row = Vec::with_capacity(values.len() + 1);
             row.push(name);
-            row.extend(values.iter().map(|v| v.map_or_else(String::new, round_cell)));
+            row.extend(
+                values
+                    .iter()
+                    .map(|v| v.map_or_else(String::new, round_cell)),
+            );
             row
         });
         Ok(Shaped {
