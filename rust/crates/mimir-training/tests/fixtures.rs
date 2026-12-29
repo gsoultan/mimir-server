@@ -22,16 +22,9 @@ use mimir_data::schema::Column;
 use mimir_training::{fit, DatasetKind, Error, Nobody, Outcome, Settings, Source};
 use serde_json::{json, Value};
 
-/// Kinds that can't be taught here yet: those taught in mimir-teach, and
-/// those whose learners aren't in mimir-arch yet.
-const NOT_YET: [&str; 6] = [
-    "find-things",
-    "map-rows",
-    "photo-mobilenet",
-    "photo-resnet",
-    "plan-ahead",
-    "sound",
-];
+/// Kinds that take minutes, and gigabytes, without the optimizer: they are
+/// tried only when MIMIR_ONLY names one.
+const SLOW: [&str; 3] = ["find-things", "photo-mobilenet", "photo-resnet"];
 
 /// Kinds that try several models and keep the best, which can be another
 /// one here than in Go; what a report says of the one kept differs then.
@@ -237,10 +230,7 @@ fn every_kind_does_as_well_as_the_go_server() {
     names.sort_unstable();
     let mut wrong = Vec::new();
     for w in names.iter().filter_map(|n| read(&dir, n)) {
-        if NOT_YET.contains(&w.name.as_str()) {
-            if mimir_arch::lookup(&w.name).is_some_and(|_| teach(&w).is_ok()) {
-                wrong.push(format!("{} can be taught now: take it off NOT_YET", w.name));
-            }
+        if only.is_empty() && SLOW.contains(&w.name.as_str()) {
             continue;
         }
         let got = match teach(&w) {

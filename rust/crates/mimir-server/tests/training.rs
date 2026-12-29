@@ -120,6 +120,20 @@ impl School {
         }
     }
 
+    /// What the audit log says of this, once it does: a run is over a
+    /// moment before the log says so.
+    fn told(&self, what: &str) -> String {
+        let until = Instant::now() + LONG;
+        loop {
+            let said = audits(&self.db, &self.team);
+            if let Some(a) = said.into_iter().find(|a| a.0 == what) {
+                return a.2;
+            }
+            assert!(Instant::now() < until, "nothing said of {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn finished(&self, id: &str) -> Value {
         let j = self.wait(id, |j| {
             !["JOB_STATUS_QUEUED", "JOB_STATUS_RUNNING"].contains(&j["status"].as_str().unwrap())
@@ -173,10 +187,11 @@ fn a_table_model_is_taught_and_kept() {
         kept.size_bytes as u64
     );
 
-    let said = audits(&school.db, &school.team);
-    let of = |what: &str| said.iter().find(|a| a.0 == what).unwrap().clone();
-    assert_eq!(of("training.create").2, "Boosted trees on Loans, 1 epochs");
-    assert!(of("training.succeeded").2.ends_with("% right"));
+    assert_eq!(
+        school.told("training.create"),
+        "Boosted trees on Loans, 1 epochs"
+    );
+    assert!(school.told("training.succeeded").ends_with("% right"));
 
     // It is a table with enough rows to study, and one study at a time.
     let study = |school: &School| {
