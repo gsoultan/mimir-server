@@ -18,6 +18,7 @@ use kinetio_http::Service;
 use mimir_runtime::Cancel;
 
 use crate::accounts::service::{Accounts, Recorder};
+use crate::again::{Again, Turns};
 use crate::asking::{Engine, Options, Ready as Asked, Shelf};
 use crate::auth::Guard;
 use crate::background::Queue;
@@ -123,6 +124,8 @@ pub struct Shared {
     pub intake: Arc<Intake>,
     /// Wakes the runner of scorings, and cuts one short.
     pub scorings: Queue,
+    /// Which models are being given newer examples.
+    pub turns: Turns,
     /// The same for the runner of solutions.
     pub solutions: Queue,
     /// The passages of the collections searched last, and what wakes the
@@ -228,6 +231,7 @@ impl Shared {
             metrics_token: String::new(),
             intake: Arc::default(),
             scorings: Queue::new(),
+            turns: Turns::default(),
             solutions: Queue::new(),
             documents: documents::Together::default(),
         }
@@ -305,6 +309,7 @@ impl Shared {
                 required: cfg.require_signed_models,
             })),
             scorings: Queue::new(),
+            turns: Turns::default(),
             solutions: Queue::new(),
             documents: documents::Together::default(),
             data: cfg.data.clone(),
@@ -491,6 +496,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         // queue of runs: the Go server's, while there is one behind this.
         fleet.add_model_calls(&model_calls);
         Training::new(c).add_calls(&training);
+        Again::new(c).add_calls(&model_calls, &sets);
         training::settings::add_calls(&accounts.settings, config.clone(), s.clone());
         asks.add_model_calls(&model_calls, &trained);
         // So are the models loaded to answer with.
@@ -578,6 +584,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     if s.alone() {
         files = files
             .uploads(s.uploads.clone())
+            .again(Again::new(c))
             .solved(c.solutions().beside(s.solutions.clone()));
         plain = downloads::serves_all;
     }

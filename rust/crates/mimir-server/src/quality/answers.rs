@@ -17,6 +17,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::store;
 use crate::accounts::store::new_id;
+use crate::log;
 
 /// The most answers that wait for the next flush. Past it, answers are
 /// still given but not kept, so a slow database never holds up
@@ -142,7 +143,10 @@ impl Answers {
             };
             match store::count_hits(db, back.hits.as_ref()).await {
                 Ok(()) => back.hits = None,
-                Err(e) => eprintln!("known answers: couldn't count their hits: {}", e.message),
+                Err(e) => log::warn(
+                    "known answers: couldn't count their hits",
+                    &[("error", e.message.as_str().into())],
+                ),
             }
         }
         let (batch, dropped) = {
@@ -153,7 +157,10 @@ impl Answers {
             )
         };
         if dropped > 0 {
-            eprintln!("answers: queue full, {dropped} not kept for feedback");
+            log::warn(
+                "answers: queue full, some not kept for feedback",
+                &[("dropped", dropped.into())],
+            );
         }
         if batch.is_empty() {
             return Ok(());

@@ -166,14 +166,14 @@ impl Datasets {
 
     /// Go's `ReadRawDataset`: a table's rows before its fixes, when it has
     /// fixes and they are kept, else its file.
-    async fn read_raw(&self, d: &tables::Dataset) -> std::io::Result<Vec<u8>> {
+    pub(crate) async fn read_raw(&self, d: &tables::Dataset) -> std::io::Result<Vec<u8>> {
         if !cleanup::fixes_of(&d.fixes).is_empty() {
             match files::read(self.raw_path(&d.id)).await {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 other => return other,
             }
         }
-        files::read(self.table_path(&d.id)).await
+        files::read(self.file_path(d)).await
     }
 
     /// Go's `KeepRawDataset`: raw kept as the rows before d's fixes, or
@@ -199,7 +199,7 @@ impl Datasets {
 
     /// Go's `RenewDataset`: file stored as `d`'s examples, and `d`'s
     /// description, fixes and size kept with it.
-    pub(super) async fn renew(
+    pub(crate) async fn renew(
         &self,
         db: &AsyncPgDb,
         d: &mut tables::Dataset,

@@ -29,6 +29,7 @@ use super::store::{self, Delivery, Outcome, Webhook, DELIVERED, FAILED, PENDING}
 use crate::alerts::Notifier;
 use crate::background::{self, Every, Kick, Stop};
 use crate::db::Database;
+use crate::log;
 use crate::outbound::http::{Client, Request, Settings};
 use crate::outbound::{Error, Reach};
 use crate::secret::SecretBox;
@@ -234,7 +235,7 @@ impl Dispatcher {
             Err(e) => Err(e),
         };
         found.unwrap_or_else(|e| {
-            eprintln!("webhooks: list due: {e}");
+            log::error("webhooks: list due", &[("error", e.to_string().into())]);
             Vec::new()
         })
     }
@@ -280,7 +281,13 @@ impl Dispatcher {
             Ok(Some(found)) => found,
             Ok(None) => return false,
             Err(e) => {
-                eprintln!("webhooks: load for delivery {}: {e}", delivery.id);
+                log::error(
+                    "webhooks: load",
+                    &[
+                        ("delivery", (&delivery.id).into()),
+                        ("error", e.to_string().into()),
+                    ],
+                );
                 return false;
             }
         };
@@ -294,12 +301,24 @@ impl Dispatcher {
         // The outcome is recorded even if the server started stopping just
         // now, so a delivered event isn't sent twice.
         if let Err(e) = store::record_attempt(&db, &delivery.id, &out).await {
-            eprintln!("webhooks: record delivery {}: {e}", delivery.id);
+            log::error(
+                "webhooks: record",
+                &[
+                    ("delivery", (&delivery.id).into()),
+                    ("error", e.to_string().into()),
+                ],
+            );
             return false;
         }
-        eprintln!(
-            "webhook delivery: webhook={:?} event={} attempt={attempts} status={} error={:?}",
-            webhook.name, delivery.event_type, out.code, out.error
+        log::info(
+            "webhook delivery",
+            &[
+                ("webhook", (&webhook.name).into()),
+                ("event", (&delivery.event_type).into()),
+                ("attempt", attempts.into()),
+                ("status", out.code.into()),
+                ("error", (&out.error).into()),
+            ],
         );
         if out.status == FAILED {
             self.gave_up(&webhook, &delivery, attempts, &out.error)
