@@ -17,6 +17,7 @@ use kinetio_http::Shutdown;
 use mimir_server::app::{self, Core, Shared};
 use mimir_server::background::start::{Loops, FINISH};
 use mimir_server::start::{boot, ops};
+use mimir_server::workers::role;
 use mimir_server::{config, config::PROGRAM, health, log, stop};
 
 fn main() -> ExitCode {
@@ -43,8 +44,11 @@ fn main() -> ExitCode {
     }
 }
 
-/// Gets ready and serves until told to stop.
+/// Gets ready and serves, or works for another server, until told to stop.
 fn serve(cfg: config::Config) -> Result<(), String> {
+    if cfg.role == "worker" {
+        return role::run(&cfg);
+    }
     match &cfg.upstream {
         Some(url) => log::info(
             "passing calls not served here to the Go server",

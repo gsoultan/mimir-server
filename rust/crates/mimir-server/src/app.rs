@@ -184,6 +184,7 @@ impl Shared {
                 .tls
                 .as_ref()
                 .map_or_else(String::new, |t| t.pin.clone()),
+            tls: ready.tls.is_some(),
         };
         let (machines, teacher) = machines(options, teacher);
         let engine = Engine::new(Options {

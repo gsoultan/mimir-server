@@ -20,6 +20,8 @@
 //! has to have them all: while the Go server is behind this one, it does,
 //! and none of this is served here.
 
+pub mod builtin;
+pub mod digits;
 pub mod gpu;
 pub mod link;
 pub mod program;
@@ -28,6 +30,8 @@ pub mod remote;
 pub mod role;
 pub mod service;
 pub mod store;
+pub mod tasks;
+pub mod teachers;
 pub mod warm;
 
 use std::fmt;
@@ -75,6 +79,9 @@ pub struct Options {
     /// The fingerprint of the server's own TLS key, which join tokens
     /// carry for workers to check it by; "" without one.
     pub pin: String,
+    /// Whether this server serves TLS itself, so that every link is
+    /// encrypted up to here.
+    pub tls: bool,
 }
 
 impl Default for Options {
@@ -85,6 +92,7 @@ impl Default for Options {
             allow_plain: false,
             idle: mimir_cluster::DEFAULT_IDLE,
             pin: String::new(),
+            tls: false,
         }
     }
 }
@@ -312,10 +320,14 @@ fn address(peer: Option<SocketAddr>) -> String {
     SocketAddr::new(ip, peer.port()).to_string()
 }
 
-/// How a worker's link is protected. A link a trusted proxy passed on over
-/// plain HTTP is plain even when that proxy runs on this machine: the
-/// worker is wherever the proxy heard from.
-fn link_security(req: &Request<'_>, proxies: &Proxies) -> &'static str {
+/// How a worker's link is protected; `tls` says that this server serves
+/// TLS itself. A link a trusted proxy passed on over plain HTTP is plain
+/// even when that proxy runs on this machine: the worker is wherever the
+/// proxy heard from.
+fn link_security(req: &Request<'_>, proxies: &Proxies, tls: bool) -> &'static str {
+    if tls {
+        return "tls";
+    }
     if auth::https(req, proxies) {
         return "proxy";
     }

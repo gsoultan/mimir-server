@@ -5,8 +5,8 @@
 // at the root of this repository.
 
 //! What the tests about workers share: the Rust server on several cores
-//! taking workers, and this program as a worker with small stand-ins for
-//! what answers and teaches.
+//! taking workers, and this program as a worker, with small stand-ins for
+//! what answers and teaches where the link is what's tested.
 
 #![allow(
     dead_code,
@@ -33,6 +33,7 @@ use mimir_cluster::{Stop, Why};
 use mimir_server::accounts::service::Accounts;
 use mimir_server::auth::Guard;
 use mimir_server::connections::{self, service::Connections};
+use mimir_server::datasets::{self, service::Datasets};
 use mimir_server::db::Database;
 use mimir_server::front::Front;
 use mimir_server::limits;
@@ -185,11 +186,19 @@ fn front(
         folder.clone(),
     )
     .service(&guard);
+    let sets = Datasets::new(
+        db.clone(),
+        Some(SecretBox::new(&KEY)),
+        folder.clone(),
+        accounts.recorder(),
+    )
+    .service(&guard);
     let model_calls = Models::new(db, folder, accounts.recorder()).service(&guard);
     fleet.add_model_calls(&model_calls);
     workers::remote::through(machines.pool());
     let links = fleet.service(&guard);
     let mut served = connections::service::paths(&saved);
+    served.extend(datasets::service::paths(&sets));
     served.extend(models::service::paths(&model_calls));
     served.extend(workers::paths(&links));
     let small = Routes::new()
@@ -197,6 +206,7 @@ fn front(
         .add_service(saved);
     let large = Routes::new()
         .max_message_size(limits::LARGE)
+        .add_service(sets)
         .add_service(model_calls)
         .add_service(links);
     let local = limits::Split::new(&limits::LARGE_SERVICES, large, small);
@@ -217,12 +227,18 @@ pub struct Machine {
 
 impl Machine {
     /// Starts a worker that joins `server` with `token`.
-    pub fn start(server: &str, token: &str, crew: &Arc<Crew>) -> Machine {
+    pub fn start<C>(server: &str, token: &str, crew: &Arc<C>) -> Machine
+    where
+        C: Answers + Teaches + 'static,
+    {
         Machine::start_in(folder("worker"), server, token, crew)
     }
 
     /// The same, with the key and models of a data folder it had before.
-    pub fn start_in(data: PathBuf, server: &str, token: &str, crew: &Arc<Crew>) -> Machine {
+    pub fn start_in<C>(data: PathBuf, server: &str, token: &str, crew: &Arc<C>) -> Machine
+    where
+        C: Answers + Teaches + 'static,
+    {
         let start = role::Start {
             server: server.to_owned(),
             token: token.to_owned(),
@@ -265,14 +281,18 @@ impl Drop for Machine {
 }
 
 /// Answers with the sum of the input and the size of the weights, and
-/// teaches by handing back the weights it was given at the start.
+/// teaches by handing back the weights it was given at the start. In a
+/// group it averages its place in it with the others' first.
 #[derive(Default)]
 pub struct Crew {
     pub held: Mutex<HashMap<String, (String, usize)>>,
     pub loads: AtomicUsize,
     pub taught: Mutex<Vec<pb::TrainTask>>,
-    /// The weights a run ends with.
+    /// The weights a run ends with, and how its model reads examples.
     pub weights: Vec<u8>,
+    pub spec: Option<pb::ModelSpec>,
+    /// What each group it was in agreed on.
+    pub means: Mutex<Vec<Vec<f32>>>,
 }
 
 impl Crew {
@@ -326,6 +346,13 @@ impl Teaches for Crew {
 
     fn teach(&self, task: pb::TrainTask, run: &Run) -> Result<pb::TrainResult, String> {
         self.taught.lock().unwrap().push(task);
+        if let Some(group) = run.group() {
+            let mut mean = Vec::new();
+            for _ in 0..20 {
+                mean = group.mean(vec![group.rank as f32; 3], 1.0)?;
+            }
+            self.means.lock().unwrap().push(mean);
+        }
         for epoch in 1..=2 {
             run.progress(Progress {
                 epoch,
@@ -336,6 +363,7 @@ impl Teaches for Crew {
         }
         Ok(pb::TrainResult {
             weights: self.weights.clone(),
+            spec: self.spec.clone(),
             fresh: true,
             ..pb::TrainResult::default()
         })
@@ -454,4 +482,95 @@ pub fn register(addr: SocketAddr, cookie: &str, name: &str) -> (String, String) 
     let made = answered(addr, cookie, "WorkerService/CreateWorker", &body);
     let text = |v: &serde_json::Value| v.as_str().unwrap().to_owned();
     (text(&made["worker"]["id"]), text(&made["token"]))
+}
+
+/// People who buy when they are older than forty.
+pub fn buyers_table() -> String {
+    let mut csv = "age,height,bought\n".to_owned();
+    for n in 0..240u32 {
+        let age = 20 + n * 7 % 41;
+        let height = 150 + n * 13 % 47;
+        let bought = if age > 40 { "yes" } else { "no" };
+        csv.push_str(&format!("{age},{height},{bought}\n"));
+    }
+    csv
+}
+
+/// Follows a run of the queue: what it heard, and whether to stop at the
+/// first word.
+#[derive(Default)]
+pub struct Listener {
+    pub heard: Mutex<Vec<(usize, usize)>>,
+    pub impatient: bool,
+}
+
+impl mimir_training::Follow for Listener {
+    fn progress(&self, epoch: usize, _: usize, _: usize, history: &[mimir_training::Epoch]) {
+        self.heard.lock().unwrap().push((epoch, history.len()));
+    }
+
+    fn stopped(&self) -> bool {
+        self.impatient && !self.heard.lock().unwrap().is_empty()
+    }
+}
+
+/// A run of the queue on [`buyers_table`], as its runner describes it.
+pub fn queued<'a>(
+    arch: &'a mimir_arch::Architecture,
+    source: &'a mimir_training::Source,
+    epochs: usize,
+) -> mimir_training::Task<'a> {
+    mimir_training::Task {
+        arch,
+        source,
+        settings: mimir_training::Settings {
+            epochs,
+            batch_size: 16,
+            learning_rate: 0.01,
+            hold_out: 0.2,
+            ..mimir_training::Settings::default()
+        },
+        history: Vec::new(),
+        checkpoints: None,
+        base: None,
+        group: None,
+    }
+}
+
+/// [`buyers_table`] as the queue hands it over, asking for `target`.
+pub fn examples(target: &str) -> mimir_training::Source {
+    mimir_training::Source {
+        kind: mimir_training::DatasetKind::Table,
+        file: buyers_table().into_bytes(),
+        target: target.to_owned(),
+        ..mimir_training::Source::default()
+    }
+}
+
+/// Asks a worker whether someone of this age buys, with a model a run of
+/// the queue made.
+pub fn buys(
+    pool: &mimir_cluster::Pool,
+    architecture: &str,
+    made: &mimir_training::Outcome,
+    age: f32,
+) -> String {
+    let shape: Vec<i64> = made.spec.input_shape.iter().map(|&n| n as i64).collect();
+    let version = format!("{architecture} {}", made.weights.len());
+    let question = mimir_cluster::Question {
+        model_id: architecture,
+        version: &version,
+        worker_id: "",
+        architecture,
+        input_shape: &shape,
+        labels: &made.spec.labels,
+        input: &[age, 170.0],
+        trace: &HashMap::new(),
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let weights = async || Ok(made.weights.clone());
+    let answer = kinetio::block_on(pool.predict(&question, deadline, weights));
+    let chances = answer.unwrap().expect("no worker for it").probabilities;
+    assert!((chances.iter().sum::<f32>() - 1.0).abs() < 1e-3);
+    made.spec.labels[usize::from(chances[1] > chances[0])].clone()
 }
