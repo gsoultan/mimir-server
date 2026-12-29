@@ -35,6 +35,7 @@ pub mod limits;
 pub mod log;
 pub mod memguard;
 pub mod models;
+pub mod multipart;
 pub mod obs;
 pub mod outbound;
 pub mod pages;

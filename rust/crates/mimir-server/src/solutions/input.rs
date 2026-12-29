@@ -4,7 +4,6 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-
 //! A request's steps as they are kept: Go's `conditionsOf`,
 //! `solutionRulesOf` and `resultOf` (solutionsbuilt.go), as the JSON of
 //! the store's `SolutionSteps`: a field left empty isn't written.

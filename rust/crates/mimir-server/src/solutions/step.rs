@@ -81,11 +81,7 @@ impl Step {
     /// read (the list's, the answers' and earlier steps'), or why it can't
     /// be. `words` are the answers' columns that hold words. `at` is left
     /// for the plan to fill, except where it changes an earlier column.
-    pub fn new(
-        c: &Combine,
-        known: &[String],
-        words: &[(String, String)],
-    ) -> Result<Step, String> {
+    pub fn new(c: &Combine, known: &[String], words: &[(String, String)]) -> Result<Step, String> {
         let name = c.name.trim();
         let mut lists = Vec::new();
         let step = |work, lists| Step {

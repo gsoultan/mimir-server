@@ -16,6 +16,8 @@
     clippy::panic
 )]
 
+pub mod taught;
+
 pub use std::net::SocketAddr;
 pub use std::rc::Rc;
 pub use std::sync::atomic::{AtomicU64, Ordering};
@@ -94,6 +96,10 @@ pub static SCORINGS: std::sync::LazyLock<mimir_server::background::Queue> =
 pub static DOCUMENTS: std::sync::LazyLock<mimir_server::documents::Together> =
     std::sync::LazyLock::new(mimir_server::documents::Together::default);
 
+/// The same for a solution's run.
+pub static SOLUTIONS: std::sync::LazyLock<mimir_server::background::Queue> =
+    std::sync::LazyLock::new(mimir_server::background::Queue::new);
+
 /// The uploads the servers under test keep, of up to three megabytes.
 pub static UPLOADS: std::sync::LazyLock<Arc<downloads::upload::Uploads>> =
     std::sync::LazyLock::new(|| {
@@ -101,16 +107,22 @@ pub static UPLOADS: std::sync::LazyLock<Arc<downloads::upload::Uploads>> =
         downloads::upload::Uploads::new(&test_data().display().to_string(), 3 << 20)
     });
 
-/// The Rust server with nothing behind it: only what it serves answers.
-pub fn server(url: String) -> Running {
-    serve(Shared {
+/// What the servers under test share, with nothing behind them.
+pub fn shared(url: String) -> Shared {
+    Shared {
         meter: METER.clone(),
         answers: ANSWERS.clone(),
         scorings: SCORINGS.clone(),
+        solutions: SOLUTIONS.clone(),
         documents: DOCUMENTS.clone(),
         uploads: UPLOADS.clone(),
         ..alone(url, &test_data())
-    })
+    }
+}
+
+/// The Rust server with nothing behind it: only what it serves answers.
+pub fn server(url: String) -> Running {
+    serve(shared(url))
 }
 
 /// What a server over this database and data folder shares.

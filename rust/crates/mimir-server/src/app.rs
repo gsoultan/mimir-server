@@ -521,8 +521,10 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let mut files = Downloads::new(guard.clone(), scored, solved, planned);
     let mut plain: fn(&kinetio_http::Request<'_>) -> bool = downloads::serves;
     if s.alone() {
-        files = files.uploads(s.uploads.clone());
-        plain = downloads::serves_with_uploads;
+        files = files
+            .uploads(s.uploads.clone())
+            .solved(c.solutions().beside(s.solutions.clone()));
+        plain = downloads::serves_all;
     }
     Front::new(
         files.before(local),
