@@ -19,7 +19,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 use tables::TrainingJob as Job;
 
-use super::asking::{Later, NewRun, Runs};
+use super::partners::{Later, NewRun, Runs};
 use super::store::{db_err, now, JOB_QUEUED, JOB_RUNNING};
 use crate::accounts::store::new_id;
 use crate::auth::{internal, rate_limited, Principal};

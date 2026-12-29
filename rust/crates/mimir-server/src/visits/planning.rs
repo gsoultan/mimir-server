@@ -12,7 +12,7 @@
 //! A plan ranked by the customers' own columns is made here whole. One
 //! ranked by a model, a forecast or a solution needs a partner that asks
 //! it, and a plan put in the queue needs the loop that makes it to run on
-//! this server ([`super::asking::Partners`]); without them the Go server
+//! this server ([`super::partners::Partners`]); without them the Go server
 //! answers.
 
 use kakarot::{Code, Ctx, Error, Result};
@@ -26,9 +26,9 @@ use mimir_visits::plan::{
 };
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::asking::Fallback;
 use super::making::{ranker, reader, Halt, Making, Progress, Ready};
 use super::offers::{MAX_KM, SCOPE_BRANCH, SCOPE_NEAR};
+use super::partners::Fallback;
 use super::reading::{all_utf8, only_admins, write_csv, MAX_CSV_BYTES, NOT_UTF8};
 use super::records::capital;
 use super::service::{

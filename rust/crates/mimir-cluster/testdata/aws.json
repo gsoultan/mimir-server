@@ -1,0 +1,44 @@
+{
+ "at": 1788228184,
+ "body": "Action=RunInstances\u0026BlockDeviceMapping.1.DeviceName=%2Fdev%2Fsda1\u0026BlockDeviceMapping.1.Ebs.DeleteOnTermination=true\u0026BlockDeviceMapping.1.Ebs.VolumeSize=120\u0026BlockDeviceMapping.1.Ebs.VolumeType=gp3\u0026ImageId=ami-new\u0026InstanceInitiatedShutdownBehavior=terminate\u0026InstanceType=g6.xlarge\u0026MaxCount=1\u0026MetadataOptions.HttpTokens=required\u0026MinCount=1\u0026Odd=a+b%2Bc~d%2Ae%2Ff%3Ag%3D%C3%A9%26%28x%29\u0026TagSpecification.1.ResourceType=instance\u0026TagSpecification.1.Tag.1.Key=mimir-worker-id\u0026TagSpecification.1.Tag.1.Value=0b9e6c3a-1111-4222-8333-944445555666\u0026TagSpecification.1.Tag.2.Key=Name\u0026TagSpecification.1.Tag.2.Value=mimir-worker-0b9e6c3a\u0026TagSpecification.2.ResourceType=volume\u0026TagSpecification.2.Tag.1.Key=mimir-worker-id\u0026TagSpecification.2.Tag.1.Value=0b9e6c3a-1111-4222-8333-944445555666\u0026TagSpecification.2.Tag.2.Key=Name\u0026TagSpecification.2.Tag.2.Value=mimir-worker-0b9e6c3a\u0026UserData=IyEvYmluL2Jhc2gKbWtkaXIgLXAgL2V0Yy9taW1pci13b3JrZXIgJiYgY2htb2QgNzAwIC9ldGMvbWltaXItd29ya2VyCmNhdCA%2BL2V0Yy9taW1pci13b3JrZXIvZW52IDw8J01JTUlSX0VOVicKZXhwb3J0IE1JTUlSX0RFVklDRT0nZ3B1JwpleHBvcnQgTUlNSVJfV09SS0VSX1NFQ1JFVD0nbWltaXJ3X2FiYycKTUlNSVJfRU5WCmNhdCA%2BL2V0Yy9taW1pci13b3JrZXIvcnVuLnNoIDw8J01JTUlSX1JVTicKc2V0IC1lCmZvciBpIGluICQoc2VxIDEyMCk7IGRvIG52aWRpYS1zbWkgPi9kZXYvbnVsbCAyPiYxICYmIGJyZWFrOyBzbGVlcCA1OyBkb25lCmV4cG9ydCBMRF9MSUJSQVJZX1BBVEg9L3Vzci9sb2NhbC9jdWRhL2xpYjY0JHtMRF9MSUJSQVJZX1BBVEg6KzokTERfTElCUkFSWV9QQVRIfQouIC9ldGMvbWltaXItd29ya2VyL2VudgpjdXJsIC1vIC91c3IvbG9jYWwvYmluL21pbWlyLXNlcnZlciBodHRwczovL2V4YW1wbGUuY29tL20Kc2V0ICtlCi91c3IvbG9jYWwvYmluL21pbWlyLXNlcnZlciAtcm9sZT13b3JrZXIKc2h1dGRvd24gLWggbm93Ck1JTUlSX1JVTgpjaG1vZCA2MDAgL2V0Yy9taW1pci13b3JrZXIvZW52CnNodXRkb3duIC1oICszNjAgfHwgdHJ1ZQpzZXRzaWQgbm9odXAgYmFzaCAvZXRjL21pbWlyLXdvcmtlci9ydW4uc2ggPi92YXIvbG9nL21pbWlyLXdvcmtlci5sb2cgMj4mMSA8L2Rldi9udWxsICYK\u0026Version=2016-11-15",
+ "signed": [
+  {
+   "headers": {
+    "authorization": "AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/20260901/eu-west-1/ec2/aws4_request, SignedHeaders=content-length;content-type;host;x-amz-date, Signature=6292387d9e7c319effc13792ba030e3b7976f83ea509790554417a97fc1c4344",
+    "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+    "x-amz-date": "20260901T020304Z"
+   },
+   "session": "",
+   "url": "https://ec2.eu-west-1.amazonaws.com/"
+  },
+  {
+   "headers": {
+    "authorization": "AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/20260901/eu-west-1/ec2/aws4_request, SignedHeaders=content-length;content-type;host;x-amz-date;x-amz-security-token, Signature=f79bf5928529108861343c4d50a066913b7f18d453dcb0040dbd7abdcc2d3aac",
+    "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+    "x-amz-date": "20260901T020304Z",
+    "x-amz-security-token": "session/token=="
+   },
+   "session": "session/token==",
+   "url": "https://ec2.eu-west-1.amazonaws.com/"
+  },
+  {
+   "headers": {
+    "authorization": "AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/20260901/eu-west-1/ec2/aws4_request, SignedHeaders=content-length;content-type;host;x-amz-date, Signature=a5355fbdd5e966f518ad0e134a9203b0c3d192f251141547f9ae960af34d4df5",
+    "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+    "x-amz-date": "20260901T020304Z"
+   },
+   "session": "",
+   "url": "http://127.0.0.1:4566"
+  },
+  {
+   "headers": {
+    "authorization": "AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/20260901/eu-west-1/ec2/aws4_request, SignedHeaders=content-length;content-type;host;x-amz-date;x-amz-security-token, Signature=3fd1feba68cbb36bd8b4ac5a8257502b733902ebb3b465110e5f72f51d4acf78",
+    "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+    "x-amz-date": "20260901T020304Z",
+    "x-amz-security-token": "session/token=="
+   },
+   "session": "session/token==",
+   "url": "http://127.0.0.1:4566"
+  }
+ ]
+}

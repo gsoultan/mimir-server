@@ -16,9 +16,12 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use super::conns;
 use super::fetch::{my_bad, my_connect_failed};
 use super::own::{OwnDatabase, OWN_DATABASE};
+use crate::workers::remote;
 
 /// A wait bound on one look at a database (`dbsource.Timeout`).
 pub const TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -31,17 +34,21 @@ const MAX_TABLES: usize = 500;
 const MAX_CATALOG: usize = 20_000;
 
 /// One table or view (`dbsource.Table`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 pub struct Table {
     pub name: String,
     pub rows: i64,
+    #[serde(deserialize_with = "remote::list")]
     pub columns: Vec<Column>,
 }
 
 /// One column of a [`Table`] (`dbsource.Column`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 pub struct Column {
     pub name: String,
+    #[serde(rename = "Type")]
     pub kind_name: String,
     pub kind: String,
     pub nullable: bool,
@@ -322,12 +329,16 @@ fn cell(r: &[String], i: usize) -> &str {
     r.get(i).map(String::as_str).unwrap_or("")
 }
 
-/// Go's `dbsource.Tables` for a PostgreSQL or MySQL database.
+/// Go's `dbsource.Tables` for a PostgreSQL or MySQL database, or one read
+/// through workers.
 pub async fn tables(
     driver: &str,
     dsn: &str,
     own: Option<&OwnDatabase>,
 ) -> Result<Vec<Table>, Failure> {
+    if driver == conns::REMOTE {
+        return remote::tables(dsn).await;
+    }
     let Some(c) = catalog(driver) else {
         return Err(Failure::NotHere(format!("driver {driver}")));
     };

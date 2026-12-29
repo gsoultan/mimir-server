@@ -136,6 +136,31 @@ pub async fn all_plan_people(
         .map_err(db_err("plan salespeople"))
 }
 
+/// The ids of a plan's salespeople's rows, by name.
+pub async fn plan_people_ids(db: &AsyncPgDb, plan_id: &str) -> Result<Vec<String>, Error> {
+    type P = tables::VisitPlanSalesperson;
+    P::query()
+        .filter(P::PLAN_ID.eq(plan_id.to_owned()))
+        .order_by(P::NAME.asc())
+        .order_by(P::SALESPERSON_ID.asc())
+        .pluck_async(db, P::ID)
+        .await
+        .map_err(db_err("plan salespeople"))
+}
+
+/// The salespeople whose rows have these ids, in no order.
+pub async fn plan_people_by_id(
+    db: &AsyncPgDb,
+    ids: &[String],
+) -> Result<Vec<tables::VisitPlanSalesperson>, Error> {
+    type P = tables::VisitPlanSalesperson;
+    P::query()
+        .filter(P::ID.is_in(ids.iter().cloned()))
+        .all_async(db)
+        .await
+        .map_err(db_err("plan salespeople"))
+}
+
 /// One salesperson's part of a plan. Go's `GetPlanSalesperson`.
 pub async fn plan_person(
     db: &AsyncPgDb,

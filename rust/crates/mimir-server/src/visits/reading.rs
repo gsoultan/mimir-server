@@ -18,9 +18,9 @@ use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
 use serde_json::Value;
 
-use super::asking::Fallback;
 use super::forecast::{self, History, GO_PANICS, MAX_PROMOS};
 use super::history::{self, Spec};
+use super::partners::Fallback;
 use super::records::{self, capital, PLAINLY};
 use super::results::{self, Person};
 use super::sampling::{queries, Queried, Source};
@@ -233,7 +233,7 @@ impl Visits {
     }
 
     /// Runs `query` read-only for up to `limit` rows, wanting two columns.
-    /// A database dbio doesn't read is passed to the Go server.
+    /// A database this server doesn't read is passed to the Go server.
     pub(super) async fn run_query(
         &self,
         to: Fallback<'_>,
@@ -242,9 +242,6 @@ impl Visits {
         query: &str,
         limit: usize,
     ) -> Result<Fetch> {
-        if driver != "postgres" && driver != "mysql" {
-            return Err(to.pass("Reading this kind of database isn't served here yet."));
-        }
         let ours = self.db.url().and_then(own::OwnDatabase::new);
         match fetch::run(driver, dsn, ours.as_ref(), query, limit, 2, source::TIMEOUT).await {
             Ok(r) => Ok(Fetch::Rows((r.columns, r.rows))),
@@ -256,25 +253,6 @@ impl Visits {
         }
     }
 
-    /// Go's `checkSource` for a query people run: never this server's own
-    /// database. Other drivers than dbio's are passed to the Go server,
-    /// which also checks their files.
-    pub(super) fn check_source(&self, to: Fallback<'_>, driver: &str, dsn: &str) -> Result<()> {
-        if driver != "postgres" && driver != "mysql" {
-            return Err(to.pass("Reading this kind of database isn't served here yet."));
-        }
-        if driver == "postgres" {
-            if let Some(ours) = self.db.url() {
-                if own::is_own_database(ours, dsn.trim()) {
-                    return Err(invalid(
-                        "That is this server's own database. Point at another database.",
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Go's `fetchUpTo`: a query's first `limit` rows.
     pub(super) async fn fetch_up_to(
         &self,
@@ -284,7 +262,7 @@ impl Visits {
         limit: usize,
     ) -> Result<Rows> {
         let dsn = conn.dsn.trim();
-        self.check_source(to, &conn.driver, dsn)?;
+        self.conns.check_source(&conn.driver, dsn)?;
         match self.run_query(to, &conn.driver, dsn, query, limit).await? {
             Fetch::Rows(r) => Ok(r),
             Fetch::Failed(msg) => Err(invalid(msg)),
@@ -579,7 +557,7 @@ impl Visits {
                 return Err(only_admins());
             }
             let dsn = c.dsn.trim();
-            self.check_source(to, &c.driver, dsn)?;
+            self.conns.check_source(&c.driver, dsn)?;
             let src = Source {
                 driver: &c.driver,
                 dsn,

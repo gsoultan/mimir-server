@@ -22,8 +22,8 @@ use mimir_visits::plan::{
 };
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::asking::{Fallback, Models, Ranking};
 use super::forecast::{equal_fold, History};
+use super::partners::{Fallback, Models, Ranking};
 use super::service::Visits;
 use super::zone::{self, Found, Zone};
 use super::{plan_store, store};

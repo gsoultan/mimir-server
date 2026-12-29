@@ -19,10 +19,10 @@ use mimir_visits::teach::{self, COL_AMOUNT, COL_BUYS, MIN_HISTORY_DAYS};
 use stormbreaker::driver::postgres::AsyncPgDb;
 use tables::{Dataset, VisitForecast as Forecast};
 
-use super::asking::{Fallback, NewRun, Runs};
 use super::forecast::History;
 use super::forecast_store::{self, Started};
 use super::history::Spec;
+use super::partners::{Fallback, NewRun, Runs};
 use super::planner::SERVER;
 use super::reading::{all_utf8, NOT_UTF8};
 use super::records::{self, capital};

@@ -6,13 +6,25 @@
 
 //! How each kind of model is taught and opened, a file for each family.
 
+mod alike;
 pub mod auto;
 mod cells;
+pub mod decide;
+mod discount;
+pub mod duplicates;
+mod few;
 pub mod fitted;
 pub mod groups;
+pub mod labels;
 pub mod network;
+pub mod order;
+mod range;
+pub mod rating;
+mod rows;
 pub mod straight;
+pub mod survival;
 pub mod trees;
+mod uplift;
 
 use crate::learner::Learner;
 
@@ -32,6 +44,18 @@ pub fn learner(name: &str) -> Option<&'static Learner> {
         "find-groups" => &groups::GROUPS,
         "odd-one" => &groups::ODD_ONE,
         "odd-one-local" => &groups::ODD_LOCAL,
+        "look-alike" => &alike::LOOK_ALIKE,
+        "multi-label" => &labels::MULTI_LABEL,
+        "several-numbers" => &labels::SEVERAL_NUMBERS,
+        "discount-response" => &discount::DISCOUNT_RESPONSE,
+        "number-range" => &range::NUMBER_RANGE,
+        "find-duplicates" => &duplicates::FIND_DUPLICATES,
+        "time-to-event" => &survival::TIME_TO_EVENT,
+        "who-to-target" => &uplift::WHO_TO_TARGET,
+        "rating-scale" => &rating::RATING_SCALE,
+        "few-answers" => &few::FEW_ANSWERS,
+        "best-action" => &decide::BEST_ACTION,
+        "put-in-order" => &order::PUT_IN_ORDER,
         _ => return None,
     })
 }

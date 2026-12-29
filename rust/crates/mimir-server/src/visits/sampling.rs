@@ -16,21 +16,16 @@ use kakarot::Result;
 use mimir_visits::forecast::Sampled;
 use mimir_visits::sample::{self, Columns, Part, Plan, Report, Sampler};
 
-use super::asking::Fallback;
 use super::forecast::{order_columns, visit_columns};
 use super::history::Spec;
+use super::partners::Fallback;
 use super::service::Visits;
 use crate::connections::{fetch, own, source};
+use crate::datasets;
 use crate::files;
 
 /// Go's `training.MaxRows`: the most rows a query keeps.
 pub const MAX_ROWS: usize = 1_000_000;
-/// internal/sample's `minKeep`: every row up to this many is kept,
-/// whatever the memory.
-const SAMPLE_ALL: usize = 10_000;
-/// The most rows read of a query.
-const SCAN: usize = sample::MAX_SCAN as usize;
-
 /// A query's rows as they were kept.
 pub struct Table {
     pub columns: Vec<String>,
@@ -59,15 +54,43 @@ pub struct Orders {
     pub sampled: Option<Sampled>,
 }
 
-/// Adds rows to a sample, until it has seen as many as it looks at.
-fn add(mut s: Sampler, rows: Vec<Vec<String>>) -> Sampler {
-    for row in rows {
-        if s.full() {
-            break;
-        }
-        s.add(row);
+/// Hands a query's rows to a sampler, which works away from the core.
+struct Sampling {
+    plan: Option<Plan>,
+    sampler: Option<Sampler>,
+    columns: Vec<String>,
+}
+
+impl fetch::Sink for Sampling {
+    fn begin(&mut self, columns: Vec<String>) {
+        let plan = self.plan.take().unwrap_or_default();
+        self.sampler = Some(Sampler::new(columns.clone(), plan));
+        self.columns = columns;
     }
-    s
+
+    fn room(&self) -> usize {
+        match &self.sampler {
+            Some(s) if !s.full() => fetch::BATCH_ROWS,
+            _ => 0,
+        }
+    }
+
+    async fn add(&mut self, rows: Vec<Vec<String>>) {
+        let Some(mut sampler) = self.sampler.take() else {
+            return;
+        };
+        let cells = rows.len() * self.columns.len();
+        let taken = files::work(cells * 16, move || {
+            for row in rows {
+                if sampler.full() {
+                    break;
+                }
+                sampler.add(row);
+            }
+            sampler
+        });
+        self.sampler = Some(taken.await);
+    }
 }
 
 /// Lines up tables that were sampled one by one, and writes each as CSV.
@@ -118,46 +141,25 @@ pub struct Queried {
 }
 
 impl Visits {
-    /// Reads up to `scan` rows of a query and keeps those `plan` picks; or
-    /// gives the database's reason why not.
+    /// Reads a query and keeps the rows `plan` picks; or gives the
+    /// database's reason why not. Go's `sample.Fetch`.
     async fn sample(
         &self,
         to: Fallback<'_>,
         src: Source<'_>,
         query: &str,
         plan: Plan,
-        scan: usize,
     ) -> Result<Told<Table>> {
-        if src.driver != "postgres" && src.driver != "mysql" {
-            return Err(to.pass("Reading this kind of database isn't served here yet."));
-        }
         let ours = self.db.url().and_then(own::OwnDatabase::new);
-        let q = fetch::Query {
-            driver: src.driver,
-            dsn: src.dsn,
-            own: ours.as_ref(),
-            text: query,
-            need: 2,
-            wait: source::TIMEOUT,
-        };
         let (who, when) = (plan.columns.who.clone(), plan.columns.when.clone());
-        let mut plan = Some(plan);
-        let mut kept: Option<Sampler> = None;
-        let mut columns = Vec::new();
-        let read = fetch::each(q, scan, async |cols, rows| {
-            let sampler = kept.take().unwrap_or_else(|| {
-                columns = cols.to_vec();
-                Sampler::new(cols.to_vec(), plan.take().unwrap_or_default())
-            });
-            let cells = rows.len() * cols.len();
-            let sampler = files::work(cells * 16, move || add(sampler, rows)).await;
-            let more = !sampler.full();
-            kept = Some(sampler);
-            more
-        })
-        .await;
-        match read {
-            Ok(()) => {}
+        let mut kept = Sampling {
+            plan: Some(plan),
+            sampler: None,
+            columns: Vec::new(),
+        };
+        let (own, wait) = (ours.as_ref(), source::TIMEOUT);
+        match fetch::each(src.driver, src.dsn, own, query, 2, wait, &mut kept).await {
+            Ok(_) => {}
             Err(source::Failure::Bad(msg)) => return Ok(Err(msg)),
             Err(source::Failure::TimedOut) => return Ok(Err("context deadline exceeded".into())),
             Err(source::Failure::NotHere(why)) => {
@@ -166,16 +168,13 @@ impl Visits {
                 )))
             }
         }
-        let Some(sampler) = kept else {
-            return Ok(Ok(Table {
-                columns,
-                rows: Vec::new(),
-                report: Report::default(),
-                who,
-                when,
-            }));
+        let Sampling {
+            sampler, columns, ..
+        } = kept;
+        let (rows, report) = match sampler {
+            Some(s) => files::aside(move || s.done()).await,
+            None => Default::default(),
         };
-        let (rows, report) = files::aside(move || sampler.done()).await;
         Ok(Ok(Table {
             columns,
             rows,
@@ -215,7 +214,7 @@ impl Visits {
                 })),
                 ..Plan::default()
             };
-            match self.sample(to, src, q, plan, SCAN).await? {
+            match self.sample(to, src, q, plan).await? {
                 Ok(mut t) => {
                     (t.who, t.when) = named(&t.columns);
                     tables.push(t);
@@ -249,10 +248,6 @@ impl Visits {
         let k = sampled_by(spec);
         let mut at = Vec::new();
         let mut tables = Vec::new();
-        // Without knowing the memory for training, the Go server is asked
-        // how many rows fit, once there are enough for it to matter.
-        let ask_go = self.partners.memory.is_none() && matches!(to, Fallback::Go(_));
-        let scan = if ask_go { SAMPLE_ALL + 1 } else { SCAN };
         for (i, q) in queries(spec) {
             let when = usize::try_from(i)
                 .ok()
@@ -260,7 +255,7 @@ impl Visits {
                 .map_or("", |l| &l.when);
             let plan = Plan {
                 max: MAX_ROWS,
-                memory: self.partners.memory.unwrap_or(0),
+                memory: datasets::sample::memory(),
                 columns: Columns {
                     who: spec.who_at(i, k),
                     when: when.to_owned(),
@@ -268,14 +263,8 @@ impl Visits {
                 },
                 ..Plan::default()
             };
-            match self.sample(to, src, &q, plan, scan).await? {
+            match self.sample(to, src, &q, plan).await? {
                 Ok(t) => {
-                    let read = t.report.seen + t.report.copies;
-                    if ask_go && usize::try_from(read).is_ok_and(|n| n >= scan) {
-                        return Err(to.pass(
-                            "How many rows fit the memory for training is known to the Go server.",
-                        ));
-                    }
                     at.push(i);
                     tables.push(t);
                 }

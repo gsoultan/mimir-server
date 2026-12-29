@@ -20,10 +20,10 @@ use mimir_visits::teach::Findings;
 use stormbreaker::driver::postgres::AsyncPgDb;
 use tables::VisitForecast as Forecast;
 
-use super::asking::{Fallback, Runs};
 use super::forecast::{self, History, Sampled, MAX_PROMOS, MAX_WINDOW};
 use super::forecast_store::{self, blank, Upload};
 use super::history::Spec;
+use super::partners::{Fallback, Runs};
 use super::reading::{
     all_utf8, check_history_months, look_of, only_admins, spec_of, too_big, write_csv, Given,
     MAX_CSV_BYTES, NOT_UTF8,
@@ -331,7 +331,7 @@ impl Visits {
             return Err(only_admins());
         }
         let dsn = c.dsn.trim();
-        self.check_source(to, &c.driver, dsn)?;
+        self.conns.check_source(&c.driver, dsn)?;
         let src = Source {
             driver: &c.driver,
             dsn,

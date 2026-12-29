@@ -27,6 +27,7 @@ use crate::accounts::store::new_id;
 use crate::auth::internal;
 
 // Go's `JobRunning` and `JobSucceeded`.
+pub const JOB_QUEUED: i32 = 1;
 pub const JOB_RUNNING: i32 = 2;
 pub const JOB_SUCCEEDED: i32 = 3;
 

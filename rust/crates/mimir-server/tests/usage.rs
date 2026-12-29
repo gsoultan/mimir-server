@@ -1,0 +1,677 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+//! What the server counts: predictions against the limits, answers and
+//! the feedback on them, and the alerts and passes that come of it. Needs
+//! MIMIR_TEST_DATABASE_URL; without it each test passes untried.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod common;
+mod stub;
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+use chrono::Duration as Days;
+use common::*;
+use kakarot::{Code, Error};
+use mimir_server::alerts::Notifier;
+use mimir_server::auth::{Access, ApiKey, Hidden, Principal, User};
+use mimir_server::background::Stop;
+use mimir_server::quality::answers::{Answer, Answers};
+use mimir_server::quality::check::{Checks, LearnsFrom, Local, Relearn, Relearning};
+use mimir_server::quality::store as answers;
+use mimir_server::settings::{store as kept, Telegram, KEY_TELEGRAM};
+use mimir_server::usage::{self, month, Denied, Meter};
+use stormbreaker::driver::postgres::AsyncPgDb;
+
+/// Runs `work` on a core with the test database, unless there is none.
+fn with_db<F: std::future::Future<Output = ()>>(work: impl FnOnce(PgDb, Database) -> F) {
+    let url = url_of_test();
+    if url.is_empty() {
+        return;
+    }
+    let _one = serial();
+    let db = PgDb::connect(&url).unwrap();
+    kinetio::Runtime::new()
+        .unwrap()
+        .block_on(work(db, Database::new(Some(url))));
+}
+
+fn principal(u: &tables::User, key: Option<(&str, &str)>) -> Principal {
+    let access = Access {
+        role: u.role,
+        all_models: true,
+        model_ids: Vec::new(),
+    };
+    let user = User {
+        id: u.id.clone(),
+        email: u.email.clone(),
+        name: u.name.clone(),
+        access: access.clone(),
+        disabled: false,
+        created: u.create_time,
+        last_sign_in: None,
+        two_factor: false,
+        team_id: u.team_id.clone().unwrap_or_default(),
+        password_hash: Hidden(String::new()),
+        totp_secret: Hidden(String::new()),
+        totp_pending: Hidden(String::new()),
+    };
+    let key = key.map(|(id, name)| ApiKey {
+        id: id.into(),
+        user_id: u.id.clone(),
+        name: name.into(),
+        prefix: String::new(),
+        access: access.clone(),
+        created: u.create_time,
+        last_used: None,
+    });
+    Principal::new(user, key, None, access)
+}
+
+async fn limit(pg: &AsyncPgDb, meter: &Meter, json: &str) {
+    kept::set(pg, None, usage::KEY_LIMITS, json).await.unwrap();
+    meter.changed();
+}
+
+fn refused(r: Result<(), Denied>) -> usage::Refused {
+    match r {
+        Err(Denied::Limit(r)) => r,
+        other => panic!("expected a limit, got {other:?}"),
+    }
+}
+
+#[test]
+fn predictions_keep_to_the_limits_and_are_counted() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let t = team(&db, "Usage");
+        let ann = user(&db, &t.id, &format!("ann-{}@example.com", id()), 2, "");
+        let meter = Meter::new();
+        let web = principal(&ann, None);
+        let app = principal(&ann, Some(("key-1", "shop")));
+
+        // No limits by default.
+        limit(&pg, &meter, "{}").await;
+        for _ in 0..5 {
+            meter.admit(&pg, &web).await.unwrap();
+        }
+        // A minute's allowance is the key's own; the person on the web has
+        // theirs.
+        limit(&pg, &meter, r#"{"per_minute":3}"#).await;
+        for _ in 0..3 {
+            meter.admit(&pg, &app).await.unwrap();
+        }
+        let r = refused(meter.admit(&pg, &app).await);
+        assert!(r.retry_after.is_some(), "{r:?}");
+        meter.admit(&pg, &web).await.unwrap();
+
+        // A month's is the person's, their keys' included: nine so far,
+        // some written and some not.
+        meter.flush(&pg).await.unwrap();
+        meter.admit(&pg, &app).await.unwrap_err();
+        limit(&pg, &meter, r#"{"per_month":10}"#).await;
+        meter.admit(&pg, &web).await.unwrap();
+        for p in [&web, &app] {
+            let r = refused(meter.admit(&pg, p).await);
+            assert!(
+                r.message
+                    .starts_with("This month's 10 predictions are used up. They reset on 1 "),
+                "{r:?}"
+            );
+        }
+        // Another server knows of them once they are written.
+        meter.flush(&pg).await.unwrap();
+        refused(Meter::new().admit(&pg, &web).await);
+        let now = month(Utc::now());
+        assert_eq!(
+            usage::store::user_usage(&pg, &now, &ann.id).await.unwrap(),
+            10
+        );
+        let rows = usage::store::list(&pg, &now, usage::store::Whose::Team(&t.id))
+            .await
+            .unwrap();
+        let by: Vec<(&str, i64)> = rows
+            .iter()
+            .map(|r| (r.usage.key_name.as_str(), r.usage.predictions))
+            .collect();
+        assert_eq!(by, [("", 7), ("shop", 3)]);
+        limit(&pg, &meter, "{}").await;
+
+        // Counts of someone deleted since don't hold up the others'.
+        let gone = user(&db, &t.id, &format!("gone-{}@example.com", id()), 2, "");
+        meter.admit(&pg, &principal(&gone, None)).await.unwrap();
+        meter.admit(&pg, &web).await.unwrap();
+        tables::User::query()
+            .filter(tables::User::ID.eq(gone.id.clone()))
+            .delete(&db)
+            .unwrap();
+        meter.flush(&pg).await.unwrap();
+        assert_eq!(
+            usage::store::user_usage(&pg, &now, &ann.id).await.unwrap(),
+            11
+        );
+    });
+}
+
+#[test]
+fn many_threads_count_into_one_meter() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let t = team(&db, "Usage");
+        let ann = user(&db, &t.id, &format!("many-{}@example.com", id()), 2, "");
+        limit(&pg, &Meter::new(), "{}").await;
+        let meter = Meter::new();
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                let (meter, ann) = (meter.clone(), &ann);
+                s.spawn(move || {
+                    kinetio::Runtime::new().unwrap().block_on(async move {
+                        let pg = AsyncPgDb::connect(&url_of_test()).await.unwrap();
+                        let p = principal(ann, None);
+                        for i in 0..200 {
+                            meter.admit(&pg, &p).await.unwrap();
+                            if i % 50 == 0 {
+                                meter.flush(&pg).await.unwrap();
+                            }
+                        }
+                    });
+                });
+            }
+        });
+        meter.flush(&pg).await.unwrap();
+        let n = usage::store::user_usage(&pg, &month(Utc::now()), &ann.id)
+            .await
+            .unwrap();
+        assert_eq!(n, 800);
+    });
+}
+
+#[test]
+fn counts_are_written_when_it_stops() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let t = team(&db, "Usage");
+        let ann = user(&db, &t.id, &format!("stop-{}@example.com", id()), 2, "");
+        limit(&pg, &Meter::new(), "{}").await;
+        let (meter, kept) = (Meter::new(), Answers::new());
+        let stop = Stop::new();
+        let going = kinetio::spawn(usage::run(
+            cores.clone(),
+            meter.clone(),
+            stop.clone(),
+            async move |pg: &AsyncPgDb| kept.flush(pg).await,
+        ));
+        meter.admit(&pg, &principal(&ann, None)).await.unwrap();
+        stop.stop();
+        kinetio::time::timeout(Duration::from_secs(5), going)
+            .await
+            .unwrap()
+            .unwrap();
+        let n = usage::store::user_usage(&pg, &month(Utc::now()), &ann.id)
+            .await
+            .unwrap();
+        assert_eq!(n, 1);
+    });
+}
+
+#[test]
+fn training_runs_at_once_have_a_limit() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let t = team(&db, "Usage");
+        let ann = user(&db, &t.id, &format!("t_{}@example.com", id()), 2, "");
+        let p = principal(&ann, None);
+        let meter = Meter::new();
+        limit(&pg, &meter, r#"{"training_at_once":2}"#).await;
+        let mut ds = dataset(&t.id, "d", 1, "2026-02-01T00:00:00Z");
+        ds.insert(&db).unwrap();
+        for (by, status) in [
+            (ann.email.clone(), 1),
+            (ann.email.clone(), 3),
+            (ann.email.replace("t_", "tx"), 1),
+        ] {
+            let mut j = run_on(&t.id, &ds.id, status);
+            j.created_by = by;
+            j.insert(&db).unwrap();
+        }
+        meter.check_training(&pg, &p).await.unwrap();
+        let mut j = run_on(&t.id, &ds.id, 2);
+        j.created_by = format!("shop ({})", ann.email);
+        j.insert(&db).unwrap();
+        let e = meter.check_training(&pg, &p).await.unwrap_err();
+        assert_eq!(e.message, "You already have 2 training run(s) waiting or learning, the most allowed at once. Wait for one to finish or stop one.");
+        limit(&pg, &meter, "{}").await;
+        meter.check_training(&pg, &p).await.unwrap();
+    });
+}
+
+#[test]
+fn limits_and_usage_answer_as_go_does() {
+    let url = url_of_test();
+    if url.is_empty() {
+        return;
+    }
+    let _one = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let t = team(&db, "Usage");
+    let owner = user(&db, &t.id, &format!("own-{}@example.com", id()), 4, "");
+    let editor = user(&db, &t.id, &format!("ed-{}@example.com", id()), 2, "");
+    let (_, own) = session(&db, &owner);
+    let (_, ed) = session(&db, &editor);
+    let rust = server(url);
+    let call = |method: &str, body: &str, cookie: &str| {
+        call(
+            rust.addr,
+            method,
+            body,
+            &[("cookie", cookie), ("user-agent", CHROME)],
+        )
+    };
+    let update = "SettingsService/UpdateLimits";
+    let (status, body) = call(update, r#"{"limits":{"predictionsPerMinute":-1}}"#, &own);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        field(&body, "message"),
+        "Predictions a minute: 0 for no limit, or up to 1,000,000."
+    );
+    let limits = r#"{"limits":{"predictionsPerMinute":60,"predictionsPerMonth":"500","trainingRunsPerPerson":2}}"#;
+    let (status, body) = call(update, limits, &ed);
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = call(update, limits, &own);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(json(&body), json(limits));
+    assert_eq!(
+        audits(&db, &t.id).last().unwrap(),
+        &(
+            "settings.limits".into(),
+            String::new(),
+            "60 a minute, 500 a month, 2 training runs at once".into()
+        )
+    );
+
+    // An editor sees their own counts, still in memory a moment ago.
+    kinetio::Runtime::new().unwrap().block_on(async {
+        let pg = AsyncPgDb::connect(&url_of_test()).await.unwrap();
+        METER.admit(&pg, &principal(&editor, None)).await.unwrap();
+    });
+    let usage = "SettingsService/GetUsage";
+    let (status, body) = call(usage, "{}", &ed);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v = json(&body);
+    assert_eq!((&v["total"], &v["limit"]), (&"1".into(), &"500".into()));
+    assert_eq!(v["month"], month(Utc::now()));
+    assert_eq!(v["rows"][0]["email"], editor.email);
+    assert_eq!(v["rows"].as_array().unwrap().len(), 1);
+    let (_, body) = call(usage, "{}", &own);
+    assert!(body.contains(&editor.email));
+    let (status, body) = call(usage, r#"{"month":"October"}"#, &own);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(field(&body, "message"), "Month looks like 2026-10.");
+    let (status, body) = call(update, r#"{"limits":{}}"#, &own);
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // A test alert says why it couldn't be sent.
+    let test = "SettingsService/SendTestAlert";
+    let (status, body) = call(test, r#"{"channel":"pigeon"}"#, &own);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(field(&body, "message"), "Pick email or telegram.");
+    let (status, body) = call(test, r#"{"channel":"telegram"}"#, &own);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        field(&body, "message"),
+        "Couldn't send it: telegram alerts need a bot token and a chat id"
+    );
+}
+
+fn answer(m: &tables::MlModel, label: &str, age: &str) -> Answer {
+    Answer {
+        model_id: m.id.clone(),
+        version_id: m.version_id.clone(),
+        time: Utc::now(),
+        label: label.into(),
+        confidence: 0.6,
+        fields: BTreeMap::from([("age".to_owned(), age.to_owned())]),
+        ..Answer::default()
+    }
+}
+
+/// A team with a table model, and its examples on disk.
+fn taught(db: &PgDb, name: &str) -> (tables::Team, tables::MlModel) {
+    let t = team(db, name);
+    let mut ds = dataset(&t.id, name, 1, "2026-02-01T00:00:00Z");
+    ds.insert(db).unwrap();
+    let mut rows = String::from("age,churned\n");
+    for i in 0..200 {
+        rows.push_str(&format!("{},{}\n", 20 + i % 40, ["no", "yes"][i % 2]));
+    }
+    let dir = test_data().join("datasets");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{}.csv", ds.id)), rows).unwrap();
+    let mut j = run_on(&t.id, &ds.id, 3);
+    let mut m = model(&t.id, name, &j.id, &id());
+    j.model_id = m.id.clone();
+    j.insert(db).unwrap();
+    m.insert(db).unwrap();
+    (t, m)
+}
+
+#[test]
+fn answers_are_kept_judged_and_listed_for_review() {
+    let url = url_of_test();
+    if url.is_empty() {
+        return;
+    }
+    let _one = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let (t, m) = taught(&db, "Feedback");
+    let ann = user(&db, &t.id, &format!("fb-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &ann);
+    let rust = server(url);
+    let ask = |method: &str, body: &str| {
+        call(
+            rust.addr,
+            method,
+            body,
+            &[("cookie", cookie.as_str()), ("user-agent", CHROME)],
+        )
+    };
+    let first = ANSWERS.keep(answer(&m, "yes", "30")).unwrap();
+    let mut copy = answer(&m, "no", "30");
+    copy.shadow_of = first.clone();
+    let shadow = ANSWERS.keep(copy).unwrap();
+    ANSWERS.keep(answer(&m, "no", "41")).unwrap();
+    // An answer of a model that is gone doesn't hold up the others.
+    let mut lost = m.clone();
+    lost.id = id();
+    ANSWERS.keep(answer(&lost, "no", "41")).unwrap();
+
+    let send = |id: &str, rest: &str| {
+        ask(
+            "PredictService/SendFeedback",
+            &format!(r#"{{"predictionId":"{id}"{rest}}}"#),
+        )
+    };
+    // Feedback right after the prediction, before it was written.
+    let (status, body) = send(&first, "");
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        field(&body, "message"),
+        "Send the right answer as label, one of: no, yes."
+    );
+    let (_, body) = send(&first, r#","label":"maybe""#);
+    assert_eq!(
+        json(&body)["message"],
+        r#""maybe" isn't one of Feedback's answers: no, yes."#
+    );
+    let (status, body) = send(&first, r#","label":"yes""#);
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::OK, r#"{"correct":true}"#)
+    );
+    for gone in [shadow.as_str(), "nope", &id()] {
+        let (status, body) = send(gone, r#","label":"yes""#);
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    }
+    let days = || {
+        tables::AnswerDay::query()
+            .filter(tables::AnswerDay::MODEL_ID.eq(m.id.clone()))
+            .first(&db)
+            .unwrap()
+            .map(|d| (d.answers, d.feedback, d.correct))
+    };
+    assert_eq!(days(), Some((2, 1, 1)));
+    let judged = tables::Answer::find(&db, shadow).unwrap().unwrap();
+    assert_eq!(
+        (judged.truth_label.as_str(), judged.correct),
+        ("yes", false)
+    );
+    // Sent again, it takes the first one's place.
+    let (_, body) = send(&first, r#","label":"no""#);
+    assert_eq!(body, "{}");
+    assert_eq!(days(), Some((2, 1, 0)));
+
+    let reviews = format!(r#"{{"modelId":"{}"}}"#, m.id);
+    let (_, body) = ask("ModelService/ListReviews", &reviews);
+    assert_eq!(json(&body), json(r#"{"checked":"1"}"#));
+    let below = format!(r#"{{"modelId":"{}","percent":70}}"#, m.id);
+    let (status, body) = ask("ModelService/SetReviewBelow", &below);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = ask("ModelService/ListReviews", &reviews);
+    let v = json(&body);
+    assert_eq!((&v["waiting"], &v["checked"]), (&"1".into(), &"1".into()));
+    assert_eq!(v["answers"][0]["fields"], json(r#"{"age":"41"}"#));
+}
+
+#[test]
+fn a_flush_that_fails_or_stops_keeps_the_answers() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let (_, m) = taught(&db, "Kept");
+        let q = Answers::new();
+        let a = q.keep(answer(&m, "yes", "30")).unwrap();
+        let nowhere = AsyncPgDb::connect("postgres://nobody:x@127.0.0.1:1/none").await;
+        if let Ok(nowhere) = nowhere {
+            q.flush(&nowhere).await.unwrap_err();
+        }
+        assert!(q.waits(&a));
+        // Dropped part way: nothing is lost, nothing counted twice.
+        for micros in [0, 200, 1000, 4000] {
+            let _ = kinetio::time::timeout(Duration::from_micros(micros), q.flush(&pg)).await;
+        }
+        q.flush(&pg).await.unwrap();
+        assert!(!q.waits(&a));
+        assert!(answers::get(&pg, &a).await.unwrap().is_some());
+        let days = answers::days(&pg, Utc::now()).await.unwrap();
+        let day = days.iter().find(|d| d.model_id == m.id).unwrap();
+        assert_eq!(day.answers, 1);
+    });
+}
+
+/// Remembers why it was asked, and answers as told.
+#[derive(Default)]
+struct Teacher {
+    asked: RefCell<Vec<String>>,
+    refuse: Option<Error>,
+}
+
+impl Relearn for Teacher {
+    fn relearn<'a>(
+        &'a self,
+        m: &'a tables::MlModel,
+        why: &'a str,
+    ) -> Local<'a, Result<Relearning, Error>> {
+        self.asked.borrow_mut().push(format!("{}: {why}", m.name));
+        Box::pin(async {
+            match &self.refuse {
+                Some(e) => Err(Error::new(Code::INVALID, e.message.clone())),
+                None => Ok(Relearning {
+                    job: "run-1".into(),
+                    from: LearnsFrom::Checked(12),
+                }),
+            }
+        })
+    }
+}
+
+/// The events queued for a team's one webhook, oldest first.
+fn events(db: &PgDb, hook: &str) -> Vec<serde_json::Value> {
+    let mut rows = tables::Delivery::query()
+        .filter(tables::Delivery::WEBHOOK_ID.eq(hook.to_owned()))
+        .all(db)
+        .unwrap();
+    rows.sort_by(|a, b| a.id.cmp(&b.id));
+    rows.iter().map(|d| json(&d.payload)).collect()
+}
+
+fn webhook(db: &PgDb, team: &str) -> tables::Webhook {
+    let mut w = tables::Webhook {
+        id: id(),
+        name: "w".into(),
+        url: "https://example.com/hook".into(),
+        secret: "s".into(),
+        events: vec![],
+        enabled: true,
+        create_time: Utc::now(),
+        team_id: Some(team.into()),
+    };
+    w.insert(db).unwrap();
+    w
+}
+
+#[test]
+fn a_model_that_gets_worse_is_told_once_a_day_and_taught_again() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        // Only this model's days, whatever a run before this one left.
+        for d in tables::AnswerDay::query().all(&db).unwrap() {
+            tables::AnswerDay::query()
+                .filter(tables::AnswerDay::MODEL_ID.eq(d.model_id))
+                .delete(&db)
+                .unwrap();
+        }
+        let (t, mut m) = taught(&db, "Worse");
+        m.retrain_on_alert = true;
+        m.update(&db).unwrap();
+        let hook = webhook(&db, &t.id);
+        let mut day = tables::AnswerDay {
+            model_id: m.id.clone(),
+            day: mimir_server::models::store::day(Utc::now()),
+            answers: 80,
+            feedback: 40,
+            correct: 20,
+        };
+        day.insert(&db).unwrap();
+        // The alert goes to a stand-in for Telegram.
+        let said: Arc<Mutex<Vec<String>>> = Arc::default();
+        let heard = said.clone();
+        let addr = stub::serve(move |r| {
+            heard
+                .lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&r.body).into_owned());
+            stub::Say::ok(r#"{"ok":true}"#)
+        });
+        let secrets = Some(SecretBox::new(&KEY));
+        let bot = Telegram {
+            enabled: true,
+            bot_token: "t".into(),
+            chat_id: "c".into(),
+        };
+        kept::set(&pg, secrets.as_ref(), KEY_TELEGRAM, &bot.to_json())
+            .await
+            .unwrap();
+        let notifier =
+            Notifier::new(cores.clone(), secrets.clone()).telegram_at(&format!("http://{addr}"));
+        let teacher = Rc::new(Teacher::default());
+        let checks = Checks::new(
+            cores.clone(),
+            test_data().display().to_string(),
+            Some(notifier),
+            teacher.clone(),
+            |_| None,
+        );
+        let now = Utc::now();
+        checks.quality(now).await.unwrap();
+        checks.quality(now).await.unwrap(); // once a day
+        assert_eq!(
+            *teacher.asked.borrow(),
+            ["Worse: it got 50% right in the last week, against 90% when it was trained."]
+        );
+        let e = events(&db, &hook.id);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0]["type"], "model.accuracy_dropped");
+        assert_eq!(
+            e[0]["data"],
+            serde_json::json!({
+                "accuracy": 0.9,
+                "model": {"id": m.id, "name": "Worse", "architecture": "table-forest", "version_id": m.version_id},
+                "retrain": {"job_id": "run-1", "note": "It is being taught again on its own, with 12 checked answers added to its examples. The new version goes live only if it does at least as well."},
+                "week": {"answers": 80, "feedback": 40, "accuracy": 0.5},
+            })
+        );
+        let ours: Vec<String> = said
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|b| b.contains("Worse"))
+            .cloned()
+            .collect();
+        assert_eq!(ours.len(), 1);
+        assert_eq!(
+            json(&ours[0])["text"],
+            "Accuracy dropped: Worse\n\nWorse got 50% of the last week's answers right, by the feedback apps sent on 40 of them. It got 90% right when it was trained.\n\nIt is being taught again on its own, with 12 checked answers added to its examples. The new version goes live only if it does at least as well."
+        );
+        // Tomorrow it is told again, and waits to be taught.
+        checks.quality(now + Days::days(1)).await.unwrap();
+        assert_eq!(teacher.asked.borrow().len(), 1);
+        let e = events(&db, &hook.id);
+        let note = e[1]["data"]["retrain"]["note"].as_str().unwrap();
+        assert!(
+            note.starts_with("It was taught again on its own on "),
+            "{note}"
+        );
+        kept::set(&pg, secrets.as_ref(), KEY_TELEGRAM, "")
+            .await
+            .unwrap();
+        tables::AnswerDay::query()
+            .filter(tables::AnswerDay::MODEL_ID.eq(m.id.clone()))
+            .delete(&db)
+            .unwrap();
+    });
+}
+
+#[test]
+fn questions_unlike_the_examples_are_told_once_a_week() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let (t, mut m) = taught(&db, "Changed");
+        m.retrain_on_alert = true;
+        m.update(&db).unwrap();
+        let hook = webhook(&db, &t.id);
+        let q = Answers::new();
+        for i in 0..120 {
+            q.keep(answer(&m, "yes", &(100 + i % 9).to_string()));
+        }
+        q.flush(&pg).await.unwrap();
+        let teacher = Rc::new(Teacher {
+            refuse: Some(Error::new(Code::INVALID, "Its examples are gone.")),
+            ..Teacher::default()
+        });
+        let checks = Checks::new(
+            cores.clone(),
+            test_data().display().to_string(),
+            None,
+            teacher.clone(),
+            |_| None,
+        );
+        let now = Utc::now();
+        checks.questions(now).await.unwrap();
+        checks.questions(now + Days::hours(1)).await.unwrap();
+        let e = events(&db, &hook.id);
+        assert_eq!(e.len(), 1, "told once: {e:?}");
+        assert_eq!(e[0]["type"], "model.data_changed");
+        assert_eq!(e[0]["data"]["questions"], 120);
+        assert_eq!(e[0]["data"]["columns"][0]["column"], "age");
+        assert_eq!(
+            e[0]["data"]["columns"][0]["summary"],
+            "Mostly 24 to 55 in the examples it learned from; mostly 100 to 108 in recent questions."
+        );
+        assert_eq!(
+            e[0]["data"]["retrain"]["note"],
+            "It is set to be taught again on its own, but couldn't be: Its examples are gone."
+        );
+        assert_eq!(
+            *teacher.asked.borrow(),
+            ["Changed: the questions it gets look different from what it learned from, in age."]
+        );
+        let kept = tables::DataCheck::find(&db, m.id.clone()).unwrap().unwrap();
+        assert_eq!((kept.questions, kept.alert_columns.len()), (120, 1));
+        assert_eq!(kept.changes[0]["a_lot"], true);
+    });
+}

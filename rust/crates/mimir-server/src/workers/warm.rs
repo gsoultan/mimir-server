@@ -1,0 +1,107 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+//! Handing models to workers ahead of any question, so that the first
+//! prediction after a run finishes is as quick as the rest: internal/api's
+//! warm.go, for the half of it workers have. A worker keeps answering with
+//! the version it has until the new one is loaded. A failure is only
+//! logged: the weights then travel with the first question.
+
+use std::time::{Duration, Instant};
+
+use kinetio::time::timeout;
+use mimir_cluster::Handout;
+use mimir_store as tables;
+use stormbreaker::driver::postgres::AsyncPgDb;
+
+use super::{store, Workers};
+use crate::models::archs::{self, Registry};
+use crate::models::store as models;
+
+/// How long handing the models over may take.
+const LIMIT: Duration = Duration::from_secs(5 * 60);
+
+impl Workers {
+    /// Hands a model to the workers that answer for it, in the background:
+    /// for the moments a model appears or changes, such as a run
+    /// finishing, an upload or a new placement.
+    pub fn warm_model(&self, id: &str) {
+        let (workers, id) = (self.clone(), id.to_owned());
+        drop(kinetio::spawn(async move {
+            // What it doesn't finish in time travels with a question.
+            let _ = timeout(LIMIT, async {
+                let deadline = Instant::now() + LIMIT;
+                let db = workers.db().await.ok()?;
+                let m = models::model(&db, &id).await.ok()??;
+                let reg = models::registry(&db).await.ok()?;
+                workers.warm(&m, &reg, deadline).await;
+                Some(())
+            })
+            .await;
+        }));
+    }
+
+    /// Hands a worker that just connected the models placed on it, so it
+    /// answers with them at once.
+    pub(super) async fn warm_worker(&self, id: &str) {
+        let _ = timeout(LIMIT, async {
+            let deadline = Instant::now() + LIMIT;
+            let db = self.db().await.ok()?;
+            let placed = store::models_on(&db, id).await.ok()?;
+            if placed.is_empty() {
+                return None;
+            }
+            let reg = models::registry(&db).await.ok()?;
+            for item in placed {
+                if let Some(m) = model(&db, &item.id).await {
+                    self.warm(&m, &reg, deadline).await;
+                }
+            }
+            Some(())
+        })
+        .await;
+    }
+
+    /// Hands one model over, to whoever would answer for it: workers take
+    /// it when this server runs no models, when it is placed on one, or
+    /// when only a worker's own code runs it.
+    async fn warm(&self, m: &tables::MlModel, reg: &Registry, deadline: Instant) {
+        // Language, speech and photo search models run on the console,
+        // loaded on first use.
+        let Some(a) = reg.lookup(&m.architecture).filter(|a| !a.on_console) else {
+            return;
+        };
+        if self.shared().options().local && m.worker_id.is_empty() && !a.custom {
+            return;
+        }
+        let (input_shape, labels) = archs::resolve(Some(a), &m.input_shape, &m.labels);
+        let handout = Handout {
+            model_id: &m.id,
+            version: &m.sha256,
+            worker_id: &m.worker_id,
+            architecture: &a.name,
+            input_shape,
+            labels,
+        };
+        let path = models::weights_path(&self.data, &m.id);
+        let weights = async || {
+            let read = kinetio::spawn_blocking(move || std::fs::read(path)).await;
+            read.map_err(|e| e.to_string())
+        };
+        let (took, failed) = self.pool().warm(&handout, deadline, weights).await;
+        let id = &m.id;
+        if let Some(why) = failed {
+            eprintln!("warm: a worker couldn't load the model; it gets the weights with its first prediction model_id={id} error={why}");
+        } else if took > 0 {
+            eprintln!("warm: workers loaded the model model_id={id} workers={took}");
+        }
+    }
+}
+
+/// A model that is still there.
+async fn model(db: &AsyncPgDb, id: &str) -> Option<tables::MlModel> {
+    models::model(db, id).await.ok()?
+}

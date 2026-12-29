@@ -1,0 +1,102 @@
+{
+ "at": 1788228184,
+ "instances": [
+  {
+   "disks": [
+    {
+     "autoDelete": true,
+     "boot": true,
+     "initializeParams": {
+      "diskSizeGb": "100",
+      "sourceImage": "projects/deeplearning-platform-release/global/images/family/common-cu129-ubuntu-2204-nvidia-580"
+     }
+    }
+   ],
+   "guestAccelerators": [
+    {
+     "acceleratorCount": 1,
+     "acceleratorType": "zones/us-central1-a/acceleratorTypes/nvidia-tesla-t4"
+    }
+   ],
+   "labels": {
+    "mimir-worker-id": "0b9e6c3a-1111-4222-8333-944445555666"
+   },
+   "machineType": "zones/us-central1-a/machineTypes/n1-standard-4",
+   "metadata": {
+    "items": [
+     {
+      "key": "startup-script",
+      "value": "#!/bin/bash\nmkdir -p /etc/mimir-worker && chmod 700 /etc/mimir-worker\ncat >/etc/mimir-worker/env <<'MIMIR_ENV'\nexport MIMIR_DEVICE='gpu'\nexport MIMIR_WORKER_SECRET='mimirw_abc'\nMIMIR_ENV\ncat >/etc/mimir-worker/run.sh <<'MIMIR_RUN'\nset -e\nfor i in $(seq 120); do nvidia-smi >/dev/null 2>&1 && break; sleep 5; done\nexport LD_LIBRARY_PATH=/usr/local/cuda/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\n. /etc/mimir-worker/env\ncurl -o /usr/local/bin/mimir-server https://example.com/m\nset +e\n/usr/local/bin/mimir-server -role=worker\nshutdown -h now\nMIMIR_RUN\nchmod 600 /etc/mimir-worker/env\nshutdown -h +360 || true\nsetsid nohup bash /etc/mimir-worker/run.sh >/var/log/mimir-worker.log 2>&1 </dev/null &\n"
+     }
+    ]
+   },
+   "name": "mimir-worker-0b9e6c3a",
+   "networkInterfaces": [
+    {
+     "accessConfigs": [
+      {
+       "name": "External NAT",
+       "type": "ONE_TO_ONE_NAT"
+      }
+     ],
+     "network": "global/networks/default"
+    }
+   ],
+   "scheduling": {
+    "automaticRestart": false,
+    "instanceTerminationAction": "DELETE",
+    "maxRunDuration": {
+     "seconds": "21600"
+    },
+    "onHostMaintenance": "TERMINATE"
+   }
+  },
+  {
+   "disks": [
+    {
+     "autoDelete": true,
+     "boot": true,
+     "initializeParams": {
+      "diskSizeGb": "100",
+      "sourceImage": "projects/deeplearning-platform-release/global/images/family/common-cu129-ubuntu-2204-nvidia-580"
+     }
+    }
+   ],
+   "labels": {
+    "mimir-worker-id": "0b9e6c3a-1111-4222-8333-944445555666"
+   },
+   "machineType": "zones/us-central1-a/machineTypes/g2-standard-48",
+   "metadata": {
+    "items": [
+     {
+      "key": "startup-script",
+      "value": "#!/bin/bash\nmkdir -p /etc/mimir-worker && chmod 700 /etc/mimir-worker\ncat >/etc/mimir-worker/env <<'MIMIR_ENV'\nexport MIMIR_DEVICE='gpu'\nexport MIMIR_WORKER_SECRET='mimirw_abc'\nMIMIR_ENV\ncat >/etc/mimir-worker/run.sh <<'MIMIR_RUN'\nset -e\nfor i in $(seq 120); do nvidia-smi >/dev/null 2>&1 && break; sleep 5; done\nexport LD_LIBRARY_PATH=/usr/local/cuda/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\n. /etc/mimir-worker/env\ncurl -o /usr/local/bin/mimir-server https://example.com/m\nset +e\n/usr/local/bin/mimir-server -role=worker\nshutdown -h now\nMIMIR_RUN\nchmod 600 /etc/mimir-worker/env\nshutdown -h +360 || true\nsetsid nohup bash /etc/mimir-worker/run.sh >/var/log/mimir-worker.log 2>&1 </dev/null &\n"
+     }
+    ]
+   },
+   "name": "mimir-worker-0b9e6c3a",
+   "networkInterfaces": [
+    {
+     "accessConfigs": [
+      {
+       "name": "External NAT",
+       "type": "ONE_TO_ONE_NAT"
+      }
+     ],
+     "network": "global/networks/default"
+    }
+   ],
+   "scheduling": {
+    "automaticRestart": false,
+    "instanceTerminationAction": "DELETE",
+    "maxRunDuration": {
+     "seconds": "21600"
+    },
+    "onHostMaintenance": "TERMINATE"
+   }
+  }
+ ],
+ "jwt": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJodHRwczovL29hdXRoMi5nb29nbGVhcGlzLmNvbS90b2tlbiIsImV4cCI6MTc4ODIzMTc4NCwiaWF0IjoxNzg4MjI4MTg0LCJpc3MiOiJtaW1pckBwcm9qLmlhbS5nc2VydmljZWFjY291bnQuY29tIiwic2NvcGUiOiJodHRwczovL3d3dy5nb29nbGVhcGlzLmNvbS9hdXRoL2NvbXB1dGUifQ.gX_38LldF-okL_wTWu8BKnX5dDHKHqU3YOx9Aw-oo77roMpAfB6DeImsM2J_w7NEquBE84tUVAA0A-J4dopN9AnMCt4RWOjRzasgikp7dOum4_l4w6SkrIK9AX3w_RACF-O_dCfMlywfEAuzddFFzTGCo_tNbwJ8P1sVaChyk4fjOqLuCdOOYF3D-9W-Yz5cgS4o26dLgy1n_EIRBEFW9FFSRziZY3MRvHv2cbS1I7V4WRCb1-6RnGUWl2Hu-pxr9W3gbi8tWQ4Br6BfECo2v3qKLluH1M3IEf8nTCQh-4IlhuNTMlEDxjbrvBwW-q03mvRpC8QETqC59inqPwKzDw",
+ "pkcs8": "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCdUbmZwpPg2xhP0j1Hz47Obg/lQaqwammBxdFHxNNto4gfBLWR55s1K3Yx6ZTu6+aBMvcBSBzaw19KK4eIBCP5t5mGtnnspShrbk9e7xciFnheDY24f4JCpbd0HtbdTzu/NHc7531B2c8GrvIltNGUTvzksf53JQFjgF/jaEOs441rtfDhkxo44OMypyfkFND4s+7e2Jx9Ar0+ZRpzaMeG10AclS8A9Knt46Gp6G9wCl6DAWtOcc3Hsn8KzzlNGivIyId/7YEinHgddR84sReMesa5rgxQYRunBi5NRJoRruXXRh/OFHI34C6wgXJrEQfpRwDadpbauQx8qSRrd+y9AgMBAAECggEABsjwCsggDZoVbdfg6bhzbcbEa7xNyscEHuMzt/cusTNU2xWeaRkGkh/6PIPY9wb4jYjvqz/7cpnrgazn7v9St+HpvqwfDQxAdoWu6abBJii270OBYbwqF4rDI0BzPt88ce4m2FAPEGh+68hezC6EvXM8p/ZfRa80ZKC0QgAMryed7bo6y0+O9DNB/uLmw2xo+S2suRYkDBqH8t6MMIT4iOHxihQ1JF63GQrAPeTg+q+qxcv+4QwkPCNcM83LPlie3O9z/XWZ890ObbLPpGxRgrB/aPEJZj16xE+fdntp906EZAqVUqEG6zeGU3mtfHkI4mEGHe1iXIWqYG4QS7wuYQKBgQDRftnq4dmVxc9fX63HTqzhmZmOsDg+Y/mSksZ1y2ehp1RJfcQElZXt/Ow7G867f8ITfaVxviaoO4ma1CUMvC1AOrdKMR6HeuLX67OUTJODcDHsy1kd6PHqIKMbsb4UAfcZE8dUZMeSfHlKGYCI/pIs/UxN7Qv17awYhE9C21drrQKBgQDAPdDhlefGf3UgLrt1S4eCLf/7q2adv1FY6oWYSYYlqPG9PcrxCRFYBIskYSqD7gzWL+dNkJA6II1lFO1frlQERp+Iq9EoKrDEwxn0arFOddviim+1otCaMvsSarf6+BSShV2cywpYTkS+XmVnfExf4225lr1W5HGh28f+1fWnUQKBgQCuK35VLwvM3zY3Hr7Fkv1cWm02Gf/IrymQ2IIy8LbpyMnkh7Dt9sc9oydrRQUtEVxzA+UGmYZeG5GdrX5YBiLA4Y/9GLU/AcWSqh0U0E1b221GZxFiMobdleDFZ5KV48RhjvYLjfX2LZJRLr6UJsG0sao8pzVocv6/K1ESTnVxyQKBgAoQcmoM9ghfTdt0dt3qKVr4W4lqbMHfbTvRc1MIrlw0XwuAO6qoxd6sxjgOWjJz+PoRofNemR5h6+UZ1l+G+eELbXizPgzzRzPV3vr7xvKLmwpeIwEIWBFqj9hj++PIrxMIpmD6BD2hQ1oQCREE4d63QlxP9vOgnA5UOkEuJGExAoGABhuvH2Ca5zqGLJ6KEFWsgUrXUaIPLD3LOWELE+1J4+mzGbLQbCGJp7liDj3Oz9H0d73HdFa3+zsXm4FikcBH0BCGTAnxCmbLr2l44/Rl7yeoEYd0/LjW5ZDhhqKj8Oh0Jl39lM2/+3WpwHfp879lzef/C1yw5kCRGQWH1UIC7ic=",
+ "pkcs1": "MIIEowIBAAKCAQEAnVG5mcKT4NsYT9I9R8+Ozm4P5UGqsGppgcXRR8TTbaOIHwS1keebNSt2MemU7uvmgTL3AUgc2sNfSiuHiAQj+beZhrZ57KUoa25PXu8XIhZ4Xg2NuH+CQqW3dB7W3U87vzR3O+d9QdnPBq7yJbTRlE785LH+dyUBY4Bf42hDrOONa7Xw4ZMaOODjMqcn5BTQ+LPu3ticfQK9PmUac2jHhtdAHJUvAPSp7eOhqehvcApegwFrTnHNx7J/Cs85TRoryMiHf+2BIpx4HXUfOLEXjHrGua4MUGEbpwYuTUSaEa7l10YfzhRyN+AusIFyaxEH6UcA2naW2rkMfKkka3fsvQIDAQABAoIBAAbI8ArIIA2aFW3X4Om4c23GxGu8TcrHBB7jM7f3LrEzVNsVnmkZBpIf+jyD2PcG+I2I76s/+3KZ64Gs5+7/Urfh6b6sHw0MQHaFrummwSYotu9DgWG8KheKwyNAcz7fPHHuJthQDxBofuvIXswuhL1zPKf2X0WvNGSgtEIADK8nne26OstPjvQzQf7i5sNsaPktrLkWJAwah/LejDCE+Ijh8YoUNSRetxkKwD3k4PqvqsXL/uEMJDwjXDPNyz5Yntzvc/11mfPdDm2yz6RsUYKwf2jxCWY9esRPn3Z7afdOhGQKlVKhBus3hlN5rXx5COJhBh3tYlyFqmBuEEu8LmECgYEA0X7Z6uHZlcXPX1+tx06s4ZmZjrA4PmP5kpLGdctnoadUSX3EBJWV7fzsOxvOu3/CE32lcb4mqDuJmtQlDLwtQDq3SjEeh3ri1+uzlEyTg3Ax7MtZHejx6iCjG7G+FAH3GRPHVGTHknx5ShmAiP6SLP1MTe0L9e2sGIRPQttXa60CgYEAwD3Q4ZXnxn91IC67dUuHgi3/+6tmnb9RWOqFmEmGJajxvT3K8QkRWASLJGEqg+4M1i/nTZCQOiCNZRTtX65UBEafiKvRKCqwxMMZ9GqxTnXb4opvtaLQmjL7Emq3+vgUkoVdnMsKWE5Evl5lZ3xMX+NtuZa9VuRxodvH/tX1p1ECgYEArit+VS8LzN82Nx6+xZL9XFptNhn/yK8pkNiCMvC26cjJ5Iew7fbHPaMna0UFLRFccwPlBpmGXhuRna1+WAYiwOGP/Ri1PwHFkqodFNBNW9ttRmcRYjKG3ZXgxWeSlePEYY72C4319i2SUS6+lCbBtLGqPKc1aHL+vytREk51cckCgYAKEHJqDPYIX03bdHbd6ila+FuJamzB32070XNTCK5cNF8LgDuqqMXerMY4Dloyc/j6EaHzXpkeYevlGdZfhvnhC214sz4M80cz1d76+8byi5sKXiMBCFgRao/YY/vjyK8TCKZg+gQ9oUNaEAkRBOHet0JcT/bzoJwOVDpBLiRhMQKBgAYbrx9gmuc6hiyeihBVrIFK11GiDyw9yzlhCxPtSePpsxmy0Gwhiae5Yg49zs/R9He9x3RWt/s7F5uBYpHAR9AQhkwJ8Qpmy69peOP0Ze8nqBGHdPy41uWQ4Yaio/DodCZd/ZTNv/t1qcB36fO/Zc3n/wtcsOZAkRkFh9VCAu4n"
+}

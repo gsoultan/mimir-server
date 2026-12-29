@@ -148,7 +148,7 @@ fn uploads_past_the_cap_are_refused_as_go_refuses_them() {
     // Four uploads that start and then wait hold the four slots. (One
     // without a sign-in is turned away before it is read.)
     let mut held = Vec::new();
-    for _ in 0..uploads::DEFAULT_MAX_UPLOADS {
+    for _ in 0..mimir_server::uploads::DEFAULT_MAX_UPLOADS {
         let mut s = std::net::TcpStream::connect(a).unwrap();
         s.write_all(upload_head(len, &signed_in).as_bytes())
             .unwrap();

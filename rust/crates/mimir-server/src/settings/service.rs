@@ -8,7 +8,7 @@
 //! internal/api's settings.go, companydaysoff.go and access.go answer
 //! them, and `SignInService` (see [`super::signin`]).
 //!
-//! Served: `UpdateAlerts`, `UpdateRetention`, `GetCompanyDaysOff`,
+//! Served: `UpdateAlerts`, `SendTestAlert`, `UpdateRetention`, `GetCompanyDaysOff`,
 //! `UpdateCompanyDaysOff`, `GetSetupState`, `CheckDatabase` and, once the
 //! server has its owner, `Setup`. The rest of `SettingsService` stays
 //! with the Go server, which keeps what it reads in its memory or reads
@@ -27,7 +27,10 @@ use super::{
     DAYS_OFF_UPLOAD, DEFAULT_RETENTION, KEY_COMPANY_DAYS_OFF, KEY_EMAIL, KEY_RETENTION,
     KEY_TELEGRAM,
 };
-use crate::accounts::service::{plain_address, AuthService, Recorder, Services, SettingsService};
+use crate::accounts::service::{
+    plain_address, Accounts, AuthService, Recorder, Services, SettingsService,
+};
+use crate::alerts::{self, Notifier};
 use crate::auth::{self, internal, Guard, Principal, SETTINGS_MANAGE};
 use crate::connections::service::Connections;
 use crate::connections::store as saved;
@@ -36,6 +39,8 @@ use crate::csv;
 use crate::db::Database;
 use crate::front::pass_to_go;
 use crate::secret::SecretBox;
+use crate::sso::client::Client;
+use crate::start::owner::{self, Opening};
 use crate::text::go_quote;
 
 /// The most a file of the company's days off may hold.
@@ -43,6 +48,9 @@ const MAX_DAYS_OFF_FILE: usize = 512 << 10;
 
 /// How long a query for the days off may take: Go's `dbsource.Timeout`.
 const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// How long a test alert may take.
+const TEST_ALERT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// What the settings calls read from.
 #[derive(Clone)]
@@ -52,6 +60,12 @@ pub struct Settings {
     pub(super) secrets: Option<SecretBox>,
     /// The saved connections, for the company's days off read by a query.
     conns: Connections,
+    /// What makes the first owner, on a server that stands alone.
+    first: Option<(Accounts, Opening)>,
+    /// The sign-in providers, as this core knows them.
+    pub(crate) sso: Client,
+    /// Sends the test alerts, as real ones are sent.
+    notifier: Notifier,
 }
 
 impl Settings {
@@ -63,15 +77,28 @@ impl Settings {
         data: String,
     ) -> Settings {
         let conns = Connections::new(db.clone(), record.clone(), secrets.clone(), data);
+        let notifier = Notifier::new(db.clone(), secrets.clone());
         Settings {
             db,
             record,
             secrets,
             conns,
+            first: None,
+            sso: Client::new(),
+            notifier,
         }
     }
 
-    pub(super) async fn db(&self) -> Result<AsyncPgDb> {
+    /// The same calls on a server that makes its own first owner, for
+    /// whoever knows the token `opening` holds.
+    pub fn first_owner(self, accounts: Accounts, opening: Opening) -> Settings {
+        Settings {
+            first: Some((accounts, opening)),
+            ..self
+        }
+    }
+
+    pub(crate) async fn db(&self) -> Result<AsyncPgDb> {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
@@ -89,6 +116,7 @@ impl Settings {
         auth.unary("Setup", endpoint(&s, Settings::setup));
         let settings = &accounts.settings;
         settings.unary("UpdateAlerts", endpoint(&s, Settings::update_alerts));
+        settings.unary("SendTestAlert", endpoint(&s, Settings::send_test_alert));
         settings.unary("UpdateRetention", endpoint(&s, Settings::update_retention));
         settings.unary(
             "GetCompanyDaysOff",
@@ -102,20 +130,7 @@ impl Settings {
     }
 
     async fn load_alerts(&self, db: &AsyncPgDb) -> Result<(Email, Telegram)> {
-        let secrets = self.secrets.as_ref();
-        let e = store::get(db, secrets, KEY_EMAIL).await?;
-        let e = if e.is_empty() {
-            Email::default()
-        } else {
-            Email::from_json(&parse(&e)?).map_err(|e| internal("email setting", e))?
-        };
-        let t = store::get(db, secrets, KEY_TELEGRAM).await?;
-        let t = if t.is_empty() {
-            Telegram::default()
-        } else {
-            Telegram::from_json(&parse(&t)?).map_err(|e| internal("telegram setting", e))?
-        };
-        Ok((e, t))
+        alerts::load(db, self.secrets.as_ref()).await
     }
 
     /// Go's `UpdateAlerts`: both channels checked and stored, an empty
@@ -206,6 +221,41 @@ impl Settings {
         })
     }
 
+    /// Go's `SendTestAlert`: one message through the channel picked, by the
+    /// settings as they are kept, even when alerts are off.
+    async fn send_test_alert(
+        &self,
+        ctx: Ctx,
+        req: pb::SendTestAlertRequest,
+    ) -> Result<pb::SendTestAlertResponse> {
+        let p = caller(&ctx)?;
+        let db = self.db().await?;
+        let (e, t) = self.load_alerts(&db).await?;
+        drop(db);
+        let subject = "Test alert from mimir";
+        let body = format!(
+            "This is a test, sent by {}. If you can read it, alerts work.",
+            p.user.email
+        );
+        let sent = match req.channel.as_str() {
+            "email" => {
+                kinetio::time::timeout(TEST_ALERT, alerts::send_email(&e, subject, &body)).await
+            }
+            "telegram" => {
+                let text = format!("{subject}\n\n{body}");
+                kinetio::time::timeout(TEST_ALERT, self.notifier.send_telegram(&t, &text)).await
+            }
+            _ => return Err(invalid("Pick email or telegram.")),
+        };
+        match sent.unwrap_or_else(|_| Err("context deadline exceeded".to_owned())) {
+            Ok(()) => Ok(pb::SendTestAlertResponse::default()),
+            Err(e) => Err(Error::new(
+                Code::UNAVAILABLE,
+                format!("Couldn't send it: {e}"),
+            )),
+        }
+    }
+
     async fn load_retention(&self, db: &AsyncPgDb) -> Result<Retention> {
         let raw = store::get(db, None, KEY_RETENTION).await?;
         if raw.is_empty() {
@@ -277,11 +327,11 @@ impl Settings {
         ))
     }
 
-    /// Go's `Setup` for a server that already has its owner. Making the
-    /// first owner needs the one-time setup token, which only the Go
-    /// server knows (it made it at start and keeps it in memory), so that
-    /// is passed to it.
-    async fn setup(&self, ctx: Ctx, _req: pb::SetupRequest) -> Result<pb::SetupResponse> {
+    /// Go's `Setup`. Making the first owner needs the one-time setup token,
+    /// which the server that made it at its start keeps in memory: this one
+    /// when it stands alone, else the Go server, which the call is passed
+    /// to.
+    async fn setup(&self, ctx: Ctx, req: pb::SetupRequest) -> Result<pb::SetupResponse> {
         if !self.db.configured() {
             return Err(pass_to_go(
                 &ctx,
@@ -295,10 +345,14 @@ impl Settings {
                 "This server is already set up. Sign in instead.",
             ));
         }
-        Err(pass_to_go(
-            &ctx,
-            "The first owner is made by the Go server, which holds the setup token.",
-        ))
+        drop(db);
+        match &self.first {
+            Some((accounts, opening)) => owner::make(accounts, opening, &ctx, req).await,
+            None => Err(pass_to_go(
+                &ctx,
+                "The first owner is made by the Go server, which holds the setup token.",
+            )),
+        }
     }
 
     async fn load_company_days_off(&self, db: &AsyncPgDb) -> Result<CompanyDaysOff> {
@@ -483,11 +537,11 @@ fn parse(raw: &str) -> Result<serde_json::Value> {
     serde_json::from_str(raw).map_err(|e| internal("setting", e))
 }
 
-pub(super) fn caller(ctx: &Ctx) -> Result<&Principal> {
+pub(crate) fn caller(ctx: &Ctx) -> Result<&Principal> {
     auth::principal(ctx).ok_or_else(|| Error::new(Code::UNAUTHORIZED, "Sign in to continue."))
 }
 
-pub(super) fn invalid(msg: &str) -> Error {
+pub(crate) fn invalid(msg: &str) -> Error {
     Error::new(Code::INVALID, msg.to_owned())
 }
 
@@ -521,7 +575,7 @@ fn telegram_proto(t: &Telegram) -> pb::TelegramAlerts {
     }
 }
 
-fn retention_proto(r: Retention) -> pb::Retention {
+pub(crate) fn retention_proto(r: Retention) -> pb::Retention {
     pb::Retention {
         audit_days: r.audit_days as i32,
         delivery_days: r.delivery_days as i32,
@@ -559,9 +613,7 @@ pub fn partly() -> Vec<String> {
     let settings = ["UpdateAlerts", "GetCompanyDaysOff", "UpdateCompanyDaysOff"]
         .iter()
         .map(|m| format!("/{}/{m}", SettingsService::NAME));
-    auth.chain(settings)
-        .chain(super::signin::partly())
-        .collect()
+    auth.chain(settings).collect()
 }
 
 pub(super) fn endpoint<Req, Resp, F>(s: &Rc<Settings>, f: F) -> Endpoint<Req, Resp>

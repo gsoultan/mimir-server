@@ -30,7 +30,7 @@ use crate::models::store::link_or_copy;
 use crate::webhooks::store::DEFAULT_TEAM;
 
 /// Go's store `now`: the time to the millisecond, in UTC.
-fn now() -> DateTime<Utc> {
+pub fn now() -> DateTime<Utc> {
     let t = Utc::now();
     t.duration_trunc(Duration::milliseconds(1)).unwrap_or(t)
 }
@@ -91,8 +91,8 @@ fn size(csv: &[u8]) -> i64 {
     i64::try_from(csv.len()).unwrap_or(i64::MAX)
 }
 
-/// Keeps `d` under a new id, its CSV first. One built from a history says
-/// when its rows were read.
+/// Keeps `d` under a new id, its CSV first. Go's `CreateDataset` for rows
+/// that aren't read from anywhere else.
 pub async fn insert(
     db: &AsyncPgDb,
     data: &str,
@@ -100,11 +100,22 @@ pub async fn insert(
     csv: Option<Vec<u8>>,
 ) -> Result<(), Error> {
     d.id = new_id();
+    put(db, data, d, csv).await
+}
+
+/// Keeps `d`, a new dataset, under the id it has, its CSV first. One read
+/// from somewhere, or built from a history, says when its rows were read.
+pub async fn put(
+    db: &AsyncPgDb,
+    data: &str,
+    d: &mut Dataset,
+    csv: Option<Vec<u8>>,
+) -> Result<(), Error> {
     d.create_time = now();
     if d.team_id.as_deref().is_none_or(str::is_empty) {
         d.team_id = Some(DEFAULT_TEAM.to_owned());
     }
-    if !d.forecast_id.is_empty() {
+    if !d.driver.is_empty() || !d.forecast_id.is_empty() {
         d.refresh_time.get_or_insert(d.create_time);
     }
     if let Some(csv) = csv {

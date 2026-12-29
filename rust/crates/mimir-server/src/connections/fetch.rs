@@ -5,17 +5,21 @@
 // at the root of this repository.
 
 //! A query on a team's PostgreSQL or MySQL database, run read-only through
-//! dbio, with each value written as text the way the Go server writes it
+//! dbio, or a path of its web API, with each value written as text the way the Go server writes it
 //! (`dbsource.run` with caduceus's `codec.Natural` and go-sql-driver's text
 //! rows, then `text`), so a preview reads the same from either server.
 //! What it can't write the same way (PostgreSQL arrays, MySQL times read
 //! with `parseTime`) is left to the Go server.
 
+use std::future::Future;
 use std::time::Duration;
 
 use chrono::{DateTime, Local, NaiveDate, Offset, TimeZone, Utc};
 
+use super::conns::REMOTE;
 use super::source::{my_conn, pg_conn, Failure};
+use super::webapi;
+use crate::workers::remote;
 
 /// The most columns a query may give (`dbsource.MaxColumns`).
 pub const MAX_COLUMNS: usize = 1001;
@@ -27,14 +31,14 @@ pub struct Fetched {
     pub rows: Vec<Vec<String>>,
 }
 
-fn few_columns() -> Failure {
+pub(super) fn few_columns() -> Failure {
     Failure::Bad(
         "the query should return at least two columns: the answer and something to learn from"
             .into(),
     )
 }
 
-fn too_many_columns() -> Failure {
+pub(super) fn too_many_columns() -> Failure {
     Failure::Bad(format!("at most {MAX_COLUMNS} columns"))
 }
 
@@ -52,21 +56,80 @@ pub fn timed_out(e: &(dyn std::error::Error + 'static)) -> bool {
     false
 }
 
-/// The most rows handed over at once by [`each`].
-const BATCH: usize = 1024;
+/// What takes a query's rows as they come, a batch at a time.
+pub trait Sink {
+    /// Told the columns, before any row.
+    fn begin(&mut self, columns: Vec<String>);
 
-/// A query to run read-only.
-#[derive(Clone, Copy)]
-pub struct Query<'a> {
-    pub driver: &'a str,
-    pub dsn: &'a str,
-    /// This server's own database, which is never read.
-    pub own: Option<&'a super::own::OwnDatabase>,
-    pub text: &'a str,
-    /// The fewest columns it may give.
-    pub need: usize,
-    /// Bounds each wait.
-    pub wait: Duration,
+    /// The most rows wanted in the next batch; none when it has enough.
+    fn room(&self) -> usize {
+        BATCH_ROWS
+    }
+
+    /// Takes a batch of rows.
+    fn add(&mut self, rows: Vec<Vec<String>>) -> impl Future<Output = ()>;
+}
+
+/// How many rows, or bytes of cells, are handed over at once.
+pub const BATCH_ROWS: usize = 4096;
+const BATCH_BYTES: usize = 1 << 20;
+
+/// Keeps the first rows.
+struct First {
+    out: Fetched,
+    limit: usize,
+}
+
+impl Sink for First {
+    fn begin(&mut self, columns: Vec<String>) {
+        self.out.columns = columns;
+    }
+
+    fn room(&self) -> usize {
+        self.limit
+            .saturating_sub(self.out.rows.len())
+            .min(BATCH_ROWS)
+    }
+
+    async fn add(&mut self, mut rows: Vec<Vec<String>>) {
+        self.out.rows.append(&mut rows);
+    }
+}
+
+/// The rows waiting to be handed over.
+#[derive(Default)]
+struct Batch {
+    rows: Vec<Vec<String>>,
+    bytes: usize,
+}
+
+impl Batch {
+    /// Adds a row, handing the batch over when it is full, and says whether
+    /// more are wanted.
+    async fn push<S: Sink>(&mut self, row: Vec<String>, to: &mut S) -> bool {
+        self.bytes += row.iter().map(String::len).sum::<usize>();
+        self.rows.push(row);
+        if self.rows.len() < to.room() && self.bytes < BATCH_BYTES {
+            return true;
+        }
+        self.hand_over(to).await;
+        // A fast database never makes this wait, and others share the core.
+        kinetio::yield_now().await;
+        to.room() > 0
+    }
+
+    async fn hand_over<S: Sink>(&mut self, to: &mut S) {
+        if !self.rows.is_empty() {
+            self.bytes = 0;
+            to.add(std::mem::take(&mut self.rows)).await;
+        }
+    }
+}
+
+/// Whether queries on databases of `driver` run here: through dbio, or
+/// through workers.
+pub fn reads(driver: &str) -> bool {
+    matches!(driver, "postgres" | "mysql") || (driver == REMOTE && remote::is_on())
 }
 
 /// Go's `run`: `query` read-only, its first `limit` rows kept, wanting at
@@ -80,48 +143,65 @@ pub async fn run(
     need: usize,
     wait: Duration,
 ) -> Result<Fetched, Failure> {
-    let q = Query {
-        driver,
-        dsn,
-        own,
-        text: query,
-        need,
-        wait,
+    if driver == REMOTE {
+        return remote::rows(dsn, query, limit).await;
+    }
+    let mut first = First {
+        out: Fetched::default(),
+        limit,
     };
-    let mut out = Fetched::default();
-    each(q, limit, async |columns, rows| {
-        if out.columns.is_empty() {
-            out.columns = columns.to_vec();
-        }
-        if out.rows.is_empty() {
-            out.rows = rows;
-        } else {
-            out.rows.extend(rows);
-        }
-        true
-    })
-    .await?;
-    Ok(out)
+    each(driver, dsn, own, query, need, wait, &mut first).await?;
+    Ok(first.out)
 }
 
-/// Go's `Each`: runs a query and hands its columns and its rows to `take`,
-/// some rows at a time and at most `limit` in all, until it says to stop.
-/// `take` hears of the columns even when there are no rows.
-pub async fn each(
-    q: Query<'_>,
-    limit: usize,
-    take: impl AsyncFnMut(&[String], Vec<Vec<String>>) -> bool,
-) -> Result<(), Failure> {
-    if q.dsn.trim().is_empty() {
+/// Go's `Each`: `query` read-only, its rows handed to `out` as they come,
+/// wanting at least `need` columns. Each wait is bounded by `wait`. Gives
+/// where in a web API's answer the rows were.
+pub async fn each<S: Sink>(
+    driver: &str,
+    dsn: &str,
+    own: Option<&super::own::OwnDatabase>,
+    query: &str,
+    need: usize,
+    wait: Duration,
+    out: &mut S,
+) -> Result<String, Failure> {
+    if driver == webapi::DRIVER {
+        return run_api(dsn, query, need, out).await;
+    }
+    if !matches!(driver, "postgres" | "mysql" | "sqlite" | REMOTE) {
+        return Err(Failure::Bad("choose postgres, mysql or sqlite".into()));
+    }
+    if dsn.trim().is_empty() {
         return Err(Failure::Bad("the connection is empty".into()));
     }
-    if q.text.trim().is_empty() {
+    if query.trim().is_empty() {
         return Err(Failure::Bad("the query is empty".into()));
     }
-    match q.driver {
-        "postgres" => each_pg(q, limit, take).await,
-        "mysql" => each_my(q, limit, take).await,
-        other => Err(Failure::NotHere(format!("driver {other}"))),
+    match driver {
+        "postgres" => run_pg(dsn, own, query, need, wait, out).await?,
+        "mysql" => run_my(dsn, query, need, wait, out).await?,
+        other => return Err(Failure::NotHere(format!("driver {other}"))),
+    }
+    Ok(String::new())
+}
+
+/// A web API's answer, which is read whole.
+async fn run_api<S: Sink>(
+    dsn: &str,
+    path: &str,
+    need: usize,
+    out: &mut S,
+) -> Result<String, Failure> {
+    let answer = webapi::fetch(dsn, path, webapi::MAX_ROWS, need).await?;
+    out.begin(answer.columns);
+    let mut rows = answer.rows.into_iter();
+    loop {
+        let batch: Vec<_> = rows.by_ref().take(out.room()).collect();
+        if batch.is_empty() {
+            return Ok(answer.found);
+        }
+        out.add(batch).await;
     }
 }
 
@@ -132,12 +212,15 @@ fn pg_bad(e: &dbio_postgres::Error) -> Failure {
     Failure::Bad(e.to_string())
 }
 
-async fn each_pg(
-    q: Query<'_>,
-    limit: usize,
-    mut take: impl AsyncFnMut(&[String], Vec<Vec<String>>) -> bool,
+async fn run_pg<S: Sink>(
+    dsn: &str,
+    own: Option<&super::own::OwnDatabase>,
+    query: &str,
+    need: usize,
+    wait: Duration,
+    out: &mut S,
 ) -> Result<(), Failure> {
-    let mut conn = pg_conn(q.dsn, q.own, q.wait).await?;
+    let mut conn = pg_conn(dsn, own, wait).await?;
     let mut tx = conn
         .transaction_with(dbio_postgres::TxOptions {
             read_only: true,
@@ -145,22 +228,23 @@ async fn each_pg(
         })
         .await
         .map_err(|e| Failure::Bad(format!("couldn't connect: {e}")))?;
-    let mut rows = tx.query(q.text, &()).await.map_err(|e| pg_bad(&e))?;
+    let mut rows = tx.query(query, &()).await.map_err(|e| pg_bad(&e))?;
     let columns = rows.columns();
-    if columns.len() < q.need {
+    if columns.len() < need {
         return Err(few_columns());
     }
     if columns.len() > MAX_COLUMNS {
         return Err(too_many_columns());
     }
-    let names: Vec<String> = columns.iter().map(|c| c.name().to_owned()).collect();
     for c in columns {
         if GO_ARRAYS.contains(&c.type_oid()) {
             return Err(Failure::NotHere(format!("array column {}", c.name())));
         }
     }
-    let (mut batch, mut read) = (Vec::new(), 0);
-    while read < limit {
+    out.begin(columns.iter().map(|c| c.name().to_owned()).collect());
+    let mut batch = Batch::default();
+    let mut wanted = out.room() > 0;
+    while wanted {
         let Some(row) = rows.next().await.map_err(|e| pg_bad(&e))? else {
             break;
         };
@@ -180,16 +264,10 @@ async fn each_pg(
             })?;
             cells.push(v);
         }
-        batch.push(cells);
-        read += 1;
-        if batch.len() >= BATCH && !take(&names, std::mem::take(&mut batch)).await {
-            return Ok(());
-        }
+        wanted = batch.push(cells, out).await;
     }
     // The rest is left unread: the connection closes with the query.
-    if !batch.is_empty() || read == 0 {
-        take(&names, batch).await;
-    }
+    batch.hand_over(out).await;
     Ok(())
 }
 
@@ -217,12 +295,14 @@ pub fn my_connect_failed(e: &dbio_mysql::Error) -> Failure {
     Failure::Bad(format!("couldn't connect: {}", my_err(e)))
 }
 
-async fn each_my(
-    q: Query<'_>,
-    limit: usize,
-    mut take: impl AsyncFnMut(&[String], Vec<Vec<String>>) -> bool,
+async fn run_my<S: Sink>(
+    dsn: &str,
+    query: &str,
+    need: usize,
+    wait: Duration,
+    out: &mut S,
 ) -> Result<(), Failure> {
-    let (mut conn, parse_time) = my_conn(q.dsn, q.wait).await?;
+    let (mut conn, parse_time) = my_conn(dsn, wait).await?;
     let mut tx = conn
         .transaction_with(dbio_mysql::TxOptions {
             read_only: true,
@@ -230,35 +310,29 @@ async fn each_my(
         })
         .await
         .map_err(|e| my_connect_failed(&e))?;
-    let mut rows = tx.query(q.text, &()).await.map_err(|e| my_bad(&e))?;
-    let mut names = None;
-    let (mut batch, mut read) = (Vec::new(), 0);
-    while read < limit {
+    let mut rows = tx.query(query, &()).await.map_err(|e| my_bad(&e))?;
+    let mut batch = Batch::default();
+    let mut begun = false;
+    let mut wanted = out.room() > 0;
+    while wanted {
         let Some(row) = rows.next().await.map_err(|e| my_bad(&e))? else {
             break;
         };
-        let names = match &names {
-            Some(names) => names,
-            None => &*names.insert(begin_my(row.columns(), q.need, parse_time)?),
-        };
+        if !begun {
+            begun = true;
+            out.begin(begin_my(row.columns(), need, parse_time)?);
+        }
         let mut cells = Vec::with_capacity(row.len());
         for (i, col) in row.columns().iter().enumerate() {
             cells.push(my_cell(col, row.raw(i)).map_err(Failure::Bad)?);
         }
-        batch.push(cells);
-        read += 1;
-        if batch.len() >= BATCH && !take(names, std::mem::take(&mut batch)).await {
-            return Ok(());
-        }
+        wanted = batch.push(cells, out).await;
     }
-    // Without rows the columns are still the result's.
-    let names = match names {
-        Some(names) => names,
-        None => begin_my(rows.columns(), q.need, parse_time)?,
-    };
-    if !batch.is_empty() || read == 0 {
-        take(&names, batch).await;
+    if !begun {
+        // No rows: the columns are still the result's.
+        out.begin(begin_my(rows.columns(), need, parse_time)?);
     }
+    batch.hand_over(out).await;
     Ok(())
 }
 

@@ -16,7 +16,7 @@ use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
 use tables::{Dataset, VisitForecast as Forecast};
 
-use super::asking::Fallback;
+use super::partners::Fallback;
 use super::records::{self, capital};
 use super::service::Visits;
 use super::teaching::{cant, dataset_of, describe_examples, HISTORY_TAUGHT};

@@ -26,31 +26,15 @@ pub use std::time::Duration;
 
 pub use chrono::{DateTime, Utc};
 pub use kinetio_http::client::Client;
-pub use kinetio_http::grpc::Routes;
+pub use kinetio_http::grpc::Health;
 pub use kinetio_http::{serve_on, Config, Shutdown, StatusCode};
-pub use mimir_server::accounts::service::Accounts;
-pub use mimir_server::auth::{agent_hash, device, hash_token, Guard};
-pub use mimir_server::benchmarks::{self, service::Benchmarks};
-pub use mimir_server::connections::{self, service::Connections};
-pub use mimir_server::datasets::{self, service::Datasets};
+pub use mimir_server::app::{self, Core, Shared};
+pub use mimir_server::auth::{agent_hash, device, hash_token};
 pub use mimir_server::db::Database;
-pub use mimir_server::documents::{self, service::Documents};
-pub use mimir_server::front::Front;
-pub use mimir_server::health;
-pub use mimir_server::limits;
-pub use mimir_server::models::{self, Models};
-pub use mimir_server::proxies::Proxies;
-pub use mimir_server::scorings::{self, service::Scorings};
 pub use mimir_server::secret::SecretBox;
-pub use mimir_server::seen::Changes;
-pub use mimir_server::settings::{self, service::Settings};
-pub use mimir_server::solutions::{self, service::Solutions};
-pub use mimir_server::templates::{self, service::Templates};
-pub use mimir_server::ui::Ui;
-pub use mimir_server::uploads;
-pub use mimir_server::visits::{self, service::Visits};
-pub use mimir_server::webhooks::{self, service::Webhooks};
-pub use mimir_server::{password, totp};
+pub use mimir_server::{
+    connections, downloads, password, quality, scorings, solutions, totp, usage, visits,
+};
 pub use mimir_store as tables;
 pub use stormbreaker::driver::postgres::PgDb;
 pub use stormbreaker::{Crud, Model};
@@ -92,6 +76,21 @@ pub fn test_data() -> std::path::PathBuf {
     std::env::temp_dir().join("mimir-rs-data")
 }
 
+/// The meter the servers under test count with, so a test can count too.
+pub static METER: std::sync::LazyLock<Arc<usage::Meter>> =
+    std::sync::LazyLock::new(usage::Meter::new);
+
+/// The answers the servers under test keep, likewise.
+pub static ANSWERS: std::sync::LazyLock<Arc<quality::answers::Answers>> =
+    std::sync::LazyLock::new(quality::answers::Answers::new);
+
+/// The uploads the servers under test keep, of up to three megabytes.
+pub static UPLOADS: std::sync::LazyLock<Arc<downloads::upload::Uploads>> =
+    std::sync::LazyLock::new(|| {
+        std::fs::create_dir_all(test_data().join("models")).unwrap();
+        downloads::upload::Uploads::new(&test_data().display().to_string(), 3 << 20)
+    });
+
 /// The Rust server with nothing behind it: only what it serves answers.
 pub fn server(url: String) -> Running {
     let shutdown = Shutdown::new();
@@ -101,131 +100,15 @@ pub fn server(url: String) -> Running {
         kinetio::Runtime::new().unwrap().block_on(async move {
             let listener = kinetio::net::TcpListener::bind("127.0.0.1:0").unwrap();
             tx.send(listener.local_addr().unwrap()).unwrap();
-            let db = Database::new(Some(url));
-            let proxies = Rc::new(Proxies::parse("").unwrap());
-            let changes = Arc::new(Changes::default());
-            let guard = Guard::new(db.clone(), proxies.clone(), changes.clone());
-            let accounts = Accounts::new(db.clone(), db.clone(), Some(SecretBox::new(&KEY)));
-            let hooks = Webhooks::new(
-                db.clone(),
-                accounts.recorder(),
-                Some(SecretBox::new(&KEY)),
-                false,
-            )
-            .service(&guard);
-            let templates = Templates::new(db.clone(), accounts.recorder()).service(&guard);
-            let saved = Connections::new(
-                db.clone(),
-                accounts.recorder(),
-                Some(SecretBox::new(&KEY)),
-                test_data().display().to_string(),
-            )
-            .service(&guard);
-            let sets = Datasets::new(
-                db.clone(),
-                Some(SecretBox::new(&KEY)),
-                test_data().display().to_string(),
-                accounts.recorder(),
-            )
-            .service(&guard);
-            let docs = Documents::new(
-                db.clone(),
-                accounts.recorder(),
-                test_data().display().to_string(),
-                true,
-            )
-            .service(&guard);
-            let config = Settings::new(
-                db.clone(),
-                accounts.recorder(),
-                Some(SecretBox::new(&KEY)),
-                test_data().display().to_string(),
-            );
-            let benches = Benchmarks::new(
-                db.clone(),
-                test_data().display().to_string(),
-                accounts.recorder(),
-            )
-            .service(&guard);
-            let scores = Scorings::new(
-                db.clone(),
-                Some(SecretBox::new(&KEY)),
-                test_data().display().to_string(),
-                accounts.recorder(),
-            )
-            .service(&guard);
-            let plans = Visits::new(
-                db.clone(),
-                Some(SecretBox::new(&KEY)),
-                test_data().display().to_string(),
-                accounts.recorder(),
-            )
-            .service(&guard);
-            let sols = Solutions::new(
-                db.clone(),
-                Some(SecretBox::new(&KEY)),
-                test_data().display().to_string(),
-                accounts.recorder(),
-            )
-            .service(&guard);
-            let trained = Models::new(
-                db.clone(),
-                test_data().display().to_string(),
-                accounts.recorder(),
-            );
-            trained.add_dataset_calls(&sets);
-            let model_calls = trained.service(&guard);
-            let training = trained.training_service(&guard);
-            let accounts = accounts.services(&guard);
-            let signin = config.services(&guard, &accounts);
-            let mut served = accounts.paths();
-            served.extend(settings::signin::paths(&signin));
-            served.extend(webhooks::service::paths(&hooks));
-            served.extend(templates::service::paths(&templates));
-            served.extend(connections::service::paths(&saved));
-            served.extend(datasets::service::paths(&sets));
-            served.extend(documents::service::paths(&docs));
-            served.extend(benchmarks::service::paths(&benches));
-            served.extend(scorings::service::paths(&scores));
-            served.extend(solutions::service::paths(&sols));
-            served.extend(models::service::paths(&model_calls));
-            served.extend(models::jobs::paths(&training));
-            served.extend(visits::service::paths(&plans));
-            // As main.rs builds them: each set reads messages up to Go's limit.
-            let small = Routes::new()
-                .max_message_size(limits::SMALL)
-                .add_service(accounts.auth)
-                .add_service(accounts.users)
-                .add_service(accounts.api_keys)
-                .add_service(accounts.audit)
-                .add_service(accounts.teams)
-                .add_service(accounts.settings)
-                .add_service(hooks)
-                .add_service(templates)
-                .add_service(saved)
-                .add_service(signin)
-                .add_service(training)
-                .fallback(health::router(db, None));
-            let large = Routes::new()
-                .max_message_size(limits::LARGE)
-                .add_service(sets)
-                .add_service(benches)
-                .add_service(scores)
-                .add_service(sols)
-                .add_service(model_calls)
-                .add_service(plans);
-            let documents = Routes::new()
-                .max_message_size(limits::DOCUMENTS)
-                .add_service(docs);
-            let local = limits::Split::new(
-                &limits::LARGE_SERVICES,
-                large,
-                limits::Split::new(&limits::DOCUMENT_SERVICES, documents, small),
-            );
-            let front = Front::new(local, Ui::new("/nonexistent"), None, proxies)
-                .serving(served)
-                .uploads(uploads::Gate::new(uploads::DEFAULT_MAX_UPLOADS))
-                .changes(changes);
+            let shared = Shared {
+                secrets: Some(SecretBox::new(&KEY)),
+                web_dir: "/nonexistent".into(),
+                meter: METER.clone(),
+                answers: ANSWERS.clone(),
+                uploads: UPLOADS.clone(),
+                ..Shared::new(Some(url), &test_data().display().to_string())
+            };
+            let front = app::front(&Core::new(&shared), &Health::new());
             serve_on(listener, front, Config::default(), Some(handle))
                 .await
                 .unwrap();
@@ -283,6 +166,54 @@ pub fn call_full(
             res.text().unwrap_or_default().to_owned(),
             cookies,
         )
+    })
+}
+
+/// An answer to a plain HTTP call.
+pub struct Got {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Got {
+    pub fn header(&self, name: &str) -> &str {
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map_or("", |(_, v)| v)
+    }
+
+    pub fn text(&self) -> &str {
+        std::str::from_utf8(&self.body).unwrap()
+    }
+}
+
+/// A plain HTTP call.
+pub fn http(
+    addr: SocketAddr,
+    method: kinetio_http::Method,
+    path: &str,
+    body: &[u8],
+    headers: &[(&str, &str)],
+) -> Got {
+    let url = format!("http://{addr}{path}");
+    kinetio::Runtime::new().unwrap().block_on(async move {
+        let client = Client::builder().max_response_size(64 << 20).build();
+        let mut req = client.request(method, &url).body(body.to_vec());
+        for (n, v) in headers {
+            req = req.header(n, v);
+        }
+        let res = req.send().await.unwrap();
+        Got {
+            status: res.status().as_u16(),
+            headers: res
+                .headers()
+                .iter()
+                .map(|(n, v)| (n.to_owned(), v.to_owned()))
+                .collect(),
+            body: res.into_body(),
+        }
     })
 }
 
@@ -467,4 +398,71 @@ pub fn run_on(team: &str, dataset: &str, status: i32) -> tables::TrainingJob {
         forecast_id: String::new(),
         learn_all: false,
     }
+}
+
+/// A model a run taught, answering with version `version`.
+pub fn model(team: &str, name: &str, job: &str, version: &str) -> tables::MlModel {
+    tables::MlModel {
+        id: id(),
+        name: name.into(),
+        description: String::new(),
+        architecture: "table-forest".into(),
+        size_bytes: 11,
+        sha256: "ab".repeat(32),
+        create_time: at("2026-03-01T00:00:00Z"),
+        update_time: at("2026-03-02T00:00:00Z"),
+        input_shape: vec![1],
+        labels: vec!["no".into(), "yes".into()],
+        features: vec!["age".into()],
+        job_id: job.into(),
+        accuracy: 0.9,
+        team_id: Some(team.into()),
+        worker_id: String::new(),
+        columns: serde_json::json!([{"name":"age","kind":"number","fill":40.5,"max":60,"reads":"usual"}]),
+        instructions: String::new(),
+        temperature: 0.7,
+        max_tokens: 256,
+        on_device: false,
+        version_id: version.into(),
+        base_model_id: String::new(),
+        trial_version_id: String::new(),
+        trial_share: 0,
+        trial_shadow: false,
+        trial_start: None,
+        new_version_share: 0,
+        renew_every_seconds: 0,
+        renew_use: 0,
+        renew_warned_for: None,
+        cutoff_label: String::new(),
+        cutoff_percent: 0,
+        review_below: 0,
+        retrain_on_alert: false,
+    }
+}
+
+/// A fresh team.
+pub fn team(db: &PgDb, name: &str) -> tables::Team {
+    let mut t = tables::Team {
+        id: id(),
+        name: format!("{name} {}", id()),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    t.insert(db).unwrap();
+    t
+}
+
+pub fn json(body: &str) -> serde_json::Value {
+    serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {body}"))
+}
+
+/// The audit log's action, target and detail for a team, oldest first.
+pub fn audits(db: &PgDb, team: &str) -> Vec<(String, String, String)> {
+    let mut rows = tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(team.to_owned())))
+        .all(db)
+        .unwrap();
+    rows.sort_by(|a, b| a.time.cmp(&b.time).then(a.id.cmp(&b.id)));
+    rows.into_iter()
+        .map(|e| (e.action, e.target, e.detail))
+        .collect()
 }

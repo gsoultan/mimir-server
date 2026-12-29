@@ -31,8 +31,8 @@ use mimir_visits::plan::{
     MAX_CUSTOMERS, MAX_SALESPEOPLE,
 };
 
-use super::asking::Fallback;
 use super::making::{told, Halt, Making, Progress, Ready};
+use super::partners::Fallback;
 use super::reading::{all_utf8, write_csv, Fetch, NOT_UTF8};
 use super::records::capital;
 use super::service::Visits;
@@ -184,7 +184,7 @@ impl Visits {
     /// `every` and whenever the planner is kicked: Go's `RunVisitPlans`. A
     /// plan cut short goes back in the queue when the loop starts again.
     ///
-    /// It needs [`super::asking::Partners::planner`], and to make every
+    /// It needs [`super::partners::Partners::planner`], and to make every
     /// plan and teach every forecast the other partners too.
     pub async fn run_visit_plans(&self, every: Duration, stop: impl Future<Output = ()>) {
         let Some(planner) = self.partners.planner.clone() else {

@@ -49,6 +49,11 @@ pub fn router(db: Database, upstream: Option<Upstream>) -> Router {
     )
 }
 
+/// The health routes of a server that isn't set up yet: up, but no more.
+pub fn live_only() -> Router {
+    Router::new().route("/healthz", get(live))
+}
+
 fn plain(status: StatusCode, body: &'static str) -> Response {
     Response::text(body)
         .status(status)

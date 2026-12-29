@@ -23,15 +23,16 @@ use mimir_store as tables;
 use serde_json::{json, Value};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::asking::{Fallback, Partners};
 use super::example;
 use super::history::{self, Spec};
+use super::partners::{Fallback, Partners};
 use super::reasons::{self, Part};
 use super::route;
 use super::store::{self, PeopleQuery};
 use super::zone::{self, Found, Zone};
 use crate::accounts::service::{timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal, DATABASE_QUERY};
+use crate::connections::service::Connections;
 use crate::db::Database;
 use crate::front::pass_to_go;
 use crate::secret::SecretBox;
@@ -47,6 +48,8 @@ pub struct Visits {
     /// visit_forecasts/ hold their files.
     pub(super) data: String,
     pub(super) record: Recorder,
+    /// The saved connections a query names.
+    pub(super) conns: Connections,
     pub(super) partners: Partners,
 }
 
@@ -72,11 +75,13 @@ pub(super) fn invalid(msg: impl Into<String>) -> Error {
 
 impl Visits {
     pub fn new(db: Database, secrets: Option<SecretBox>, data: String, record: Recorder) -> Visits {
+        let conns = Connections::new(db.clone(), record.clone(), secrets.clone(), data.clone());
         Visits {
             db,
             secrets,
             data,
             record,
+            conns,
             partners: Partners::default(),
         }
     }

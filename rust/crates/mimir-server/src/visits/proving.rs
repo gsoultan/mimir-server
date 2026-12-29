@@ -21,8 +21,8 @@ use mimir_visits::proof::{asked, auc, prove, shuffled, BackRow, Check, PROOF_WIN
 use mimir_visits::teach::{float_json, DAYS_OFF_COLUMNS, PROMO_COLUMNS};
 use serde_json::{json, Map, Value};
 
-use super::asking::{Fallback, Models};
 use super::making::{ranker, Ready, CHUNK};
+use super::partners::{Fallback, Models};
 use super::reading::order_delay;
 use super::records::capital;
 use super::service::{caller, jf, js, Visits};

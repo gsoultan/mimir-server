@@ -13,8 +13,8 @@ use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_store::VisitForecast as Forecast;
 
-use super::asking::Fallback;
 use super::history::Spec;
+use super::partners::Fallback;
 use super::records::{self, capital};
 use super::service::{caller, from_history, invalid, Visits};
 use super::teaching::taught_now;

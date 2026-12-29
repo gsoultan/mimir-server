@@ -10,8 +10,9 @@
 //! without the prefix is plaintext from before sealing and reads as it is.
 //!
 //! The key is the Go server's: `$MIMIR_SECRET_KEY`, then the key file it
-//! names, then `secret.key` in its data folder. This server reads that key
-//! but never makes one: the Go server writes it on its first start.
+//! names, then `secret.key` in its data folder. In front of a Go server this
+//! one only reads that key ([`load`]); on its own it makes the key on its
+//! first start, as the Go server does ([`load_or_make`]).
 
 use std::path::Path;
 
@@ -19,6 +20,10 @@ use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
+use sha2::{Digest, Sha256};
+
+use crate::config::plain;
+use crate::config_file::{self, private_dir, write_private};
 
 /// What starts a sealed value.
 pub const PREFIX: &str = "enc:v1:";
@@ -153,6 +158,76 @@ fn unhex(s: &str) -> Option<[u8; KEY_SIZE]> {
     Some(out)
 }
 
+/// Where a key was found, for the log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Source {
+    /// "env" for `$MIMIR_SECRET_KEY`, otherwise the key file's path.
+    pub place: String,
+    /// Whether a new key file was made.
+    pub generated: bool,
+}
+
+/// Finds the key as [`load`] does and says where, making `secret.key` in
+/// `data_dir`, readable only by its owner, when there is none and no file
+/// was named.
+pub fn load_or_make(
+    env: Option<&str>,
+    file: Option<&str>,
+    data_dir: &str,
+) -> Result<([u8; KEY_SIZE], Source), String> {
+    let found = load(env, file, data_dir)?;
+    let place = if env.is_some_and(|v| !v.trim().is_empty()) {
+        "env".to_owned()
+    } else {
+        match file.filter(|f| !f.is_empty()) {
+            Some(f) => f.to_owned(),
+            None => config_file::join(data_dir, DEFAULT_FILE),
+        }
+    };
+    if let Some(key) = found {
+        let generated = false;
+        return Ok((key, Source { place, generated }));
+    }
+    let key = generate()?;
+    save(&place, &key)?;
+    let generated = true;
+    Ok((key, Source { place, generated }))
+}
+
+/// A new random key.
+pub fn generate() -> Result<[u8; KEY_SIZE], String> {
+    let mut key = [0u8; KEY_SIZE];
+    getrandom::fill(&mut key).map_err(|e| format!("secret: generate key: {e}"))?;
+    Ok(key)
+}
+
+/// Writes `key` to `path` as base64, readable only by its owner. One that
+/// is already there is never replaced: a key file holds the only key to
+/// what it sealed.
+pub fn save(path: &str, key: &[u8; KEY_SIZE]) -> Result<(), String> {
+    let target = Path::new(path);
+    if let Some(dir) = target.parent().filter(|d| !d.as_os_str().is_empty()) {
+        private_dir(dir).map_err(|e| format!("secret: {}", plain(&e)))?;
+    }
+    write_private(target, format!("{}\n", STANDARD.encode(key)).as_bytes()).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            return format!("secret: create key file: open {path}: file exists");
+        }
+        let _ = std::fs::remove_file(target);
+        format!("secret: write key file: {}", plain(&e))
+    })
+}
+
+/// A short name for a key that gives nothing of it away, so a backup can
+/// say which key it needs.
+pub fn key_id(key: &[u8; KEY_SIZE]) -> String {
+    let sum = Sha256::new()
+        .chain_update(b"mimir-server key id\0")
+        .chain_update(key)
+        .finalize();
+    sum.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
 /// The Go server's key: `env` (`$MIMIR_SECRET_KEY`) first, then `file`,
 /// then `secret.key` in `data_dir`. `None` when there is none yet: the Go
 /// server has not started on that folder.
@@ -162,24 +237,30 @@ pub fn load(
     data_dir: &str,
 ) -> Result<Option<[u8; KEY_SIZE]>, String> {
     if let Some(v) = env.filter(|v| !v.trim().is_empty()) {
-        return parse_key(v).map(Some).ok_or_else(|| {
-            format!("${ENV}: a key must be {KEY_SIZE} random bytes written as base64 or hex")
-        });
+        return parse_key(v)
+            .map(Some)
+            .ok_or_else(|| format!("${ENV}: {}", bad_key()));
     }
     let (path, explicit) = match file.filter(|f| !f.is_empty()) {
         Some(f) => (Path::new(f).to_path_buf(), true),
         None => (Path::new(data_dir).join(DEFAULT_FILE), false),
     };
     match std::fs::read_to_string(&path) {
-        Ok(text) => parse_key(&text).map(Some).ok_or_else(|| {
-            format!(
-                "{}: a key must be {KEY_SIZE} random bytes written as base64 or hex",
-                path.display()
-            )
-        }),
+        Ok(text) => parse_key(&text)
+            .map(Some)
+            .ok_or_else(|| format!("{}: {}", path.display(), bad_key())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && !explicit => Ok(None),
-        Err(e) => Err(format!("secret key file {}: {e}", path.display())),
+        Err(e) => Err(format!(
+            "secret key file: open {}: {}",
+            path.display(),
+            plain(&e)
+        )),
     }
+}
+
+/// What to say of a key that can't be read.
+pub fn bad_key() -> String {
+    format!("secret: a key must be {KEY_SIZE} random bytes written as base64 or hex, such as the output of `openssl rand -base64 32`")
 }
 
 #[cfg(test)]
@@ -232,5 +313,42 @@ mod tests {
         );
         assert!(load(None, Some("/nonexistent/key"), d).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn makes_a_key_once() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("mimir-newkey-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let data = dir.join("data");
+        let d = data.to_str().unwrap();
+        let (key, source) = load_or_make(None, None, d).unwrap();
+        assert!(source.generated);
+        assert_eq!(source.place, format!("{d}/secret.key"));
+        let mode = |p: &str| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(d), mode(&source.place)), (0o700, 0o600));
+        let (again, source) = load_or_make(None, None, d).unwrap();
+        assert_eq!((again, source.generated), (key, false));
+        assert!(save(&source.place, &[1; 32])
+            .unwrap_err()
+            .ends_with("file exists"));
+        assert_eq!(load(None, None, d).unwrap(), Some(key));
+        // A file that was named must exist.
+        assert!(load_or_make(None, Some("/nonexistent/key"), d).is_err());
+        assert_eq!(
+            load_or_make(Some(&"11".repeat(32)), None, d)
+                .unwrap()
+                .1
+                .place,
+            "env"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn key_ids_are_gos() {
+        // internal/secret: KeyID(bytes.Repeat([]byte{1}, 32))
+        assert_eq!(key_id(&[1; KEY_SIZE]), "c58f3a890cff0a50");
     }
 }

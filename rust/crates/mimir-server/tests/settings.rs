@@ -364,13 +364,14 @@ fn sign_in(
         "{body}"
     );
 
-    // A provider turned on that reads an issuer is the Go server's to
-    // check; one turned off is saved here.
-    let req = r#"{"provider":{"id":"google","name":"Google","kind":"SIGN_IN_KIND_GOOGLE","enabled":true,"clientId":"c","clientSecret":"s"}}"#;
+    // A provider turned on is asked for its settings; one turned off isn't.
+    let req = r#"{"provider":{"id":"acme","name":"Acme","kind":"SIGN_IN_KIND_OIDC","issuer":"http://127.0.0.1:1/","enabled":true,"clientId":"c","clientSecret":"s"}}"#;
     let (status, body) = call(a, "SignInService/SaveSignInProvider", req, owner);
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(
-        body.contains("The Go server checks a provider's issuer"),
+        body.contains(
+            "Couldn't reach Acme at http://127.0.0.1:1 to read its settings. Check the issuer address."
+        ),
         "{body}"
     );
     let req = r#"{"provider":{"id":"acme","name":"Acme staff","kind":"SIGN_IN_KIND_OIDC","issuer":" https://login.example.com/// ","clientId":"c","clientSecret":"s","groupsClaim":" roles ","trustEmails":true}}"#;
