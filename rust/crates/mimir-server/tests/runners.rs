@@ -24,6 +24,7 @@ use mimir_server::asking::{Engine, Options, Shelf};
 use mimir_server::background::runs::Runs;
 use mimir_server::background::start::{Loops, FINISH};
 use mimir_server::background::{Queue, Stop};
+use mimir_server::memguard::Guard;
 use mimir_server::models::reminders;
 use mimir_server::rows::Held;
 use mimir_server::scorings::{queue, runner, store as scorings};
@@ -284,9 +285,10 @@ fn waiting_scorings_are_answered_and_told() {
 }
 
 /// Scorings of a query's rows, read when they run: a few that are answered, and
-/// more than a table may have.
+/// more than a server of a gigabyte takes.
 #[test]
 fn a_scoring_reads_its_query() {
+    let _guard = Guard::new(1 << 30, "tests").rules();
     with_db(|db, cores| async move {
         clear_scorings(&db);
         let t = team(&db, "Queries");

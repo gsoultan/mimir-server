@@ -163,17 +163,20 @@ impl Most {
     /// table may hold, and more on a server with the memory for it, up to a
     /// gigabyte.
     pub fn text(rows: usize) -> Most {
-        let share = usize::try_from(memguard::budget() / 16).unwrap_or(0);
-        Most {
-            rows,
-            bytes: share.clamp(MAX_TABLE_BYTES, 1 << 30),
-        }
+        let bytes = text_bytes(memguard::budget());
+        Most { rows, bytes }
     }
 
     /// [`Most::text`] of as many rows as a query may give.
     pub fn all_text() -> Most {
         Most::text(MAX_ROWS)
     }
+}
+
+/// How many bytes of text a server with a memory `budget` holds at once.
+fn text_bytes(budget: i64) -> usize {
+    let share = usize::try_from(budget / 16).unwrap_or(0);
+    share.clamp(MAX_TABLE_BYTES, 1 << 30)
 }
 
 /// Writes rows as CSV as they come, away from the core. It has enough once
@@ -955,9 +958,10 @@ mod tests {
         assert_eq!((took, to.out.as_str()), (3, "a,b\n1,2\n1,2\n1,2\n"));
 
         // At least what a table may hold, whatever memory there is.
-        let most = Most::text(7);
-        assert_eq!(most.rows, 7);
-        assert!((MAX_TABLE_BYTES..=1 << 30).contains(&most.bytes));
+        assert_eq!(Most::text(7).rows, 7);
+        for (budget, mb) in [(0, 64), (1 << 30, 64), (8 << 30, 512), (64 << 30, 1024)] {
+            assert_eq!(text_bytes(budget), mb << 20, "{budget}");
+        }
     }
 
     /// Each wait for a query that gives a row now and then is short, so it is

@@ -15,6 +15,7 @@ mod stub;
 
 use base64::Engine as _;
 use common::*;
+use mimir_server::memguard::Guard;
 use serde_json::{json, Value};
 use stub::Say;
 
@@ -95,6 +96,7 @@ fn big_tables_and_queries_take_little_memory() {
     if url.is_empty() {
         return;
     }
+    let _guard = Guard::new(1 << 30, "tests").rules();
     let db = PgDb::connect(&url).unwrap();
     let team = team(&db, "Memory");
     let admin = user(&db, &team.id, &format!("{}@example.com", id()), 3, "");
@@ -170,7 +172,8 @@ fn big_tables_and_queries_take_little_memory() {
     assert_eq!(tried["rows"], "100000");
     assert_eq!(tried["sample"].as_array().unwrap().len(), 5);
 
-    // One that gives more than a table may have is stopped there.
+    // One that gives more than a table may have is stopped there, and one to
+    // score at a sixteenth of the server's memory.
     let much = "select n as sales, repeat('x', 8000) as note from generate_series(1, 20000) n";
     let too_big = "The query gives more than 64 MB. Pick fewer rows or columns.";
     let most = 64 + FEW;

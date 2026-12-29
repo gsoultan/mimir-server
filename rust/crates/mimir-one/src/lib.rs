@@ -12,7 +12,7 @@ use std::fmt;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use base64::prelude::{Engine, BASE64_STANDARD};
@@ -90,6 +90,10 @@ struct Inner {
     model: Loaded,
     /// How long the last answer took one thread, in microseconds.
     took: AtomicU64,
+    /// Held while a photo, a sound or a long question is answered, so that it
+    /// is one at a time: a photo unpacked may take half a gigabyte, which a
+    /// small machine has once, and a long answer uses all its CPUs by itself.
+    turn: Mutex<()>,
 }
 
 fn reply(status: StatusCode, v: &Value) -> Response {
@@ -149,6 +153,7 @@ impl App {
             token: token.to_owned(),
             model,
             took: AtomicU64::new(0),
+            turn: Mutex::new(()),
         })))
     }
 
@@ -195,19 +200,25 @@ impl App {
             Ok(q) => q,
             Err(why) => return refuse(StatusCode::BAD_REQUEST, &why),
         };
-        let long = self.0.took.load(Ordering::Relaxed) > LONG
-            || !q.photo.is_empty()
-            || !q.sound.is_empty();
-        let answer = if long {
-            let app = self.clone();
-            cpus::aside(move || app.ask(&q)).await
-        } else {
-            self.ask(&q)
-        };
-        match answer {
+        match self.answer(q).await {
             Ok(a) => reply(StatusCode::OK, &a.to_json()),
             Err(why) => refuse(StatusCode::BAD_REQUEST, &why),
         }
+    }
+
+    async fn answer(&self, q: Question) -> Result<Answer, String> {
+        let long = self.0.took.load(Ordering::Relaxed) > LONG
+            || !q.photo.is_empty()
+            || !q.sound.is_empty();
+        if !long {
+            return self.ask(&q);
+        }
+        let app = self.clone();
+        cpus::aside(move || {
+            let _turn = app.0.turn.lock().unwrap_or_else(PoisonError::into_inner);
+            app.ask(&q)
+        })
+        .await
     }
 
     fn ask(&self, q: &Question) -> Result<Answer, String> {
@@ -216,5 +227,54 @@ impl App {
         let took = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
         self.0.took.store(took, Ordering::Relaxed);
         a.map_err(|e| e.0)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::io::Read;
+    use std::pin::pin;
+
+    use flate2::read::GzDecoder;
+    use kinetio::time::timeout;
+
+    use super::*;
+
+    fn unzip(name: &str) -> Vec<u8> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mimir-arch/testdata/models");
+        let mut b = Vec::new();
+        let file = fs::File::open(dir.join(name)).unwrap();
+        GzDecoder::new(file).read_to_end(&mut b).unwrap();
+        b
+    }
+
+    #[test]
+    #[allow(clippy::await_holding_lock)] // the turn another question has
+    fn photos_are_answered_one_at_a_time() {
+        let about: Value = serde_json::from_slice(&unzip("photo-cnn.json.gz")).unwrap();
+        let model = json!({
+            "id": "m1", "version": "v1", "architecture": about["arch"], "inputShape": about["shape"],
+            "labels": about["labels"], "features": about["features"], "columns": about["columns"],
+        });
+        let app = App::new(
+            Pack {
+                model: Model::from_json(&model).unwrap(),
+                weights: unzip("photo-cnn.mim.gz"),
+                ..Pack::default()
+            },
+            "",
+        )
+        .unwrap();
+        let photo = json!({"photo": about["asked"][0]["file"]}).to_string();
+        kinetio::block_on(async {
+            let turn = app.0.turn.lock().unwrap();
+            let mut asked = pin!(app.answer(question(photo.as_bytes()).unwrap()));
+            let soon = Duration::from_millis(30);
+            assert!(timeout(soon, asked.as_mut()).await.is_err());
+            drop(turn);
+            let answer = timeout(Duration::from_secs(20), asked).await.unwrap();
+            assert!(!answer.unwrap().guesses.is_empty());
+        });
     }
 }
