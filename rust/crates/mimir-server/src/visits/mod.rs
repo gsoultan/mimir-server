@@ -11,6 +11,7 @@
 pub use crate::{gomath, gorand};
 // The working out itself, apart from the server.
 pub use mimir_visits::{daysoff, example, forecast, gosort, offers, reasons, records, route};
+pub mod asking;
 pub mod forecast_store;
 mod forecasts;
 pub mod history;
