@@ -27,7 +27,7 @@ pub const JOB_SUCCEEDED: i32 = 3;
 pub const JOB_FAILED: i32 = 4;
 pub const JOB_CANCELLED: i32 = 5;
 
-fn db_err(what: &'static str) -> impl Fn(stormbreaker::Error) -> Error {
+pub(super) fn db_err(what: &'static str) -> impl Fn(stormbreaker::Error) -> Error {
     move |e| internal(what, e)
 }
 
@@ -201,7 +201,7 @@ pub async fn set_plan_repeat(
 }
 
 /// Go's `VisitPlanCustomersPath` and `VisitPlanSalespeoplePath`.
-fn plan_files(data: &str, id: &str) -> [PathBuf; 2] {
+pub(super) fn plan_files(data: &str, id: &str) -> [PathBuf; 2] {
     let dir = Path::new(data).join("visit_plans");
     [
         dir.join(format!("{id}.customers.csv")),
@@ -209,7 +209,7 @@ fn plan_files(data: &str, id: &str) -> [PathBuf; 2] {
     ]
 }
 
-fn remove(paths: &[PathBuf], what: &'static str) -> Result<(), Error> {
+pub(super) fn remove(paths: &[PathBuf], what: &'static str) -> Result<(), Error> {
     for p in paths {
         match std::fs::remove_file(p) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(internal(what, e)),
@@ -343,7 +343,7 @@ pub async fn forecasts(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::VisitFo
 }
 
 /// Go's `forecastUpdate`: false when the forecast is gone.
-async fn forecast_update(
+pub(super) async fn forecast_update(
     db: &AsyncPgDb,
     id: &str,
     set: Vec<stormbreaker::Assign<tables::VisitForecast>>,
@@ -395,19 +395,26 @@ pub async fn set_forecast_proof(db: &AsyncPgDb, id: &str, proof: Value) -> Resul
 }
 
 /// Go's `maxLogFiles`.
-const MAX_LOG_FILES: usize = 3;
+pub(super) const MAX_LOG_FILES: usize = 3;
 
 /// The files a forecast keeps: Go's `removeVisitForecastFiles` list.
-fn forecast_files(data: &str, id: &str) -> Vec<PathBuf> {
-    let dir = Path::new(data).join("visit_forecasts");
+pub(super) fn forecast_files(data: &str, id: &str) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = ["orders", "visits", "promos", "daysoff", "details"]
         .iter()
-        .map(|k| dir.join(format!("{id}.{k}.csv")))
+        .map(|k| forecast_file(data, id, k))
         .collect();
     for i in 0..MAX_LOG_FILES {
-        out.push(dir.join(format!("{id}.log-{i}.csv")));
+        out.push(forecast_file(data, id, &format!("log-{i}")));
     }
     out
+}
+
+/// Where a forecast keeps one of its uploads: its orders, visits, promos,
+/// daysoff, details, or a history's log-0 to log-2.
+pub fn forecast_file(data: &str, id: &str, what: &str) -> PathBuf {
+    Path::new(data)
+        .join("visit_forecasts")
+        .join(format!("{id}.{what}.csv"))
 }
 
 /// Go's `DeleteVisitForecast`: the forecast and its files; its runs and

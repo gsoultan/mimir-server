@@ -22,8 +22,8 @@ use stormbreaker::prelude::*;
 
 use super::archs;
 use super::cleanup::{self, fixes_of};
-use super::create::{blank, now};
 use super::fixes::{columns, describe, hints, write_file_atomic};
+use super::keep::{blank, now};
 use super::profile::{self, Options};
 use super::sample::{memory, By, Decide, Plan, Report, Sampler};
 use super::schema::Column;
@@ -429,6 +429,44 @@ impl Datasets {
         Ok(res)
     }
 
+    /// The rows `query`, or a path in storage, gives now from where `d`'s
+    /// came, as a CSV, and how they were picked with `target` as the
+    /// answer.
+    pub async fn rows_now(
+        &self,
+        d: &tables::Dataset,
+        target: &str,
+        query: &str,
+    ) -> std::result::Result<(Vec<u8>, Value), ReadFailed> {
+        let dsn = self.open_dsn(d)?;
+        self.rows_from(&d.driver, &dsn, target, query).await
+    }
+
+    async fn rows_from(
+        &self,
+        driver: &str,
+        dsn: &str,
+        target: &str,
+        query: &str,
+    ) -> std::result::Result<(Vec<u8>, Value), ReadFailed> {
+        if driver == storage::DRIVER {
+            let from = storage::parse(dsn)
+                .and_then(|conn| storage::Client::new(&conn))
+                .map_err(ReadFailed::Storage)?;
+            let b = from
+                .table(query, MAX_TABLE_BYTES)
+                .await
+                .map_err(ReadFailed::Storage)?;
+            return Ok((b, json!({})));
+        }
+        let by = By {
+            answer: target.to_owned(),
+            ..By::default()
+        };
+        let s = self.sampled(driver, dsn, query, by, None).await?;
+        Ok((s.csv, sample_json(&s.report)))
+    }
+
     /// Reads the rows of a dataset that came from a query or from storage
     /// again, checked the same way an upload is, and cleaned as its rows
     /// are; with how they were picked.
@@ -439,23 +477,7 @@ impl Datasets {
         query: &str,
     ) -> std::result::Result<(Read, Value), ReadFailed> {
         let from_storage = d.driver == storage::DRIVER;
-        let (b, picked) = if from_storage {
-            let from = storage::parse(dsn)
-                .and_then(|conn| storage::Client::new(&conn))
-                .map_err(ReadFailed::Storage)?;
-            let b = from
-                .table(query, MAX_TABLE_BYTES)
-                .await
-                .map_err(ReadFailed::Storage)?;
-            (b, json!({}))
-        } else {
-            let by = By {
-                answer: d.target.clone(),
-                ..By::default()
-            };
-            let s = self.sampled(&d.driver, dsn, query, by, None).await?;
-            (s.csv, sample_json(&s.report))
-        };
+        let (b, picked) = self.rows_from(&d.driver, dsn, &d.target, query).await?;
         let was = columns(&d.columns);
         let fixes = fixes_of(&d.fixes);
         let target = d.target.clone();
@@ -498,6 +520,21 @@ impl Datasets {
         self.store_refreshed(db, &mut nd, read.rows).await?;
         *d = nd;
         Ok(())
+    }
+
+    /// Stores `file` as the rows of a new dataset read from where `like`'s
+    /// came, whose description `d` is.
+    pub async fn insert_like(
+        &self,
+        db: &AsyncPgDb,
+        d: &mut tables::Dataset,
+        like: &tables::Dataset,
+        file: Vec<u8>,
+    ) -> Result<()> {
+        let dsn = self.open_dsn(like)?;
+        d.driver.clone_from(&like.driver);
+        d.connection_id.clone_from(&like.connection_id);
+        self.insert(db, d, &dsn, Some(file)).await
     }
 
     /// `training.Requery`: reads the rows of `d` from another query, or
@@ -561,7 +598,7 @@ impl Datasets {
 
     /// Go's `store.RefreshDataset`: a query dataset's rows replaced with a
     /// fresh read.
-    async fn store_refreshed(
+    pub async fn store_refreshed(
         &self,
         db: &AsyncPgDb,
         d: &mut tables::Dataset,

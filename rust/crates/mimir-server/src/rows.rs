@@ -175,6 +175,25 @@ impl Held {
         rows
     }
 
+    /// The rows left, one after the other, read where they are asked for:
+    /// a long table's away from a core.
+    pub fn each(self) -> impl Iterator<Item = Vec<String>> + Send + 'static {
+        let mut at = self.at;
+        std::iter::from_fn(move || {
+            let mut reader = Reader::new(self.csv.get(at..).unwrap_or(&[]));
+            reader.lazy_quotes = true;
+            loop {
+                let read = reader.read();
+                at = self.csv.len() - reader.remaining();
+                match read {
+                    csv::Read::Record(row) => return Some(row),
+                    csv::Read::Broken(_) => {}
+                    csv::Read::End => return None,
+                }
+            }
+        })
+    }
+
     /// How many rows there are, from the first: Go's `countRows`.
     pub async fn count(&self) -> i64 {
         let (csv, first) = (self.csv.clone(), self.first);

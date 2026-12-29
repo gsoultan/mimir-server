@@ -621,6 +621,9 @@ pub async fn preview(
     own: Option<&super::own::OwnDatabase>,
     query: &str,
 ) -> Result<Preview, Failure> {
+    if driver == REMOTE {
+        return remote::preview(dsn, query).await;
+    }
     let query = query.trim().trim_end_matches([';', ' ', '\n', '\t']);
     if query.is_empty() {
         return Err(Failure::Bad("the query is empty".into()));

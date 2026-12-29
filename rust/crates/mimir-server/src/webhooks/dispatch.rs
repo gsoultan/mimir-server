@@ -17,6 +17,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -62,6 +63,15 @@ const ATTEMPT: Duration = Duration::from_secs(30);
 
 /// How much of an endpoint's answer is read.
 const ANSWER: usize = 64 << 10;
+
+/// Rung whenever this process queues a delivery.
+static QUEUED: LazyLock<Kick> = LazyLock::new(Kick::default);
+
+/// What wakes the server's own dispatcher as soon as there is something to
+/// send: Go's `Service.Kick`.
+pub fn queued() -> Kick {
+    QUEUED.clone()
+}
 
 /// The `Mimir-Signature` header for `body` at time `at`.
 pub fn sign(secret: &str, at: DateTime<Utc>, body: &str) -> String {

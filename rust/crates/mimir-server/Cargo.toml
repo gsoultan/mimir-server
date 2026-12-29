@@ -24,6 +24,7 @@ mimir-store.workspace = true
 mimir-data.workspace = true
 mimir-arch.workspace = true
 mimir-runtime.workspace = true
+mimir-training.workspace = true
 mimir-cluster.workspace = true
 mimir-visits.workspace = true
 mimir-api = { path = "../mimir-api" }
@@ -37,6 +38,7 @@ getrandom.workspace = true
 base64.workspace = true
 uuid.workspace = true
 chrono.workspace = true
+jiff-tzdb.workspace = true
 # Template bodies, kept as JSON as the Go server keeps them. float_roundtrip
 # reads numbers exactly, as Go's encoding/json does (stored reports).
 serde_json = { version = "1", features = ["float_roundtrip"] }

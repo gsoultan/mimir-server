@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Error, Result};
@@ -22,17 +23,22 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
 use super::lookup::{self, KeyAt};
+use super::sources::Origin;
 use super::steps;
 use super::store::{self, Deleted, Pin, Pinned, Solution};
 use crate::accounts::service::{timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal};
+use crate::asking::Shelf;
 use crate::connections::store as connections;
 use crate::datasets::archs::Trait;
+use crate::datasets::service::Datasets;
 use crate::datasets::store as datasets;
 use crate::db::Database;
 use crate::scorings::files::{self, Opts};
 use crate::scorings::models::{self, caller, endpoint, invalid, job_status};
 use crate::secret::SecretBox;
+use crate::visits::asking::Histories;
+use crate::visits::service::Visits;
 
 kakarot::grpc_service!(pub SolutionService = "mimir.v1.SolutionService");
 
@@ -53,9 +59,13 @@ pub struct Solutions {
     /// The Go server's data directory: solutions/ is in it.
     pub(crate) data: String,
     pub(super) record: Recorder,
+    /// The models its questions ask.
+    pub(super) shelf: Shelf,
+    /// The models from a history its questions ask, made ready.
+    pub(super) histories: Arc<Histories>,
 }
 
-fn no_solution() -> Error {
+pub(super) fn no_solution() -> Error {
     Error::new(Code::NOT_FOUND, "No such solution.")
 }
 
@@ -99,13 +109,37 @@ impl Solutions {
         secrets: Option<SecretBox>,
         data: String,
         record: Recorder,
+        shelf: Shelf,
+        histories: Arc<Histories>,
     ) -> Solutions {
         Solutions {
             db,
             secrets,
             data,
             record,
+            shelf,
+            histories,
         }
+    }
+
+    /// The datasets and connections it reads rows from.
+    pub(super) fn sets(&self) -> Datasets {
+        Datasets::new(
+            self.db.clone(),
+            self.secrets.clone(),
+            self.data.clone(),
+            self.record.clone(),
+        )
+    }
+
+    /// The forecasts its questions ask.
+    pub(super) fn visits(&self) -> Visits {
+        Visits::new(
+            self.db.clone(),
+            self.secrets.clone(),
+            self.data.clone(),
+            self.record.clone(),
+        )
     }
 
     pub(crate) async fn db(&self) -> Result<AsyncPgDb> {
@@ -128,6 +162,51 @@ impl Solutions {
         svc.unary("PinSolution", endpoint(&s, Solutions::pin));
         svc.unary("UnpinSolution", endpoint(&s, Solutions::unpin));
         svc
+    }
+
+    /// A solution for a reply, with its newest run and its newest result
+    /// when they are known.
+    pub(super) async fn reply(
+        &self,
+        db: &AsyncPgDb,
+        sol: &Solution,
+        latest: Option<&tables::SolutionRun>,
+        result: Option<&tables::SolutionRun>,
+    ) -> pb::Solution {
+        let mut names = Names::new(db).await;
+        self.proto(db, &mut names, sol, latest, result).await
+    }
+
+    /// Sets where `row`'s rows are read from, the connection's secret
+    /// sealed for it. Go's `querySource`.
+    pub(super) fn read_from(&self, row: &mut tables::Solution, from: Origin) -> Result<()> {
+        (row.dataset_id, row.connection_id) = (String::new(), String::new());
+        (row.driver, row.dsn, row.source_query) = (String::new(), String::new(), String::new());
+        match from {
+            Origin::Dataset(d) => row.dataset_id = d.id,
+            Origin::Query {
+                conn,
+                connection_id,
+                query,
+            } => {
+                let broken = |e: String| internal("seal solution dsn", e);
+                let secrets = self.secrets.as_ref();
+                let secrets = secrets.ok_or_else(|| broken("no secret key".into()))?;
+                row.dsn = secrets
+                    .seal(conn.dsn.trim(), &store::sealed_for(&row.id))
+                    .map_err(|e| broken(e.to_string()))?;
+                row.driver = conn.driver;
+                row.connection_id = connection_id;
+                row.source_query = query;
+            }
+            Origin::Upload | Origin::Kept => {}
+        }
+        Ok(())
+    }
+
+    /// A row with its connection's secret opened.
+    pub(super) fn opened(&self, row: tables::Solution) -> Result<Solution> {
+        store::of(self.secrets.as_ref(), row)
     }
 
     /// Go's `getSolution`: one the caller's team owns; others read as
