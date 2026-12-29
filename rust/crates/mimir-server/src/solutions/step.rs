@@ -4,7 +4,6 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-
 //! The steps that put a solution's answers together for a row: math, a
 //! decision, or keeping only some rows (Go's `combiner`, solutionmath.go),
 //! and what a try counts of them (solutionchecks.go).
