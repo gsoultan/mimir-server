@@ -17,6 +17,7 @@ pub mod memory;
 mod paths;
 pub mod refresh;
 pub mod report;
+pub mod score;
 pub mod settings;
 mod zip;
 
