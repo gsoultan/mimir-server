@@ -17,9 +17,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use kinetio::signal::{self, Signal, Signals};
 use kinetio_http::{Config, Server, Shutdown};
 use mimir_one::{App, Pack, INFO_FILE, MAX_QUESTION};
+use mimir_os::stop::{self, Asked};
 
 const USAGE: &str = "\
 Usage of mimir-one:
@@ -30,9 +30,6 @@ Usage of mimir-one:
   -token string
         when set, questions must send Authorization: Bearer <token> ($MIMIR_ONE_TOKEN)
 ";
-
-/// The signals that stop the program.
-const STOP: [Signal; 2] = [Signal::Interrupt, Signal::Terminate];
 
 #[derive(Debug, PartialEq, Eq)]
 struct Flags {
@@ -118,13 +115,13 @@ fn run(f: &Flags) -> Result<(), String> {
 /// Stops on Ctrl-C or SIGTERM: no new connections, and the questions in
 /// flight get their answers. A second signal ends it at once.
 async fn stop_on_signal(stop: Shutdown) {
-    let Ok(mut signals) = Signals::new(&STOP) else {
+    let Ok(mut asked) = Asked::new() else {
         return;
     };
-    if signals.recv().await.is_ok() {
+    if asked.again().await.is_ok() {
         stop.shutdown();
     }
-    if signals.recv().await.is_ok() {
+    if asked.again().await.is_ok() {
         std::process::exit(1);
     }
 }
@@ -132,7 +129,7 @@ async fn stop_on_signal(stop: Shutdown) {
 fn main() -> ExitCode {
     // Before any other thread starts, so that every one leaves them to
     // stop_on_signal.
-    if let Err(e) = signal::block(&STOP) {
+    if let Err(e) = stop::block() {
         eprintln!("mimir-one: signals: {e}");
         return ExitCode::FAILURE;
     }

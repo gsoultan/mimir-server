@@ -109,7 +109,6 @@ const TEMP_PREFIX: &str = ".upload-";
 /// Go's `writeFileAtomic`: b written to a new file beside path, synced,
 /// then put in its place, so a reader sees all of it or the old file.
 pub fn write_file_atomic(path: &Path, b: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let mut tries = 0;
@@ -119,12 +118,7 @@ pub fn write_file_atomic(path: &Path, b: &[u8]) -> std::io::Result<()> {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.subsec_nanos());
         let tmp = dir.join(format!("{TEMP_PREFIX}{}{nanos}{n}", std::process::id()));
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-        {
+        match mimir_os::files::new_private(&tmp) {
             Ok(f) => break (tmp, f),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 10000 => {
                 tries += 1;
@@ -187,11 +181,7 @@ impl Datasets {
                     _ => Ok(()),
                 };
             }
-            use std::os::unix::fs::DirBuilderExt;
-            std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o750)
-                .create(dir)?;
+            mimir_os::files::group_folder(&dir)?;
             write_file_atomic(&path, &raw)
         })
         .await

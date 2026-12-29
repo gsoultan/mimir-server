@@ -12,7 +12,7 @@
 
 mod process;
 
-use std::os::unix::fs::PermissionsExt;
+use std::io::Write as _;
 use std::time::{Duration, Instant};
 
 use process::http::{serve, set_up, Client};
@@ -163,8 +163,9 @@ fn starts_the_version_an_update_kept() {
     let dir = format!("{}/updates", data.0);
     std::fs::create_dir_all(&dir).unwrap();
     let program = format!("{dir}/mimir-server-9.9.9");
-    std::fs::write(&program, "#!/bin/sh\necho \"kept $@\"\n").unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    mimir_os::files::program_anew(program.as_ref())
+        .and_then(|mut f| f.write_all(b"#!/bin/sh\necho \"kept $@\"\n"))
+        .unwrap();
     let sum: String = Sha256::digest(std::fs::read(&program).unwrap())
         .iter()
         .map(|b| format!("{b:02x}"))

@@ -87,6 +87,16 @@ impl Guard {
     /// A guard for a budget in bytes: 0 finds one ([`detect`]), and less
     /// turns it off, as does finding none.
     pub fn new(limit: i64) -> Guard {
+        if limit >= 0 && in_use().is_none() {
+            // Nothing to hold a budget against: only Linux says.
+            if limit > 0 {
+                log::warn(
+                    "memory: this system doesn't say how much the process holds, so the limit does nothing",
+                    &[],
+                );
+            }
+            return Guard(None);
+        }
         let (limit, from) = match limit {
             0 => detect(),
             n => (n, "setting"),

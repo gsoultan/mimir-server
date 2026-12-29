@@ -7,7 +7,6 @@
 //! Forecasts, and models from a history, as they are made and taught: the
 //! part of internal/store's visitforecasts.go that writes them.
 
-use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
 use chrono::{DateTime, Duration, Utc};
@@ -33,10 +32,7 @@ pub(super) fn folder(file: &Path) -> std::io::Result<()> {
     let Some(dir) = file.parent() else {
         return Ok(());
     };
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
+    mimir_os::files::private_folder(dir)
 }
 
 /// A forecast with nothing in it yet.

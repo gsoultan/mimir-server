@@ -9,13 +9,13 @@
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Write as _};
-use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use flate2::read::MultiGzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
+use mimir_os::files::{group_folder, mode, new_private, set_mode};
 
 use crate::config::plain;
 use crate::stop;
@@ -34,12 +34,8 @@ pub fn archive(data: &str, dst: &str, skip: &[&str]) -> Result<usize, String> {
     for path in skip.iter().filter(|p| !p.is_empty()) {
         skipped.insert(absolute(path)?);
     }
-    let out = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(dst)
-        .map_err(|e| format!("backup: open {dst}: {}", plain(&e)))?;
+    let out =
+        new_private(Path::new(dst)).map_err(|e| format!("backup: open {dst}: {}", plain(&e)))?;
     write(&root, out, &skipped)
         .map_err(|e| format!("backup: archive the data folder: {}", plain(&e)))
 }
@@ -83,7 +79,7 @@ fn folder<W: io::Write>(
         } else {
             format!("{inside}/{name}")
         };
-        let mode = meta.permissions().mode();
+        let mode = mode(&meta);
         let modified = meta
             .modified()
             .ok()
@@ -124,7 +120,7 @@ pub fn extract(src: &str, data: &str, replace: bool) -> Result<usize, String> {
     each(src, |name, entry, content| {
         let dst = root.join(name);
         if entry.kind == Kind::Folder {
-            return make_dir(&dst);
+            return group_folder(&dst);
         }
         put(&dst, entry.mode & 0o750, content)
             .map_err(|e| io::Error::new(e.kind(), format!("{name}: {}", plain(&e))))?;
@@ -149,29 +145,18 @@ fn refuse(clash: &[String]) -> Result<(), String> {
     ))
 }
 
-fn make_dir(dir: &Path) -> io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt as _;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o750)
-        .create(dir)
-}
-
 /// Writes a file beside its place and renames it there, so a restore that
 /// stops half way never leaves a cut-off model under its own name.
 fn put(dst: &Path, mode: u32, content: &mut dyn io::Read) -> io::Result<()> {
     let dir = dst.parent().unwrap_or(Path::new("."));
-    make_dir(dir)?;
+    group_folder(dir)?;
     let temp = dir.join(format!(".restore-{}", uuid::Uuid::new_v4().simple()));
     let written = (|| {
-        let mut out = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temp)?;
+        let mut out = new_private(&temp)?;
         io::copy(content, &mut out)?;
-        out.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        set_mode(&out, mode)?;
         out.sync_all()?;
+        drop(out);
         std::fs::rename(&temp, dst)
     })();
     if written.is_err() {
@@ -186,7 +171,8 @@ fn each(
     src: &str,
     mut f: impl FnMut(&str, &Entry, &mut dyn io::Read) -> io::Result<()>,
 ) -> Result<(), String> {
-    let name = src.rsplit('/').next().unwrap_or(src);
+    let name = Path::new(src).file_name().and_then(|n| n.to_str());
+    let name = name.unwrap_or(src);
     let file = File::open(src).map_err(|e| format!("backup: open {src}: {}", plain(&e)))?;
     let mut tar = Reader::new(MultiGzDecoder::new(BufReader::new(file)));
     let bad = |e: io::Error| format!("backup: {name}: {}", plain(&e));
@@ -216,6 +202,10 @@ fn each(
 /// the folder: Go's `path.Clean` and `fs.ValidPath`.
 fn safe_name(name: &str) -> Option<String> {
     if name.starts_with('/') || name.contains('\\') || name.contains('\0') {
+        return None;
+    }
+    // "C:x" is a place of its own on Windows.
+    if cfg!(windows) && name.contains(':') {
         return None;
     }
     let mut parts: Vec<&str> = Vec::new();
@@ -260,9 +250,12 @@ mod tests {
         put_file(&from, "models/versions/a/1.mim", "older");
         put_file(&from, "backups/x", "a backup");
         std::fs::create_dir(join(&from, "empty")).unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink("/etc/passwd", join(&from, "link")).unwrap();
-        let mode = |m| std::fs::Permissions::from_mode(m);
-        std::fs::set_permissions(join(&from, "models/a.mim"), mode(0o666)).unwrap();
+        let model = std::fs::OpenOptions::new()
+            .write(true)
+            .open(join(&from, "models/a.mim"));
+        set_mode(&model.unwrap(), 0o666).unwrap();
         let tgz = join(&work, "files.tar.gz");
         let skip = [
             join(&from, "secret.key"),
@@ -271,25 +264,36 @@ mod tests {
         ];
         let skip: Vec<&str> = skip.iter().map(String::as_str).chain([""]).collect();
         assert_eq!(archive(&from, &tgz, &skip), Ok(2));
-        assert!(archive(&from, &tgz, &skip)
-            .unwrap_err()
-            .ends_with("file exists"));
+        let again = archive(&from, &tgz, &skip).unwrap_err();
+        assert!(again.contains("file exists") || cfg!(windows), "{again}");
         // The system's tools read it.
-        let list = std::process::Command::new("tar")
-            .args(["-tzf", &tgz])
-            .output()
-            .unwrap();
-        assert_eq!(
-            String::from_utf8(list.stdout).unwrap(),
-            "empty/\nmodels/\nmodels/a.mim\nmodels/versions/\nmodels/versions/a/\nmodels/versions/a/1.mim\n"
-        );
+        if let Some(tar) = mimir_os::programs::find("tar") {
+            let list = std::process::Command::new(tar)
+                .args(["-tzf", &tgz])
+                .output()
+                .unwrap();
+            assert_eq!(
+                String::from_utf8(list.stdout)
+                    .unwrap()
+                    .lines()
+                    .collect::<Vec<_>>(),
+                [
+                    "empty/",
+                    "models/",
+                    "models/a.mim",
+                    "models/versions/",
+                    "models/versions/a/",
+                    "models/versions/a/1.mim"
+                ]
+            );
+        }
 
         assert_eq!(extract(&tgz, &to, false), Ok(2));
         let back = |name: &str| std::fs::read_to_string(join(&to, name)).unwrap();
         assert_eq!(back("models/a.mim"), "weights");
         assert_eq!(back("models/versions/a/1.mim"), "older");
         let got = std::fs::metadata(join(&to, "models/a.mim")).unwrap();
-        assert_eq!(got.permissions().mode() & 0o777, 0o640);
+        assert_eq!(mode(&got) & 0o777, if cfg!(unix) { 0o640 } else { 0o666 });
         assert!(Path::new(&join(&to, "empty")).is_dir());
         // Again it is refused, and with replace it isn't.
         put_file(&to, "models/a.mim", "changed");
@@ -318,6 +322,7 @@ mod tests {
             ("a\\b", None),
             (".", None),
             ("", None),
+            ("C:x", (!cfg!(windows)).then_some("C:x")),
         ] {
             assert_eq!(safe_name(name).as_deref(), want, "{name}");
         }

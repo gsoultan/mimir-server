@@ -45,8 +45,6 @@ mod own;
 
 use std::path::PathBuf;
 
-use kinetio::signal::{self, Signal, Signals};
-
 pub use mimir_api::mimir::v1::{Column, DatasetKind, EpochResult, TrainTask, TrainingSettings};
 pub use mimir_cluster::worker::{
     Config, Group, Model as About, Prediction, Progress, ReadsData, Run, Tasks,
@@ -54,6 +52,7 @@ pub use mimir_cluster::worker::{
 pub use mimir_cluster::{Stop, Why};
 
 use mimir_cluster::worker::{self, Crew};
+use mimir_os::stop::{self, Asked};
 use own::{Answering, Teaching};
 
 /// Answers questions with models of one type.
@@ -176,20 +175,19 @@ impl Worker {
     /// Call it from `main`, before starting threads of your own, so that
     /// Ctrl-C reaches it.
     pub fn run(self) -> Result<(), String> {
-        const END: [Signal; 2] = [Signal::Interrupt, Signal::Terminate];
         let words = |e: std::io::Error| format!("worker: signals: {e}");
-        signal::block(&END).map_err(words)?;
+        stop::block().map_err(words)?;
         let stop = Stop::new();
         let told = stop.clone();
         kinetio::block_on(async {
-            let mut signals = Signals::new(&END).map_err(words)?;
+            let mut asked = Asked::new().map_err(words)?;
             drop(kinetio::spawn(async move {
                 // The runs here go back to the server; a second signal
                 // ends the program at once.
-                if signals.recv().await.is_ok() {
+                if asked.again().await.is_ok() {
                     told.stop(Why::Asked);
                 }
-                if signals.recv().await.is_ok() {
+                if asked.again().await.is_ok() {
                     std::process::exit(1);
                 }
             }));

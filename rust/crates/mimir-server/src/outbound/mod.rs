@@ -229,7 +229,10 @@ pub fn trusted() -> Result<ClientConfig, Error> {
     }
     SYSTEM.with(|system| {
         system
-            .get_or_init(|| ClientConfig::system().map_err(|e| e.to_string()))
+            .get_or_init(|| {
+                ClientConfig::system()
+                    .or_else(|e| crate::tls::trusting_built_in().ok_or_else(|| e.to_string()))
+            })
             .clone()
             .map_err(|why| {
                 Error::Tls(format!(

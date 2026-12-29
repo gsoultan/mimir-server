@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 mimir-device.workspace = true
+mimir-os.workspace = true
 kinetio.workspace = true
 kinetio-http.workspace = true
 base64.workspace = true

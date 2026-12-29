@@ -232,13 +232,9 @@ impl Uploads {
     async fn create(&self) -> io::Result<(kinetio::fs::File, Upload)> {
         let name = format!("{PREFIX}{}", uuid::Uuid::new_v4().simple());
         let path = self.dir.join(name);
-        let file = kinetio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-            .await?;
-        Ok((file, Upload { path, size: 0 }))
+        let at = path.clone();
+        let file = files::aside(move || mimir_os::files::new_private(&at)).await?;
+        Ok((file.into(), Upload { path, size: 0 }))
     }
 
     /// Writes a body as it arrives and returns its size; `None` once it is

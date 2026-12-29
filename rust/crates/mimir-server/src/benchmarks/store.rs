@@ -65,11 +65,7 @@ pub fn write_atomic(path: &Path, b: &[u8]) -> std::io::Result<()> {
 
 /// Creates a directory and its parents with Go's 0700.
 pub fn make_dir(p: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt as _;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(p)
+    mimir_os::files::private_folder(p)
 }
 
 /// One benchmark. Go's `GetBenchmark`.

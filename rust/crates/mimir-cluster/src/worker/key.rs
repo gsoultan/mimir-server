@@ -8,10 +8,9 @@
 //! worker/secure.go. The token a person copies holds a secret the server
 //! checks and, after a dot, the fingerprint of the server's own key.
 
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs;
 use std::io::{ErrorKind, Write};
 use std::net::IpAddr;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -29,6 +28,7 @@ use kinetio_http_tls::rustls::crypto::{
 use kinetio_http_tls::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use kinetio_http_tls::rustls::server::ParsedCertificate;
 use kinetio_http_tls::rustls::{self, DigitallySignedStruct, SignatureScheme};
+use mimir_os::files;
 use sha2::{Digest, Sha256};
 
 use crate::link::PROOF_CONTEXT;
@@ -136,13 +136,9 @@ impl Key {
     /// Writes the key where only this user reads it.
     fn save(&self, path: &Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
-            DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+            files::private_folder(dir)?;
         }
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)?;
+        let mut file = files::new_private(path)?;
         file.write_all(self.pem().as_bytes())
     }
 }
@@ -273,13 +269,12 @@ mod tests {
 
     #[test]
     fn a_key_file_is_made_once_and_kept_private() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("mimir-key-{}", std::process::id()));
         let path = dir.join("in/worker.pem");
         let key = Key::load(&path).unwrap();
         assert_eq!(Key::load(&path).unwrap().public(), key.public());
-        let mode = fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
+        let made = fs::metadata(&path).unwrap();
+        assert_eq!(files::open_to_others(&made), None);
         fs::write(&path, "not a key").unwrap();
         let failed = Key::load(&path).unwrap_err();
         assert!(failed.ends_with("isn't a key file"), "{failed}");

@@ -10,10 +10,11 @@
 //! line, where other users of the machine could read it.
 
 use std::io::Read as _;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
+
+use mimir_os::programs::{ending, find};
 
 use crate::config::plain;
 use crate::gourl::{self, Mode};
@@ -52,7 +53,8 @@ pub fn dump(url: &str, path: &str, stopped: impl Fn() -> bool) -> Result<(), Err
     )?;
     // pg_dump makes the file by the umask; it holds every account's
     // password hash, so it is the owner's alone.
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+    std::fs::File::open(path)
+        .and_then(|dump| mimir_os::files::set_mode(&dump, 0o600))
         .map_err(|e| Error::Failed(format!("chmod {path}: {}", plain(&e))))
 }
 
@@ -80,16 +82,6 @@ pub fn restore(
     }
     args.push(path);
     run(&bin, url, &args, stopped)
-}
-
-/// The program `name` on PATH.
-fn find(name: &str) -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|dir| dir.join(name))
-        .find(|p| {
-            p.metadata()
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })
 }
 
 /// How often a running program is looked at.
@@ -141,18 +133,8 @@ fn run(bin: &Path, url: &str, args: &[&str], stopped: impl Fn() -> bool) -> Resu
     let said = said.and_then(|t| t.join().ok()).unwrap_or_default();
     match status {
         Ok(status) if status.success() => Ok(()),
-        Ok(status) => Err(failed(&exit(status), &said)),
+        Ok(status) => Err(failed(&ending(status), &said)),
         Err(e) => Err(failed(&plain(&e), &said)),
-    }
-}
-
-/// How a program ended, as Go says it.
-pub(crate) fn exit(status: std::process::ExitStatus) -> String {
-    use std::os::unix::process::ExitStatusExt as _;
-    match (status.code(), status.signal()) {
-        (Some(code), _) => format!("exit status {code}"),
-        (None, Some(9)) => "signal: killed".to_owned(),
-        (None, signal) => format!("signal: {}", signal.unwrap_or_default()),
     }
 }
 
@@ -226,7 +208,9 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn says_how_a_program_failed() {
+        use std::os::unix::fs::PermissionsExt as _;
         let sh = find("sh").unwrap();
         let ran = |script: &str, stop: bool| run(&sh, "x", &["-c", script], move || stop);
         // sh reads --dbname as an option it doesn't know.

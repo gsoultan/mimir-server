@@ -167,7 +167,7 @@ fn parameters(
 /// The sum of a file sent ahead and kept as it came, once it is safe on
 /// the disk.
 fn settled(file: &Spare, map: &Map) -> Result<Sum, Refused> {
-    std::fs::File::open(file.path())?.sync_all()?;
+    mimir_os::files::sync(file.path())?;
     Ok(Sum::of(map.bytes()))
 }
 
