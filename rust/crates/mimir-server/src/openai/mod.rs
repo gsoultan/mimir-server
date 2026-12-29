@@ -15,7 +15,7 @@
 mod answer;
 mod audio;
 mod chat;
-mod json;
+pub(crate) mod json;
 mod lists;
 mod tools;
 

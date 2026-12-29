@@ -309,7 +309,7 @@ fn other_parts_ask_models_by_the_name_apps_send() {
     let Some(b) = bench() else { return };
     let m = b.put("Tiny Llama", "language-model", &converted(LLAMA));
     let embedder = b.put("Embedder", "text-embedding", &test_file("tiny-embed.mim"));
-    let ranker = b.put("Ranker", "reranker", &test_file("tiny-rerank.mim"));
+    b.put("Ranker", "reranker", &test_file("tiny-rerank.mim"));
     b.put("Twin", "language-model", b"one");
     b.put("twin", "language-model", b"two");
     b.put("Table", "table-knn", b"weights");

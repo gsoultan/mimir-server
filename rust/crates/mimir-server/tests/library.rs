@@ -1046,4 +1046,28 @@ fn apps_that_speak_the_openai_api_ask_a_collection_by_its_name() {
     let said = send(post, "/v1/chat/completions", &ask.to_string());
     assert_eq!(said["model"], "shop-help", "{said}");
     assert_eq!(said["choices"].as_array().unwrap().len(), 1, "{said}");
+
+    // An AI assistant finds passages there, and has answers written from
+    // them.
+    let tool = |name: &str, with: Value| {
+        let ask = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": name, "arguments": with}});
+        let said = send(post, "/mcp", &ask.to_string());
+        assert_eq!(said["result"]["isError"], Value::Null, "{said}");
+        said["result"]["structuredContent"].clone()
+    };
+    let list = tool("list_models", json!({}));
+    assert!(list.to_string().contains("Shop help"), "{list}");
+    let question = "Can I return a damaged item?";
+    let found = tool(
+        "search_documents",
+        json!({"collection": "Shop help", "query": question, "limit": 2}),
+    );
+    assert!(found.to_string().contains("guide.txt"), "{found}");
+    let said = tool(
+        "ask_documents",
+        json!({"collection": shop, "question": question}),
+    );
+    assert!(said["answer"].is_string(), "{said}");
+    assert!(said.to_string().contains("guide.txt"), "{said}");
 }

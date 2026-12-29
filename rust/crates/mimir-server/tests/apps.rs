@@ -245,7 +245,15 @@ fn apps_chat_with_a_model_by_its_name() {
         last["choices"][0]["finish_reason"],
         whole["choices"][0]["finish_reason"]
     );
-    assert_eq!(last["usage"], whole["usage"]);
+    // It had read the whole prompt for the first by then.
+    let counts = |of: &Value| {
+        let mut usage = of["usage"].clone();
+        let cached = usage["prompt_tokens_details"]["cached_tokens"].take();
+        (usage, cached.as_i64().unwrap())
+    };
+    let ((again, cached), (before, had)) = (counts(last), counts(&whole));
+    assert_eq!(again, before);
+    assert!(cached >= had, "{last}");
     let pieces = all
         .iter()
         .filter_map(|e| e["choices"][0]["delta"]["content"].as_str());
@@ -575,7 +583,7 @@ fn an_ai_assistant_uses_the_tools() {
     let t = taught::taught(&b.db, &b.team.id, "table-boost").unwrap();
     let mut row = t.row.clone();
     row.name = "Which team".into();
-    row.save(&b.db).unwrap();
+    row.update(&b.db).unwrap();
     let hidden = b.put("Digits", "mnist-mlp", b"none");
     let (_, rows) = tickets(&b, &t);
     b.allow(&[&row]);

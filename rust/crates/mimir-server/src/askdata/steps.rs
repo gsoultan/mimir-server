@@ -21,6 +21,7 @@ use crate::asking::Shelved;
 use crate::auth::{forbidden, internal, principal};
 use crate::log;
 use crate::mcp::tools::{named, Info};
+use crate::openai::json::compact_safe;
 use crate::predict::writing::{Start, Writing};
 use crate::predict::Asker;
 
@@ -157,7 +158,9 @@ impl Thinking<'_> {
     async fn uses(&mut self, tool: &Info, args: &str, lines: &mut Lines) -> Result<bool> {
         let gave = self.to.tools.call(self.ctx, tool.name, args).await;
         let gave = gave.unwrap_or_else(|| Err("There's no such tool.".to_owned()));
-        let arguments = match serde_json::from_str::<Box<RawValue>>(args) {
+        // On one line, whatever space the model put between them: each step
+        // is a line of its own.
+        let arguments = match RawValue::from_string(compact_safe(args)) {
             Ok(arguments) => arguments,
             Err(_) => no_arguments()?,
         };
