@@ -6,8 +6,9 @@
 
 //! Models coming and going with their files, `UseVersion` and `Delete` do it.
 //! A file goes first and its row second, so that a row never points at a file
-//! that isn't there. A stop between the two leaves a file nobody names, which
-//! harms nothing.
+//! that isn't there. A stop between the two, or a row that may have been stored
+//! with the answer lost on its way here, leaves a file nobody names, which harms
+//! nothing.
 
 use std::path::PathBuf;
 
@@ -15,7 +16,7 @@ use kakarot::Error;
 use mimir_store as tables;
 use serde_json::Value;
 use stormbreaker::aio::{AsyncCrud, AsyncDatabase, AsyncTransaction};
-use stormbreaker::driver::postgres::AsyncPgDb;
+use stormbreaker::driver::postgres::{AsyncPgDb, AsyncPgTx};
 use stormbreaker::prelude::*;
 
 use super::store::{
@@ -74,10 +75,10 @@ pub struct NewModel {
 }
 
 impl NewModel {
-    fn row(self, w: &Weights) -> tables::MlModel {
+    fn row(self, w: &Weights, (id, version_id): (String, String)) -> tables::MlModel {
         let at = now();
         tables::MlModel {
-            id: new_id(),
+            id,
             name: self.name,
             description: self.description,
             architecture: self.architecture,
@@ -104,7 +105,7 @@ impl NewModel {
             temperature: self.chat.temperature,
             max_tokens: self.chat.max_tokens,
             on_device: false,
-            version_id: new_id(),
+            version_id,
             base_model_id: self.base_model_id,
             trial_version_id: String::new(),
             trial_share: 0,
@@ -154,7 +155,23 @@ pub async fn create(
     new: NewModel,
     weights: Weights,
 ) -> Result<tables::MlModel, Error> {
-    let mut m = new.row(&weights);
+    create_as(new_ids(), db, data, new, weights).await
+}
+
+/// New ids for a model and its first version.
+pub fn new_ids() -> (String, String) {
+    (new_id(), new_id())
+}
+
+/// [`create`] with these ids, so that who tries again writes the same files.
+pub async fn create_as(
+    ids: (String, String),
+    db: &AsyncPgDb,
+    data: &str,
+    new: NewModel,
+    weights: Weights,
+) -> Result<tables::MlModel, Error> {
+    let mut m = new.row(&weights, ids);
     let live = weights_path(data, &m.id);
     let kept = version_path(data, &m.version_id);
     let files = [live.clone(), kept.clone()];
@@ -164,16 +181,20 @@ pub async fn create(
     })
     .await
     .map_err(|e| internal("write weights", e))?;
-    match insert(db, &mut m).await {
-        Ok(()) => Ok(m),
+    let tx = match insert(db, &mut m).await {
+        Ok(tx) => tx,
         Err(e) => {
             aside(move || weights::remove(&files)).await;
-            Err(e)
+            return Err(e);
         }
-    }
+    };
+    // When this fails the rows may be there all the same, so the files stay.
+    tx.commit().await.map_err(db_err("commit"))?;
+    Ok(m)
 }
 
-async fn insert(db: &AsyncPgDb, m: &mut tables::MlModel) -> Result<(), Error> {
+/// Adds a model and its first version, in the transaction it gives.
+async fn insert(db: &AsyncPgDb, m: &mut tables::MlModel) -> Result<AsyncPgTx, Error> {
     let mut v = first_version(m);
     let tx = db.begin().await.map_err(db_err("begin"))?;
     let done = async {
@@ -185,7 +206,7 @@ async fn insert(db: &AsyncPgDb, m: &mut tables::MlModel) -> Result<(), Error> {
         let _ = tx.rollback().await;
         return Err(e);
     }
-    tx.commit().await.map_err(db_err("commit"))
+    Ok(tx)
 }
 
 /// Makes a model answer with version `v`, one of its own, and ends the trial

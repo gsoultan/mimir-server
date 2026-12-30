@@ -159,15 +159,15 @@ pub async fn set_running(db: &AsyncPgDb, id: &str) -> Result<bool> {
 pub async fn finish(
     db: &AsyncPgDb,
     id: &str,
-    done: std::result::Result<(f64, Value), String>,
+    done: &std::result::Result<(f64, Value), String>,
 ) -> Result<()> {
     use tables::BenchmarkScore as Row;
     let mut set = match done {
-        Err(why) => vec![Row::STATUS.set(JOB_FAILED), Row::ERROR.set(why)],
+        Err(why) => vec![Row::STATUS.set(JOB_FAILED), Row::ERROR.set(why.clone())],
         Ok((headline, report)) => vec![
             Row::STATUS.set(JOB_SUCCEEDED),
-            Row::REPORT.set(report),
-            Row::HEADLINE.set(headline),
+            Row::REPORT.set(report.clone()),
+            Row::HEADLINE.set(*headline),
             Row::ERROR.set(String::new()),
         ],
     };
@@ -265,10 +265,8 @@ pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool> {
     if n == 0 {
         return Ok(false);
     }
-    match std::fs::remove_file(path(data, id)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            Err(internal("delete benchmark rows", e))
-        }
-        _ => Ok(true),
+    match crate::files::remove([path(data, id)]).await {
+        Ok(()) => Ok(true),
+        Err(e) => Err(internal("delete benchmark rows", e)),
     }
 }

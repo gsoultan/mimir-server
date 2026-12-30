@@ -15,12 +15,11 @@ use kakarot::{Ctx, Endpoint, Result};
 use mimir_api::mimir::v1 as pb;
 
 use super::store::{self, Whose};
-use super::{month, Limits, Meter, KEY_LIMITS};
+use super::{month, Limits, Meter};
 use crate::accounts::service::{Recorder, SettingsService};
 use crate::auth::{internal, TEAMS_MANAGE, USERS_READ};
 use crate::db::Database;
 use crate::settings::service::{caller, invalid};
-use crate::settings::store as settings;
 
 /// What the calls read and change.
 struct Calls {
@@ -68,9 +67,8 @@ impl Calls {
         .check()
         .map_err(invalid)?;
         let db = self.db.get().await.map_err(|e| internal("database", e))?;
-        settings::set(&db, None, KEY_LIMITS, &l.to_json()).await?;
+        self.meter.set_limits(&db, l).await?;
         drop(db);
-        self.meter.changed();
         let detail = format!(
             "{} a minute, {} a month, {} training runs at once",
             l.per_minute, l.per_month, l.training_at_once

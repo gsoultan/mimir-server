@@ -14,7 +14,9 @@ mod common;
 
 use common::*;
 
+use mimir_server::{datasets, models::store};
 use serde_json::Value;
+use stormbreaker::driver::postgres::AsyncPgDb;
 
 /// A model a run on `dataset` taught, as the Go server stores one from
 /// before it kept versions: no version row yet.
@@ -556,4 +558,90 @@ fn training_runs_answer() {
         .delete(&db)
         .unwrap();
     team.delete(&db).unwrap();
+}
+
+/// A run's report is large and its own page alone shows it, so a list of runs
+/// leaves it in the database, as it does all of a dataset but its name.
+#[test]
+fn runs_are_listed_without_their_reports() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let team = Passing::new(&db, "Lists");
+    let admin = user(&db, &team.id, &format!("li-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let mut churn = dataset(&team.id, "churn", 1, "2026-02-01T00:00:00Z");
+    churn.sample = unreadable();
+    churn.insert(&db).unwrap();
+    let mut m = trained(&team.id, "churn model", "");
+    m.insert(&db).unwrap();
+    // Each column with something of its own in it.
+    let some = |s: &str| Some(at(s));
+    let mut run = tables::TrainingJob {
+        description: "every night".into(),
+        epochs: 7,
+        error: "none".into(),
+        epoch: 5,
+        step: 6,
+        steps_per_epoch: 8,
+        history: serde_json::json!([{"epoch": 1, "loss": 0.5, "accuracy": 0.8}]),
+        model_id: m.id.clone(),
+        worker: "w1".into(),
+        created_by: "ann@example.com".into(),
+        start_time: some("2026-03-01T00:00:01Z"),
+        end_time: some("2026-03-01T00:00:02Z"),
+        repeat_seconds: 86400,
+        next_run: some("2100-03-01T00:00:03Z"),
+        parent_id: "p1".into(),
+        base_model_id: m.id.clone(),
+        note: "a note".into(),
+        run_on: "server".into(),
+        layers: "8,4".into(),
+        min_new_rows: 9,
+        trained_rows: 10,
+        check_time: some("2026-03-01T00:00:04Z"),
+        check_note: "checked".into(),
+        report: unreadable(),
+        start_from: "s1".into(),
+        balance: true,
+        rules: "r1".into(),
+        groups: 2,
+        also: "a1".into(),
+        days_off: serde_json::json!(["2026-03-01"]),
+        workers: 3,
+        fresh: true,
+        forecast_id: "f1".into(),
+        learn_all: true,
+        ..run_on(&team.id, &churn.id, 3)
+    };
+    run.insert(&db).unwrap();
+    // A study of it isn't in the list.
+    let mut study = run_on(&team.id, &churn.id, 3);
+    study.study_of = run.id.clone();
+    study.insert(&db).unwrap();
+
+    kinetio::Runtime::new().unwrap().block_on(async {
+        let pg = AsyncPgDb::connect(&url).await.unwrap();
+        assert!(store::job(&pg, &run.id).await.is_err(), "it can be read");
+        let mut shown = run.clone();
+        shown.report = Value::Null;
+        let listed = store::jobs(&pg, &team.id).await.unwrap();
+        assert_eq!(listed, [shown.clone()]);
+        assert_eq!(store::passes_of(&pg, &m.id).await.unwrap(), [shown]);
+        let rows = datasets::store::row_counts(&pg, &team.id).await.unwrap();
+        assert_eq!(rows.get(&churn.id), Some(&3));
+    });
+    let rust = server(url);
+    let who = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let (status, body) = call(rust.addr, "TrainingService/ListJobs", "{}", &who);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v = json(&body);
+    assert_eq!(v["jobs"].as_array().map(Vec::len), Some(1));
+    assert_eq!(v["jobs"][0]["datasetName"], "churn");
+    assert_eq!(v["jobs"][0]["accuracy"], 0.8);
+    assert_eq!(v["jobs"][0]["history"].as_array().map(Vec::len), Some(1));
 }

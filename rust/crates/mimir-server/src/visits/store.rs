@@ -265,17 +265,7 @@ pub async fn dataset_name(db: &AsyncPgDb, id: &str) -> Result<Option<String>, Er
 
 /// The names of a team's datasets (the newest 1000), by id.
 pub async fn dataset_names(db: &AsyncPgDb, team: &str) -> Result<HashMap<String, String>, Error> {
-    Ok(tables::Dataset::query()
-        .filter(tables::Dataset::TEAM_ID.eq(Some(team.to_owned())))
-        .order_by(tables::Dataset::CREATE_TIME.desc())
-        .order_by(tables::Dataset::ID.desc())
-        .limit(1000)
-        .all_async(db)
-        .await
-        .map_err(db_err("list datasets"))?
-        .into_iter()
-        .map(|d| (d.id, d.name))
-        .collect())
+    crate::datasets::store::names(db, team).await
 }
 
 /// One solution.

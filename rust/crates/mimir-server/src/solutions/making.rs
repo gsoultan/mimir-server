@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use kakarot::Result;
+use kakarot::{Code, Result};
 use mimir_api::mimir::v1 as pb;
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
@@ -35,6 +35,9 @@ use crate::visits::zone::{self, Found};
 const LONGEST_NAME: usize = 80;
 /// The longest kind of row.
 const LONGEST_KIND: usize = 60;
+/// The most steps of one kind. Planning takes time by the square of them, and
+/// a table has room for few more columns than this.
+const MOST_STEPS: usize = 500;
 
 /// Steps checked, with the files sent for their lists.
 pub struct Made {
@@ -90,6 +93,21 @@ fn short(name: &str) -> Result<()> {
     )))
 }
 
+fn not_too_many(given: &pb::SolutionSteps) -> Result<()> {
+    let kinds = [
+        (given.questions.len(), "questions"),
+        (given.combines.len(), "combined answers"),
+        (given.joins.len(), "lookups in other lists"),
+        (given.adds.len(), "lists whose rows are added"),
+    ];
+    match kinds.iter().find(|(n, _)| *n > MOST_STEPS) {
+        Some((_, what)) => Err(invalid(format!(
+            "A solution can have up to {MOST_STEPS} {what}."
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// The rows of other lists put under a list's own.
 fn adds(
     given: &[pb::SolutionAdd],
@@ -128,6 +146,7 @@ impl Solutions {
         me: &str,
     ) -> Result<Made> {
         let mut given = given.unwrap_or_default();
+        not_too_many(&given)?;
         let named: Vec<pb::SolutionList> = given
             .lists
             .iter()
@@ -210,24 +229,24 @@ impl Solutions {
             ))
         };
         if !q.solution_id.is_empty() {
-            let sub = self.sub(db, src, &q.solution_id).await;
+            let sub = self.sub(db, src, &q.solution_id).await?;
             let sub = sub.ok_or_else(|| gone("solution"))?;
-            if !me.is_empty() && (sub.id == me || self.asks(db, src, &sub.steps, me).await) {
+            if !me.is_empty() && (sub.id == me || self.asks(db, src, &sub.steps, me).await?) {
                 return Err(invalid(format!(
                     "{label} asks {}, which is this solution or asks it. A solution can't ask itself.",
                     sub.name
                 )));
             }
         } else if !q.forecast_id.is_empty() {
-            let fc = crate::visits::store::forecast(db, &q.forecast_id).await;
+            let fc = crate::visits::store::forecast(db, &q.forecast_id).await?;
             let theirs = |f: &mimir_store::VisitForecast| f.team_id.as_deref() == Some(p.team());
-            fc.ok()
-                .flatten()
-                .filter(theirs)
-                .ok_or_else(|| gone("order forecast"))?;
+            fc.filter(theirs).ok_or_else(|| gone("order forecast"))?;
         } else {
             let m = models::owned(db, p, &q.model_id).await;
-            let m = m.map_err(|_| gone("model"))?;
+            let m = m.map_err(|e| match e.is(Code::NOT_FOUND) {
+                true => gone("model"),
+                false => e,
+            })?;
             let customs = datasets::customs(db)
                 .await
                 .map_err(|e| internal("architectures", e))?;

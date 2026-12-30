@@ -96,8 +96,10 @@ function Fields({ children }: { children: React.ReactNode }) {
 }
 
 // CloudGpu sets up renting a GPU for training: the console starts one on
-// the chosen provider when a run waits that nothing else takes, and it
-// stops once it has had nothing to do for a few minutes.
+// the chosen provider when a run waits that learns on a GPU and that
+// nothing else takes, and it stops once it has had nothing to do for a few
+// minutes. Which types learn on one is the server's to say (learns_on_gpu
+// in mimir-arch); the text here says it in words.
 export function CloudGpu() {
   const { data } = useSuspenseQuery({ ...cloudGpu, refetchInterval: 5000 });
   const g = data.cloudGpu;
@@ -126,7 +128,7 @@ export function CloudGpu() {
       await queryClient.invalidateQueries({ queryKey: allWorkerQueries });
       setForm(formOf(res.cloudGpu));
       const on = providers.find((p) => p.id === res.cloudGpu?.provider);
-      notifications.show({ color: "teal", message: res.cloudGpu?.enabled ? t("Training runs that wait will start a {n1} on {name}.", { n1: on?.gpus.find((x) => x.id === res.cloudGpu?.gpu)?.label.split(" ·")[0] ?? res.cloudGpu.gpu, name: on?.name }) : t("Renting a GPU is off.") });
+      notifications.show({ color: "teal", message: res.cloudGpu?.enabled ? t("Runs that learn on a GPU will start a {n1} on {name} when they wait.", { n1: on?.gpus.find((x) => x.id === res.cloudGpu?.gpu)?.label.split(" ·")[0] ?? res.cloudGpu.gpu, name: on?.name }) : t("Renting a GPU is off.") });
     },
   });
   const stop = useMutation(WorkerService.method.stopCloudGpu, {
@@ -136,7 +138,8 @@ export function CloudGpu() {
     },
   });
   const st = STATES[g?.state ?? "off"] ?? { label: t("Off"), color: "gray" };
-  const live = g?.state === "starting" || g?.state === "running";
+  // One the console couldn't stop may run whatever the state says.
+  const live = g?.state === "starting" || g?.state === "running" || !!g?.stuck;
 
   return (
     <Card withBorder radius="lg" padding="lg" className="max-w-2xl">
@@ -145,13 +148,20 @@ export function CloudGpu() {
         <Badge variant="light" color={st.color}>{st.label}</Badge>
       </Group>
       <Stack gap="sm">
-        <Text size="sm" c="dimmed">{t("When a training run waits that nothing here takes, the console starts a machine with a GPU on")}{" "}<Anchor href={help.site} target="_blank" rel="noreferrer">{name}</Anchor>{t(", trains there, and removes it once it has had nothing to do for a few minutes, so you pay only while it trains. The models it trains are answered by your other workers, which get the new weights with the next question.")}</Text>
-        {g?.state === "asleep" && <Text size="sm">{t("Nothing is waiting for it. It starts when a run waits.")}</Text>}
+        <Text size="sm" c="dimmed">{t("When a training run that learns on a GPU waits and nothing here takes it, the console starts a machine with one on")}{" "}<Anchor href={help.site} target="_blank" rel="noreferrer">{name}</Anchor>{t(", trains there, and removes it once it has had nothing to do for a few minutes, so you pay only while it trains. The models it trains are answered by your other workers, which get the new weights with the next question.")}</Text>
+        <Text size="sm" c="dimmed">{t("Boosted trees and fine-tunes of language models learn on a GPU. So do the types built on boosted trees, such as rankings, ratings, counts and time until something happens. Networks for photos, sounds and text, like every other type, learn on the processor for now. No GPU is rented for those: they train on your workers or on this console.")}</Text>
+        {g?.state === "asleep" && <Text size="sm">{t("Nothing is waiting for it. It starts when a run that learns on a GPU waits.")}</Text>}
         {g?.state === "starting" && <Text size="sm">{t("Starting on")}{" "}{savedName}{g.stateTime ? `, ${ago(g.stateTime)}` : ""}{t(". A machine takes from one to a few minutes to boot and join.")}</Text>}
         {g?.state === "running" && (g.running > 1
           ? <Text size="sm">{t("{n} machines are running and training. They show as Rented GPU, Rented GPU 2 and so on under Workers above.", { n: g.running })}</Text>
           : <Text size="sm">{t("Running and training. It shows as")}{" "}<b>{t("Rented GPU")}</b>{" "}{t("under Workers above.")}</Text>)}
         {g?.state === "failed" && <Alert color="red" icon={<IconAlertCircle />}>{g.error}</Alert>}
+        {g?.stuck && (
+          <Alert color="red" icon={<IconAlertCircle />} title={t("A rented machine may still be running")}>
+            <Text size="sm">{t("The console can't stop a machine it rented, so you may still be paying for it. It keeps trying. To be sure, stop the machine yourself on the provider's site, and check that the key saved here still works.")}</Text>
+            <Text size="sm" mt={4}>{g.stuck}</Text>
+          </Alert>
+        )}
         {live && (
           <Group>
             <Button variant="default" color="red" size="xs" loading={stop.isPending} onClick={() => stop.mutate({})}>{t("Stop it now")}</Button>
@@ -166,7 +176,7 @@ export function CloudGpu() {
               <Select label={t("Rent from")} data={providers.map((p) => ({ value: p.id, label: p.name }))} value={form.provider} onChange={pick} allowDeselect={false} />
               <Select label="GPU" data={(provider?.gpus ?? []).map((x) => ({ value: x.id, label: x.label }))} value={form.gpu} onChange={(v) => v && set({ gpu: v })} allowDeselect={false} />
             </SimpleGrid>
-            <Hint>{help.prices}{" "}{t("A T4, L4 or A10 suits table, text and small photo models; a big language model needs one with more memory.")}</Hint>
+            <Hint>{help.prices}{" "}{t("A T4, L4 or A10 suits boosted trees and small language models; a big language model needs one with more memory. Trees grow on the GPU when a table has more than about 16,000 rows to learn from and no category column, such as a city. Other tables learn on the machine's processor.")}</Hint>
             <Fields>
               {(form.provider === "modal" || form.provider === "aws") && (
                 <TextInput label={form.provider === "aws" ? t("Access key id") : t("Modal token id")} placeholder={form.provider === "aws" ? "AKIA…" : "ak-…"} value={form.tokenId} onChange={(e) => set({ tokenId: e.currentTarget.value })} />
@@ -184,16 +194,16 @@ export function CloudGpu() {
               <NumberInput label={t("Longest per machine")} suffix=" h" min={1} max={24} value={form.maxHours} onChange={(v) => set({ maxHours: Number(v) || 6 })} />
               <NumberInput label={t("Runs at once")} min={1} max={16} value={form.capacity} onChange={(v) => set({ capacity: Number(v) || 1 })} />
             </SimpleGrid>
-            <Hint>{t("It waits this long for more runs before stopping. A run still going when a machine reaches its limit resumes on a new one. Runs at once share the one GPU.")}</Hint>
+            <Hint>{t("It waits this long for more runs before stopping. Allow more hours than your longest run takes: a run still going when its machine reaches the limit fails, as another machine would have to start it from nothing. Runs at once share the one GPU.")}</Hint>
             <Select label={t("Machines at once")} className="max-w-xs" allowDeselect={false} value={String(form.machines)} onChange={(v) => set({ machines: Number(v) || 1 })}
               data={Array.from({ length: 16 }, (_, i) => i + 1).map((k) => ({ value: String(k), label: k === 1 ? t("One machine") : t("Up to {k} machines", { k }) }))} />
-            <Hint>{t("A run split between several workers under its expert settings starts a machine for each worker it lacks, up to this many, and they train it together. Every other run uses one machine. Each machine is billed while it runs.")}</Hint>
+            <Hint>{t("A run on Automatic starts the first machine, Rented GPU. The others, Rented GPU 2 and so on, start for the runs you place on them under Train on, so that several learn at the same time. Each machine is billed while it runs.")}</Hint>
             <Anchor component="button" type="button" size="sm" style={{ alignSelf: "flex-start" }} onClick={() => setAdvanced((a) => !a)}>{advanced ? t("Hide") : t("Where the GPU gets mimir-server")}</Anchor>
             <Collapse expanded={advanced}>
               <TextInput label={t("Download address")} placeholder="https://…/mimir-server" value={form.programUrl} onChange={(e) => set({ programUrl: e.currentTarget.value })}
                 description={g?.canServeProgram
                   ? t("Empty: the machine downloads this console's own program from it, so both run the same version. Or give an https address of mimir-server for linux/amd64.")
-                  : t("This console doesn't run on linux/amd64, so it can't hand the machine its program. Give an https address of mimir-server for linux/amd64, the same version as the console.")} />
+                  : t("This console has no program for the machine: it doesn't run on linux/amd64, or it is the static build, which can't use a GPU. Give an https address of the ordinary build of mimir-server for linux/amd64, the same version as the console.")} />
             </Collapse>
           </Stack>
         </Collapse>
@@ -201,7 +211,7 @@ export function CloudGpu() {
         <Group justify="flex-end">
           <Button loading={save.isPending} disabled={!form.enabled && !g?.enabled} onClick={() => save.mutate(form)}>{t("Save")}</Button>
         </Group>
-        <Text size="xs" c="dimmed">{t("A run goes to it when nothing else takes it. To send a run there anyway, pick")}{" "}<b>{t("Rented GPU")}</b>{" "}{t("under")}{" "}<b>{t("Train on")}</b>{" "}{t("when you start it. Turn off")}{" "}<b>{t("Training on this console")}</b>{" "}{t("above, or runs placed on")}{" "}<i>{t("Automatic")}</i>{" "}{t("train here instead.")}</Text>
+        <Text size="xs" c="dimmed">{t("A run on Automatic goes to a rented GPU only when nothing else takes it. While \"Training on this console\" is on, the console takes it, so pick Rented GPU under \"Train on\" for a run you want there. With it off, runs that don't learn on a GPU wait for a worker of your own.")}</Text>
       </Stack>
     </Card>
   );

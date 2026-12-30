@@ -5,6 +5,11 @@
 // at the root of this repository.
 
 //! Starts a machine when training waits for one, and keeps track of it.
+//!
+//! A machine costs money for as long as it runs, so none is forgotten. One
+//! that has to go is asked to again and again until it is gone, and after a
+//! start that failed, which may have made a machine all the same, the
+//! provider is asked for one before another is rented.
 
 use mimir_log as log;
 use std::pin::pin;
@@ -15,7 +20,7 @@ use kinetio::future::select;
 use kinetio::time::timeout;
 
 use super::config::Config;
-use super::machine::Machine;
+use super::machine::{machine_name, Machine};
 use super::providers::{provider, Provider};
 use super::{Console, Options, Rents};
 use crate::event::{lock, Bell, Stop};
@@ -32,9 +37,10 @@ pub const GONE_GRACE: Duration = Duration::from_secs(3 * 60);
 /// How often the machines are looked at.
 const TICK: Duration = Duration::from_secs(10);
 
-/// How far past its hours a machine may be before it is stopped here, for
-/// a provider that stops it itself.
-const OVERTIME: Duration = Duration::from_secs(10 * 60);
+/// How long before its hours are up a machine is let go. Its provider, or
+/// the machine itself, ends it once they are, and its runs would seem to
+/// have lost their worker.
+const EARLY: Duration = Duration::from_secs(5 * 60);
 
 /// The shortest and longest wait after a failure.
 const RETRY: Duration = Duration::from_secs(60);
@@ -43,6 +49,10 @@ const LONGEST_RETRY: Duration = Duration::from_secs(30 * 60);
 /// The longest one machine may take to be started, waiting for a GPU to
 /// be free included.
 const START_LIMIT: Duration = Duration::from_secs(45 * 60);
+
+/// The most places kept to look for a machine in. A person who changes the
+/// settings that often while no provider answers has the first forgotten.
+const PLACES: usize = 16;
 
 /// What a rented GPU is doing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -81,19 +91,109 @@ pub struct Status {
     pub machine: String,
     /// Of a fleet, how many machines are starting or running.
     pub machines: usize,
+    /// The machines that couldn't be stopped, however often the provider
+    /// was asked, and what it said. Someone has to stop them there.
+    pub stuck: String,
 }
 
-/// A machine that was started and not yet seen to be gone.
+/// When to try again what failed: later each time, so that a mistake in
+/// the setup doesn't start machine after machine, and a provider that is
+/// down isn't asked over and over.
+#[derive(Debug, Clone, Copy, Default)]
+struct Again {
+    at: Option<SystemTime>,
+    /// How long the last wait was.
+    wait: Duration,
+}
+
+impl Again {
+    /// Whether it is time. No wait is longer than the longest, so when more
+    /// is left the clock was put back.
+    fn due(&self, now: SystemTime) -> bool {
+        let left = self.at.and_then(|at| at.duration_since(now).ok());
+        left.is_none_or(|left| left.is_zero() || left > LONGEST_RETRY)
+    }
+
+    /// It failed: waits longer than the last time.
+    fn later(&mut self, now: SystemTime) {
+        self.wait = (self.wait * 2).clamp(RETRY, LONGEST_RETRY);
+        self.at = now.checked_add(self.wait);
+    }
+
+    /// Nothing failed, but it shouldn't be at once either.
+    fn soon(&mut self, now: SystemTime) {
+        self.at = now.checked_add(RETRY);
+    }
+
+    /// At once, though it waits longer still should that fail too.
+    fn at_once(&mut self) {
+        self.at = None;
+    }
+
+    /// Whether it failed more than once: a minute later it mostly works.
+    fn keeps_failing(&self) -> bool {
+        self.wait > RETRY
+    }
+}
+
+/// The machine that was started, or found, and works here.
 #[derive(Clone)]
 struct Rented {
     id: String,
     /// The config it was started with: what it was rented by must stop it.
     config: Config,
+    /// When it was started, or found.
     started: SystemTime,
+    /// An earlier run of the server started it.
+    found: bool,
     /// Its worker linked since it started.
     joined: bool,
     /// When a worker that joined was last seen gone.
     gone: Option<SystemTime>,
+}
+
+/// A machine that has to go, kept until it is gone.
+struct Leaving {
+    id: String,
+    config: Config,
+    again: Again,
+    /// Why it couldn't be removed.
+    error: String,
+}
+
+impl Leaving {
+    fn is(&self, id: &str, config: &Config) -> bool {
+        self.id == id && self.config.provider == config.provider
+    }
+}
+
+/// Where a machine may run that nothing here knows of.
+struct Place {
+    config: Config,
+    /// A start failed there, so that one may well run.
+    doubt: bool,
+    again: Again,
+    /// Why the provider couldn't be asked.
+    error: String,
+}
+
+/// Whether a machine started with one config is found with the other.
+fn same_place(a: &Config, b: &Config) -> bool {
+    fn place(c: &Config) -> [&str; 5] {
+        [
+            &c.provider,
+            &c.region,
+            &c.worker_id,
+            &c.token_id,
+            &c.token_secret,
+        ]
+    }
+    place(a) == place(b)
+}
+
+/// What people call the provider of `config`.
+fn provider_name(config: &Config) -> &str {
+    provider(&config.provider).map_or(&config.provider, |p| p.name)
 }
 
 #[derive(Default)]
@@ -101,11 +201,17 @@ struct Now {
     config: Config,
     status: Status,
     rented: Option<Rented>,
-    /// Whether it looked for a machine an earlier run of the server left.
-    looked: bool,
-    /// Not before then, after a failure.
-    retry: Option<SystemTime>,
-    backoff: Duration,
+    /// None is started where one of these is, so there is at most one that
+    /// was started at each provider, and those found besides, one at a
+    /// time.
+    leaving: Vec<Leaving>,
+    /// At most [`PLACES`].
+    places: Vec<Place>,
+    /// When another may be started, after a failure.
+    retry: Again,
+    /// How often someone stopped it by hand, which a start still under way
+    /// notices by.
+    halts: usize,
 }
 
 /// Rents one machine. Any core may ask about it and set it up; one core
@@ -118,17 +224,20 @@ pub(super) struct Launcher {
 }
 
 /// What a look at a running machine calls for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verdict {
     Keep,
-    /// It stopped, before or after its worker joined.
+    /// It stopped, or `early` when its worker hadn't joined yet.
     Stopped {
-        joined: bool,
+        early: bool,
     },
-    /// Stop it: it was turned off or moved, its worker left, or its time
-    /// is up.
-    Remove(&'static str),
     /// Its worker never came.
     NeverJoined,
+    /// Its hours are as good as up.
+    OutOfHours(Duration),
+    /// It isn't wanted any more: it was turned off or moved, or its worker
+    /// left.
+    Remove(&'static str),
 }
 
 /// How long ago `then` was; nothing when the clock went back.
@@ -174,29 +283,101 @@ impl Now {
         self.set(state, String::new(), at);
     }
 
-    /// Notes a failure and waits before trying again, longer each time, so
-    /// that a mistake in the setup doesn't start machine after machine.
+    /// Notes a failure, and waits before another machine is started.
     fn fail(&mut self, error: String, at: SystemTime) {
         log::warn(&format!("gpucloud: {error}"), &[]);
-        self.backoff = (self.backoff * 2).clamp(RETRY, LONGEST_RETRY);
-        self.retry = at.checked_add(self.backoff);
+        self.retry.later(at);
         self.set(State::Failed, error, at);
     }
 
-    fn rents(&self, id: &str) -> bool {
-        self.rented.as_ref().is_some_and(|r| r.id == id)
-    }
-
-    /// Follows `id`, started with `config`.
-    fn follow(&mut self, id: String, config: Config, at: SystemTime) {
+    /// Follows `id`, started with `config`, or `found` where that rents.
+    fn follow(&mut self, id: String, config: Config, found: bool, at: SystemTime) {
         self.rented = Some(Rented {
             id,
             config,
             started: at,
+            found,
             joined: false,
             gone: None,
         });
         self.set(State::Starting, String::new(), at);
+    }
+
+    /// Has a machine removed, at the next step that can.
+    fn leave(&mut self, id: String, config: Config) {
+        self.leaving.push(Leaving {
+            id,
+            config,
+            again: Again::default(),
+            error: String::new(),
+        });
+    }
+
+    /// Whether a machine found with `config` is one of those followed.
+    fn knows(&self, id: &str, config: &Config) -> bool {
+        let runs = |r: &Rented| r.id == id && r.config.provider == config.provider;
+        self.rented.as_ref().is_some_and(runs) || self.leaving.iter().any(|m| m.is(id, config))
+    }
+
+    /// Whether machines are started where `config` says.
+    fn rents_at(&self, config: &Config) -> bool {
+        self.config.enabled && same_place(&self.config, config)
+    }
+
+    fn place(&self, config: &Config) -> Option<usize> {
+        let mut places = self.places.iter();
+        places.position(|p| same_place(&p.config, config))
+    }
+
+    /// Has the provider asked whether a machine runs there that nothing
+    /// here knows of. Without a worker there is nothing to know one by.
+    fn look_at(&mut self, config: &Config) -> Option<&mut Place> {
+        if config.worker_id.is_empty() || provider(&config.provider).is_none() {
+            return None;
+        }
+        let at = self.place(config).unwrap_or_else(|| {
+            if self.places.len() >= PLACES {
+                let sure = self.places.iter().position(|p| !p.doubt);
+                self.places.remove(sure.unwrap_or(0));
+            }
+            self.places.push(Place {
+                config: config.clone(),
+                doubt: false,
+                again: Again::default(),
+                error: String::new(),
+            });
+            self.places.len() - 1
+        });
+        self.places.get_mut(at)
+    }
+
+    /// Has what kept failing tried again at once. A place where a start
+    /// failed just now keeps its minute: the provider may not list a machine
+    /// sooner, and one that isn't found isn't looked for again.
+    fn hurry(&mut self) {
+        for place in self.places.iter_mut().filter(|p| !p.error.is_empty()) {
+            place.again.at_once();
+        }
+        for machine in &mut self.leaving {
+            machine.again.at_once();
+        }
+    }
+
+    /// The machines that can't be removed, and those that may run unseen
+    /// where the provider can't be asked, with what it says.
+    fn stuck(&self) -> String {
+        let leaving = self.leaving.iter().filter(|m| m.again.keeps_failing());
+        let leaving = leaving.map(|m| {
+            let name = provider_name(&m.config);
+            format!("{} on {name}: {}", m.id, m.error)
+        });
+        let unseen = self.places.iter();
+        let unseen = unseen.filter(|p| p.doubt && p.again.keeps_failing());
+        let unseen = unseen.map(|p| {
+            let (id, name) = (machine_name(&p.config.worker_id), provider_name(&p.config));
+            format!("{id} on {name}, if it started: {}", p.error)
+        });
+        leaving.chain(unseen).collect::<Vec<_>>().join("; ")
     }
 }
 
@@ -220,10 +401,12 @@ impl Launcher {
         let at = self.time();
         {
             let mut now = lock(&self.now);
+            now.retry = Again::default();
+            // One may run there from before the server restarted.
+            now.look_at(&config);
+            // What kept failing may work with what was changed.
+            now.hurry();
             now.config = config;
-            now.retry = None;
-            now.backoff = Duration::ZERO;
-            now.looked = false;
             if !now.config.enabled {
                 if now.rented.is_none() {
                     now.rest(at);
@@ -236,7 +419,11 @@ impl Launcher {
     }
 
     pub fn status(&self) -> Status {
-        lock(&self.now).status.clone()
+        let now = lock(&self.now);
+        Status {
+            stuck: now.stuck(),
+            ..now.status.clone()
+        }
     }
 
     /// Asks it to look now, such as when a run is queued.
@@ -257,22 +444,35 @@ impl Launcher {
         select(pin!(stop.wait()), pin!(steps)).await;
     }
 
-    /// Stops the machine now, if one runs.
+    /// Stops the machine now, if one runs, and tries those that couldn't be
+    /// stopped before once more. One that can't be, or that may run where
+    /// the provider can't be asked, is an error, and is tried again by the
+    /// steps to come.
     pub async fn stop(&self, cloud: &impl Rents) -> Result<(), String> {
-        let rented = lock(&self.now).rented.clone();
-        let Some(rented) = rented else {
-            return Ok(());
-        };
-        cloud.stop(&rented.config, &rented.id).await?;
-        let at = self.time();
-        let mut now = lock(&self.now);
-        if now.rents(&rented.id) {
-            now.rented = None;
-            now.rest(at);
-            // Don't start it again at once for the runs it leaves behind.
-            now.retry = at.checked_add(RETRY);
+        {
+            let at = self.time();
+            let mut now = lock(&self.now);
+            now.halts = now.halts.wrapping_add(1);
+            if let Some(rented) = now.rented.take() {
+                now.leave(rented.id, rented.config);
+                now.rest(at);
+                // Don't start it again at once for the runs it leaves behind.
+                now.retry.soon(at);
+            }
+            now.hurry();
         }
-        Ok(())
+        self.clear(cloud).await;
+        self.kick(); // looks for one that may run unseen
+        let now = lock(&self.now);
+        let left = now.leaving.iter().map(|m| m.error.as_str());
+        let unseen = now.places.iter().filter(|p| p.doubt);
+        let left = left.chain(unseen.map(|p| p.error.as_str()));
+        let left: Vec<&str> = left.filter(|e| !e.is_empty()).collect();
+        if left.is_empty() {
+            Ok(())
+        } else {
+            Err(left.join("\n"))
+        }
     }
 
     fn fail(&self, error: String) {
@@ -280,19 +480,25 @@ impl Launcher {
         lock(&self.now).fail(error, at);
     }
 
-    /// Looks once: at the machine running, or at whether one is wanted.
+    /// Looks once: for machines nothing here knows of, at those that have
+    /// to go, and at the one running or whether one is wanted.
     pub async fn step(&self, cloud: &impl Rents, console: &impl Console) {
-        let (config, rented, looked) = {
+        self.look(cloud).await;
+        self.clear(cloud).await;
+        let (config, rented) = {
             let now = lock(&self.now);
-            (now.config.clone(), now.rented.clone(), now.looked)
+            (now.config.clone(), now.rented.clone())
         };
-        if config.worker_id.is_empty() {
-            return;
+        match rented {
+            Some(rented) => self.watch(cloud, console, &rented).await,
+            None => self.offer(cloud, console, config).await,
         }
-        if let Some(rented) = rented {
-            return self.watch(cloud, console, &rented).await;
-        }
-        if !config.enabled {
+        self.clear(cloud).await;
+    }
+
+    /// Starts a machine if a run waits for one and it may.
+    async fn offer(&self, cloud: &impl Rents, console: &impl Console, config: Config) {
+        if console.online(&config.worker_id) || !self.may_start() {
             return;
         }
         let Some(p) = provider(&config.provider) else {
@@ -301,19 +507,10 @@ impl Launcher {
                 config.provider
             ));
         };
-        if !looked && self.look(cloud, &config, p).await {
-            return;
-        }
-        if console.online(&config.worker_id) {
-            return;
-        }
-        let at = self.time();
-        if lock(&self.now).retry.is_some_and(|retry| at < retry) {
-            return;
-        }
         match console.wanted(self.slot, &config.worker_id).await {
             Ok(true) => self.start(cloud, config, p).await,
             Ok(false) => {
+                let at = self.time();
                 let mut now = lock(&self.now);
                 if now.status.state != State::Failed {
                     now.set(State::Asleep, String::new(), at);
@@ -326,28 +523,97 @@ impl Launcher {
         }
     }
 
-    /// Looks for a machine that a console which restarted left running;
-    /// whether that settles this step.
-    async fn look(&self, cloud: &impl Rents, config: &Config, p: &Provider) -> bool {
-        let found = match cloud.find(config, &config.worker_id).await {
-            Ok(found) => found,
-            Err(error) => {
-                self.fail(format!("couldn't reach {}: {error}", p.name));
-                return true;
-            }
+    /// Whether another machine may be started: renting is on and nothing
+    /// failed just now, and no other can be running at the provider, which
+    /// would cost money beside it.
+    fn may_start(&self) -> bool {
+        let at = self.time();
+        let now = lock(&self.now);
+        let config = &now.config;
+        config.enabled
+            && !config.worker_id.is_empty()
+            && now.retry.due(at)
+            && !now.places.iter().any(|p| same_place(&p.config, config))
+            && !now
+                .leaving
+                .iter()
+                .any(|m| m.config.provider == config.provider)
+    }
+
+    /// Asks the providers for machines nothing here knows of: one that a
+    /// server which restarted left running, or that a start which seemed to
+    /// fail made after all.
+    async fn look(&self, cloud: &impl Rents) {
+        let at = self.time();
+        let due: Vec<Config> = {
+            let now = lock(&self.now);
+            // Where one works it would be found, until it is gone.
+            let works = |c: &Config| {
+                let rented = now.rented.as_ref();
+                rented.is_some_and(|r| same_place(&r.config, c))
+            };
+            let due = now.places.iter().filter(|p| p.again.due(at));
+            let due = due.map(|p| &p.config).filter(|c| !works(c));
+            due.cloned().collect()
         };
+        for config in due {
+            match cloud.find(&config, &config.worker_id).await {
+                Ok(found) => self.looked(&config, found),
+                Err(error) => self.unasked(&config, error),
+            }
+        }
+    }
+
+    /// Notes what a provider said when it was asked for a machine. It is
+    /// followed where machines are rented now, and removed elsewhere.
+    fn looked(&self, config: &Config, found: Option<String>) {
         let at = self.time();
         let mut now = lock(&self.now);
-        // One set up anew meanwhile is looked for again, where it is now.
-        now.looked = now.config == *config;
-        match found {
-            Some(id) => {
-                if now.rented.is_none() {
-                    now.follow(id, config.clone(), at);
-                }
-                true
+        let here = now.rents_at(config) && now.rented.is_none();
+        let place = now.place(config).map(|i| now.places.remove(i));
+        if here && place.is_some_and(|p| !p.error.is_empty()) {
+            now.rest(at); // it can be reached again
+        }
+        let Some(id) = found.filter(|id| !now.knows(id, config)) else {
+            return;
+        };
+        log::info(
+            "gpucloud: found a machine from before",
+            &[
+                ("provider", (&config.provider).into()),
+                ("machine", (&id).into()),
+            ],
+        );
+        if here {
+            let config = now.config.clone();
+            now.follow(id, config, true, at);
+        } else {
+            now.leave(id, config.clone());
+        }
+    }
+
+    /// Notes that a provider couldn't be asked. It is asked again for as
+    /// long as machines are rented there or one may well run, and else for
+    /// about an hour: its key may be gone for good.
+    fn unasked(&self, config: &Config, error: String) {
+        let at = self.time();
+        let mut now = lock(&self.now);
+        let error = format!("couldn't reach {}: {error}", provider_name(config));
+        let here = now.rents_at(config);
+        if here && now.rented.is_none() {
+            now.fail(error.clone(), at);
+        } else {
+            log::warn(&format!("gpucloud: {error}"), &[]);
+        }
+        let Some(i) = now.place(config) else {
+            return;
+        };
+        if let Some(place) = now.places.get_mut(i) {
+            place.again.later(at);
+            place.error = error;
+            if !here && !place.doubt && place.again.wait >= LONGEST_RETRY {
+                now.places.remove(i);
             }
-            None => !now.looked,
         }
     }
 
@@ -357,7 +623,11 @@ impl Launcher {
             Err(error) => return self.fail(error),
         };
         let at = self.time();
-        lock(&self.now).set(State::Starting, String::new(), at);
+        let halts = {
+            let mut now = lock(&self.now);
+            now.set(State::Starting, String::new(), at);
+            now.halts
+        };
         log::info(
             "gpucloud: starting a GPU",
             &[
@@ -373,102 +643,90 @@ impl Launcher {
         let mut span = mimir_trace::start("rent a GPU", &about);
         let starting = timeout(START_LIMIT, cloud.start(&config, &machine));
         let started = span.around(starting).await;
-        let started = started.unwrap_or_else(|_| {
-            // It may still come up, so look for it before the next try.
-            lock(&self.now).looked = false;
-            Err("it took too long".to_owned())
-        });
+        let started = started.unwrap_or_else(|_| Err("it took too long".to_owned()));
         match &started {
             Ok(id) => span.set("mimir.machine", id),
             Err(why) => span.broke(why),
         }
         drop(span);
+        let at = self.time();
+        let mut now = lock(&self.now);
         match started {
             Ok(id) => {
                 log::info("gpucloud: started", &[("machine", (&id).into())]);
-                let at = self.time();
-                lock(&self.now).follow(id, config, at);
+                if now.halts == halts {
+                    now.follow(id, config, false, at);
+                } else {
+                    // Someone stopped it while it was being started.
+                    now.leave(id, config);
+                    now.rest(at);
+                    now.retry.soon(at);
+                }
             }
-            Err(error) => self.fail(format!("{} didn't start the machine: {error}", p.name)),
+            Err(error) => {
+                // It may have been made all the same, or be on its way.
+                if let Some(place) = now.look_at(&config) {
+                    place.doubt = true;
+                    place.again.soon(at);
+                }
+                now.fail(format!("{} didn't start the machine: {error}", p.name), at);
+            }
         }
     }
 
     /// Follows a running machine: notes when its worker joins, notices
-    /// when it stops or never joins, and removes it once it is no longer
-    /// wanted or has run too long.
+    /// when it stops or never joins, and lets it go once it is no longer
+    /// wanted or its hours are up.
     async fn watch(&self, cloud: &impl Rents, console: &impl Console, rented: &Rented) {
         let (config, id) = (&rented.config, rented.id.as_str());
-        let Some(p) = provider(&config.provider) else {
-            return self.fail(format!(
-                "this console can't rent from {:?}",
-                config.provider
-            ));
-        };
+        let about = [
+            ("provider", (&config.provider).into()),
+            ("machine", id.into()),
+        ];
         let exited = match cloud.exited(config, id).await {
             Ok(exited) => exited,
+            // It is judged by what is known here: one whose hours are up has
+            // to go even so.
             Err(error) => {
-                log::warn(
-                    "gpucloud: ask about the machine",
-                    &[
-                        ("provider", p.id.into()),
-                        ("machine", id.into()),
-                        ("error", error.to_string().into()),
-                    ],
-                );
-                return;
+                let mut about = about.to_vec();
+                about.push(("error", error.into()));
+                log::warn("gpucloud: ask about the machine", &about);
+                None
             }
         };
         let online = console.online(&config.worker_id);
+        let logs = provider(&config.provider).map_or("", |p| p.logs);
         match self.judge(id, exited.is_some(), online) {
             Verdict::Keep => {}
-            Verdict::Stopped { joined } => {
-                // Remove what is left of it, such as its disk.
-                if !p.own_timeout {
-                    self.remove(cloud, rented, p).await;
-                }
-                let at = self.time();
-                let mut now = lock(&self.now);
-                now.rented = None;
-                if joined {
-                    log::info(
-                        "gpucloud: the GPU stopped",
-                        &[("provider", p.id.into()), ("machine", id.into())],
-                    );
-                    return now.rest(at);
-                }
+            Verdict::Stopped { early: false } => {
+                log::info("gpucloud: the GPU stopped", &about);
+                self.part(id, true, None);
+            }
+            Verdict::Stopped { early: true } => {
                 let how = match exited {
                     Some(Some(code)) => format!("stopped (exit code {code})"),
                     _ => "stopped".to_owned(),
                 };
-                let error = format!("the machine {how} before it joined; {}", p.logs);
-                now.fail(error, at);
+                let error = format!("the machine {how} before it joined; {logs}");
+                self.part(id, true, Some(error));
             }
             Verdict::NeverJoined => {
-                self.remove(cloud, rented, p).await;
-                let at = self.time();
-                let mut now = lock(&self.now);
-                now.rented = None;
                 let error = format!(
-                    "the machine didn't join within {}; check that it can reach {}, and {}",
+                    "the machine didn't join within {}; check that it can reach {}, and {logs}",
                     go_duration(self.options.connect_timeout),
                     config.console_url,
-                    p.logs
                 );
-                now.fail(error, at);
+                self.part(id, false, Some(error));
+            }
+            Verdict::OutOfHours(hours) => {
+                log::info("gpucloud: the machine reached its time limit", &about);
+                console.leaving(&config.worker_id, Some(hours));
+                self.part(id, false, None);
             }
             Verdict::Remove(why) => {
-                log::info(
-                    &format!("gpucloud: {why}"),
-                    &[("provider", p.id.into()), ("machine", id.into())],
-                );
-                if self.remove(cloud, rented, p).await {
-                    let at = self.time();
-                    let mut now = lock(&self.now);
-                    if now.rents(id) {
-                        now.rented = None;
-                        now.rest(at);
-                    }
-                }
+                log::info(&format!("gpucloud: {why}"), &about);
+                console.leaving(&config.worker_id, None);
+                self.part(id, false, None);
             }
         }
     }
@@ -492,47 +750,134 @@ impl Launcher {
         let ran = since(at, rented.started);
         let away = rented.gone.map_or(Duration::ZERO, |gone| since(at, gone));
         let hours = u64::try_from(rented.config.max_hours).unwrap_or(0);
-        let limit = Duration::from_secs(hours.saturating_mul(3600)).saturating_add(OVERTIME);
+        let hours = Duration::from_secs(hours.saturating_mul(3600));
         let verdict = if exited {
             Verdict::Stopped {
-                joined: rented.joined,
+                early: !rented.joined && !rented.found,
             }
         } else if !now.config.enabled || now.config.provider != rented.config.provider {
             // Its runs go back in the queue.
             Verdict::Remove("renting was turned off or moved; removing the machine")
+        } else if now.config.worker_id != rented.config.worker_id {
+            Verdict::Remove("its worker was removed; removing the machine")
         } else if !rented.joined && ran > self.options.connect_timeout {
             Verdict::NeverJoined
         } else if away > GONE_GRACE {
             // The worker stopped when idle, and the machine stays.
             Verdict::Remove("the worker left; removing its machine")
-        } else if ran > limit {
-            // Runs on it resume on a new machine.
-            Verdict::Remove("the machine reached its time limit")
+        } else if ran.saturating_add(EARLY) >= hours {
+            Verdict::OutOfHours(hours)
         } else {
             Verdict::Keep
         };
         if arrived {
-            now.backoff = Duration::ZERO;
+            now.retry = Again::default();
             now.set(State::Running, String::new(), at);
         }
         verdict
     }
 
-    /// Removes the machine; whether it did.
-    async fn remove(&self, cloud: &impl Rents, rented: &Rented, p: &Provider) -> bool {
-        match cloud.stop(&rented.config, &rented.id).await {
-            Ok(()) => true,
-            Err(error) => {
-                log::warn(
-                    "gpucloud: stop the machine",
-                    &[
-                        ("provider", p.id.into()),
-                        ("machine", (&rented.id).into()),
-                        ("error", error.to_string().into()),
-                    ],
-                );
-                false
+    /// Follows machine `id` no longer: it stopped by itself, or has to go.
+    /// `wrong` says what went wrong, if anything did.
+    fn part(&self, id: &str, stopped: bool, wrong: Option<String>) {
+        let at = self.time();
+        let mut now = lock(&self.now);
+        let Some(rented) = now.rented.take_if(|r| r.id == id) else {
+            return; // someone stopped it meanwhile
+        };
+        let own_timeout = provider(&rented.config.provider).is_some_and(|p| p.own_timeout);
+        if stopped && own_timeout {
+            // There may be another, from a start that seemed to fail.
+            now.look_at(&rented.config);
+        } else {
+            // Of one that stopped something may be left, such as its disk.
+            now.leave(rented.id, rented.config);
+        }
+        match wrong {
+            Some(error) => now.fail(error, at),
+            None => now.rest(at),
+        }
+    }
+
+    /// Removes the machines that have to go, but for those that couldn't be
+    /// just now.
+    async fn clear(&self, cloud: &impl Rents) {
+        let at = self.time();
+        let due: Vec<(String, Config)> = {
+            let now = lock(&self.now);
+            let due = now.leaving.iter().filter(|m| m.again.due(at));
+            due.map(|m| (m.id.clone(), m.config.clone())).collect()
+        };
+        for (id, config) in due {
+            let removed = self.remove(cloud, &config, &id).await;
+            let at = self.time();
+            let mut now = lock(&self.now);
+            let about = [
+                ("provider", (&config.provider).into()),
+                ("machine", (&id).into()),
+            ];
+            match removed {
+                Ok(()) => {
+                    log::info("gpucloud: removed the machine", &about);
+                    now.leaving.retain(|m| !m.is(&id, &config));
+                    // There may be another, from a start that seemed to fail.
+                    now.look_at(&config);
+                }
+                Err(error) => {
+                    let mut about = about.to_vec();
+                    about.push(("error", error.to_string().into()));
+                    log::warn("gpucloud: stop the machine", &about);
+                    let machine = now.leaving.iter_mut().find(|m| m.is(&id, &config));
+                    if let Some(machine) = machine {
+                        machine.again.later(at);
+                        machine.error = error;
+                    }
+                }
             }
         }
+    }
+
+    /// Removes a machine by what it was rented with. A key that no longer
+    /// works may have been replaced since, so then the new one is tried.
+    async fn remove(&self, cloud: &impl Rents, config: &Config, id: &str) -> Result<(), String> {
+        let first = cloud.stop(config, id).await;
+        let renewed = {
+            let now = &lock(&self.now).config;
+            let same = now.token_id == config.token_id && now.token_secret == config.token_secret;
+            (now.provider == config.provider && !same).then(|| Config {
+                token_id: now.token_id.clone(),
+                token_secret: now.token_secret.clone(),
+                ..config.clone()
+            })
+        };
+        match (first, renewed) {
+            (Err(_), Some(renewed)) => cloud.stop(&renewed, id).await,
+            (first, _) => first,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_fails_is_tried_again_later_each_time() {
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1 << 30);
+        let (mut again, mut now) = (Again::default(), start);
+        assert!(again.due(now) && !again.keeps_failing());
+        for minutes in [1, 2, 4, 8, 16, 30, 30] {
+            again.later(now);
+            let wait = Duration::from_secs(minutes * 60);
+            assert!(!again.due(now + wait - Duration::from_secs(1)));
+            now += wait;
+            assert!(again.due(now), "{minutes}");
+        }
+        assert!(again.keeps_failing());
+        // The clock was put back by more than any wait.
+        again.later(now);
+        assert!(again.due(start));
+        again.at_once();
+        assert!(again.due(now) && again.keeps_failing());
     }
 }

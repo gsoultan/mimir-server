@@ -12,16 +12,21 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::future::{poll_fn, Future};
 use std::net::{SocketAddr, TcpListener};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use kinetio::time::{sleep, timeout};
 use kinetio::JoinHandle;
-use kinetio_http::grpc::{Call, GrpcService, Routes, Status};
-use kinetio_http::{serve_on, Config as ServerConfig, Shutdown};
+use kinetio_http::client::{Http2Client, Http2Stream};
+use kinetio_http::grpc::{Call, Code, GrpcService, Routes, Sink, Status, Streaming};
+use kinetio_http::protobuf::Message;
+use kinetio_http::{serve_on, Config as ServerConfig, HeaderList, Shutdown};
 use mimir_api::mimir::v1 as pb;
 use mimir_cluster::worker::{
     self, Answers, Config, Crew, Key, Model, Prediction, Progress, ReadDone, ReadFailed, Reading,
@@ -29,12 +34,14 @@ use mimir_cluster::worker::{
 };
 use mimir_cluster::{
     Error, Failed, Hooks, Join, Options, Pool, Question, Rows, Sample, Source, Split, Stop, Why,
-    Worker,
+    Worker, PROOF_CONTEXT,
 };
+use pb::link_request::Body as Say;
+use pb::link_response::Body as Order;
 
 const MIB: usize = 1 << 20;
 
-async fn within<F: std::future::Future>(f: F) -> F::Output {
+async fn within<F: Future>(f: F) -> F::Output {
     timeout(Duration::from_secs(20), f)
         .await
         .expect("still waiting after twenty seconds")
@@ -77,6 +84,19 @@ impl GrpcService for Links {
     }
 }
 
+/// Serves `service` on this core, and reads as much of its workers as
+/// mimir-server does.
+fn serve(service: impl GrpcService + 'static, listener: TcpListener, shutdown: Shutdown) {
+    let routes = Routes::new()
+        .max_message_size(worker::MAX_REPLY_BYTES)
+        .add_service(service);
+    let config = ServerConfig::default();
+    kinetio::spawn(async move {
+        let served = serve_on(listener.into(), routes, config, Some(shutdown));
+        served.await.unwrap();
+    });
+}
+
 /// A server on this core.
 struct Server {
     pool: Pool,
@@ -90,26 +110,21 @@ impl Server {
     }
 
     fn at(listener: TcpListener) -> Server {
+        let read_wait = Duration::from_millis(200);
+        Server::with(
+            listener,
+            Options {
+                read_wait,
+                ..Options::default()
+            },
+        )
+    }
+
+    fn with(listener: TcpListener, options: Options) -> Server {
         let addr = listener.local_addr().unwrap();
         let shutdown = Shutdown::new();
-        let pool = Pool::new(Options {
-            read_wait: Duration::from_millis(200),
-            ..Options::default()
-        });
-        let routes = Routes::new()
-            .max_message_size(1 << 30)
-            .add_service(Links(pool.clone()));
-        let handle = shutdown.clone();
-        kinetio::spawn(async move {
-            serve_on(
-                listener.into(),
-                routes,
-                ServerConfig::default(),
-                Some(handle),
-            )
-            .await
-            .unwrap();
-        });
+        let pool = Pool::new(options);
+        serve(Links(pool.clone()), listener, shutdown.clone());
         Server {
             pool,
             addr,
@@ -215,6 +230,18 @@ impl Teaches for Slow {
         match task.csv.as_slice() {
             b"fail" => return Err("the table is empty".to_owned()),
             b"panic" => panic!("a hole in the table"),
+            b"huge" => {
+                if let Some(group) = run.group() {
+                    let values = vec![0.0; worker::MAX_REPLY_BYTES / 4 + 1];
+                    let gone = group.mean(values, 1.0).unwrap_err();
+                    assert_eq!(gone, "worker: the group's run has ended");
+                    return Err(gone);
+                }
+                return Ok(pb::TrainResult {
+                    weights: vec![0; worker::MAX_REPLY_BYTES + 1],
+                    ..pb::TrainResult::default()
+                });
+            }
             b"forever" => {
                 for step in 1.. {
                     if run.stopped().is_some() {
@@ -253,6 +280,45 @@ impl Teaches for Slow {
     }
 }
 
+/// Remembers which jobs it taught, and which it was told to forget.
+#[derive(Default)]
+struct Keeps(Mutex<Vec<String>>);
+
+impl Keeps {
+    fn note(&self, what: &str, job: &str) {
+        self.0.lock().unwrap().push(format!("{what} {job}"));
+    }
+
+    /// Waits until it was told just this.
+    async fn heard(&self, want: &[&str]) {
+        within(async {
+            while *self.0.lock().unwrap() != want {
+                sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await;
+    }
+}
+
+impl Teaches for Keeps {
+    fn architectures(&self) -> Vec<String> {
+        vec!["sum".to_owned()]
+    }
+
+    fn in_groups(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn teach(&self, task: pb::TrainTask, _: &Run) -> Result<pb::TrainResult, String> {
+        self.note("taught", &task.job_id);
+        Ok(pb::TrainResult::default())
+    }
+
+    fn forget(&self, job_id: &str) {
+        self.note("forgot", job_id);
+    }
+}
+
 /// Reads made-up tables, until dropped.
 #[derive(Default)]
 struct Tables {
@@ -273,6 +339,12 @@ impl ReadsData for Tables {
             self.running.set(self.running.get() + 1);
             let _counted = Counted(self.running.clone());
             let many: usize = match task.query.as_str() {
+                "huge" => {
+                    return Ok(ReadDone {
+                        result: vec![0; worker::MAX_REPLY_BYTES + 1],
+                        ..ReadDone::default()
+                    })
+                }
                 "bad" => {
                     return Err(ReadFailed {
                         message: "no such table".to_owned(),
@@ -322,17 +394,27 @@ fn everyone() -> Crew {
 }
 
 async fn ask(pool: &Pool, input: &[f32], weights: &[u8]) -> Result<Vec<f32>, Error> {
+    ask_for(pool, "1", input, weights, Duration::from_secs(10)).await
+}
+
+async fn ask_for(
+    pool: &Pool,
+    version: &str,
+    input: &[f32],
+    weights: &[u8],
+    patience: Duration,
+) -> Result<Vec<f32>, Error> {
     let labels = ["yes", "no"].map(str::to_owned);
     let question = Question {
         model_id: "m",
-        version: "1",
+        version,
         worker_id: "",
         architecture: "sum",
         input_shape: &[2],
         labels: &labels,
         input,
     };
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + patience;
     let answer = pool
         .predict(&question, deadline, async || Ok(weights.to_vec()))
         .await;
@@ -394,6 +476,82 @@ async fn a_worker_answers_questions() {
     server.shutdown.shutdown();
 }
 
+/// A worker says so when it has another version of the model than the one
+/// it is asked for, as after a handover that never reached it.
+#[kinetio::test]
+async fn a_worker_answers_with_the_version_it_is_asked_for() {
+    let server = Server::start();
+    let (sums, crew) = answers();
+    let joined = server.join("one", crew).await;
+    let ask = async |version, weights, patience| {
+        ask_for(&server.pool, version, &[1.0], weights, patience).await
+    };
+    let long = Duration::from_secs(10);
+    let old = within(ask("old", b"1", long)).await;
+    assert_eq!(old.unwrap(), [1.0, 1.0]);
+    // Whoever asks gives up before the question has left.
+    let mut given_up = Box::pin(ask("new", b"22", long));
+    let begun = poll_fn(|cx| Poll::Ready(given_up.as_mut().poll(cx).is_pending())).await;
+    assert!(begun);
+    drop(given_up);
+    let new = within(ask("new", b"22", long)).await;
+    assert_eq!(new.unwrap(), [1.0, 2.0]);
+    let old = within(ask("old", b"1", long)).await;
+    assert_eq!(old.unwrap(), [1.0, 1.0]);
+    assert_eq!(sums.loads.load(Ordering::Relaxed), 3);
+    joined.leave().await;
+    server.shutdown.shutdown();
+}
+
+/// What is larger than the console reads fails its task alone. The link,
+/// and all else that goes on over it, stays.
+#[kinetio::test]
+async fn what_is_too_large_to_send_fails_alone() {
+    let server = Server::start();
+    let one = server.join("one", everyone()).await;
+    let two = server.join("two", everyone()).await;
+    let since = || -> Vec<_> { server.pool.statuses().iter().map(|s| s.since).collect() };
+    let linked = since();
+    let stop = Stop::new();
+    let pool = server.pool.clone();
+    let other = kinetio::spawn({
+        let stop = stop.clone();
+        async move { pool.train("one", task("forever"), &stop, |_| {}).await }
+    });
+    let never = Stop::new();
+    let run = server.pool.train("one", task("huge"), &never, |_| {});
+    let error = within(run).await.unwrap_err().error.to_string();
+    assert!(error.contains("which is too large to send back"), "{error}");
+    let split = Split { most: 2, least: 2 };
+    let run = server.pool.train_group(split, task("huge"), &never, |_| {});
+    let error = within(run).await.unwrap_err().error.to_string();
+    assert!(
+        error.contains("too large for workers to train together"),
+        "{error}"
+    );
+    let source = Source {
+        workers: &["one".to_owned()],
+        driver: "postgres",
+        dsn: "somewhere",
+    };
+    let read = server.pool.describe(&source, "tables", "huge", b"");
+    let error = within(read).await.unwrap_err().to_string();
+    assert!(error.contains("which is too large to send"), "{error}");
+    assert_eq!(since(), linked);
+    // The run beside them goes on, and the places are free again.
+    assert!(!other.is_finished());
+    stop.stop(Why::Asked);
+    assert_eq!(
+        within(other).await.unwrap().unwrap_err().error,
+        Error::Stopped
+    );
+    let run = server.pool.train("two", task("1"), &never, |_| {});
+    assert!(within(run).await.is_ok());
+    one.leave().await;
+    two.leave().await;
+    server.shutdown.shutdown();
+}
+
 #[kinetio::test]
 async fn a_worker_teaches_and_can_be_stopped() {
     let server = Server::start();
@@ -429,6 +587,108 @@ async fn a_worker_teaches_and_can_be_stopped() {
     assert!(teach("1", &Stop::new()).await.0.is_ok());
     joined.leave().await;
     server.shutdown.shutdown();
+}
+
+/// A console that takes the results of its runs, but not all of them well.
+struct Careless {
+    keeps: Arc<Keeps>,
+    links: Cell<usize>,
+}
+
+impl GrpcService for Careless {
+    const NAME: &'static str = "mimir.v1.WorkerService";
+
+    async fn call(&self, _: &str, call: Call<'_>) -> Result<(), Status> {
+        self.links.set(self.links.get() + 1);
+        call.bidi(async |hear, say| {
+            hear.message().await?; // the hello
+            tell(say, Order::Welcome(pb::Welcome::default())).await?;
+            result_of("lost", true, hear, say).await?;
+            if self.links.get() == 1 {
+                return Err(Status::unavailable("gone before it was kept"));
+            }
+            let let_go = |job: &str, received| {
+                let task_id = job.to_owned();
+                Order::Cancel(pb::CancelTask { task_id, received })
+            };
+            tell(say, let_go("lost", true)).await?;
+            let so_far = ["taught lost", "taught lost", "forgot lost"];
+            self.keeps.heard(&so_far).await;
+            // Someone stops this one while its result is on its way.
+            result_of("stopped", true, hear, say).await?;
+            tell(say, let_go("stopped", false)).await?;
+            // An older console confirms nothing.
+            result_of("old", false, hear, say).await?;
+            while hear.message().await?.is_some() {}
+            Ok(())
+        })
+        .await
+    }
+}
+
+async fn tell(say: &mut Sink<'_, pb::LinkResponse>, order: Order) -> Result<(), Status> {
+    say.send(&pb::LinkResponse { body: Some(order) }).await
+}
+
+/// Has the worker teach a job, until its result is here.
+async fn result_of(
+    job: &str,
+    confirms: bool,
+    hear: &mut Streaming<pb::LinkRequest>,
+    say: &mut Sink<'_, pb::LinkResponse>,
+) -> Result<(), Status> {
+    let run = pb::TrainTask {
+        task_id: job.to_owned(),
+        job_id: job.to_owned(),
+        confirms,
+        ..task("1")
+    };
+    tell(say, Order::Train(run)).await?;
+    while let Some(said) = hear.message().await? {
+        if let Some(Say::TrainResult(result)) = said.body {
+            assert_eq!((result.task_id.as_str(), result.error.as_str()), (job, ""));
+            return Ok(());
+        }
+    }
+    Err(Status::cancelled("the worker left"))
+}
+
+/// A run whose result never arrived comes again, so the worker keeps its
+/// checkpoint until the console says that it has it.
+#[kinetio::test]
+async fn what_a_run_kept_goes_once_its_result_has_arrived() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (keeps, shutdown) = (Arc::new(Keeps::default()), Shutdown::new());
+    let console = Careless {
+        keeps: keeps.clone(),
+        links: Cell::new(0),
+    };
+    serve(console, listener, shutdown.clone());
+    let config = Config {
+        server: format!("http://{addr}"),
+        token: "one".to_owned(),
+        key: Some(Key::new().unwrap()),
+        ..Config::default()
+    };
+    let crew = Crew {
+        teaches: Some(keeps.clone()),
+        ..Crew::default()
+    };
+    let stop = Stop::new();
+    let told = stop.clone();
+    let done = kinetio::spawn(async move { worker::run(config, crew, &told).await });
+    let all = [
+        "taught lost",
+        "taught lost",
+        "forgot lost",
+        "taught stopped",
+        "taught old",
+        "forgot old",
+    ];
+    keeps.heard(&all).await;
+    assert_eq!(Joined { stop, done }.leave().await, Why::Asked);
+    shutdown.shutdown();
 }
 
 #[kinetio::test]
@@ -582,5 +842,96 @@ async fn a_worker_nobody_knows_keeps_away() {
     assert!(server.pool.statuses().is_empty());
     stop.stop(Why::Asked);
     assert_eq!(within(run).await.unwrap(), Ok(Why::Asked));
+    server.shutdown.shutdown();
+}
+
+/// A message as it goes over the line.
+fn framed(body: Say) -> Vec<u8> {
+    let mut frame = vec![0; 5];
+    pb::LinkRequest { body: Some(body) }.encode(&mut frame);
+    let length = u32::try_from(frame.len() - 5).unwrap();
+    frame[1..5].copy_from_slice(&length.to_be_bytes());
+    frame
+}
+
+/// The next thing the server says on a link that is spoken by hand.
+async fn heard(link: &Http2Stream, came: &mut Vec<u8>) -> Order {
+    loop {
+        if let Some((head, rest)) = came.split_at_checked(5) {
+            let length = u32::from_be_bytes(head[1..].try_into().unwrap()) as usize;
+            if let Some(message) = rest.get(..length) {
+                let said = pb::LinkResponse::decode(message).unwrap();
+                came.drain(..5 + length);
+                return said.body.unwrap();
+            }
+        }
+        assert_ne!(within(link.read(came)).await.unwrap(), 0, "it ended");
+    }
+}
+
+/// A large result over a slow line takes longer than a worker may be silent.
+/// It is waited for as long as some of it keeps coming, and no longer.
+#[kinetio::test]
+async fn a_slow_line_is_no_silence() {
+    let idle = Duration::from_secs(1);
+    let options = Options {
+        idle,
+        ..Options::default()
+    };
+    let server = Server::with(TcpListener::bind("127.0.0.1:0").unwrap(), options);
+    let url = format!("http://{}", server.addr);
+    let client = Http2Client::connect_with(&url, None, idle).await.unwrap();
+    let mut headers = HeaderList::new();
+    for (name, value) in [
+        ("content-type", "application/grpc+proto"),
+        ("te", "trailers"),
+        ("authorization", "Bearer one"),
+    ] {
+        headers.insert(name, value).unwrap();
+    }
+    let path = "/mimir.v1.WorkerService/Link";
+    let link = client.request("POST", path, &headers, false).await.unwrap();
+    let key = Ed25519KeyPair::generate().unwrap();
+    let hello = pb::Hello {
+        public_key: key.public_key().as_ref().to_vec(),
+        ..pb::Hello::default()
+    };
+    link.write(&framed(Say::Hello(hello))).await.unwrap();
+    within(link.response()).await.unwrap();
+    let mut came = Vec::new();
+    let Order::Challenge(ask) = heard(&link, &mut came).await else {
+        panic!("no challenge");
+    };
+    let signature = key.sign(&[PROOF_CONTEXT, &ask.nonce].concat());
+    let proof = pb::Proof {
+        signature: signature.as_ref().to_vec(),
+    };
+    link.write(&framed(Say::Proof(proof))).await.unwrap();
+    assert!(matches!(heard(&link, &mut came).await, Order::Welcome(_)));
+
+    let result = framed(Say::TrainResult(pb::TrainResult {
+        task_id: "nobody waits for it".to_owned(),
+        weights: vec![7; 500_000],
+        ..pb::TrainResult::default()
+    }));
+    let began = Instant::now();
+    for piece in result.chunks(result.len() / 15) {
+        sleep(idle / 10).await;
+        link.write(piece).await.unwrap();
+    }
+    assert!(began.elapsed() > idle);
+    sleep(idle / 10).await;
+    assert!(server.pool.online("one"));
+
+    // It falls silent in the middle of the next one.
+    let rest = result.get(..100_000).unwrap();
+    link.write(rest).await.unwrap();
+    let began = Instant::now();
+    while within(link.read(&mut came)).await.unwrap() > 0 {}
+    assert!(began.elapsed() > idle / 2);
+    let end = Status::from_headers(&link.trailers().unwrap()).unwrap();
+    assert_eq!(end.code(), Code::DeadlineExceeded);
+    assert_eq!(end.message(), "The worker stopped sending heartbeats.");
+    assert!(!server.pool.online("one"));
     server.shutdown.shutdown();
 }

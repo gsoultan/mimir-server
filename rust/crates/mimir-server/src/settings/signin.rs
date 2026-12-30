@@ -8,12 +8,12 @@
 //! in one setting. The redirects that use them are in
 //! [`crate::sso::redirects`].
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
-use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::service::{caller, endpoint, invalid, on_off, Settings};
 use super::{
@@ -122,10 +122,7 @@ fn role(n: i64) -> pb::Role {
         .unwrap_or_default()
 }
 
-fn provider_proto(
-    p: &Provider,
-    teams: &std::collections::HashMap<String, String>,
-) -> pb::SignInProvider {
+fn provider_proto(p: &Provider, teams: &HashMap<String, String>) -> pb::SignInProvider {
     pb::SignInProvider {
         id: p.id.clone(),
         kind: kind(p.kind),
@@ -193,9 +190,13 @@ impl Settings {
     /// Checks a change and, when it turns a provider on, that its settings
     /// can be read. Before the setting is locked: a provider may take its
     /// time to answer.
-    async fn reach(&self, db: &AsyncPgDb, input: &pb::SignInProvider) -> Result<()> {
+    async fn reach(
+        &self,
+        teams: &HashMap<String, String>,
+        input: &pb::SignInProvider,
+    ) -> Result<()> {
         let ps = self.providers().await?;
-        let (_, out) = with_change(db, &ps, input).await?;
+        let (_, out) = with_change(teams, &ps, input)?;
         if !out.enabled {
             return Ok(());
         }
@@ -222,12 +223,13 @@ impl Settings {
         let secrets = self.secrets.as_ref();
         let db = self.db().await?;
         let input = req.provider.unwrap_or_default();
-        self.reach(&db, &input).await?;
+        // Read before the lock is held, which takes a connection itself:
+        // calls that each hold one and wait for another run a pool dry.
+        let teams = accounts::team_names(&db).await?;
+        self.reach(&teams, &input).await?;
         let locked = store::lock(&db, secrets, KEY_SIGN_IN).await?;
-        let checked = match parse(&locked.value) {
-            Ok(ps) => with_change(&db, &ps, &input).await.map(|out| (ps, out)),
-            Err(e) => Err(e),
-        };
+        let checked = parse(&locked.value)
+            .and_then(|ps| with_change(&teams, &ps, &input).map(|out| (ps, out)));
         let (mut ps, (at, out)) = match checked {
             Ok(checked) => checked,
             Err(e) => {
@@ -249,9 +251,8 @@ impl Settings {
         self.record
             .audit(p, action, &out.name, on_off(out.enabled))
             .await;
-        let names = accounts::team_names(&db).await?;
         Ok(pb::SaveSignInProviderResponse {
-            provider: Some(provider_proto(&out, &names)),
+            provider: Some(provider_proto(&out, &teams)),
         })
     }
 
@@ -287,9 +288,9 @@ impl Settings {
 }
 
 /// The provider an owner asked for, checked against the ones there are, and
-/// which of them it changes.
-async fn with_change(
-    db: &AsyncPgDb,
+/// which of them it changes. `teams` holds the names of the teams by id.
+fn with_change(
+    teams: &HashMap<String, String>,
     ps: &[Provider],
     input: &pb::SignInProvider,
 ) -> Result<(Option<usize>, Provider)> {
@@ -300,13 +301,13 @@ async fn with_change(
         )));
     }
     let prev = at.and_then(|i| ps.get(i));
-    Ok((at, clean_provider(db, input, prev).await?))
+    Ok((at, clean_provider(teams, input, prev)?))
 }
 
 /// A provider from an owner, checked. `prev` is the saved one it changes,
 /// whose client secret stays unless a new one is given.
-async fn clean_provider(
-    db: &AsyncPgDb,
+fn clean_provider(
+    teams: &HashMap<String, String>,
     input: &pb::SignInProvider,
     prev: Option<&Provider>,
 ) -> Result<Provider> {
@@ -359,7 +360,6 @@ async fn clean_provider(
     if input.rules.len() > 100 {
         return Err(invalid("A provider can have up to 100 rules."));
     }
-    let names = accounts::team_names(db).await?;
     for r in &input.rules {
         let domain = r.domain.trim();
         let domain = go_lower(domain.strip_prefix('@').unwrap_or(domain));
@@ -387,7 +387,7 @@ async fn clean_provider(
         if rule.group.len() > 200 {
             return Err(invalid("That group name is too long."));
         }
-        if names.get(&rule.team_id).is_none_or(String::is_empty) {
+        if teams.get(&rule.team_id).is_none_or(String::is_empty) {
             return Err(invalid("Pick a team for each rule."));
         }
         if rule.role < i64::from(VIEWER) || rule.role > i64::from(ADMIN) {

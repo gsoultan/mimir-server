@@ -74,6 +74,10 @@ pub struct Extras {
     /// the machine downloads when the config names no address. It can when
     /// it runs on linux/amd64 itself.
     pub serves_program: bool,
+    /// It doesn't since its own program is a static one, which can't use a
+    /// GPU: the machine would be paid for its GPU and learn on its
+    /// processor.
+    pub static_program: bool,
     /// The settings that make a machine send its traces where the console
     /// does, and the headers for them, which may hold a key.
     pub env: Env,
@@ -111,7 +115,12 @@ impl Machine {
         let console = config.console_url.trim_end_matches('/');
         let own = config.program_url.is_empty();
         if own && !extras.serves_program {
-            return Err("this console can't hand the GPU machine its program, since it doesn't run on linux/amd64; give a download address for mimir-server for linux/amd64".to_owned());
+            let why = if extras.static_program {
+                "this console runs the static build of mimir-server, as on Alpine, which can't use a GPU; give a download address for the ordinary build for linux/amd64"
+            } else {
+                "this console can't hand the GPU machine its program, since it doesn't run on linux/amd64; give a download address for mimir-server for linux/amd64"
+            };
+            return Err(why.to_owned());
         }
         if config.token.is_empty() || config.key.is_empty() || config.worker_id.len() < 8 {
             return Err(
@@ -179,12 +188,30 @@ impl Machine {
     }
 
     /// For a container that the provider restarts when its command ends:
-    /// it gets curl, runs the worker, then waits for the console to remove
-    /// the machine, rather than starting the worker again.
-    pub fn container_script(&self) -> String {
+    /// it gets curl, runs the worker, though no longer than its time, and
+    /// then has the machine stopped with `leave`, the provider's way to do
+    /// that from inside, so that it isn't paid for should the console be
+    /// gone. After that it waits for the console to remove the machine,
+    /// rather than starting the worker again.
+    ///
+    /// While the program can't be fetched it tries again, as the console may
+    /// be away for a moment, but not for ever: after a few times it leaves
+    /// without one.
+    pub fn container_script(&self, leave: &str) -> String {
         format!(
-            "set -e\ncommand -v curl >/dev/null || {{ apt-get update -qq && apt-get install -y -qq --no-install-recommends curl ca-certificates >/dev/null; }}\n{}\nset +e\n{}\necho 'mimir-worker: stopped; waiting for the console to remove this machine'\nexec sleep infinity",
-            self.setup, self.run
+            "ready() (\n\
+             set -e\n\
+             command -v curl >/dev/null || {{ apt-get update -qq && apt-get install -y -qq --no-install-recommends curl ca-certificates >/dev/null; }}\n\
+             {setup}\n\
+             )\n\
+             for try in 1 2 3 4 5; do ready; failed=$?; [ $failed = 0 ] && break; sleep 60; done\n\
+             [ $failed = 0 ] && timeout -k 60 {seconds} {run}\n\
+             {leave}\n\
+             echo 'mimir-worker: stopped; waiting for the console to remove this machine'\n\
+             exec sleep infinity",
+            setup = self.setup,
+            seconds = self.timeout.as_secs(),
+            run = self.run,
         )
     }
 

@@ -14,10 +14,12 @@
 //! - [`learner`]: teaching one from a whole table.
 //! - [`answer`]: what a model's numbers say.
 //! - [`ask`]: from a question's fields to the numbers a model reads.
+//! - [`gpu`]: which kinds learn on a GPU.
 
 pub mod answer;
 pub mod ask;
 pub mod error;
+pub mod gpu;
 pub mod kinds;
 pub mod layers;
 pub mod learner;

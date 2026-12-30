@@ -39,9 +39,9 @@
 //! - Questions that wait: 256 MiB of rows; past that they fail with
 //!   [`Error::LowMemory`]. Whoever waits for a language model waits on the
 //!   thread that asked, so the threads the server gives limit those.
-//! - Uploads: a recording of [`MAX_RECORDING`], held as samples of 4 bytes,
-//!   which is 1.4 GB for two hours at 48 kHz, and what [`convert`] says of
-//!   itself.
+//! - Uploads: a recording as it was sent, and about 4 MB for the window of it
+//!   that the model hears next, however long it is ([`MAX_RECORDING`] at
+//!   most); and what [`convert`] says of itself.
 //!
 //! # What limits threads
 //!
@@ -50,7 +50,8 @@
 //! has processors, which end when idle for ten seconds, and a thread for
 //! each loaded language model that splits texts into tokens and otherwise
 //! sleeps. ferrostat spreads the arithmetic of a run over threads it keeps
-//! for that, as many as the machine has processors.
+//! for that, as many as the machine has processors. As many work for some
+//! milliseconds on each window of a recording whose rate isn't the model's.
 //!
 //! # When something breaks
 //!
@@ -72,6 +73,7 @@ mod file;
 mod language;
 mod media;
 mod mp3;
+mod recording;
 mod safe;
 pub mod stream;
 mod turn;

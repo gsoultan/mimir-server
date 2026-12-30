@@ -17,6 +17,8 @@ pub mod gomath;
 pub mod gorand;
 pub mod gosort;
 pub mod gotime;
+pub mod grid;
+pub mod keys;
 pub mod plain;
 pub mod schema;
 pub mod table;

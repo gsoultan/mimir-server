@@ -6,6 +6,8 @@
 
 //! Saved connections in the store.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, DurationRound, Utc};
 use kakarot::Error;
 use mimir_store as tables;
@@ -100,76 +102,62 @@ pub async fn list(db: &AsyncPgDb, box_: &SecretBox, team: &str) -> Result<Vec<Co
 /// forecasts and solutions, each by name.
 pub async fn uses(db: &AsyncPgDb, id: &str) -> Result<Vec<Use>, Error> {
     let mut out = Vec::new();
-    for r in tables::Dataset::query()
-        .filter(tables::Dataset::CONNECTION_ID.eq(id.to_owned()))
-        .order_by(tables::Dataset::NAME.asc())
-        .limit(1000)
-        .all_async(db)
-        .await
-        .map_err(db_err("datasets of connection"))?
-    {
-        out.push(Use {
-            kind: "dataset",
-            id: r.id,
-            name: r.name,
-        });
+    // Only what is shown of them: a plan's routes and a dataset's sample are
+    // large.
+    macro_rules! read_by {
+        ($t:ident, $kind:literal, $what:literal) => {{
+            type T = tables::$t;
+            let found = T::query()
+                .filter(T::CONNECTION_ID.eq(id.to_owned()))
+                .order_by(T::NAME.asc())
+                .limit(1000)
+                .project_async(db, (T::ID, T::NAME))
+                .await
+                .map_err(db_err($what))?;
+            out.extend(found.into_iter().map(|(id, name)| Use {
+                kind: $kind,
+                id,
+                name,
+            }));
+        }};
     }
-    for r in tables::Scoring::query()
-        .filter(tables::Scoring::CONNECTION_ID.eq(id.to_owned()))
-        .order_by(tables::Scoring::NAME.asc())
-        .limit(1000)
-        .all_async(db)
-        .await
-        .map_err(db_err("scorings of connection"))?
-    {
-        out.push(Use {
-            kind: "scoring",
-            id: r.id,
-            name: r.name,
-        });
+    read_by!(Dataset, "dataset", "datasets of connection");
+    read_by!(Scoring, "scoring", "scorings of connection");
+    read_by!(VisitPlan, "visit_plan", "visit plans of connection");
+    read_by!(
+        VisitForecast,
+        "visit_forecast",
+        "visit forecasts of connection"
+    );
+    read_by!(Solution, "solution", "solutions of connection");
+    Ok(out)
+}
+
+/// How many things read through each of these connections. One that nothing
+/// reads through isn't among them.
+pub async fn counts(db: &AsyncPgDb, ids: &[&str]) -> Result<HashMap<String, usize>, Error> {
+    let mut out: HashMap<String, usize> = HashMap::new();
+    if ids.is_empty() {
+        return Ok(out);
     }
-    for r in tables::VisitPlan::query()
-        .filter(tables::VisitPlan::CONNECTION_ID.eq(id.to_owned()))
-        .order_by(tables::VisitPlan::NAME.asc())
-        .limit(1000)
-        .all_async(db)
-        .await
-        .map_err(db_err("visit plans of connection"))?
-    {
-        out.push(Use {
-            kind: "visit_plan",
-            id: r.id,
-            name: r.name,
-        });
+    macro_rules! count {
+        ($t:ident, $what:literal) => {{
+            type T = tables::$t;
+            let found = T::query()
+                .filter(T::CONNECTION_ID.is_in(ids.iter().copied()))
+                .count_by_async(db, T::CONNECTION_ID)
+                .await
+                .map_err(db_err($what))?;
+            for (id, n) in found {
+                *out.entry(id).or_default() += usize::try_from(n).unwrap_or(0);
+            }
+        }};
     }
-    for r in tables::VisitForecast::query()
-        .filter(tables::VisitForecast::CONNECTION_ID.eq(id.to_owned()))
-        .order_by(tables::VisitForecast::NAME.asc())
-        .limit(1000)
-        .all_async(db)
-        .await
-        .map_err(db_err("visit forecasts of connection"))?
-    {
-        out.push(Use {
-            kind: "visit_forecast",
-            id: r.id,
-            name: r.name,
-        });
-    }
-    for r in tables::Solution::query()
-        .filter(tables::Solution::CONNECTION_ID.eq(id.to_owned()))
-        .order_by(tables::Solution::NAME.asc())
-        .limit(1000)
-        .all_async(db)
-        .await
-        .map_err(db_err("solutions of connection"))?
-    {
-        out.push(Use {
-            kind: "solution",
-            id: r.id,
-            name: r.name,
-        });
-    }
+    count!(Dataset, "datasets of connections");
+    count!(Scoring, "scorings of connections");
+    count!(VisitPlan, "visit plans of connections");
+    count!(VisitForecast, "visit forecasts of connections");
+    count!(Solution, "solutions of connections");
     Ok(out)
 }
 
@@ -294,83 +282,54 @@ pub async fn update(db: &AsyncPgDb, box_: &SecretBox, c: &Connection) -> Result<
         Err(e) => return Err(internal("update connection", e)),
     }
     let (_, dsn) = source(&c.kind, &c.settings, &c.secret);
-    let id = c.id.clone();
-    for r in tables::Dataset::query()
-        .filter(tables::Dataset::CONNECTION_ID.eq(id.clone()))
-        .all_async(&tx)
-        .await
-        .map_err(db_err("datasets of connection"))?
-    {
-        tables::Dataset::query()
-            .filter(tables::Dataset::ID.eq(r.id.clone()))
-            .update_async(
-                &tx,
-                vec![tables::Dataset::DSN.set(seal(&dsn, format!("datasets.dsn:{}", r.id))?)],
-            )
-            .await
-            .map_err(db_err("rewrite dataset connection"))?;
+    macro_rules! seal_in {
+        ($t:ident, $table:literal, $found:literal, $what:literal) => {{
+            type T = tables::$t;
+            let ids = T::query()
+                .filter(T::CONNECTION_ID.eq(c.id.clone()))
+                .pluck_async(&tx, T::ID)
+                .await
+                .map_err(db_err($found))?;
+            for id in ids {
+                let sealed = seal(&dsn, format!(concat!($table, ".dsn:{}"), id))?;
+                T::query()
+                    .filter(T::ID.eq(id))
+                    .update_async(&tx, vec![T::DSN.set(sealed)])
+                    .await
+                    .map_err(db_err($what))?;
+            }
+        }};
     }
-    for r in tables::Scoring::query()
-        .filter(tables::Scoring::CONNECTION_ID.eq(id.clone()))
-        .all_async(&tx)
-        .await
-        .map_err(db_err("scorings of connection"))?
-    {
-        tables::Scoring::query()
-            .filter(tables::Scoring::ID.eq(r.id.clone()))
-            .update_async(
-                &tx,
-                vec![tables::Scoring::DSN.set(seal(&dsn, format!("scorings.dsn:{}", r.id))?)],
-            )
-            .await
-            .map_err(db_err("rewrite scoring connection"))?;
-    }
-    for r in tables::VisitPlan::query()
-        .filter(tables::VisitPlan::CONNECTION_ID.eq(id.clone()))
-        .all_async(&tx)
-        .await
-        .map_err(db_err("visit plans of connection"))?
-    {
-        tables::VisitPlan::query()
-            .filter(tables::VisitPlan::ID.eq(r.id.clone()))
-            .update_async(
-                &tx,
-                vec![tables::VisitPlan::DSN.set(seal(&dsn, format!("visit_plans.dsn:{}", r.id))?)],
-            )
-            .await
-            .map_err(db_err("rewrite visit plan connection"))?;
-    }
-    for r in tables::VisitForecast::query()
-        .filter(tables::VisitForecast::CONNECTION_ID.eq(id.clone()))
-        .all_async(&tx)
-        .await
-        .map_err(db_err("visit forecasts of connection"))?
-    {
-        tables::VisitForecast::query()
-            .filter(tables::VisitForecast::ID.eq(r.id.clone()))
-            .update_async(
-                &tx,
-                vec![tables::VisitForecast::DSN
-                    .set(seal(&dsn, format!("visit_forecasts.dsn:{}", r.id))?)],
-            )
-            .await
-            .map_err(db_err("rewrite forecast connection"))?;
-    }
-    for r in tables::Solution::query()
-        .filter(tables::Solution::CONNECTION_ID.eq(id.clone()))
-        .all_async(&tx)
-        .await
-        .map_err(db_err("solutions of connection"))?
-    {
-        tables::Solution::query()
-            .filter(tables::Solution::ID.eq(r.id.clone()))
-            .update_async(
-                &tx,
-                vec![tables::Solution::DSN.set(seal(&dsn, format!("solutions.dsn:{}", r.id))?)],
-            )
-            .await
-            .map_err(db_err("rewrite solution connection"))?;
-    }
+    seal_in!(
+        Dataset,
+        "datasets",
+        "datasets of connection",
+        "rewrite dataset connection"
+    );
+    seal_in!(
+        Scoring,
+        "scorings",
+        "scorings of connection",
+        "rewrite scoring connection"
+    );
+    seal_in!(
+        VisitPlan,
+        "visit_plans",
+        "visit plans of connection",
+        "rewrite visit plan connection"
+    );
+    seal_in!(
+        VisitForecast,
+        "visit_forecasts",
+        "visit forecasts of connection",
+        "rewrite forecast connection"
+    );
+    seal_in!(
+        Solution,
+        "solutions",
+        "solutions of connection",
+        "rewrite solution connection"
+    );
     tx.commit().await.map_err(db_err("commit"))?;
     match get(db, box_, &c.id).await? {
         Some(c) => Ok(Write::Done(Box::new(c))),

@@ -9,16 +9,20 @@
 //! out, a column's empty cells filled in or the column left out; and the rows
 //! behind something a profile found.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Map, Value};
 
 use crate::csv;
+use crate::grid::{Grid, Span};
+use crate::keys::{Key, Keys};
 use crate::plain;
 use crate::schema::{go_float, go_lower};
+use crate::table::MAX_TABLE_BYTES;
 use crate::text::go_quote;
 
-/// Go's `cleanup.ErrBad` text, which every error here starts with.
+/// Go's `cleanup.ErrBad` text, which every error about a fix starts with.
 pub const ERR_BAD: &str = "cleanup: bad fix";
 
 /// One fix a person picked.
@@ -140,44 +144,71 @@ pub fn check(fixes: &[Fix], header: &[String], answer: &str) -> Result<(), Strin
     Ok(())
 }
 
+/// The largest table fixes may make. Filling in empty cells makes one larger,
+/// and a long text in a million of them would make it endless.
+const MAX_FIXED_BYTES: usize = 2 * MAX_TABLE_BYTES;
+
+/// The most cells that filling in short rows may add to a table: 128 MB of
+/// them.
+const MORE_CELLS: usize = 16 << 20;
+
 /// The fixes made on the CSV b, in order, and the fixes with what each
 /// changed. No fixes, or a table that can't be read, gives b back as it is.
-pub fn apply(b: &[u8], fixes: &[Fix]) -> (Vec<u8>, Vec<Fix>) {
+/// The error says that the fixes would make the table too large.
+///
+/// It holds the table as a [`Grid`], its text and eight bytes for each cell,
+/// and what it makes of it, at most [`MAX_FIXED_BYTES`].
+pub fn apply(b: &[u8], fixes: &[Fix]) -> Result<(Vec<u8>, Vec<Fix>), String> {
     let mut out = fixes.to_vec();
     if fixes.is_empty() {
-        return (b.to_vec(), out);
+        return Ok((b.to_vec(), out));
     }
     let mut r = csv::Reader::new(b);
     r.lazy_quotes = true;
-    let Ok(mut recs) = r.read_all() else {
-        return (b.to_vec(), out);
+    let Some(mut t) = Grid::read(r).ok().filter(|t| !t.is_empty()) else {
+        return Ok((b.to_vec(), out));
     };
-    if recs.is_empty() {
-        return (b.to_vec(), out);
-    }
-    let mut rows = recs.split_off(1);
-    let mut header = recs.into_iter().next().unwrap_or_default();
+    let most = t.cells() + MORE_CELLS;
     for f in &mut out {
-        f.changed = 0;
-        let col = header.iter().position(|h| *h == f.column);
-        match (f.kind.as_str(), col) {
-            ("duplicates", _) => f.changed = dedupe(&mut rows),
-            ("spellings", Some(col)) => f.changed = spellings(&mut rows, col),
-            ("code", Some(col)) => f.changed = codes(&mut rows, col, &f.values),
-            ("fill", Some(col)) => f.changed = fill(&mut rows, col),
+        let col = t.row(HEADER).position(|h| h == f.column);
+        f.changed = match (f.kind.as_str(), col) {
+            ("duplicates", _) => dedupe(&mut t),
+            ("spellings", Some(col)) => spellings(&mut t, col),
+            ("code", Some(col)) => codes(&mut t, col, &f.values),
+            ("fill", Some(col)) => fill(&mut t, col, most).ok_or_else(too_large)?,
             ("drop", Some(col)) => {
-                header.remove(col);
-                for row in &mut rows {
-                    if col < row.len() {
-                        row.remove(col);
-                    }
-                }
-                f.changed = count(rows.len());
+                t.drop_column(col);
+                count(rows_of(&t).len())
             }
-            _ => {}
-        }
+            _ => 0,
+        };
     }
-    (csv::write_all(&header, &rows).into_bytes(), out)
+    let mut csv = String::with_capacity(b.len() + b.len() / 16);
+    for row in 0..t.len() {
+        for (n, v) in t.row(row).enumerate() {
+            csv::write_cell(&mut csv, n, v);
+            if csv.len() > MAX_FIXED_BYTES {
+                return Err(too_large());
+            }
+        }
+        csv.push('\n');
+    }
+    Ok((csv.into_bytes(), out))
+}
+
+/// Why a table can't have its fixes. It is about what comes of them and not
+/// about one of them, and is said of rows read again too, so it has no
+/// [`ERR_BAD`] before it.
+fn too_large() -> String {
+    "filling in the empty cells would make the table too large. Leave out a column instead, or fill in fewer".to_owned()
+}
+
+/// The row of a [`Grid`] read from a CSV that names its columns.
+const HEADER: usize = 0;
+
+/// The rows after the header.
+fn rows_of(t: &Grid) -> std::ops::Range<usize> {
+    HEADER + 1..t.len()
 }
 
 fn count(n: usize) -> i64 {
@@ -199,76 +230,78 @@ pub fn key(v: &str) -> String {
     go_lower(v).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Go's `strings.Join(row, "\x1f")`, which tells copies of a row.
-fn row_key(row: &[String]) -> String {
-    row.join("\u{1f}")
+/// Tells copies of a row, keeping the [`Key`] of each.
+#[derive(Default)]
+struct Copies {
+    keys: Keys,
+    seen: HashSet<Key>,
 }
 
-fn dedupe(rows: &mut Vec<Vec<String>>) -> i64 {
-    let mut seen = HashSet::with_capacity(rows.len());
-    let before = rows.len();
-    rows.retain(|row| seen.insert(row_key(row)));
-    count(before - rows.len())
-}
-
-/// The value that most often wins among counts, a tie going to the one
-/// that sorts first: Go's loops over a map with that rule.
-fn most<'a>(counts: &HashMap<&'a str, usize>, v: &'a str, n: usize, best: Option<&'a str>) -> bool {
-    match best {
-        None => true,
-        Some(b) => {
-            let bn = counts.get(b).copied().unwrap_or(0);
-            n > bn || n == bn && v < b
-        }
+impl Copies {
+    /// Whether no row shown before is the same.
+    fn first<'a>(&mut self, row: impl Iterator<Item = &'a str>) -> bool {
+        self.seen.insert(self.keys.of(row))
     }
 }
 
-fn spellings(rows: &mut [Vec<String>], col: usize) -> i64 {
-    let mut counts: HashMap<&str, usize> = HashMap::new();
-    for row in rows.iter() {
-        let v = cell(row, col);
+fn dedupe(t: &mut Grid) -> i64 {
+    let mut copies = Copies::default();
+    let before = t.len();
+    t.retain(|t, row| row == HEADER || copies.first(t.row(row)));
+    count(before - t.len())
+}
+
+/// Whether a value that n cells have wins over the best one so far: the one
+/// that more have, a tie going to the one that sorts first. That is Go's loops
+/// over a map with that rule.
+fn wins(v: &str, n: usize, best: Option<(&str, usize)>) -> bool {
+    best.is_none_or(|(b, bn)| n > bn || n == bn && v < b)
+}
+
+fn spellings(t: &mut Grid, col: usize) -> i64 {
+    // How many cells have each value, and where its text is.
+    let mut counts: HashMap<&str, (usize, Span)> = HashMap::new();
+    for row in rows_of(t) {
+        let at = t.at(row, col);
+        let v = t.text(at);
         if filled(v) {
-            *counts.entry(v).or_default() += 1;
+            counts.entry(v).or_insert((0, at)).0 += 1;
         }
     }
-    let mut best: HashMap<String, &str> = HashMap::new();
-    for (&v, &n) in &counts {
+    let mut best: HashMap<String, (usize, Span)> = HashMap::new();
+    for (v, &(n, at)) in &counts {
         let k = key(v);
-        let b = best.get(&k).copied();
-        if most(&counts, v, n, b) {
-            best.insert(k, v);
+        let b = best.get(&k).map(|&(n, at)| (t.text(at), n));
+        if wins(v, n, b) {
+            best.insert(k, (n, at));
         }
     }
-    let best: HashMap<String, String> = best.into_iter().map(|(k, v)| (k, v.to_owned())).collect();
-    let mut changed = 0;
-    for row in rows.iter_mut() {
-        let v = cell(row, col);
-        if !filled(v) {
-            continue;
-        }
-        let b = best.get(&key(v)).cloned().unwrap_or_default();
-        if b != v {
-            if let Some(c) = row.get_mut(col) {
-                *c = b;
-            }
-            changed += 1;
-        }
+    let to: HashMap<&str, Span> = counts
+        .keys()
+        .filter_map(|&v| {
+            let (_, at) = best.get(&key(v))?;
+            (t.text(*at) != v).then_some((v, *at))
+        })
+        .collect();
+    let changes: Vec<(usize, Span)> = rows_of(t)
+        .filter_map(|row| Some((row, *to.get(t.cell(row, col))?)))
+        .collect();
+    for &(row, to) in &changes {
+        t.put(row, col, to);
     }
-    changed
+    count(changes.len())
 }
 
 fn wanted(values: &[String]) -> Vec<f64> {
     values.iter().filter_map(|v| number(v)).collect()
 }
 
-fn codes(rows: &mut [Vec<String>], col: usize, values: &[String]) -> i64 {
+fn codes(t: &mut Grid, col: usize, values: &[String]) -> i64 {
     let want = wanted(values);
     let mut changed = 0;
-    for row in rows.iter_mut() {
-        if number(cell(row, col)).is_some_and(|x| want.contains(&x)) {
-            if let Some(c) = row.get_mut(col) {
-                c.clear();
-            }
+    for row in rows_of(t) {
+        if number(t.cell(row, col)).is_some_and(|x| want.contains(&x)) {
+            t.put(row, col, Span::default());
             changed += 1;
         }
     }
@@ -299,12 +332,14 @@ pub fn format_f(x: f64) -> String {
     }
 }
 
-fn fill(rows: &mut [Vec<String>], col: usize) -> i64 {
+/// Fills in the empty cells of a column. None when that would take the table
+/// past `most` cells, for rows too short to have one get those before it too.
+fn fill(t: &mut Grid, col: usize, most: usize) -> Option<i64> {
     let mut nums = Vec::new();
     let mut counts: HashMap<&str, usize> = HashMap::new();
     let mut numbers = true;
-    for row in rows.iter() {
-        let v = cell(row, col).trim();
+    for row in rows_of(t) {
+        let v = t.cell(row, col).trim();
         if v.is_empty() {
             continue;
         }
@@ -315,7 +350,7 @@ fn fill(rows: &mut [Vec<String>], col: usize) -> i64 {
         }
     }
     if counts.is_empty() {
-        return 0;
+        return Some(0);
     }
     let usual = if numbers {
         nums.sort_by(go_cmp);
@@ -327,28 +362,26 @@ fn fill(rows: &mut [Vec<String>], col: usize) -> i64 {
         };
         format_f(m)
     } else {
-        let mut usual: Option<&str> = None;
+        let mut usual: Option<(&str, usize)> = None;
         for (&v, &n) in &counts {
-            if most(&counts, v, n, usual) {
-                usual = Some(v);
+            if wins(v, n, usual) {
+                usual = Some((v, n));
             }
         }
-        usual.unwrap_or_default().to_owned()
+        usual.map_or("", |(v, _)| v).to_owned()
     };
+    drop((counts, nums));
+    let usual = t.add(&usual)?;
     let mut changed = 0;
-    for row in rows.iter_mut() {
-        if filled(cell(row, col)) {
+    for row in rows_of(t) {
+        if filled(t.cell(row, col)) {
             continue;
         }
-        while row.len() <= col {
-            row.push(String::new());
-        }
-        if let Some(c) = row.get_mut(col) {
-            c.clone_from(&usual);
-        }
+        t.widen(row, col + 1, most)?;
+        t.put(row, col, usual);
         changed += 1;
     }
-    changed
+    Some(changed)
 }
 
 /// What a profile found, whose rows people want to see.
@@ -366,78 +399,98 @@ pub fn matchable(kind: &str) -> bool {
     )
 }
 
-/// The rows of a table that m picks, in order. A date after today (as
-/// "2006-01-02") is in the future.
-pub fn rows(
-    header: &[String],
-    rows: &[Vec<String>],
-    m: &Match,
-    today: &str,
-) -> Result<Vec<Vec<String>>, String> {
-    if !matchable(&m.kind) {
-        return Err(bad(&format!(
-            "mimir can't pick the rows for {}",
-            go_quote(&m.kind)
-        )));
+/// Picks the rows of a table that a [`Match`] is about, shown to it one at a
+/// time, so nobody has to hold them all.
+pub struct Picker {
+    col: usize,
+    by: By,
+}
+
+/// What a row is picked for.
+enum By {
+    /// It is the same as one before it.
+    Copies(Copies),
+    /// It has no value in the column.
+    Empty,
+    /// It has one of these numbers there.
+    Codes(Vec<f64>),
+    /// Its value there is written in more than one way: the first way each
+    /// was, None once there is another.
+    Variants(HashMap<String, Option<String>>),
+    /// Its date there is after this one.
+    Future(String),
+}
+
+impl Picker {
+    /// A date after today (as "2006-01-02") is in the future.
+    pub fn new(header: &[String], m: &Match, today: &str) -> Result<Picker, String> {
+        if !matchable(&m.kind) {
+            return Err(bad(&format!(
+                "mimir can't pick the rows for {}",
+                go_quote(&m.kind)
+            )));
+        }
+        let mut col = 0;
+        if m.kind != "duplicates" {
+            col = header
+                .iter()
+                .position(|h| *h == m.column)
+                .ok_or_else(|| bad(&format!("there's no {} column", go_quote(&m.column))))?;
+        }
+        let by = match m.kind.as_str() {
+            "duplicates" => By::Copies(Copies::default()),
+            "empty" => By::Empty,
+            "code" => By::Codes(wanted(&m.values)),
+            "variants" => By::Variants(HashMap::new()),
+            _ => By::Future(today.to_owned()),
+        };
+        Ok(Picker { col, by })
     }
-    let mut col = 0;
-    if m.kind != "duplicates" {
-        col = header
-            .iter()
-            .position(|h| *h == m.column)
-            .ok_or_else(|| bad(&format!("there's no {} column", go_quote(&m.column))))?;
+
+    /// Whether every row has to be [seen](Picker::see) before the first can be
+    /// picked.
+    pub fn looks_first(&self) -> bool {
+        matches!(self.by, By::Variants(_))
     }
-    let mut out = Vec::new();
-    match m.kind.as_str() {
-        "duplicates" => {
-            let mut seen = HashSet::with_capacity(rows.len());
-            for row in rows {
-                if !seen.insert(row_key(row)) {
-                    out.push(row.clone());
+
+    /// Looks at a row before any is picked. It keeps each different value of
+    /// the column once.
+    pub fn see(&mut self, row: &[String]) {
+        let By::Variants(ways) = &mut self.by else {
+            return;
+        };
+        let v = cell(row, self.col);
+        if !filled(v) {
+            return;
+        }
+        match ways.entry(key(v)) {
+            Entry::Vacant(way) => {
+                way.insert(Some(v.to_owned()));
+            }
+            Entry::Occupied(mut way) => {
+                if way.get().as_deref().is_some_and(|w| w != v) {
+                    way.insert(None);
                 }
             }
         }
-        "empty" => out.extend(rows.iter().filter(|r| plain::empty(cell(r, col))).cloned()),
-        "code" => {
-            let want = wanted(&m.values);
-            out.extend(
-                rows.iter()
-                    .filter(|r| number(cell(r, col)).is_some_and(|x| want.contains(&x)))
-                    .cloned(),
-            );
-        }
-        "variants" => {
-            let mut ways: HashMap<String, HashSet<&str>> = HashMap::new();
-            for row in rows {
-                let v = cell(row, col);
-                if filled(v) {
-                    ways.entry(key(v)).or_default().insert(v);
-                }
+    }
+
+    /// Whether the next row, in the table's order, is one of them.
+    pub fn picks(&mut self, row: &[String]) -> bool {
+        let v = cell(row, self.col);
+        match &mut self.by {
+            By::Copies(copies) => !copies.first(row.iter().map(String::as_str)),
+            By::Empty => plain::empty(v),
+            By::Codes(want) => number(v).is_some_and(|x| want.contains(&x)),
+            By::Variants(ways) => filled(v) && ways.get(&key(v)).is_some_and(Option::is_none),
+            By::Future(today) => {
+                let v = v.trim().as_bytes();
+                v.len() >= 10
+                    && v.get(..10).is_some_and(|d| d > today.as_bytes())
+                    && v.get(4) == Some(&b'-')
             }
-            out.extend(
-                rows.iter()
-                    .filter(|r| {
-                        let v = cell(r, col);
-                        filled(v) && ways.get(&key(v)).is_some_and(|w| w.len() > 1)
-                    })
-                    .cloned(),
-            );
-        }
-        _ => {
-            let day = today.as_bytes();
-            out.extend(
-                rows.iter()
-                    .filter(|r| {
-                        let v = cell(r, col).trim().as_bytes();
-                        v.len() >= 10
-                            && v.get(..10).is_some_and(|d| d > day)
-                            && v.get(4) == Some(&b'-')
-                    })
-                    .cloned(),
-            );
         }
     }
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -481,7 +534,7 @@ mod tests {
             if got != c["Check"].as_str().unwrap() {
                 bad.push(format!("#{n}: check {got:?} want {:?}", c["Check"]));
             }
-            let (out, done) = apply(text.as_bytes(), &fs);
+            let (out, done) = apply(text.as_bytes(), &fs).unwrap();
             if hash(&out) != c["OutHash"].as_str().unwrap() {
                 bad.push(format!(
                     "#{n}: out {:?}\n   want {:?}",
@@ -495,6 +548,52 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+    }
+
+    /// The usual value of a column may be as long as the file: put in every
+    /// empty cell, it would be gigabytes.
+    #[test]
+    fn filling_in_more_than_a_table_may_hold_is_refused() {
+        let fill = [Fix {
+            kind: "fill".into(),
+            column: "a".into(),
+            ..Fix::default()
+        }];
+        let long = "x".repeat(1 << 20);
+        let table = |empty: usize| format!("a,b\n{long},1\n{}", ",2\n".repeat(empty));
+        let (out, done) = apply(table(3).as_bytes(), &fill).unwrap();
+        assert_eq!((out.len() >> 20, done[0].changed), (4, 3));
+        let e = apply(table(150).as_bytes(), &fill).unwrap_err();
+        assert_eq!(e, too_large());
+    }
+
+    /// A row too short for the cell filled in gets those before it too.
+    #[test]
+    fn short_rows_get_only_so_many_cells() {
+        let table = || Grid::read(csv::Reader::new(b"a,b,c\n1,2,3\n4\n5\n")).unwrap();
+        let cells = table().cells();
+        assert_eq!(fill(&mut table(), 2, cells + 6), Some(2));
+        assert_eq!(fill(&mut table(), 2, cells + 5), None);
+    }
+
+    /// Every row that m picks of these.
+    fn rows(
+        header: &[String],
+        rows: &[Vec<String>],
+        m: &Match,
+        today: &str,
+    ) -> Result<Vec<Vec<String>>, String> {
+        let mut picker = Picker::new(header, m, today)?;
+        if picker.looks_first() {
+            rows.iter().for_each(|r| picker.see(r));
+        }
+        let picked = rows.iter().filter(|r| picker.picks(r));
+        Ok(picked.cloned().collect())
+    }
+
+    /// Go's `strings.Join(row, "\x1f")`.
+    fn row_key(row: &[String]) -> String {
+        row.join("\u{1f}")
     }
 
     fn sample_header(text: &str) -> Vec<String> {

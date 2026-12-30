@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use mimir_os::cpus;
+use mimir_os::{cpus, memory};
 
 use crate::event::{Bell, Stop};
 
@@ -238,29 +238,6 @@ pub(crate) fn field(text: &str, name: &str) -> Option<i64> {
     number.parse::<i64>().ok()?.checked_mul(1024)
 }
 
-fn machine_memory() -> i64 {
-    std::fs::read_to_string("/proc/meminfo")
-        .ok()
-        .and_then(|text| field(&text, "MemTotal"))
-        .unwrap_or(0)
-}
-
-/// The memory limit of this process's container, or 0 without one.
-fn container_limit() -> i64 {
-    let files = ["memory.max", "memory/memory.limit_in_bytes"];
-    let said = files
-        .iter()
-        .find_map(|f| std::fs::read_to_string(format!("/sys/fs/cgroup/{f}")).ok());
-    // Version 1 says "no limit" with a number near the largest one, and
-    // version 2 with "max", which is no number.
-    let limit: i64 = said.and_then(|s| s.trim().parse().ok()).unwrap_or(0);
-    let machine = machine_memory();
-    if limit <= 0 || (machine > 0 && limit >= machine) {
-        return 0;
-    }
-    limit
-}
-
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
 fn share_of(bytes: i64, share: f64) -> i64 {
     (bytes as f64 * share) as i64
@@ -274,7 +251,7 @@ pub fn detect() -> (i64, &'static str) {
     if let Ok(limit @ 1..) = parse(&set) {
         return (limit, "$GOMEMLIMIT");
     }
-    match (container_limit(), machine_memory()) {
+    match (memory::limit(), memory::machine()) {
         (c @ 1.., _) => (share_of(c, SHARE), "container limit"),
         (_, m @ 1..) => (share_of(m, SHARE), "machine memory"),
         _ => (0, ""),
@@ -316,10 +293,7 @@ pub fn parse(typed: &str) -> Result<i64, String> {
                 ))
             }
         };
-        let total = match container_limit() {
-            0 => machine_memory(),
-            limit => limit,
-        };
+        let total = memory::total();
         if total <= 0 {
             return Err(format!("memory limit {s:?}: this machine's memory can't be read; give it in bytes, such as 4GiB"));
         }

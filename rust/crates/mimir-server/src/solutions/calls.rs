@@ -8,7 +8,7 @@
 //! `CancelSolution`, `StartSolutionRun` and `AnswerSolution`. They ask models
 //! or need the runner in this process, so they are served only where it runs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -36,6 +36,7 @@ use crate::asking::Stopping;
 use crate::auth::{failed_precondition, rate_limited, Principal};
 use crate::background::Queue;
 use crate::benchmarks::store::now;
+use crate::connections::fetch::MAX_COLUMNS;
 use crate::files;
 use crate::rows::Held;
 use crate::scorings::models::{caller, endpoint, invalid};
@@ -126,6 +127,15 @@ fn list_files(data: &str, id: &str, steps: &Value, sent: AllSent) -> queue::File
     sent.into_iter()
         .filter_map(|(key, s)| Some((store::list_path(data, id, names.get(&key)?), s.csv)))
         .collect()
+}
+
+/// The rows, and those to keep with the solution: a file sent with it.
+async fn kept_too(rows: Vec<u8>, from: &Origin) -> (Vec<u8>, Option<Vec<u8>>) {
+    if !matches!(from, Origin::Upload) {
+        return (rows, None);
+    }
+    let (rows, kept) = files::twice(rows).await;
+    (rows, Some(kept))
 }
 
 fn rows_proto(rows: Vec<Row>) -> Vec<pb::Row> {
@@ -245,9 +255,8 @@ impl Solved {
         if empty(&made.steps) {
             return Err(invalid(NOTHING));
         }
-        let upload = matches!(got.from, Origin::Upload).then(|| got.rows.clone());
-        s.check_plan(p, got.rows, &made.steps, &made.sent, "")
-            .await?;
+        let (rows, upload) = kept_too(got.rows, &got.from).await;
+        s.check_plan(p, rows, &made.steps, &made.sent, "").await?;
         let asked = super::steps::arr(&made.steps, "questions").len();
         let id = new_id();
         let mut kept = list_files(&s.data, &id, &made.steps, made.sent);
@@ -321,7 +330,7 @@ impl Solved {
         if empty(&made.steps) {
             return Err(invalid(NOTHING));
         }
-        let upload = matches!(from, Origin::Upload).then(|| rows.clone());
+        let (rows, upload) = kept_too(rows, &from).await;
         s.check_plan(p, rows, &made.steps, &made.sent, &id).await?;
         let lists = list_files(&s.data, &id, &made.steps, made.sent);
         sol.row.steps = made.steps;
@@ -412,9 +421,9 @@ impl Solved {
             ));
         }
         let rows = list_file(file).await?;
-        let none = AllSent::new();
+        let (rows, checked) = files::twice(rows).await;
         self.solutions
-            .check_plan(p, rows.clone(), sol.steps(), &none, &sol.row.id)
+            .check_plan(p, checked, sol.steps(), &AllSent::new(), &sol.row.id)
             .await?;
         Ok(rows)
     }
@@ -463,7 +472,7 @@ impl Solved {
             )));
         }
         let s = &self.solutions;
-        let header = header_of(&rows);
+        let (header, list) = table_of(rows).await?;
         let mut src = Source::new(sol.team());
         let steps = Steps::of(sol.steps());
         let plan = s
@@ -472,11 +481,6 @@ impl Solved {
             .map_err(|why| before(&why))?;
         plan.prepare().await;
         let (plan, picks) = plan.for_rows();
-        let cell = |r: &HashMap<String, String>, h: &String| r.get(h).cloned().unwrap_or_default();
-        let list: Vec<Row> = rows
-            .iter()
-            .map(|r| header.iter().map(|h| cell(r, h)).collect())
-            .collect();
         let stopping = stopping();
         let by = Asking {
             db,
@@ -518,19 +522,47 @@ impl Solved {
     }
 }
 
-/// Every column rows send, in the order first seen; one row's by name.
-fn header_of(rows: &[HashMap<String, String>]) -> Vec<String> {
-    let mut header: Vec<String> = Vec::new();
-    for r in rows {
-        let mut keys: Vec<&str> = r.keys().map(|k| k.trim()).collect();
-        keys.sort_unstable();
-        for k in keys {
-            if !k.is_empty() && !header.iter().any(|h| h == k) {
-                header.push(k.to_owned());
-            }
+/// Rows as a table, its columns first. Away from the core when they send much:
+/// a row may have any number of cells, but a table only so many columns.
+async fn table_of(mut rows: Vec<HashMap<String, String>>) -> Result<(Vec<String>, Vec<Row>)> {
+    // About as much work as reading this many bytes.
+    let size = rows.iter().map(HashMap::len).sum::<usize>();
+    let made = files::work(size.saturating_mul(32), move || {
+        let header = header_of(&rows);
+        if header.len() > MAX_COLUMNS {
+            return None;
         }
+        let row = |r: &mut HashMap<String, String>| -> Row {
+            let cell = |h: &String| r.get_mut(h).map(std::mem::take);
+            header
+                .iter()
+                .map(cell)
+                .map(Option::unwrap_or_default)
+                .collect()
+        };
+        let list = rows.iter_mut().map(row).collect();
+        Some((header, list))
+    });
+    made.await.ok_or_else(|| {
+        invalid(format!(
+            "These rows have more than {MAX_COLUMNS} different columns. Send only the ones the solution needs."
+        ))
+    })
+}
+
+/// Every column rows send, in the order first seen; one row's by name. It
+/// ends with the first past [`MAX_COLUMNS`].
+fn header_of(rows: &[HashMap<String, String>]) -> Vec<String> {
+    let mut header: Vec<&str> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for r in rows {
+        let names = r.keys().map(|k| k.trim()).filter(|k| !k.is_empty());
+        let room = (MAX_COLUMNS + 1).saturating_sub(header.len());
+        let mut new: Vec<&str> = names.filter(|k| seen.insert(k)).take(room).collect();
+        new.sort_unstable();
+        header.append(&mut new);
     }
-    header
+    header.into_iter().map(str::to_owned).collect()
 }
 
 /// The rows a try asks about: a list's first, or, for a timeline, those of
@@ -562,6 +594,7 @@ async fn rows_to_try(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -573,5 +606,40 @@ mod tests {
         };
         let rows = [row(&["b", " a ", ""]), row(&["c", "a"])];
         assert_eq!(header_of(&rows), ["a", "b", "c"]);
+    }
+
+    /// Rows with these cells, each column's value its name again.
+    fn sent(rows: &[std::ops::Range<usize>]) -> Vec<HashMap<String, String>> {
+        let cell = |i| (format!("c{i:05}"), format!("c{i:05}"));
+        let row = |cells: &std::ops::Range<usize>| cells.clone().map(cell).collect();
+        rows.iter().map(row).collect()
+    }
+
+    #[test]
+    fn rows_have_as_many_columns_as_a_table_and_no_more() {
+        kinetio::block_on(async {
+            // The second row has two of the first's, and one it hasn't.
+            let rows = sent(&[0..MAX_COLUMNS - 1, MAX_COLUMNS - 3..MAX_COLUMNS]);
+            let (header, list) = table_of(rows).await.unwrap();
+            assert_eq!(header.len(), MAX_COLUMNS);
+            assert!(header.is_sorted());
+            assert_eq!(list[0][..MAX_COLUMNS - 1], header[..MAX_COLUMNS - 1]);
+            assert_eq!(list[0][MAX_COLUMNS - 1], "");
+            assert_eq!(
+                list[1][MAX_COLUMNS - 4..],
+                ["", "c00998", "c00999", "c01000"]
+            );
+
+            // However many more there are, nobody goes through them all.
+            for rows in [[0..20_000, 0..1], [0..MAX_COLUMNS, 5..MAX_COLUMNS + 1]] {
+                let rows = sent(&rows);
+                assert_eq!(header_of(&rows).len(), MAX_COLUMNS + 1);
+                let why = table_of(rows).await.unwrap_err();
+                assert_eq!(
+                    why.message,
+                    "These rows have more than 1001 different columns. Send only the ones the solution needs."
+                );
+            }
+        });
     }
 }

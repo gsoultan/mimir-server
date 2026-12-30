@@ -13,8 +13,6 @@ mimir-data.workspace = true
 mimir-os.workspace = true
 ferrostat.workspace = true
 mim.workspace = true
-# The pool ferrostat computes on, to share it between answers.
-looma = "0.4"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 # Unpacking the ZIP of a Hugging Face model folder.
 flate2 = "1"
@@ -23,5 +21,11 @@ flate2 = "1"
 base64.workspace = true
 serde = { version = "1", features = ["derive"] }
 
-[lints]
-workspace = true
+# As the workspace has them, but for the one line that maps a model's file.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

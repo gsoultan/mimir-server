@@ -9,6 +9,7 @@
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
 mod clouds;
+mod lost;
 mod modal;
 
 use std::cell::RefCell;
@@ -86,6 +87,8 @@ struct Queue {
     /// How many machines are wanted.
     wants: usize,
     online: bool,
+    /// The workers that were let go, and after how many hours.
+    left: Vec<(String, Option<Duration>)>,
 }
 
 impl Console for RefCell<Queue> {
@@ -95,6 +98,10 @@ impl Console for RefCell<Queue> {
 
     fn online(&self, _: &str) -> bool {
         self.borrow().online
+    }
+
+    fn leaving(&self, worker_id: &str, hours: Option<Duration>) {
+        self.borrow_mut().left.push((worker_id.to_owned(), hours));
     }
 }
 
@@ -152,7 +159,11 @@ impl Bench {
     }
 
     fn set(&self, wants: usize, online: bool) {
-        self.queue.replace(Queue { wants, online });
+        self.queue.replace(Queue {
+            wants,
+            online,
+            ..Queue::default()
+        });
     }
 
     fn starts(&self) -> usize {
@@ -295,8 +306,8 @@ async fn a_machine_that_stays_is_removed() {
         .starts_with("the machine stopped before it joined; "));
 }
 
-/// A run split between several workers starts a machine for each, up to the
-/// most a person allowed.
+/// Runs placed on several machines start each of them, up to the most a
+/// person allowed.
 #[kinetio::test]
 async fn several_machines_join_as_workers_of_their_own() {
     let slot = |id: &str| Slot {
@@ -360,7 +371,7 @@ async fn the_loop_wakes_and_stops() {
     let done = kinetio::spawn(async move {
         let queue = RefCell::new(Queue {
             wants: 1,
-            online: false,
+            ..Queue::default()
         });
         looped.run(cloud, queue, &told).await;
     });
@@ -442,9 +453,22 @@ fn configs_are_read() {
             Err(why) => assert_eq!(expected["error"], *why, "{stored}"),
             Ok(m) => {
                 assert_eq!(expected["machine"], shown(m), "{stored}");
+                // Go's gave up at the first failure, for the provider to
+                // start it again, ran the worker for as long as it liked,
+                // and then only waited.
+                let container = m.container_script("leave");
+                let (ready, rest) = container.split_once("\n)\nfor try in ").unwrap();
+                let (_, worker) = rest.split_once('\n').unwrap();
+                let ends = format!("[ $failed = 0 ] && timeout -k 60 {} ", m.timeout.as_secs());
+                let worker = worker.strip_prefix(&ends).unwrap();
+                let container = format!(
+                    "{}\nset +e\n{}",
+                    ready.strip_prefix("ready() (\n").unwrap(),
+                    worker.replacen("\nleave\n", "\n", 1)
+                );
                 for (name, script) in [
                     ("script", m.script()),
-                    ("container", m.container_script()),
+                    ("container", container),
                     ("vm", m.vm_script()),
                 ] {
                     if let Some(go) = expected[name].as_str() {

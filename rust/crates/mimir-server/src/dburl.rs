@@ -8,6 +8,10 @@
 //! and any setting of the database's sessions, which dbio refuses to read in a
 //! URL: the first become a [`PoolConfig`], the second go in the `options` a
 //! connection starts with.
+//!
+//! What bounds the connections of a server: the cores that answer calls
+//! share what the URL allows ([`Target::per_core`]), and each thread that
+//! works beside them holds [`PER_POOL_LEAST`] at most.
 
 use std::time::Duration;
 
@@ -16,17 +20,30 @@ use dbio_postgres::PoolConfig;
 use crate::flags::parse_duration;
 use crate::gourl::{self, Url};
 
-/// The most connections a server holds open, when the URL names no other
-/// number. The cores share it out.
+/// The most connections the calls of a server hold open, when the URL names
+/// no other number. The cores share it out.
 const MAX_CONNS: usize = 16;
 
-/// The fewest connections a core gets, so a call holding one can still get
-/// another.
-const PER_CORE_LEAST: usize = 2;
+/// The most a URL can ask for: PostgreSQL slows down long before, and a
+/// pool sets room aside for all it may hold.
+const MAX_CONNS_ASKED: usize = 10_000;
+
+/// The fewest connections a pool may hold, so that whoever holds one can
+/// still get another.
+const PER_POOL_LEAST: usize = 2;
 
 const MAX_LIFETIME: Duration = Duration::from_secs(60 * 60);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const CONNECT_TIMEOUT_SECS: &str = "10";
+
+/// How long a database that was asked something may stay silent. A
+/// connection cut off without a word, as when its machine goes, would
+/// otherwise be waited on for good.
+const IO_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The least a URL may set for it.
+const IO_TIMEOUT_LEAST: Duration = Duration::from_secs(1);
+
 const APPLICATION: &str = "mimir-server";
 
 /// The settings dbio's driver reads in a URL itself.
@@ -59,8 +76,11 @@ const DRIVER: [&str; 22] = [
 #[derive(Clone, Debug)]
 pub struct Target {
     pub url: String,
-    /// The pool's limits for the whole server.
+    /// The pool's limits for all cores that answer calls.
     pub pool: PoolConfig,
+    /// How long one read or write may take. The driver doesn't read it in
+    /// a URL, so whoever opens a connection says it.
+    pub io_timeout: Duration,
 }
 
 impl Target {
@@ -71,42 +91,51 @@ impl Target {
         if url.scheme != "postgres" && url.scheme != "postgresql" {
             return Err("not a PostgreSQL URL".to_owned());
         }
-        let mut pool = PoolConfig {
-            max_size: MAX_CONNS,
-            acquire_timeout: Duration::from_secs(30),
-            max_lifetime: Some(MAX_LIFETIME),
-            idle_timeout: Some(IDLE_TIMEOUT),
-        };
-        let query = settings(&url, &mut pool)?;
         let bare = raw.split('#').next().unwrap_or(raw);
         let bare = bare.split('?').next().unwrap_or(bare);
-        Ok(Target {
-            url: format!("{bare}?{query}"),
-            pool,
-        })
+        let mut to = Target {
+            url: String::new(),
+            pool: PoolConfig {
+                max_size: MAX_CONNS,
+                acquire_timeout: Duration::from_secs(30),
+                max_lifetime: Some(MAX_LIFETIME),
+                idle_timeout: Some(IDLE_TIMEOUT),
+            },
+            io_timeout: IO_TIMEOUT,
+        };
+        let query = settings(&url, &mut to)?;
+        to.url = format!("{bare}?{query}");
+        Ok(to)
     }
 
-    /// The pool's limits for one of `cores` cores.
+    /// The pool's limits for one of `cores` cores that answer calls. All of
+    /// them together stay within what the URL allows, unless that is less
+    /// than [`PER_POOL_LEAST`] for each.
     pub fn per_core(&self, cores: usize) -> PoolConfig {
+        self.pool_of(self.pool.max_size / cores.max(1))
+    }
+
+    /// The pool's limits for a thread that works beside them.
+    pub fn beside(&self) -> PoolConfig {
+        self.pool_of(PER_POOL_LEAST)
+    }
+
+    fn pool_of(&self, most: usize) -> PoolConfig {
         PoolConfig {
-            max_size: self
-                .pool
-                .max_size
-                .div_ceil(cores.max(1))
-                .max(PER_CORE_LEAST),
+            max_size: most.max(PER_POOL_LEAST),
             ..self.pool.clone()
         }
     }
 }
 
-/// The URL's query for the driver, with the pool's settings taken out of
-/// it into `pool`.
-fn settings(url: &Url, pool: &mut PoolConfig) -> Result<String, String> {
+/// The URL's query for the driver, with the settings that are ours to keep
+/// taken out of it into `to`.
+fn settings(url: &Url, to: &mut Target) -> Result<String, String> {
     let mut kept: Vec<(String, String)> = Vec::new();
     let mut options = String::new();
     for (key, value) in url.query() {
         if key.starts_with("pool_") {
-            pool_setting(pool, &key, &value)?;
+            pool_setting(to, &key, &value)?;
         } else if key == "options" {
             push_option(&mut options, &value);
         } else if DRIVER.contains(&key.as_str()) {
@@ -155,19 +184,23 @@ fn session(key: &str, value: &str) -> String {
         .replace(' ', "\\ ")
 }
 
-/// One of Go's `pool_*` settings.
-fn pool_setting(pool: &mut PoolConfig, key: &str, value: &str) -> Result<(), String> {
+/// One of Go's `pool_*` settings, or `pool_io_timeout`, which Go didn't
+/// have: it gave each call a deadline.
+fn pool_setting(to: &mut Target, key: &str, value: &str) -> Result<(), String> {
     let time = || parse_duration(value).ok_or_else(|| format!("{key}: not a time such as 5m"));
     match key {
         "pool_max_conns" => {
-            pool.max_size = value
-                .parse()
-                .ok()
-                .filter(|n| *n > 0)
-                .ok_or_else(|| format!("{key}: not a number of at least 1"))?;
+            let asked = value.parse().ok().filter(|n: &usize| *n > 0);
+            let asked = asked.ok_or_else(|| format!("{key}: not a number of at least 1"))?;
+            to.pool.max_size = asked.min(MAX_CONNS_ASKED);
         }
-        "pool_max_conn_lifetime" => pool.max_lifetime = Some(time()?),
-        "pool_max_conn_idle_time" => pool.idle_timeout = Some(time()?),
+        "pool_max_conn_lifetime" => to.pool.max_lifetime = Some(time()?),
+        "pool_max_conn_idle_time" => to.pool.idle_timeout = Some(time()?),
+        "pool_io_timeout" => {
+            to.io_timeout = Some(time()?)
+                .filter(|t| *t >= IO_TIMEOUT_LEAST)
+                .ok_or_else(|| format!("{key}: not a time of at least a second, such as 5m"))?;
+        }
         // A pool here opens connections as they are asked for and checks
         // them as they are lent, so these have nothing to set.
         "pool_min_conns"
@@ -258,6 +291,44 @@ mod tests {
         assert_eq!(t.per_core(4).max_size, 4);
         assert_eq!(t.per_core(64).max_size, 2);
         assert_eq!(t.per_core(0).max_size, 16);
+        assert_eq!(t.io_timeout, Duration::from_secs(120));
+    }
+
+    #[test]
+    fn the_cores_together_stay_within_the_limit() {
+        for asked in [4, 10, 16, 33] {
+            let t = target(&format!("postgres://db/m?pool_max_conns={asked}"));
+            for cores in 1..=asked / PER_POOL_LEAST {
+                let each = t.per_core(cores).max_size;
+                assert!(
+                    each * cores <= asked,
+                    "{cores} cores hold {each} of {asked}"
+                );
+                assert!((each + 1) * cores > asked, "{cores} cores hold only {each}");
+            }
+            // The threads beside them don't get more for it.
+            assert_eq!(t.beside().max_size, 2);
+        }
+        // Each keeps the two a call may need at once.
+        let few = target("postgres://db/m?pool_max_conns=1");
+        assert_eq!((few.per_core(2).max_size, few.beside().max_size), (2, 2));
+        let many = target("postgres://db/m?pool_max_conns=18446744073709551615");
+        assert_eq!(many.per_core(1).max_size, MAX_CONNS_ASKED);
+    }
+
+    #[test]
+    fn how_long_a_silent_database_is_waited_for_can_be_set() {
+        let t = target("postgres://db/m?pool_io_timeout=5m&connect_timeout=3");
+        assert_eq!(t.io_timeout, Duration::from_secs(300));
+        assert_eq!(
+            t.url,
+            "postgres://db/m?connect_timeout=3&application_name=mimir-server"
+        );
+        // None at all, or next to none, would hang or break every call.
+        for bad in ["0", "999ms", "-1s", "soon", ""] {
+            let why = Target::parse(&format!("postgres://db/m?pool_io_timeout={bad}"));
+            assert!(why.unwrap_err().starts_with("pool_io_timeout: not a time"));
+        }
     }
 
     #[test]

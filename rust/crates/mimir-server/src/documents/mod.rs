@@ -17,6 +17,7 @@ pub mod reader;
 mod search;
 pub mod service;
 pub mod store;
+mod tries;
 mod words;
 
 /// What all cores share of the documents.

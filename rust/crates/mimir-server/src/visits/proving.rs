@@ -9,6 +9,7 @@
 //! kept with the forecast until its models change or someone asks again.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -29,6 +30,7 @@ use super::service::{caller, jf, js, Visits};
 use super::teaching::cant;
 use super::{example, store};
 use crate::accounts::service::timestamp;
+use crate::asking;
 use crate::auth::internal;
 use crate::files;
 
@@ -52,8 +54,8 @@ type Proved = std::result::Result<(Check, Leans), String>;
 /// A model and how its answers are read.
 struct Asked<'a> {
     partners: &'a Partners,
-    db: &'a AsyncPgDb,
-    model: &'a tables::MlModel,
+    /// None when it can't be asked.
+    model: Option<Rc<asking::Ready>>,
     ranker: Ranker,
 }
 
@@ -72,7 +74,8 @@ impl Asked<'_> {
                 return out;
             }
             let end = out.len() + questions.len();
-            out.extend(self.partners.ask(self.db, &self.model.id, &questions).await);
+            let model = self.model.as_deref();
+            out.extend(self.partners.ask(model, &questions).await);
             out.resize(end, None);
         }
     }
@@ -330,14 +333,12 @@ async fn prove_ready(
     };
     let chance = Asked {
         partners,
-        db,
-        model: &ready.chance,
+        model: partners.model(db, &ready.chance.id).await?,
         ranker: chance,
     };
     let amount = Asked {
         partners,
-        db,
-        model: &ready.amount,
+        model: partners.model(db, &ready.amount.id).await?,
         ranker: amount,
     };
     let told = rows.clone();

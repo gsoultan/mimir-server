@@ -114,7 +114,8 @@ fn next_run(from: DateTime<Utc>, seconds: i64) -> Option<DateTime<Utc>> {
 }
 
 /// A new run as it is stored: waiting, with an id and a time of its own.
-fn row_of(j: Job, forecast_id: &str) -> Row {
+/// `forecast_id` is the visit forecast it teaches, "" for any other.
+pub fn row_of(j: Job, forecast_id: &str) -> Row {
     let created = now();
     let s = j.settings;
     Row {
@@ -169,8 +170,7 @@ fn row_of(j: Job, forecast_id: &str) -> Row {
     }
 }
 
-/// Puts a run in the queue. forecast_id is the visit forecast it teaches, ""
-/// for any other.
+/// Puts a run in the queue. See [`row_of`].
 pub async fn create(db: &AsyncPgDb, j: Job, forecast_id: &str) -> Result<Row> {
     let mut row = row_of(j, forecast_id);
     row.insert_async(db).await.map_err(failed("insert job"))?;
@@ -339,13 +339,44 @@ pub async fn set_check(db: &AsyncPgDb, id: &str, note: String, next: SystemTime)
     change(db, "set job check", id, sets).await
 }
 
-/// Queues the next pass of a run that keeps learning, and stops the old one,
-/// with id `from`, repeating.
-pub async fn hand_over(db: &AsyncPgDb, from: &str, next: Job) -> Result<Row> {
-    let row = create(db, next, "").await?;
-    let sets = vec![Row::REPEAT_SECONDS.set(0), Row::NEXT_RUN.set(None)];
-    change(db, "hand over job", from, sets).await?;
-    Ok(row)
+/// Queues `next`, the next pass of the run with id `from`, which stops
+/// repeating: both or neither, and once, however often this is asked for.
+/// `None` when that run is gone or doesn't keep learning any more.
+pub async fn hand_over(db: &AsyncPgDb, from: &str, mut next: Row) -> Result<Option<Row>> {
+    let failed = failed("hand over job");
+    let tx = db.begin().await.map_err(&failed)?;
+    let handed = async {
+        let stopped = Row::query()
+            .filter(Row::ID.eq(from.to_owned()))
+            .filter(Row::REPEAT_SECONDS.gt(0))
+            .update_async(
+                &tx,
+                vec![Row::REPEAT_SECONDS.set(0), Row::NEXT_RUN.set(None)],
+            )
+            .await?;
+        if stopped > 0 {
+            next.insert_async(&tx).await?;
+        }
+        Ok(stopped > 0)
+    };
+    match handed.await {
+        Ok(true) => {
+            tx.commit().await.map_err(&failed)?;
+            Ok(Some(next))
+        }
+        Ok(false) => {
+            tx.rollback().await.map_err(&failed)?;
+            // One asked for before is there, though the answer was lost.
+            match job(db, &next.id).await {
+                Err(Error::NotFound) => Ok(None),
+                there => there.map(Some),
+            }
+        }
+        Err(e) => {
+            let _ = tx.rollback().await;
+            Err(failed(e))
+        }
+    }
 }
 
 /// Puts a stopped or failed run back in the queue; false for any other.
@@ -367,11 +398,14 @@ pub async fn requeue(db: &AsyncPgDb, id: &str) -> Result<bool> {
     Ok(n > 0)
 }
 
-/// Puts the runs a server left running back in the queue.
-pub async fn reset_running(db: &AsyncPgDb) -> Result<()> {
-    let reset = Row::query()
-        .filter(Row::STATUS.eq(JobStatus::Running as i32))
-        .update_async(db, vec![Row::STATUS.set(JobStatus::Queued as i32)])
-        .await;
+/// Puts the runs marked running back in the queue, but not `but`, which do
+/// run.
+pub async fn reset_running(db: &AsyncPgDb, but: Vec<String>) -> Result<()> {
+    let mut left = Row::query().filter(Row::STATUS.eq(JobStatus::Running as i32));
+    if !but.is_empty() {
+        left = left.filter(Row::ID.not_in(but));
+    }
+    let queued = vec![Row::STATUS.set(JobStatus::Queued as i32)];
+    let reset = left.update_async(db, queued).await;
     reset.map(|_| ()).map_err(failed("reset running jobs"))
 }

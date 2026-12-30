@@ -100,8 +100,10 @@ fn perm(rng: &mut Rand, n: usize) -> Vec<usize> {
     p
 }
 
-/// None for a table of fewer than MIN_PICTURE_ROWS rows.
-pub fn pictures(tab: &Table) -> Option<pb::DataPictures> {
+/// None for a table of fewer than MIN_PICTURE_ROWS rows. b is the CSV it was
+/// read from. Only the numbers of the PICTURE_ROWS drawn are made, 80 MB of
+/// them at most.
+pub fn pictures(tab: &Table, b: &[u8]) -> Option<pb::DataPictures> {
     if tab.rows < MIN_PICTURE_ROWS {
         return None;
     }
@@ -116,7 +118,8 @@ pub fn pictures(tab: &Table) -> Option<pb::DataPictures> {
         rows: i64::try_from(rows.len()).unwrap_or(0),
         ..pb::DataPictures::default()
     };
-    let cols = pic_columns(tab, &rows, &mut p);
+    let x = tab.numbers(b, rows.iter().copied());
+    let cols = pic_columns(tab, &x, rows.len(), &mut p);
 
     let classes = tab.classes.as_ref();
     let number = tab.numeric && classes.is_none_or(|c| c.len() > SIGNAL_CLASSES);
@@ -176,14 +179,15 @@ pub fn pictures(tab: &Table) -> Option<pb::DataPictures> {
     }
 
     together(&mut p, &cols);
-    place_rows(&mut p, tab, &rows, &cols, number, &mut rng);
+    place_rows(&mut p, tab, (&rows, &x), &cols, number, &mut rng);
     if number {
         answer_spread(&mut p, &tab.v);
     }
     Some(p)
 }
 
-fn pic_columns(tab: &Table, rows: &[usize], p: &mut pb::DataPictures) -> Vec<PicColumn> {
+/// The columns that can be drawn; x holds the numbers of the n rows drawn.
+fn pic_columns(tab: &Table, x: &[f32], n: usize, p: &mut pb::DataPictures) -> Vec<PicColumn> {
     let f = tab.features.len();
     let mut cols = Vec::new();
     let mut off = 0;
@@ -209,9 +213,9 @@ fn pic_columns(tab: &Table, rows: &[usize], p: &mut pb::DataPictures) -> Vec<Pic
         {
             continue;
         }
-        let mut v = Vec::with_capacity(rows.len());
-        for &r in rows {
-            let x = tab.x.get(r * f..(r + 1) * f).unwrap_or_default();
+        let mut v = Vec::with_capacity(n);
+        for i in 0..n {
+            let x = x.get(i * f..(i + 1) * f).unwrap_or_default();
             if col.kind == schema::CATEGORY {
                 let cells = x.get(at..at + col.values.len()).unwrap_or_default();
                 let k = cells
@@ -318,16 +322,17 @@ fn together(p: &mut pb::DataPictures, cols: &[PicColumn]) {
     p.together = names;
 }
 
+/// Puts the rows drawn on a map, from their numbers.
 fn place_rows(
     p: &mut pb::DataPictures,
     tab: &Table,
-    rows: &[usize],
+    (rows, x): (&[usize], &[f32]),
     cols: &[PicColumn],
     number: bool,
     rng: &mut Rand,
 ) {
     let f = tab.features.len();
-    let x = |r: usize, at: usize| f64::from(tab.x.get(r * f + at).copied().unwrap_or(0.0));
+    let x = |i: usize, at: usize| f64::from(x.get(i * f + at).copied().unwrap_or(0.0));
     let mut feats: Vec<(usize, f64)> = Vec::new();
     for c in cols {
         if c.constant {
@@ -351,21 +356,21 @@ fn place_rows(
     let mut cz = 0;
     for &(at, weight) in &feats {
         let mut mean = 0.0;
-        for &r in rows {
-            mean += x(r, at);
+        for i in 0..n {
+            mean += x(i, at);
         }
         mean /= n as f64;
         let mut sq = 0.0;
-        for &r in rows {
-            let dv = x(r, at) - mean;
+        for i in 0..n {
+            let dv = x(i, at) - mean;
             sq += dv * dv;
         }
         let sd = (sq / n as f64).sqrt();
         if sd == 0.0 {
             continue;
         }
-        for (i, &r) in rows.iter().enumerate() {
-            z[i * d + cz] = (x(r, at) - mean) / sd * weight;
+        for i in 0..n {
+            z[i * d + cz] = (x(i, at) - mean) / sd * weight;
         }
         cz += 1;
     }

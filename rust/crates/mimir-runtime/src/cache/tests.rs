@@ -392,3 +392,42 @@ fn it_holds_up_when_everything_happens_at_once() {
     assert_eq!(answered.load(Ordering::Relaxed), 8 * (400 - 37));
     until(|| s.alive() == s.cache.used().1);
 }
+
+/// What the system says this process has mapped of the file at `path`.
+#[cfg(target_os = "linux")]
+fn in_the_map(path: &std::path::Path) -> bool {
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+    maps.contains(path.to_str().unwrap())
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_large_file_is_mapped_and_a_small_one_read() {
+    let dir = std::env::temp_dir().join(format!("mimir-rs-mapped-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |name: &str, size: usize, fill: u8| {
+        let path = dir.join(name);
+        std::fs::write(&path, vec![fill; size]).unwrap();
+        path
+    };
+    let large = usize::try_from(MAPPED_FROM).unwrap();
+    let path = write("large.mim", large, 7);
+    let map = open_weights(&path).unwrap();
+    assert!(in_the_map(&path));
+    assert_eq!(map.len(), large);
+    // A newer file in its place, or none, leaves the one in use as it was.
+    std::fs::rename(write("newer.mim", large, 8), &path).unwrap();
+    assert!(map.bytes().iter().all(|b| *b == 7));
+    assert_eq!(open_weights(&path).unwrap().bytes()[0], 8);
+    std::fs::remove_file(&path).unwrap();
+    assert!(map.bytes().iter().all(|b| *b == 7));
+    drop(map);
+
+    let path = write("small.mim", large - 1, 7);
+    let map = open_weights(&path).unwrap();
+    assert!(!in_the_map(&path));
+    assert_eq!(map.bytes(), vec![7; large - 1]);
+    let e = open_weights(&dir.join("none.mim")).unwrap_err().to_string();
+    assert!(e.starts_with("open ") && e.contains("none.mim"), "{e}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

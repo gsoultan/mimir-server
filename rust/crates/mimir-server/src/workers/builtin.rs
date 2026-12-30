@@ -12,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::gpu::learns_on_gpu;
 use mimir_arch::registry::{self, output};
 use mimir_arch::{Architecture, Spec};
 use mimir_cluster::worker::{
@@ -37,6 +38,8 @@ pub struct Builtin {
     cache: Cache,
     /// Which version of each model is loaded, by the model's id.
     held: Mutex<HashMap<String, String>>,
+    /// Whether it teaches only what learns on a GPU.
+    only_on_gpu: bool,
 }
 
 impl Builtin {
@@ -48,7 +51,17 @@ impl Builtin {
             memory,
             cache: Cache::new(0),
             held: Mutex::default(),
+            only_on_gpu: false,
         }
+    }
+
+    /// Has it teach only the kinds that learn on a GPU, when `rented` says
+    /// that this machine is paid for its GPU: any other run would keep the
+    /// machine up while the GPU has nothing to do.
+    #[must_use]
+    pub fn only_on_gpu(mut self, rented: bool) -> Builtin {
+        self.only_on_gpu = rented;
+        self
     }
 
     fn held(&self) -> MutexGuard<'_, HashMap<String, String>> {
@@ -152,14 +165,24 @@ impl Answers for Builtin {
 }
 
 impl Teaches for Builtin {
-    /// All of them: a worker says of the whole of what it knows whether it
-    /// teaches. A kind that can't be taught yet fails its run saying so.
+    /// All of them, but on a machine rented for its GPU: a worker says of
+    /// the whole of what it knows whether it teaches. A kind that can't be
+    /// taught yet fails its run saying so.
     fn architectures(&self) -> Vec<String> {
-        Answers::architectures(self)
+        let mut all = Answers::architectures(self);
+        if self.only_on_gpu {
+            all.retain(|kind| learns_on_gpu(kind, true));
+        }
+        all
     }
 
-    /// All but the language models, whose fine-tunes take one worker.
+    /// All but the language models, whose fine-tunes take one worker. None
+    /// on a machine rented for its GPU, as those that share a run teach it
+    /// on their processors.
     fn in_groups(&self) -> Vec<String> {
+        if self.only_on_gpu {
+            return Vec::new();
+        }
         let all = registry::all().iter();
         all.filter(|a| a.answers != output::WRITTEN)
             .map(|a| a.name.clone())
@@ -193,12 +216,14 @@ impl Teaches for Builtin {
                 memory: &self.memory,
             },
         );
-        let made = taught.map_err(|e| e.to_string())?;
-        if let Some(folder) = checkpoints {
-            // Nothing carries on from them any more.
+        Ok(tasks::made(taught.map_err(|e| e.to_string())?))
+    }
+
+    /// Removes the job's checkpoints.
+    fn forget(&self, job_id: &str) {
+        if let Some(folder) = self.checkpoints(job_id) {
             let _ = std::fs::remove_dir_all(folder);
         }
-        Ok(tasks::made(made))
     }
 }
 
@@ -310,6 +335,7 @@ mod tests {
             labels: spec.labels,
             features: spec.features,
             version: version.to_owned(),
+            server_version: String::new(),
         }
     }
 
@@ -324,6 +350,8 @@ mod tests {
             });
             let made = b.teach(task(architecture, 5), &run).unwrap();
             assert!(!heard.lock().unwrap().is_empty(), "{architecture}");
+            // The next run of this job is of another kind.
+            b.forget(&task(architecture, 5).job_id);
             let report: serde_json::Value = serde_json::from_slice(&made.report).unwrap();
             assert_eq!(report["kind"], "class");
             let m = model(architecture, "1", &made);
@@ -343,9 +371,39 @@ mod tests {
             let gone = b.answer(&newer, &[58.0, 170.0]);
             assert_eq!(gone, Err(Unanswered::NeedWeights));
         }
-        // Finished runs leave no checkpoints.
+        // Runs whose results arrived leave no checkpoints.
         let left = std::fs::read_dir(b.data.join("training"));
         assert!(left.map_or(0, Iterator::count) == 0);
+        let _ = std::fs::remove_dir_all(&b.data);
+    }
+
+    /// A run whose result was lost on the way comes again with the passes
+    /// it took, and takes none of them twice.
+    #[test]
+    fn a_run_that_comes_again_goes_on_from_what_was_kept() {
+        let b = builtin("again");
+        let teach = |history| {
+            let run = Run::new(Stop::new(), |_| {});
+            let task = pb::TrainTask {
+                history,
+                ..task("table-mlp", 3)
+            };
+            b.teach(task, &run).unwrap()
+        };
+        let first = teach(Vec::new());
+        let mut told = first.history.clone();
+        for pass in &mut told {
+            pass.loss = 99.0; // which no pass of this table comes to
+        }
+        let again = teach(told.clone());
+        assert_eq!(
+            (again.history, again.weights),
+            (told.clone(), first.weights)
+        );
+        b.forget(&task("table-mlp", 3).job_id);
+        let anew = teach(told).history;
+        assert_eq!(anew.len(), 3);
+        assert!(anew.iter().all(|pass| pass.loss < 99.0));
         let _ = std::fs::remove_dir_all(&b.data);
     }
 
@@ -391,6 +449,24 @@ mod tests {
         );
         assert!(Teaches::architectures(&b).contains(&written.name));
         assert!(!b.in_groups().contains(&written.name));
+    }
+
+    #[test]
+    fn a_machine_rented_for_its_gpu_teaches_what_learns_on_one() {
+        let b = Builtin::new("data", Guard::default());
+        let all = Teaches::architectures(&b);
+        assert!(!b.in_groups().is_empty());
+        let b = b.only_on_gpu(true);
+        let taught = Teaches::architectures(&b);
+        for kind in ["table-boost", "time-to-event", "language-model"] {
+            assert!(taught.iter().any(|t| t == kind), "{kind}");
+        }
+        let left = all.iter().filter(|kind| !taught.contains(kind));
+        assert!(left.clone().any(|kind| kind == "table-forest"));
+        assert!(left.clone().any(|kind| kind == "table-mlp"));
+        assert!(b.in_groups().is_empty());
+        // It answers with whatever it is asked, as before.
+        assert_eq!(Answers::architectures(&b), all);
     }
 
     #[test]

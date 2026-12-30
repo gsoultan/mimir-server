@@ -111,7 +111,7 @@ pub struct Status {
     /// console told it to take.
     pub trains: bool,
     pub training_only: bool,
-    /// The version of each model the link holds, by model id.
+    /// The version of each model the worker is known to hold, by model id.
     pub loaded: HashMap<String, String>,
 }
 
@@ -144,6 +144,28 @@ pub(crate) struct Shared {
 struct State {
     seq: u64,
     links: BTreeMap<u64, Link>,
+    /// Why the runs ended that this side ended itself, by link and task,
+    /// until whoever waited for them has heard.
+    ended: BTreeMap<(u64, u64), Error>,
+}
+
+/// What a worker was sent of a model.
+struct Sent {
+    version: String,
+    /// It has answered with this version, or said that it is loaded.
+    sure: bool,
+}
+
+/// Whether a worker has a version of a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Has {
+    Yes,
+    /// It was sent it, and no word came back. A question that names the
+    /// version finds out.
+    Perhaps,
+    /// It is on its way to it.
+    Soon,
+    No,
 }
 
 /// One worker's link, as every core sees it. The stream itself stays with
@@ -160,11 +182,13 @@ struct Link {
     late: Vec<pb::LinkResponse>,
     /// Told when the worker is deleted.
     deleted: Stop,
+    /// Its machine is about to be removed: it gets no more work.
+    retired: bool,
     busy: usize,
     seq: u64,
-    /// The version of each model's weights sent down this link.
-    sent: HashMap<String, String>,
-    /// The version of each on its way down it, from `warm`.
+    /// What the worker has of each model.
+    sent: HashMap<String, Sent>,
+    /// The version of each that is on its way to it.
     loading: HashMap<String, String>,
     waiting: HashMap<u64, Sender<Reply>>,
     tasks: HashMap<u64, Task>,
@@ -176,7 +200,7 @@ struct Link {
 impl Link {
     /// Whether it takes training runs.
     fn trains(&self) -> bool {
-        self.hello.trains && self.join.worker.tasks != "serve"
+        self.hello.trains && self.join.worker.tasks != "serve" && !self.retired
     }
 
     /// Whether it takes no predictions.
@@ -190,7 +214,8 @@ impl Link {
 
     /// Whether it could take work of this kind if it had room.
     fn could(&self, want: &Want<'_>) -> bool {
-        (want.worker_id.is_empty() || self.join.worker.id == want.worker_id)
+        !self.retired
+            && (want.worker_id.is_empty() || self.join.worker.id == want.worker_id)
             && self.runs(want.architecture)
             && (if want.train {
                 self.trains()
@@ -209,6 +234,16 @@ impl Link {
 
     fn is(&self, worker_id: &str) -> bool {
         self.join.worker.id == worker_id
+    }
+
+    /// Whether its worker has this version of a model.
+    fn has(&self, model_id: &str, version: &str) -> Has {
+        match self.sent.get(model_id).filter(|s| s.version == version) {
+            Some(sent) if sent.sure => Has::Yes,
+            Some(_) => Has::Perhaps,
+            None if self.loading.get(model_id).is_some_and(|v| v == version) => Has::Soon,
+            None => Has::No,
+        }
     }
 
     /// Registers a listener for replies and returns its number.
@@ -263,6 +298,33 @@ fn best(state: &State, want: &Want<'_>) -> Option<u64> {
     best.map(|(id, _)| id)
 }
 
+/// Whether a run had its machine for most of the `hours` one may be up.
+/// Another would give it a third more at best.
+fn had_most(run: &Task, now: DateTime<Utc>, hours: Duration) -> bool {
+    let had = (now - run.started).to_std().unwrap_or_default();
+    had >= hours / 4 * 3
+}
+
+/// Ends the training runs of a link for `why`, which whoever waits for them
+/// hears in place of that the link was lost. Dropping what it returns,
+/// outside the lock, wakes them.
+fn end_runs(
+    ended: &mut BTreeMap<(u64, u64), Error>,
+    (id, link): (u64, &mut Link),
+    why: impl Fn(&Task) -> Error,
+) -> Vec<Sender<Reply>> {
+    let runs = link.tasks.iter();
+    let runs = runs.filter(|(_, t)| matches!(t.work, Work::Train { .. }));
+    let mut waiting = Vec::new();
+    for (&task, run) in runs {
+        if let Some(caller) = link.waiting.remove(&task) {
+            ended.insert((id, task), why(run));
+            waiting.push(caller);
+        }
+    }
+    waiting
+}
+
 /// What asking for a slot came to.
 pub(crate) enum Reserved {
     Slot(Slot),
@@ -298,6 +360,14 @@ impl Pool {
     /// Ends every link and refuses new ones, for a server shutting down.
     /// Workers reconnect once it is back.
     pub fn close(&self) {
+        let runs: Vec<Sender<Reply>> = self.change(|s| {
+            let State { links, ended, .. } = s;
+            let links = links.iter_mut().map(|(id, l)| (*id, l));
+            links
+                .flat_map(|link| end_runs(ended, link, |_| Error::LetGo))
+                .collect()
+        });
+        drop(runs);
         self.0.closing.stop(Why::Asked);
     }
 
@@ -402,19 +472,52 @@ impl Pool {
         self.0.freed.ring();
     }
 
+    /// Lets go of a worker whose machine is about to be removed: it gets no
+    /// more work, and its training runs end now rather than with its link.
+    /// `hours` is how long the machine was allowed, when it goes because
+    /// they are up. A run that had it for most of them has no use for
+    /// another, and says so. One it took on later starts again on the next,
+    /// which counts as a lost worker: it can't go on like that for ever.
+    pub fn retire(&self, worker_id: &str, hours: Option<Duration>) {
+        let now = Utc::now();
+        let why = |run: &Task| match hours {
+            None => Error::LetGo,
+            Some(hours) if had_most(run, now, hours) => Error::OutOfHours(hours),
+            Some(_) => Error::LinkLost,
+        };
+        let runs: Vec<Sender<Reply>> = self.change(|s| {
+            let State { links, ended, .. } = s;
+            let mut runs = Vec::new();
+            for (&id, link) in links.iter_mut().filter(|(_, l)| l.is(worker_id)) {
+                link.retired = true;
+                runs.extend(end_runs(ended, (id, link), why));
+            }
+            runs
+        });
+        drop(runs);
+        self.0.freed.ring();
+    }
+
     /// Ends every link of a worker, for one that was deleted.
     pub fn drop_worker(&self, worker_id: &str) {
-        let gone: Vec<Link> = self.change(|s| {
-            let ids: Vec<u64> = s
-                .links
+        let gone: Vec<(Link, Vec<Sender<Reply>>)> = self.change(|s| {
+            let State { links, ended, .. } = s;
+            let ids: Vec<u64> = links
                 .iter()
                 .filter(|(_, l)| l.is(worker_id))
                 .map(|(id, _)| *id)
                 .collect();
-            ids.iter().filter_map(|id| s.links.remove(id)).collect()
+            let mut gone = Vec::with_capacity(ids.len());
+            for id in ids {
+                if let Some(mut link) = links.remove(&id) {
+                    let runs = end_runs(ended, (id, &mut link), |_| Error::LetGo);
+                    gone.push((link, runs));
+                }
+            }
+            gone
         });
         // Dropping a link ends the wait of everyone it owed a reply.
-        for link in gone {
+        for (link, _runs) in gone {
             link.deleted.stop(Why::Asked);
         }
         self.0.freed.ring();
@@ -434,6 +537,7 @@ impl Pool {
             orders,
             late: Vec::new(),
             deleted: deleted.clone(),
+            retired: false,
             busy: 0,
             seq: 0,
             sent: HashMap::new(),
@@ -567,27 +671,32 @@ impl Pool {
         })
     }
 
-    /// Whether the link holds, or is being sent, this version of a model.
-    pub(crate) fn holds(&self, link: u64, model_id: &str, version: &str) -> bool {
-        let is = |v: Option<&String>| v.is_some_and(|v| v == version);
+    /// Whether the worker of a link has this version of a model.
+    pub(crate) fn has(&self, link: u64, model_id: &str, version: &str) -> Has {
         self.read(|s| {
-            s.links
-                .get(&link)
-                .is_some_and(|l| is(l.sent.get(model_id)) || is(l.loading.get(model_id)))
+            let link = s.links.get(&link);
+            link.map_or(Has::No, |l| l.has(model_id, version))
         })
     }
 
-    /// Notes that a link was sent this version of a model.
-    pub(crate) fn sent(&self, link: u64, model_id: &str, version: &str) {
+    /// Notes that this version of a model is on its way to a link's worker,
+    /// for as long as what it returns is kept.
+    pub(crate) fn sending(&self, link: u64, model_id: &str, version: &str) -> Sending {
         self.change(|s| {
             if let Some(l) = s.links.get_mut(&link) {
-                l.sent.insert(model_id.to_owned(), version.to_owned());
+                l.loading.insert(model_id.to_owned(), version.to_owned());
             }
         });
+        Sending {
+            pool: self.clone(),
+            link,
+            model_id: model_id.to_owned(),
+            version: version.to_owned(),
+        }
     }
 
     /// A line to each worker that answers with this architecture (with a
-    /// worker id, that one only) and neither holds nor is being sent this
+    /// worker id, that one only) and neither has nor is being sent this
     /// version of the model. It counts as on its way from now on.
     pub(crate) fn cold(
         &self,
@@ -604,17 +713,18 @@ impl Pool {
         self.change(|s| {
             let mut out = Vec::new();
             for (&id, link) in s.links.iter_mut().filter(|(_, l)| l.could(&want)) {
-                let is = |v: Option<&String>| v.is_some_and(|v| v == version);
-                if is(link.sent.get(model_id)) || is(link.loading.get(model_id)) {
+                if link.has(model_id, version) != Has::No {
                     continue;
                 }
                 link.loading.insert(model_id.to_owned(), version.to_owned());
                 let (task, replies) = link.listen(1);
-                let holds = Holds::Loading {
+                let sending = Sending {
+                    pool: self.clone(),
+                    link: id,
                     model_id: model_id.to_owned(),
                     version: version.to_owned(),
                 };
-                out.push(self.line(id, link, task, replies, holds));
+                out.push(self.line(id, link, task, replies, Holds::Loading(sending)));
             }
             out
         })
@@ -708,7 +818,12 @@ fn status(link: &Link) -> Status {
         tasks,
         trains: link.trains(),
         training_only: link.training_only(),
-        loaded: link.sent.clone(),
+        loaded: link
+            .sent
+            .iter()
+            .filter(|(_, sent)| sent.sure)
+            .map(|(id, sent)| (id.clone(), sent.version.clone()))
+            .collect(),
     }
 }
 
@@ -817,6 +932,55 @@ impl Drop for Seat {
     }
 }
 
+/// A version of a model on its way to a worker, until this is dropped.
+/// Meanwhile nobody else sends it. The worker counts as having it only once
+/// it has said so, not because it was sent: the message may never leave, or
+/// the worker may not be able to load it, and then goes on answering with
+/// the version it had.
+pub(crate) struct Sending {
+    pool: Pool,
+    link: u64,
+    model_id: String,
+    version: String,
+}
+
+impl Sending {
+    /// Notes that the worker has it: it said so, or answered with it.
+    pub fn arrived(&self) {
+        self.settle(true);
+    }
+
+    fn settle(&self, sure: bool) {
+        self.pool.change(|s| {
+            let Some(link) = s.links.get_mut(&self.link) else {
+                return;
+            };
+            // Another version may be on its way since, which then counts.
+            if link.loading.get(&self.model_id) != Some(&self.version) {
+                return;
+            }
+            link.loading.remove(&self.model_id);
+            // One that checks the version of a question can be asked
+            // whether it has it, which spares it the weights if it does.
+            if sure || link.hello.checks_version {
+                let sent = Sent {
+                    version: self.version.clone(),
+                    sure,
+                };
+                link.sent.insert(self.model_id.clone(), sent);
+            } else {
+                link.sent.remove(&self.model_id);
+            }
+        });
+    }
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        self.settle(false); // nothing is left to do once it arrived
+    }
+}
+
 /// What a line to a worker holds until it is hung up.
 enum Holds {
     /// One of the worker's places for work.
@@ -824,7 +988,7 @@ enum Holds {
     /// A read, which takes no slot.
     Read,
     /// A model on its way to the worker.
-    Loading { model_id: String, version: String },
+    Loading(Sending),
 }
 
 /// A task's line to its worker: where it sends and where replies arrive.
@@ -852,20 +1016,22 @@ impl Slot {
     /// Sends the worker the task itself, waiting while the link is
     /// behind. From now on hanging up tells the worker to stop.
     pub async fn start(&mut self, order: Order) -> Result<(), Error> {
-        self.tell = !matches!(self.holds, Holds::Loading { .. });
+        self.tell = !matches!(self.holds, Holds::Loading(_));
         self.send(order).await
     }
 
     /// Sends the worker a message, waiting while the link is behind.
     pub async fn send(&self, order: Order) -> Result<(), Error> {
         let message = pb::LinkResponse { body: Some(order) };
-        self.orders.send(message).await.map_err(|_| Error::LinkLost)
+        self.orders.send(message).await.map_err(|_| self.ended())
     }
 
     /// The next reply. The link's end is the only way it ends without
-    /// one, so the caller bounds the wait.
+    /// one, or that of a run this side ended, so the caller bounds the
+    /// wait.
     pub async fn reply(&mut self) -> Result<Reply, Error> {
-        self.replies.recv().await.ok_or(Error::LinkLost)
+        let reply = self.replies.recv().await;
+        reply.ok_or_else(|| self.ended())
     }
 
     /// [`Slot::reply`] for a caller that waits for several lines at once.
@@ -873,13 +1039,33 @@ impl Slot {
         &mut self,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Result<Reply, Error>> {
-        self.replies.poll_recv(cx).map(|r| r.ok_or(Error::LinkLost))
+        let reply = self.replies.poll_recv(cx);
+        reply.map(|r| r.ok_or_else(|| self.ended()))
+    }
+
+    /// Why no more replies come.
+    fn ended(&self) -> Error {
+        let why = self
+            .pool
+            .read(|s| s.ended.get(&(self.link, self.task)).cloned());
+        why.unwrap_or(Error::LinkLost)
     }
 
     /// Asks the worker to stop the task; it still answers.
     pub fn cancel(&mut self) {
+        self.let_go(false);
+    }
+
+    /// Tells the worker that the run's result is here, so that it needn't
+    /// keep what it would make it from again.
+    pub fn received(&mut self) {
+        self.let_go(true);
+    }
+
+    fn let_go(&mut self, received: bool) {
         self.tell = false;
-        let cancel = pb::CancelTask { task_id: self.id() };
+        let task_id = self.id();
+        let cancel = pb::CancelTask { task_id, received };
         self.pool.change(|s| {
             if let Some(link) = s.links.get_mut(&self.link) {
                 post(link, Order::Cancel(cancel));
@@ -894,8 +1080,8 @@ impl Slot {
 
     /// Notes that the model on its way arrived.
     pub fn loaded(&self) {
-        if let Holds::Loading { model_id, version } = &self.holds {
-            self.pool.sent(self.link, model_id, version);
+        if let Holds::Loading(sending) = &self.holds {
+            sending.arrived();
         }
     }
 }
@@ -906,6 +1092,7 @@ impl Drop for Slot {
             self.cancel();
         }
         let freed = self.pool.change(|s| {
+            s.ended.remove(&(self.link, self.task));
             let link = s.links.get_mut(&self.link)?;
             match &self.holds {
                 Holds::Slot => {
@@ -913,11 +1100,7 @@ impl Drop for Slot {
                     link.busy = link.busy.saturating_sub(1);
                 }
                 Holds::Read => link.reads = link.reads.saturating_sub(1),
-                Holds::Loading { model_id, version } => {
-                    if link.loading.get(model_id) == Some(version) {
-                        link.loading.remove(model_id);
-                    }
-                }
+                Holds::Loading(_) => {} // ends when it is dropped, after this
             }
             link.waiting.remove(&self.task)
         });

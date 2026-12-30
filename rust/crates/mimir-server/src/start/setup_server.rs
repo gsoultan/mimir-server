@@ -27,7 +27,7 @@ use kinetio_http::grpc::Routes;
 use kinetio_http::{Request, Shutdown};
 use mimir_api::mimir::v1 as pb;
 use mimir_os::cpus;
-use mimir_os::serve::Server;
+use mimir_os::serve::{self, Server};
 
 use super::database;
 use super::setup::{self, Failure, Key, KeySource, Owner, Plan};
@@ -86,14 +86,11 @@ pub struct Waiting {
 }
 
 impl Waiting {
-    /// Ends it, letting the requests in flight finish. Whether the server
-    /// was told to stop meanwhile: the signal came to this one.
-    pub fn stop(self) -> bool {
-        let told = self.stop.is_shutdown();
+    /// Ends it, letting the requests in flight finish.
+    pub fn stop(self) {
         self.stop.shutdown();
         // It bounds its own drain; a panic there has been logged.
         let _ = self.thread.join();
-        told
     }
 }
 
@@ -126,7 +123,8 @@ pub fn serve(console: Console) -> std::result::Result<Outcome, String> {
     };
     let mut config = kinetio_http::Config::default();
     config.request_timeout = REQUEST_TIMEOUT;
-    let mut server = Server::bind(console.addr.as_str())
+    let mut server = serve::free(&console.addr)
+        .and_then(Server::bind)
         .map_err(listen_error)?
         .config(config);
     if let Some(tls) = &console.tls {
@@ -142,27 +140,32 @@ pub fn serve(console: Console) -> std::result::Result<Outcome, String> {
         events: events.clone(),
     });
     let server = server.with_shutdown(stop.clone());
-    let ending = stop.clone();
+    // Once setup is done, there is nothing to finish: being asked to stop
+    // then ends the program at once.
+    let asked = crate::stop::ends({
+        let stop = stop.clone();
+        move || stop.shutdown()
+    });
     let thread = std::thread::Builder::new()
         .name("setup".to_owned())
         .spawn(move || {
-            let result = server.serve(|core| {
-                if core == 0 {
-                    kinetio::spawn(crate::stop::on_signal(ending.clone(), || {}));
-                }
-                front(&shared)
-            });
+            let result = server.serve(|_| front(&shared));
             // Nobody listens once setup is done.
             let _ = events.try_send(Event::Ended(result));
         })
         .map_err(|e| format!("setup: {e}"))?;
-    match heard.recv() {
-        Ok(Event::Done(file)) => Ok(Outcome::Done(file, Waiting { stop, thread })),
-        Ok(Event::Ended(Ok(()))) | Err(_) => {
+    let heard = heard.recv();
+    // Setup may have been under way when the program was asked to stop, and
+    // is finished then. The full server doesn't start all the same.
+    let stopped = asked.was_asked();
+    match heard {
+        Ok(Event::Ended(Err(e))) => Err(e.to_string()),
+        Ok(Event::Done(file)) if !stopped => Ok(Outcome::Done(file, Waiting { stop, thread })),
+        Ok(Event::Done(_) | Event::Ended(Ok(()))) | Err(_) => {
+            // It bounds its own drain; a panic there has been logged.
             let _ = thread.join();
             Ok(Outcome::Stopped)
         }
-        Ok(Event::Ended(Err(e))) => Err(e.to_string()),
     }
 }
 
@@ -183,6 +186,7 @@ fn front(shared: &Arc<Shared>) -> impl kinetio_http::Service {
         .collect();
     let local = Routes::new()
         .max_message_size(limits::SMALL)
+        .max_message_memory(limits::LISTS)
         .add_service(auth)
         .fallback(crate::health::live_only());
     let front = Front::new(local, Ui::new(&shared.console.web_dir), proxies)

@@ -118,17 +118,13 @@ pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool> {
     if n == 0 {
         return Ok(false);
     }
-    for p in [
+    let all = [
         input_path(data, id),
         result_path(data, id),
         temp_path(data, id),
-    ] {
-        match std::fs::remove_file(&p) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(internal("remove scoring file", e));
-            }
-            _ => {}
-        }
+    ];
+    match crate::files::remove(all).await {
+        Ok(()) => Ok(true),
+        Err(e) => Err(internal("remove scoring file", e)),
     }
-    Ok(true)
 }

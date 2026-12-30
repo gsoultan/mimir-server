@@ -7,6 +7,7 @@
 //! Reads the text out of plain text, Markdown, HTML, Word and PDF files.
 
 use crate::pdf::Broken;
+use crate::work::Work;
 use crate::{docx, html, pdf};
 
 /// How a document is read.
@@ -70,18 +71,33 @@ impl Kind {
 
 /// The text of a file, its paragraphs apart by blank lines. The error says
 /// in plain words what was wrong.
-pub fn read(kind: Kind, b: &[u8]) -> Result<String, String> {
+///
+/// `stop` is asked again and again whether to give up, with an error, so
+/// whoever waits for the text says how long it may take: every few
+/// milliseconds for nearly any file, and about every second for one made to
+/// be slow. Without it a PDF may take as long as looking through a gigabyte,
+/// any other file as long as going over it a few times.
+pub fn read(kind: Kind, b: &[u8], stop: &dyn Fn() -> bool) -> Result<String, String> {
+    let work = Work::new(pdf::MOST, stop);
+    let text = text(kind, b, &work);
+    if work.stopped() {
+        return Err("it takes too long; split it into smaller files and add those".into());
+    }
+    text
+}
+
+fn text(kind: Kind, b: &[u8], work: &Work<'_>) -> Result<String, String> {
     let text = match kind {
         Kind::Text | Kind::Markdown => plain(b)?,
         Kind::Html if b.len() > MAX_TEXT => {
             return Err(format!("it is more than {} MB", MAX_TEXT >> 20));
         }
-        Kind::Html => html::text(&readable(b)),
-        Kind::Docx => docx::text(b)?,
-        Kind::Pdf => of_pdf(b)?,
+        Kind::Html => html::text(&readable(b), work),
+        Kind::Docx => docx::text(b, work)?,
+        Kind::Pdf => of_pdf(b, work)?,
         Kind::Audio | Kind::Photo => return Err("docread: unknown kind".into()),
     };
-    let text = tidy(&text);
+    let text = tidy(&text, work);
     if text.trim().is_empty() {
         return Err("there is no text in it".into());
     }
@@ -108,15 +124,16 @@ fn plain(b: &[u8]) -> Result<String, String> {
     Ok(s.to_owned())
 }
 
-fn of_pdf(b: &[u8]) -> Result<String, String> {
-    let pages = pdf::pages(b, MAX_TEXT + 1).map_err(|e| match e {
+fn of_pdf(b: &[u8], work: &Work<'_>) -> Result<String, String> {
+    // One byte more than may be tells a text that is cut from one that fits.
+    let pages = pdf::pages_within(b, MAX_TEXT + 1, work).map_err(|e| match e {
         Broken::Password => "it is a PDF with a password",
         Broken::Unreadable => "it isn't a readable PDF",
     })?;
-    let text = pages.join("\n\n");
-    if text.len() > MAX_TEXT + 2 * pages.len() {
+    if pages.iter().map(String::len).sum::<usize>() > MAX_TEXT {
         return too_long();
     }
+    let text = pages.join("\n\n");
     if text.trim().is_empty() {
         let why = "its pages have no text to read, as in a scan; only PDFs with text can be read";
         return Err(why.into());
@@ -125,14 +142,18 @@ fn of_pdf(b: &[u8]) -> Result<String, String> {
 }
 
 /// Makes line ends plain, drops control characters and the spaces at the
-/// ends of lines, and keeps at most one blank line between paragraphs.
-fn tidy(s: &str) -> String {
+/// ends of lines, and keeps at most one blank line between paragraphs. It
+/// goes as far as there is work left for it.
+fn tidy(s: &str, work: &Work<'_>) -> String {
     let mut out = String::with_capacity(s.len());
     let mut gap = false;
     // \r\n ends one line; the empty one it makes too is only a gap where
     // there was one.
     let s = s.replace("\r\n", "\n");
     for line in s.split(['\n', '\r']) {
+        if !work.pass(line.len() + 1) {
+            break;
+        }
         let start = out.len();
         for c in line.chars() {
             match c {
@@ -161,7 +182,14 @@ fn tidy(s: &str) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+    use crate::docx::tests::zip;
+
+    fn read(kind: Kind, b: &[u8]) -> Result<String, String> {
+        super::read(kind, b, &|| false)
+    }
 
     #[test]
     fn a_file_is_read_by_its_ending() {
@@ -209,5 +237,47 @@ mod tests {
             got,
             "Returns\n\nReturns\n\nItems can be returned within 30 days & no later.\n\nKeep the receipt\n"
         );
+    }
+
+    #[test]
+    fn whoever_waits_for_it_may_give_up() {
+        let n = 200_000;
+        let words = "<w:r/>".repeat(n);
+        let words = format!("<w:p xmlns:w='w'>{words}<w:t>x</w:t></w:p>");
+        let page = "q Q ".repeat(n) + "(x)Tj";
+        let pdf = format!(
+            "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+            2 0 obj<</Kids[3 0 R]>>endobj
+            3 0 obj<</Contents 4 0 R>>endobj
+            4 0 obj<<>>stream\n{page}\nendstream endobj"
+        );
+        for (kind, b) in [
+            (Kind::Text, "x\n".repeat(n).into_bytes()),
+            (Kind::Html, ("<b>".repeat(n) + "x").into_bytes()),
+            (
+                Kind::Docx,
+                zip("word/document.xml", words.as_bytes(), false),
+            ),
+            (Kind::Pdf, pdf.into_bytes()),
+        ] {
+            let asked = Cell::new(0);
+            let read_for = |looks: usize| {
+                asked.set(0);
+                let stop = || {
+                    asked.set(asked.get() + 1);
+                    asked.get() > looks
+                };
+                super::read(kind, &b, &stop)
+            };
+            assert!(read_for(usize::MAX).unwrap().starts_with("x\n"));
+            // It was asked all along, and ends whenever it is told to.
+            let all = asked.get();
+            assert!(all > 3, "{kind:?} asked {all} times");
+            for looks in [0, all / 2, all - 1] {
+                let why = read_for(looks).unwrap_err();
+                assert!(why.starts_with("it takes too long;"), "{kind:?}: {why}");
+                assert_eq!(asked.get(), looks + 1, "{kind:?}");
+            }
+        }
     }
 }

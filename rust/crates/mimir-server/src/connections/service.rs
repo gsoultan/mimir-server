@@ -131,11 +131,14 @@ impl Connections {
     ) -> Result<pb::ListConnectionsResponse> {
         let p = caller(&ctx)?;
         let db = self.db().await?;
-        let mut connections = Vec::new();
-        for c in store::list(&db, self.secrets()?, p.team()).await? {
-            let uses = store::uses(&db, &c.id).await?;
-            connections.push(connection_proto(&c, uses.len()));
-        }
+        let saved = store::list(&db, self.secrets()?, p.team()).await?;
+        let ids: Vec<&str> = saved.iter().map(|c| c.id.as_str()).collect();
+        let uses = store::counts(&db, &ids).await?;
+        let of = |id: &str| uses.get(id).copied().unwrap_or(0);
+        let connections = saved
+            .iter()
+            .map(|c| connection_proto(c, of(&c.id)))
+            .collect();
         Ok(pb::ListConnectionsResponse { connections })
     }
 
@@ -537,7 +540,10 @@ impl Connections {
         } else if kind == webapi::DRIVER {
             let (_, dsn) = conns::source(&kind, &settings, &secret);
             match webapi::fetch(&dsn, path, webapi::MAX_ROWS, 1).await {
-                Ok(answer) => Ok(read_api(answer)),
+                Ok(mut answer) => {
+                    let first = answer.next(5).await;
+                    Ok(read_api(answer, first))
+                }
                 Err(source::Failure::Bad(why)) => Err(why),
                 Err(source::Failure::TimedOut) => Err("the API took too long to answer".into()),
             }
@@ -631,9 +637,9 @@ async fn try_storage(
     })
 }
 
-/// What a web API's answer says of the connection.
-fn read_api(answer: webapi::Answer) -> pb::TestConnectionResponse {
-    let rows = answer.rows.len();
+/// What a web API's answer, and the first rows of it, say of the connection.
+fn read_api(answer: webapi::Answer, first: Vec<Vec<String>>) -> pb::TestConnectionResponse {
+    let rows = answer.rows;
     pb::TestConnectionResponse {
         ok: true,
         message: if rows == 1 {
@@ -644,12 +650,7 @@ fn read_api(answer: webapi::Answer) -> pb::TestConnectionResponse {
         columns: answer.columns,
         rows: i64::try_from(rows).unwrap_or(i64::MAX),
         found: answer.found,
-        sample: answer
-            .rows
-            .into_iter()
-            .take(5)
-            .map(|values| pb::Row { values })
-            .collect(),
+        sample: first.into_iter().map(|values| pb::Row { values }).collect(),
         ..Default::default()
     }
 }

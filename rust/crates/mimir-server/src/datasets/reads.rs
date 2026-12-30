@@ -29,7 +29,7 @@ use super::sample::{memory, By, Decide, Plan, Report, Sampler};
 use super::schema::Column;
 use super::service::{caller, sample, Datasets};
 use super::sources::{MAX_ROWS, QUERY_TIMEOUT};
-use super::table::{parse_table, MAX_TABLE_BYTES};
+use super::table::{read_table, MAX_TABLE_BYTES};
 use super::tidy;
 use crate::auth::{failed_precondition, internal, Principal};
 use crate::connections::conns::{self, Storage};
@@ -78,10 +78,7 @@ impl From<Error> for ReadFailed {
 
 impl From<source::Failure> for ReadFailed {
     fn from(f: source::Failure) -> ReadFailed {
-        match f {
-            source::Failure::Bad(why) => ReadFailed::Query(why),
-            source::Failure::TimedOut => ReadFailed::Query("context deadline exceeded".into()),
-        }
+        ReadFailed::Query(f.of_query())
     }
 }
 
@@ -149,8 +146,15 @@ pub async fn fetch_sample(
     let sampler = sampler.unwrap_or_else(|| Sampler::new(&columns, Plan::default()));
     Ok(files::aside(move || {
         let (rows, report) = sampler.done();
-        let csv = csv::write_all(&columns, &rows).into_bytes();
-        Sampled { csv, report }
+        let mut csv = String::new();
+        csv::write_record(&mut csv, &columns);
+        for row in rows {
+            csv::write_cells(&mut csv, row.cells());
+        }
+        Sampled {
+            csv: csv.into_bytes(),
+            report,
+        }
     })
     .await)
 }
@@ -226,8 +230,11 @@ pub fn sample_proto(r: Report) -> pb::SampleReport {
 pub fn profile_decide(answer: &str) -> Decide {
     let answer = answer.to_owned();
     Box::new(move |columns, rows| {
-        let rows: Vec<Vec<String>> = rows.iter().map(|r| r.to_vec()).collect();
-        let b = csv::write_all(columns, &rows);
+        let mut b = String::new();
+        csv::write_record(&mut b, columns);
+        for row in rows {
+            csv::write_cells(&mut b, row.cells());
+        }
         let read = profile::of(
             b.as_bytes(),
             &Options {
@@ -478,8 +485,8 @@ impl Datasets {
         let target = d.target.clone();
         let read = files::work(b.len(), move || {
             let (raw, known) = tidied(b, &was, !from_storage);
-            let (rows, fixes) = cleanup::apply(&raw, &fixes);
-            let t = parse_table(&rows, &target, &hints(&was), &known)?;
+            let (rows, fixes) = cleanup::apply(&raw, &fixes)?;
+            let t = read_table(&rows, &target, &hints(&was), &known)?;
             Ok(Read {
                 described: t.describe(),
                 raw,
@@ -649,10 +656,9 @@ fn count_rows(b: &[u8]) -> i64 {
     let mut from = csv::Reader::new(b);
     from.fields_per_record = -1;
     from.lazy_quotes = true;
-    let mut rec = csv::Record::default();
     let mut n: i64 = -1;
     loop {
-        match from.read_into(&mut rec) {
+        match from.read_each(|_, _| {}) {
             csv::Step::Record => n += 1,
             csv::Step::Broken(_) => {}
             csv::Step::End => return n.max(0),

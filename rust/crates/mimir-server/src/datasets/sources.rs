@@ -10,6 +10,7 @@
 //! dataset was made from (Go's `historyOfDataset` and `madeFromQueries`).
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::time::Duration;
 
 use kakarot::{Code, Ctx, Error, Result};
@@ -23,7 +24,8 @@ use super::service::{caller, Datasets};
 use super::store::Use;
 use crate::accounts::service::timestamp;
 use crate::auth::{self, internal, Principal};
-use crate::connections::{conns, fetch, own, source};
+use crate::connections::fetch::{self, Most};
+use crate::connections::{conns, own};
 use crate::text::go_quote;
 
 /// Go's `training.MaxRows`: the most rows a dataset holds.
@@ -31,6 +33,9 @@ pub const MAX_ROWS: usize = 1_000_000;
 
 /// Go's `dbsource.Timeout`: how long a query to learn from may take.
 pub(super) const QUERY_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// How many rows trying a query shows.
+const SHOWN: usize = 5;
 
 fn invalid(msg: impl Into<String>) -> Error {
     Error::new(Code::INVALID, msg)
@@ -224,32 +229,19 @@ impl Datasets {
         ))
     }
 
-    /// Go's `fetchUpTo`: a query read for a dataset, up to `limit` rows,
-    /// never from the server's own database or files.
-    pub(crate) async fn fetch(
+    /// Go's `fetchUpTo`: a query's rows as CSV, up to `most` of them, never
+    /// from the server's own database or files.
+    pub(crate) async fn fetch_csv(
         &self,
         conn: &pb::Connection,
         query: &str,
-        limit: usize,
-    ) -> Result<fetch::Fetched> {
+        most: Most,
+    ) -> Result<Vec<u8>> {
         let dsn = conn.dsn.trim();
         self.conns.check_source(&conn.driver, dsn)?;
-        let ours = self.db.url().and_then(own::OwnDatabase::new);
-        match fetch::run(
-            &conn.driver,
-            dsn,
-            ours.as_ref(),
-            query,
-            limit,
-            2,
-            QUERY_TIMEOUT,
-        )
-        .await
-        {
-            Ok(r) => Ok(r),
-            Err(source::Failure::Bad(msg)) => Err(invalid(msg)),
-            Err(source::Failure::TimedOut) => Err(invalid("context deadline exceeded")),
-        }
+        fetch::as_csv(self.db.url(), &conn.driver, dsn, query, most)
+            .await
+            .map_err(|why| invalid(why.to_string()))
     }
 
     /// Go's `TestQuery`: a query's columns, how many rows it gives and
@@ -261,16 +253,18 @@ impl Datasets {
     ) -> Result<pb::TestQueryResponse> {
         let p = caller(&ctx)?;
         let (conn, _) = self.use_connection(p, req.connection.as_ref()).await?;
-        let r = self.fetch(&conn, req.query.trim(), MAX_ROWS).await?;
+        let (driver, dsn) = (&conn.driver, conn.dsn.trim());
+        self.conns.check_source(driver, dsn)?;
+        let ours = self.db.url().and_then(own::OwnDatabase::new);
+        let query = req.query.trim();
+        let got = fetch::count(driver, dsn, ours.as_ref(), query, SHOWN, 2, QUERY_TIMEOUT)
+            .await
+            .map_err(|e| invalid(e.of_query()))?;
+        let row = |values| pb::Row { values };
         Ok(pb::TestQueryResponse {
-            columns: r.columns,
-            rows: i64::try_from(r.rows.len()).unwrap_or(i64::MAX),
-            sample: r
-                .rows
-                .into_iter()
-                .take(5)
-                .map(|values| pb::Row { values })
-                .collect(),
+            columns: got.columns,
+            rows: i64::try_from(got.rows).unwrap_or(i64::MAX),
+            sample: got.first.into_iter().map(row).collect(),
         })
     }
 
@@ -289,12 +283,15 @@ impl Datasets {
         }
         let team = Some(p.team().to_owned());
         let db = self.db().await?;
-        let models = tables::MlModel::query()
-            .filter(tables::MlModel::TEAM_ID.eq(team.clone()))
-            .order_by(tables::MlModel::CREATE_TIME.desc())
-            .order_by(tables::MlModel::ID.desc())
+        // Only what is needed of each: people open this page often, and a
+        // dataset's sample and a run's report are large.
+        type M = tables::MlModel;
+        let models = M::query()
+            .filter(M::TEAM_ID.eq(team.clone()))
+            .order_by(M::CREATE_TIME.desc())
+            .order_by(M::ID.desc())
             .limit(1000)
-            .all_async(&db)
+            .project_async(&db, (M::ID, M::NAME, M::JOB_ID, M::CREATE_TIME))
             .await
             .map_err(db_err("list models"))?;
         let secrets = self
@@ -311,54 +308,86 @@ impl Datasets {
         if saved.is_empty() {
             return Ok(res);
         }
-        let jobs = tables::TrainingJob::query()
-            .filter(tables::TrainingJob::TEAM_ID.eq(team.clone()))
-            .filter(tables::TrainingJob::STUDY_OF.eq(String::new()))
-            .order_by(tables::TrainingJob::CREATE_TIME.desc())
-            .order_by(tables::TrainingJob::ID.desc())
+        type J = tables::TrainingJob;
+        let dataset_of: HashMap<String, String> = J::query()
+            .filter(J::TEAM_ID.eq(team.clone()))
+            .filter(J::STUDY_OF.eq(String::new()))
+            .order_by(J::CREATE_TIME.desc())
+            .order_by(J::ID.desc())
             .limit(1000)
-            .all_async(&db)
+            .project_async(&db, (J::ID, J::DATASET_ID))
             .await
-            .map_err(db_err("list jobs"))?;
-        let dataset_of: HashMap<String, String> =
-            jobs.into_iter().map(|j| (j.id, j.dataset_id)).collect();
-        let datasets: HashMap<String, tables::Dataset> = super::store::list(&db, p.team())
-            .await?
+            .map_err(db_err("list jobs"))?
             .into_iter()
-            .map(|d| (d.id.clone(), d))
             .collect();
-        let fcs = tables::VisitForecast::query()
-            .filter(tables::VisitForecast::TEAM_ID.eq(team))
-            .order_by(tables::VisitForecast::CREATE_TIME.desc())
-            .order_by(tables::VisitForecast::ID.desc())
+        // The tables read from a saved connection, with what they were read by.
+        type D = tables::Dataset;
+        let datasets: HashMap<String, pb::ModelData> = D::query()
+            .filter(D::TEAM_ID.eq(team.clone()))
+            .filter(D::KIND.eq(super::archs::TABLE))
+            .filter(D::CONNECTION_ID.ne(String::new()))
+            .filter(D::SOURCE_QUERY.ne(String::new()))
+            .order_by(D::CREATE_TIME.desc())
+            .order_by(D::ID.desc())
             .limit(1000)
-            .all_async(&db)
+            .project_async(&db, (D::ID, D::CONNECTION_ID, D::SOURCE_QUERY, D::TARGET))
+            .await
+            .map_err(db_err("list datasets"))?
+            .into_iter()
+            .map(|(id, connection_id, query, answer)| {
+                let read = pb::ModelData {
+                    connection_id,
+                    query,
+                    answer,
+                    ..pb::ModelData::default()
+                };
+                (id, read)
+            })
+            .collect();
+        type F = tables::VisitForecast;
+        let kept = (
+            F::CHANCE_MODEL_ID,
+            F::AMOUNT_MODEL_ID,
+            F::DRIVER,
+            F::CONNECTION_ID,
+            F::SPEC,
+            F::ORDERS_QUERY,
+        );
+        let fcs = F::query()
+            .filter(F::TEAM_ID.eq(team))
+            .order_by(F::CREATE_TIME.desc())
+            .order_by(F::ID.desc())
+            .limit(1000)
+            .project_async(&db, kept)
             .await
             .map_err(db_err("list visit forecasts"))?;
         // A model a forecast or a history teaches reads the forecast's
         // raw records, not the examples made from them.
-        let mut forecast_of: HashMap<String, &tables::VisitForecast> = HashMap::new();
-        for fc in &fcs {
-            for id in [&fc.chance_model_id, &fc.amount_model_id] {
+        let mut forecast_of: HashMap<String, Rc<Records>> = HashMap::new();
+        for (chance, amount, driver, connection_id, spec, orders_query) in fcs {
+            let records = Rc::new(Records {
+                driver,
+                connection_id,
+                spec,
+                orders_query,
+            });
+            for id in [chance, amount] {
                 if !id.is_empty() {
-                    forecast_of.insert(id.clone(), fc);
+                    forecast_of.insert(id, records.clone());
                 }
             }
         }
         let mut seen = HashSet::new();
-        for m in &models {
-            if !p.access.allows(&m.id) {
+        for (id, name, job, made) in models {
+            if !p.access.allows(&id) {
                 continue;
             }
-            let d = if let Some(fc) = forecast_of.get(&m.id) {
-                forecast_data(fc)
-            } else if m.job_id.is_empty() {
-                None
-            } else {
-                dataset_of
-                    .get(&m.job_id)
+            let d = match forecast_of.get(&id) {
+                Some(records) => forecast_data(records),
+                None => dataset_of
+                    .get(&job)
                     .and_then(|id| datasets.get(id))
-                    .and_then(dataset_data)
+                    .cloned(),
             };
             let Some(mut d) = d else {
                 continue;
@@ -372,34 +401,28 @@ impl Datasets {
             if !seen.insert(format!("{}\0{}", d.connection_id, d.query.trim())) {
                 continue;
             }
-            d.model_id = m.id.clone();
-            d.model_name = m.name.clone();
+            d.model_id = id;
+            d.model_name = name;
             d.connection_name = c.name.clone();
             d.connection_kind = c.kind.clone();
-            d.create_time = Some(timestamp(m.create_time));
+            d.create_time = Some(timestamp(made));
             res.data.push(d);
         }
         Ok(res)
     }
 }
 
-/// Go's `datasetData`: where a table dataset's rows came from, when they
-/// were read from a saved database connection.
-fn dataset_data(d: &tables::Dataset) -> Option<pb::ModelData> {
-    if d.kind != super::archs::TABLE || d.connection_id.is_empty() || d.source_query.is_empty() {
-        return None;
-    }
-    Some(pb::ModelData {
-        connection_id: d.connection_id.clone(),
-        query: d.source_query.clone(),
-        answer: d.target.clone(),
-        ..pb::ModelData::default()
-    })
+/// Where the records of a forecast or a history came from.
+struct Records {
+    driver: String,
+    connection_id: String,
+    spec: Value,
+    orders_query: String,
 }
 
 /// Go's `forecastData`: where a forecast's or a history's main records
 /// came from, when they weren't uploaded.
-fn forecast_data(fc: &tables::VisitForecast) -> Option<pb::ModelData> {
+fn forecast_data(fc: &Records) -> Option<pb::ModelData> {
     if fc.driver.is_empty() || fc.connection_id.is_empty() {
         return None;
     }

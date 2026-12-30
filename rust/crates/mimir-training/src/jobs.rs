@@ -207,10 +207,12 @@ pub struct Benchmark {
     pub rows: Option<Vec<u8>>,
 }
 
-/// Where jobs are kept.
+/// Where jobs are kept. A store that can be away for a while waits until it
+/// is back before it says that something couldn't be stored.
 pub trait Jobs: Send + Sync {
-    /// Puts the jobs a server that stopped left running back in the queue.
-    fn reset_running(&self) -> Result<()>;
+    /// Puts the jobs marked running back in the queue, but not these, which
+    /// do run.
+    fn reset_running(&self, but: &[String]) -> Result<()>;
     /// Takes the queued job that has waited longest, but none of these,
     /// and marks it running; None when there is none. No two servers may
     /// be given the same job.
@@ -231,7 +233,8 @@ pub trait Jobs: Send + Sync {
     /// Notes what looking for new rows found, and when to look again.
     fn set_check(&self, id: &str, note: &str, next: SystemTime) -> Result<()>;
     /// Queues the next pass of a keep-learning job, which takes over from
-    /// it, and returns it.
+    /// it, and returns it; [`NotFound`](crate::Error::NotFound) when that
+    /// job is gone or doesn't keep learning any more.
     fn hand_over(&self, from: &Job, next: Job) -> Result<Job>;
     /// The folder a job keeps its checkpoints in, made if there is none
     /// yet; None to keep none.
@@ -266,7 +269,8 @@ pub trait Models: Send + Sync {
     fn model(&self, id: &str) -> Result<Model>;
     /// The file of the version answering now.
     fn weights(&self, id: &str) -> Result<Map>;
-    /// Stores a new model and returns its id.
+    /// Stores a new model and returns its id; that of the model the job
+    /// made before, if it did.
     fn create(&self, m: &Model, weights: &[u8]) -> Result<String>;
     /// Stores a newer version of a model: live, it answers from now on;
     /// else it is only kept, for someone to choose. note says why.

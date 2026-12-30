@@ -13,7 +13,6 @@ use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use kinetio_http::grpc::Health;
 use kinetio_http::Service;
 use mimir_runtime::Cancel;
 
@@ -35,6 +34,7 @@ use crate::documents::service::Documents;
 use crate::downloads::upload::Uploads;
 use crate::downloads::{self, Downloads};
 use crate::front::Front;
+use crate::health::Health;
 use crate::mcp::toolbox::Toolbox;
 use crate::mcp::Mcp;
 use crate::models::create::Intake;
@@ -309,10 +309,13 @@ impl Shared {
             memory: ready.memory.clone(),
             metrics: Some(metrics),
             metrics_token: cfg.metrics_token.clone(),
-            intake: Arc::new(Intake::new(Rules {
-                keys: cfg.trusted_model_keys.clone(),
-                required: cfg.require_signed_models,
-            })),
+            intake: Arc::new(
+                Intake::new(Rules {
+                    keys: cfg.trusted_model_keys.clone(),
+                    required: cfg.require_signed_models,
+                })
+                .within(ready.memory.clone()),
+            ),
             scorings: Queue::new(),
             turns: Turns::default(),
             solutions: Queue::new(),
@@ -340,9 +343,26 @@ pub struct Core {
 }
 
 impl Core {
+    /// For a thread that works beside the calls: a few connections to the
+    /// database are enough for it.
     pub fn new(shared: &Shared) -> Core {
-        let db = Database::new(shared.database_url.clone());
-        let log = Database::new(shared.log_database_url.clone());
+        Core::reaching(shared, Database::new)
+    }
+
+    /// For a core that answers calls, which shares the server's connections
+    /// with the other cores.
+    pub fn serving(shared: &Shared) -> Core {
+        Core::reaching(shared, Database::serving)
+    }
+
+    fn reaching(shared: &Shared, database: fn(Option<String>) -> Database) -> Core {
+        let db = database(shared.database_url.clone());
+        // One pool, unless the audit log is kept elsewhere.
+        let log = if shared.log_database_url == shared.database_url {
+            db.clone()
+        } else {
+            database(shared.log_database_url.clone())
+        };
         let proxies = Rc::new(shared.proxies.clone());
         let guard = Guard::new(db.clone(), proxies.clone(), shared.changes.clone());
         let accounts = Accounts::new(db.clone(), log.clone(), shared.secrets.clone());
@@ -451,12 +471,12 @@ impl Core {
 
 /// What answers one core's requests, watched: [`front`] with what goes
 /// around it.
-pub fn watched(c: &Core, health: &Health) -> Watched<Front<impl Service>> {
+pub fn watched(c: &Core) -> Watched<Front<impl Service>> {
     let watching = match &c.shared.metrics {
         Some(metrics) => Watching::Everything(metrics.clone()),
         None => Watching::Nothing,
     };
-    Watched::new(front(c, health), watching)
+    Watched::new(front(c), watching)
 }
 
 /// How predictions are put together, going by the settings.
@@ -468,7 +488,7 @@ fn batching(cfg: &Config) -> mimir_runtime::Batching {
 }
 
 /// What answers one core's requests.
-pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
+pub fn front(c: &Core) -> Front<impl Service> {
     let (s, guard) = (&c.shared, &c.guard);
     let (db, secrets, data) = (&c.db, &s.secrets, &s.data);
     let record = || c.record.clone();
@@ -560,7 +580,8 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     // Each set reads messages up to the limit for its services.
     let small = counted(s.metrics.clone())
         .max_message_size(limits::SMALL)
-        .add_service(health.clone())
+        .max_message_memory(limits::LISTS)
+        .add_service(Health::new(db.clone(), c.log.clone()))
         .add_service(accounts.auth)
         .add_service(accounts.users)
         .add_service(accounts.api_keys)
@@ -573,21 +594,27 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         .add_service(signin)
         .add_service(training)
         .add_service(asked)
-        .fallback(health::router(db.clone(), s.memory.clone()));
+        .fallback(health::router(db.clone(), c.log.clone(), s.memory.clone()));
     let large = counted(s.metrics.clone())
         .max_message_size(limits::LARGE)
+        .max_message_memory(limits::LISTS)
         .add_service(sets)
         .add_service(benches)
         .add_service(scores)
         .add_service(sols)
         .add_service(model_calls)
-        .add_service(plans)
+        .add_service(plans);
+    let links = counted(s.metrics.clone())
+        .max_message_size(limits::LARGE)
+        .max_message_memory(limits::WORKER_LISTS)
         .add_service(links);
     let documents = counted(s.metrics.clone())
         .max_message_size(limits::DOCUMENTS)
+        .max_message_memory(limits::LISTS)
         .add_service(docs);
     let media = counted(s.metrics.clone())
         .max_message_size(limits::MEDIA)
+        .max_message_memory(limits::LISTS)
         .add_service(media);
     let small = limits::Split::new(&limits::MEDIA_SERVICES, media, small);
     let local = limits::Split::new(
@@ -595,6 +622,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         large,
         limits::Split::new(&limits::DOCUMENT_SERVICES, documents, small),
     );
+    let local = limits::Split::new(&limits::WORKER_SERVICES, links, local);
     let local = fleet.program_before(local);
     let files = Downloads {
         guard: guard.clone(),
@@ -623,5 +651,6 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         .pages(pages)
         .plain(plain)
         .uploads(s.gate.clone())
+        .guarded(guard.clone())
         .changes(s.changes.clone())
 }

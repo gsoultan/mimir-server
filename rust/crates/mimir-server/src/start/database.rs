@@ -13,11 +13,13 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use chrono::Utc;
+use dbio_postgres::{Config, Manager, Pool};
 use mimir_store::{self as tables, schema};
 use stormbreaker::driver::postgres::{PgDb, PgTx};
 use stormbreaker::prelude::*;
 
 use crate::config::plain;
+use crate::db::{driver, refused, LONG};
 use crate::dburl::{redact, Target};
 use crate::secret::{SecretBox, SecretError, PREFIX};
 use crate::webhooks::store::DEFAULT_TEAM;
@@ -132,13 +134,17 @@ fn remove_stale(dir: &Path) {
     }
 }
 
-/// A few connections to `url`, checked by opening one.
+/// A few connections to `url`, checked by opening one. A statement may be
+/// silent for up to an hour: one that changes the schema waits for whoever
+/// uses the table, and is long at work on a large one.
 pub fn connect(url: &str) -> Result<PgDb, String> {
     let target = Target::parse(url).map_err(|e| format!("store: database URL: {e}"))?;
-    let mut pool = target.pool.clone();
-    pool.max_size = pool.max_size.min(2);
-    PgDb::connect_with(&target.url, pool)
-        .map_err(|e| format!("store: connect to {}: {e}", redact(url)))
+    let failed = |why: String| format!("store: connect to {}: {why}", redact(url));
+    let mut config: Config = target.url.parse().map_err(|e| failed(driver(e)))?;
+    config.io_timeout(Some(target.io_timeout.max(LONG)));
+    let pool = Pool::new(Manager::new(config), target.beside());
+    pool.get().map_err(|e| failed(refused(e)))?;
+    Ok(PgDb::from_pool(pool))
 }
 
 /// Brings the schema up to this server's.

@@ -34,7 +34,7 @@ use crate::datasets::check::describe_table;
 use crate::datasets::fixes::describe;
 use crate::datasets::keep::{self, trim_name};
 use crate::datasets::store::FORECAST_TAUGHT;
-use crate::datasets::table::{parse_table, Described};
+use crate::datasets::table::{read_table, Described};
 use crate::files;
 use crate::training::calls::Training;
 
@@ -146,7 +146,7 @@ fn from_orders(h: &History, today: i64, (chance, amount): (bool, bool)) -> Taugh
 /// columns the model must not learn from marked as ids. The error is in Go's
 /// words, its code first.
 pub(super) fn describe_examples(csv: &[u8], spec: &Spec) -> std::result::Result<Described, String> {
-    parse_table(csv, &spec.answer_column(), &spec.kinds(), &spec.known())
+    read_table(csv, &spec.answer_column(), &spec.kinds(), &spec.known())
         .map(|t| t.describe())
         .map_err(|e| format!("{}.", capital(&format!("invalid_argument: {e}"))))
 }

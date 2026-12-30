@@ -55,12 +55,24 @@ mod types {
     pub const ANY: u8 = 127;
 }
 
+const NUMBERS: u8 = types::NUMBER | types::INTEGER;
+
+/// What the first character of a value tells of its type: an integer and a
+/// number both start with a digit.
+const STARTS: [u8; 6] = [
+    types::OBJECT,
+    types::ARRAY,
+    types::STRING,
+    NUMBERS,
+    types::BOOLEAN,
+    types::NULL,
+];
+
 /// The most properties of an object and values of an enum, which a state
 /// tracks as bits of a word.
 const MAX_CHOICES: usize = 64;
 
-/// How deep a schema may nest, and how many choices of choices lead to a
-/// value.
+/// How deep a schema may nest.
 const MAX_SCHEMA_DEPTH: usize = 32;
 
 /// The most white space between two tokens of JSON, and the longest
@@ -87,7 +99,11 @@ struct Shape {
     max_len: Option<usize>,
     /// The allowed values, written as compact JSON.
     one_of: Vec<String>,
-    any_of: Vec<Id>,
+    /// Of a shape that stands for others, as an anyOf does: the shape a
+    /// value takes by what it starts with, one of [`STARTS`] each. It is
+    /// where all the choices of choices lead, so there is no way to follow
+    /// while the model writes.
+    any_of: Vec<(u8, Id)>,
 }
 
 /// A listed property of an object: its name as written between the quotes
@@ -124,6 +140,19 @@ impl Shape {
     /// Whether an object that has the properties seen can take another.
     fn more_keys(&self, seen: u64) -> bool {
         self.extra.is_some() || seen & all(self.props.len()) != all(self.props.len())
+    }
+
+    /// Which first characters its own values can have, as type bits.
+    fn starts(&self) -> u8 {
+        if !self.one_of.is_empty() {
+            let first = |v: &String| v.bytes().next().map_or(0, start_of);
+            return self.one_of.iter().fold(0, |bits, v| bits | first(v));
+        }
+        if self.types & NUMBERS != 0 {
+            self.types | NUMBERS
+        } else {
+            self.types
+        }
     }
 }
 
@@ -169,23 +198,18 @@ impl JsonShape {
             Some(Err(e)) => return bad_input(format!("the schema isn't a JSON object: {e}")),
             None => return bad_input("the schema isn't a JSON object: EOF"),
         };
-        let mut c = Compiler {
-            doc: &doc,
-            refs: HashMap::new(),
-            shapes: vec![Shape::anything()],
-        };
+        let mut c = Compiler::new(&doc);
         let root = match c.object(&doc, 0) {
             Ok(id) => id,
             Err(e) => return bad_input(format!("the schema: {e}")),
         };
-        let top = c.shapes.get(root);
-        if !top
-            .is_some_and(|s| s.types == types::OBJECT && s.any_of.is_empty() && s.one_of.is_empty())
-        {
+        let shapes = c.finish();
+        let top = shapes.get(root);
+        if !top.is_some_and(|s| s.types == types::OBJECT && s.one_of.is_empty()) {
             return bad_input("the schema must describe a JSON object, with type object");
         }
         Ok(JsonShape {
-            shapes: Arc::new(c.shapes),
+            shapes: Arc::new(shapes),
             root,
         })
     }
@@ -197,23 +221,144 @@ impl JsonShape {
             stack: vec![Frame::Value(self.root)],
             white: 0,
             done: false,
+            kept: 0,
+            old: Vec::new(),
         }
     }
 }
 
+/// Compiles a schema in time and memory that grow with its size: each
+/// definition is compiled once and never copied, and what a value of a
+/// choice can start with is noted once and told to the choices over it,
+/// rather than looked up again along every way that leads to it. Those
+/// ways can be more than anyone could count, where definitions go in
+/// circles or share parts.
 struct Compiler<'a> {
     doc: &'a Map<String, Value>,
     refs: HashMap<&'a str, Id>,
-    shapes: Vec<Shape>,
+    /// The references being followed: shapes that aren't known yet, each
+    /// inside the one before.
+    open: Vec<Id>,
+    drafts: Vec<Draft>,
+}
+
+/// A shape, and what the others need of it while not all are known.
+struct Draft {
+    shape: Shape,
+    /// Which first characters its values can have, as type bits, as far as
+    /// is known.
+    starts: u8,
+    /// The shapes it stands for, in the order of the schema.
+    choices: Vec<Id>,
+    /// The shapes it is a choice of, which can start as it can.
+    over: Vec<Id>,
+    /// The shape itself, or the one a reference turned out to be.
+    is: Id,
 }
 
 /// A shape's place, or why the schema can't be kept.
 type Compiled = std::result::Result<Id, String>;
 
 impl<'a> Compiler<'a> {
-    fn add(&mut self, s: Shape) -> Id {
-        self.shapes.push(s);
-        self.shapes.len() - 1
+    fn new(doc: &'a Map<String, Value>) -> Compiler<'a> {
+        let mut c = Compiler {
+            doc,
+            refs: HashMap::new(),
+            open: Vec::new(),
+            drafts: Vec::new(),
+        };
+        // The first, [`ANY`].
+        c.add(Shape::anything());
+        c
+    }
+
+    fn add(&mut self, shape: Shape) -> Id {
+        let is = self.drafts.len();
+        self.drafts.push(Draft {
+            starts: shape.starts(),
+            shape,
+            choices: Vec::new(),
+            over: Vec::new(),
+            is,
+        });
+        is
+    }
+
+    fn starts(&self, id: Id) -> u8 {
+        self.drafts.get(id).map_or(0, |d| d.starts)
+    }
+
+    /// Makes the shape at `id` stand for others.
+    fn stand_for(&mut self, id: Id, choices: Vec<Id>) {
+        let mut starts = 0;
+        for &c in &choices {
+            if let Some(c) = self.drafts.get_mut(c) {
+                c.over.push(id);
+                starts |= c.starts;
+            }
+        }
+        if let Some(d) = self.drafts.get_mut(id) {
+            d.choices = choices;
+        }
+        self.can_start(id, starts);
+    }
+
+    /// Notes that a value of the shape at `id` can start so too, and with
+    /// it one of every shape that stands for it. A shape learns of each
+    /// start once, so this ends, in circles as well.
+    fn can_start(&mut self, id: Id, starts: u8) {
+        let mut told = vec![id];
+        while let Some(id) = told.pop() {
+            let Some(d) = self.drafts.get_mut(id) else {
+                continue;
+            };
+            if d.starts | starts != d.starts {
+                d.starts |= starts;
+                told.extend(&d.over);
+            }
+        }
+    }
+
+    /// The shapes, once all of them are known.
+    fn finish(mut self) -> Vec<Shape> {
+        for start in STARTS {
+            for (end, d) in self.ends(start).into_iter().zip(&mut self.drafts) {
+                d.shape.any_of.extend(end.map(|id| (start, id)));
+            }
+        }
+        self.drafts.into_iter().map(|d| d.shape).collect()
+    }
+
+    /// Where a value that starts so ends up in each shape that stands for
+    /// others: it takes the first choice that can start so, and in that
+    /// one the first again, until there is no choice left. `None` where
+    /// none can, and where the way goes in a circle: no value is of that.
+    fn ends(&self, start: u8) -> Vec<Option<Id>> {
+        let first = |(id, d): (Id, &Draft)| {
+            let is = |&c: &Id| self.drafts.get(c).map_or(c, |c| c.is);
+            // A choice that is the shape itself again adds nothing.
+            let fits = |&c: &Id| c != id && self.starts(c) & start != 0;
+            d.choices.iter().map(is).find(fits)
+        };
+        let mut next: Vec<Option<Id>> = self.drafts.iter().enumerate().map(first).collect();
+        let mut way = Vec::new();
+        for id in 0..next.len() {
+            let mut at = id;
+            // Each step is taken off, so that a circle ends where it began;
+            // then all of the way leads straight to the end.
+            while let Some(to) = next.get_mut(at).and_then(Option::take) {
+                way.push(at);
+                at = to;
+            }
+            let whole = |d: &Draft| d.choices.is_empty();
+            let end = self.drafts.get(at).is_some_and(whole).then_some(at);
+            for passed in way.drain(..) {
+                if let Some(next) = next.get_mut(passed) {
+                    *next = end;
+                }
+            }
+        }
+        next
     }
 
     fn compile(&mut self, v: &'a Value, depth: usize) -> Compiled {
@@ -250,8 +395,7 @@ impl<'a> Compiler<'a> {
             return Ok(self.add(s));
         }
         if let Some(Value::Array(choices)) = m.get("anyOf") {
-            s.any_of = self.choices(choices, depth)?;
-            return Ok(self.add(s));
+            return self.choices(choices, depth);
         }
         if s.types & types::OBJECT != 0 {
             self.properties(&mut s, m, depth)?;
@@ -274,12 +418,12 @@ impl<'a> Compiler<'a> {
         Ok(self.add(s))
     }
 
-    fn choices(&mut self, list: &'a [Value], depth: usize) -> std::result::Result<Vec<Id>, String> {
+    fn choices(&mut self, list: &'a [Value], depth: usize) -> Compiled {
         let mut out = Vec::with_capacity(list.len());
         let mut seen = 0;
         for v in list {
             let id = self.compile(v, depth + 1)?;
-            let starts = starts_of(&self.shapes, id, 0);
+            let starts = self.starts(id);
             if starts & seen != 0 {
                 return Err("the choices of an anyOf must start differently, as an object, a list, a string, a number, true or false, or null".into());
             }
@@ -289,7 +433,9 @@ impl<'a> Compiler<'a> {
         if out.is_empty() {
             return Err("an anyOf lists no choices".into());
         }
-        Ok(out)
+        let id = self.add(Shape::of(0));
+        self.stand_for(id, out);
+        Ok(id)
     }
 
     fn properties(
@@ -366,8 +512,10 @@ impl<'a> Compiler<'a> {
         if def == Some(None) {
             return Err(format!("$ref {} isn't defined", quoted(r)));
         }
+        // Stands for the shape until it is known.
         let id = self.add(Shape::of(0));
         self.refs.insert(r, id);
+        self.open.push(id);
         let made = match def.flatten() {
             None if depth >= MAX_SCHEMA_DEPTH => {
                 return Err(format!("it nests more than {MAX_SCHEMA_DEPTH} deep"))
@@ -377,12 +525,19 @@ impl<'a> Compiler<'a> {
                 .compile(def, depth + 1)
                 .map_err(|e| format!("$ref {}: {e}", quoted(r)))?,
         };
-        if let Some(s) = self.shapes.get(made).cloned() {
-            if let Some(to) = self.shapes.get_mut(id) {
-                *to = s;
-            }
+        let unknown = self.open.contains(&made);
+        self.open.pop();
+        if unknown {
+            // It is only another name for a shape it is inside of, or for
+            // itself, and takes no value.
+            return Ok(id);
         }
-        Ok(id)
+        self.refs.insert(r, made);
+        self.stand_for(id, vec![made]);
+        if let Some(d) = self.drafts.get_mut(id) {
+            d.is = made;
+        }
+        Ok(made)
     }
 }
 
@@ -478,33 +633,6 @@ fn escaped(s: &str) -> String {
     out
 }
 
-/// Which first characters a value of a shape can have, as type bits: an
-/// integer and a number both start with a digit.
-fn starts_of(shapes: &[Shape], id: Id, depth: usize) -> u8 {
-    let Some(s) = shapes.get(id).filter(|_| depth <= MAX_SCHEMA_DEPTH) else {
-        return 0;
-    };
-    if !s.one_of.is_empty() {
-        let first = |v: &String| v.bytes().next().map_or(0, start_of);
-        return s.one_of.iter().fold(0, |bits, v| bits | first(v));
-    }
-    if !s.any_of.is_empty() {
-        // A choice that is itself again adds nothing.
-        return s
-            .any_of
-            .iter()
-            .filter(|&&a| a != id)
-            .fold(0, |bits, &a| bits | starts_of(shapes, a, depth + 1));
-    }
-    if s.types & NUMBERS != 0 {
-        s.types | NUMBERS
-    } else {
-        s.types
-    }
-}
-
-const NUMBERS: u8 = types::NUMBER | types::INTEGER;
-
 /// Which type a value starting with b is.
 fn start_of(b: u8) -> u8 {
     match b {
@@ -527,6 +655,10 @@ pub(crate) struct State {
     white: usize,
     /// The top value is complete.
     done: bool,
+    /// While a piece is tried: how many of the frames, from the bottom,
+    /// are as they were before it, and those that aren't, the top first.
+    kept: usize,
+    old: Vec<Frame>,
 }
 
 /// One level of a value being written. It is plain numbers, so a copy of
@@ -649,22 +781,39 @@ impl State {
         self.done
     }
 
-    /// Makes this the state from is, in the memory it has.
-    pub fn copy(&mut self, from: &State) {
-        self.stack.clone_from(&from.stack);
-        (self.white, self.done) = (from.white, from.done);
+    /// Whether the shape allows p next. Nothing is written: the frames p
+    /// changes are put back, and only those, so that however deep the
+    /// answer nests, this takes as long as p.
+    pub fn allows(&mut self, p: &[u8]) -> bool {
+        let (white, done) = (self.white, self.done);
+        self.kept = self.stack.len();
+        let fits = self.feed(p);
+        self.stack.truncate(self.kept);
+        self.stack.extend(self.old.drain(..).rev());
+        (self.white, self.done, self.kept) = (white, done, 0);
+        fits
     }
 
     /// Writes p, and says whether the shape allows it. A state p isn't
-    /// allowed in is left broken; feed a copy to try.
+    /// allowed in is left broken; see [`State::allows`] to try.
     pub fn feed(&mut self, p: &[u8]) -> bool {
         p.iter().all(|&b| self.byte(b))
+    }
+
+    /// Takes the top frame off, and remembers it if a try must put it back.
+    fn pop(&mut self) -> Option<Frame> {
+        let top = self.stack.pop()?;
+        if self.stack.len() < self.kept {
+            self.kept = self.stack.len();
+            self.old.push(top);
+        }
+        Some(top)
     }
 
     fn byte(&mut self, b: u8) -> bool {
         while !self.done {
             // The frame is put back unless it ended, which pops it.
-            let Some(mut top) = self.stack.pop() else {
+            let Some(mut top) = self.pop() else {
                 return false;
             };
             match self.step(&mut top, b) {
@@ -678,21 +827,19 @@ impl State {
 
     /// Ends a complete value or key, and tells the frame below.
     fn end(&mut self, f: &Frame) {
-        let shapes = Arc::clone(&self.shapes);
-        let Some(parent) = self.stack.last_mut() else {
+        let Some(mut parent) = self.pop() else {
             self.done = true;
             return;
         };
-        match parent {
+        match &mut parent {
             Frame::Object {
                 shape,
                 step,
                 seen,
                 next,
                 ..
-            } => match f {
-                Frame::Text(t) if t.key => {
-                    let Some(s) = shapes.get(*shape) else { return };
+            } => match (f, self.shapes.get(*shape)) {
+                (Frame::Text(t), Some(s)) if t.key => {
                     *step = Step::Colon;
                     *next = s.extra.unwrap_or(ANY);
                     if let Some(i) = matched(s, t) {
@@ -705,6 +852,7 @@ impl State {
             Frame::Array { count, .. } => *count += 1,
             _ => {}
         }
+        self.stack.push(parent);
     }
 
     /// Counts a byte of white space between tokens.
@@ -826,24 +974,19 @@ impl State {
         Fate::Refused
     }
 
-    /// Starts a value of a shape with b.
-    fn begin(&mut self, mut id: Id, b: u8) -> Fate {
+    /// Starts a value of a shape, or of the one it stands for, with b.
+    fn begin(&mut self, id: Id, b: u8) -> Fate {
         let shapes = Arc::clone(&self.shapes);
-        // Choices of choices end, unless they go in a circle.
-        for _ in 0..=MAX_SCHEMA_DEPTH {
-            let Some(s) = shapes.get(id) else {
-                return Fate::Refused;
-            };
-            if s.any_of.is_empty() {
-                return self.begin_with(id, s, b);
-            }
-            let fits = |&&a: &&Id| a != id && starts_of(&shapes, a, 0) & start_of(b) != 0;
-            match s.any_of.iter().find(fits) {
-                Some(&a) => id = a,
-                None => return Fate::Refused,
-            }
+        let choices = shapes.get(id).map_or(&[][..], |s| &s.any_of);
+        let mut choices = choices.iter();
+        let id = match choices.find(|(starts, _)| starts & start_of(b) != 0) {
+            Some(&(_, choice)) => choice,
+            None => id,
+        };
+        match shapes.get(id) {
+            Some(s) => self.begin_with(id, s, b),
+            None => Fate::Refused,
         }
-        Fate::Refused
     }
 
     fn begin_with(&mut self, shape: Id, s: &Shape, b: u8) -> Fate {
@@ -1083,6 +1226,28 @@ mod tests {
         assert!(st.feed(br#"{"na"#) && !st.complete());
     }
 
+    /// Trying a piece says what writing it would, and leaves the answer as
+    /// it was, however many levels the piece ends or begins.
+    #[test]
+    fn trying_a_piece_changes_nothing() {
+        let shape = JsonShape::new(CUSTOMER.as_bytes()).unwrap();
+        let answer = br#"{ "name":"A\u00e9", "age":-12,"tags":["a","b"], "either":{"x":1.5e3},"address":{"city":"x"},"vip":true}"#;
+        let about = |st: &State| format!("{:?}", (&st.stack, st.white, st.done, st.kept, &st.old));
+        let mut st = shape.start();
+        for (at, next) in answer.iter().enumerate() {
+            for n in [1, 2, 7, 25] {
+                for piece in answer.windows(n) {
+                    let (before, mut written) = (about(&st), st.clone());
+                    assert_eq!(st.allows(piece), written.feed(piece), "{piece:?} at {at}");
+                    assert_eq!(about(&st), before, "{piece:?} at {at}");
+                }
+            }
+            assert!(st.allows(&answer[at..]));
+            assert!(st.feed(&[*next]));
+        }
+        assert!(st.complete() && !st.allows(b"}"));
+    }
+
     #[test]
     fn any_object_is_an_object() {
         let any = JsonShape::any_object();
@@ -1131,6 +1296,149 @@ mod tests {
             let right = matches!(&got, Err(Error::BadInput(m)) if m.starts_with(why));
             assert!(right, "{schema}: {got:?}");
         }
+    }
+
+    /// What `work` gives, which must not keep an answer waiting: a walk
+    /// through every way of these schemas would take years.
+    fn soon<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(work()));
+        wait.recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap()
+    }
+
+    /// A schema of an object with these properties and definitions.
+    fn schema(props: &str, defs: &[(String, String)]) -> String {
+        let defs: Vec<String> = defs.iter().map(|(n, d)| format!(r#""{n}":{d}"#)).collect();
+        let defs = defs.join(",");
+        format!(r#"{{"type":"object","properties":{{{props}}},"$defs":{{{defs}}}}}"#)
+    }
+
+    /// An anyOf of these definitions.
+    fn any_of(names: &[String]) -> String {
+        let refs = names
+            .iter()
+            .map(|n| format!(r##"{{"$ref":"#/$defs/{n}"}}"##));
+        format!(r#"{{"anyOf":[{}]}}"#, refs.collect::<Vec<_>>().join(","))
+    }
+
+    /// Definitions that are each a choice among all the others.
+    fn all_of_each_other(names: &[&str]) -> Vec<(String, String)> {
+        let others = |n: &&str| {
+            let others = names.iter().filter(|o| *o != n);
+            any_of(&others.map(|&o| o.to_owned()).collect::<Vec<_>>())
+        };
+        names.iter().map(|n| ((*n).to_owned(), others(n))).collect()
+    }
+
+    #[test]
+    fn choices_in_circles_are_told_apart_at_once() {
+        let five = all_of_each_other(&["a", "b", "c", "d", "e"]);
+        let a = ["a".to_owned()];
+        let two = [
+            ("a".to_owned(), any_of(&["b", "b", "b"].map(str::to_owned))),
+            ("b".to_owned(), any_of(&["a", "a", "a"].map(str::to_owned))),
+        ];
+        for lost in [
+            schema(r##""x":{"$ref":"#/$defs/a"}"##, &five),
+            schema(&format!(r#""x":{}"#, any_of(&a)), &five),
+            schema(&format!(r#""x":{}"#, any_of(&a)), &two),
+        ] {
+            let started = soon(move || {
+                let shape = JsonShape::new(lost.as_bytes()).unwrap();
+                let mut st = shape.start();
+                assert!(st.feed(br#"{"x":"#));
+                // Nothing is ever one of these.
+                b"{[\"1tn".iter().any(|&b| st.clone().feed(&[b]))
+            });
+            assert!(!started);
+        }
+    }
+
+    /// Choices that share what they lead to, thirty of them one over the
+    /// other. Each is compiled before the one over it, so that the schema
+    /// doesn't nest deep.
+    fn tower(top: &str) -> Vec<(String, String)> {
+        let name = |i: usize| format!("d{i:02}");
+        let over = |i: usize| match i {
+            30 => (name(i), top.to_owned()),
+            i => (name(i), any_of(&vec![name(i + 1); 3])),
+        };
+        (0..=30).map(over).collect()
+    }
+
+    /// The properties p00 to p30, each a floor of a tower, the top first.
+    fn floors() -> String {
+        let floor = |i| format!(r##""p{i:02}":{{"$ref":"#/$defs/d{:02}"}}"##, 30 - i);
+        (0..=30).map(floor).collect::<Vec<_>>().join(",")
+    }
+
+    #[test]
+    fn choices_that_share_what_they_lead_to_are_followed_once() {
+        let nothing = schema(&floors(), &tower(r#"{"type":[]}"#));
+        let started = soon(move || {
+            let shape = JsonShape::new(nothing.as_bytes()).unwrap();
+            let mut st = shape.start();
+            assert!(st.feed(br#"{"p30":"#));
+            b"{[\"1tn".iter().any(|&b| st.clone().feed(&[b]))
+        });
+        assert!(!started);
+        // The top is known only once every floor is.
+        let mut defs = tower(&any_of(&["node".to_owned()]));
+        let node = format!(r#"{{"type":"object","properties":{{{}}}}}"#, floors());
+        defs.push(("node".to_owned(), node));
+        let deep = schema(r##""x":{"$ref":"#/$defs/node"}"##, &defs);
+        soon(move || {
+            let shape = JsonShape::new(deep.as_bytes()).unwrap();
+            assert!(takes(
+                &shape,
+                r#"{"x":{"p30":{"p00":{},"p15":{"p29":{}}}}}"#
+            ));
+            assert!(!takes(&shape, r#"{"x":{"p30":[]}}"#));
+        });
+    }
+
+    #[test]
+    fn a_long_list_of_choices_does_not_slow_the_writing() {
+        let none = r#"{"type":[]},"#.repeat(40_000);
+        let x = format!(r#""x":{{"anyOf":[{none}{{"type":"null"}}]}}"#);
+        let long = schema(&x, &[]);
+        soon(move || {
+            let shape = JsonShape::new(long.as_bytes()).unwrap();
+            let mut st = shape.start();
+            assert!(st.feed(br#"{"x":"#));
+            assert!((0..20_000).all(|_| !st.clone().feed(b"[")));
+            assert!(st.feed(b"null}") && st.complete());
+        });
+    }
+
+    /// Another name for a shape doesn't copy it: a schema of many names for
+    /// a big one would take thousands of times its size.
+    #[test]
+    fn other_names_for_a_shape_take_no_room() {
+        let props = (0..60).map(|i| format!(r#""{i}{}":{{}}"#, "k".repeat(200)));
+        let big = props.collect::<Vec<_>>().join(",");
+        let mut defs = vec![(
+            "n00".to_owned(),
+            format!(r#"{{"type":"object","properties":{{{big}}}}}"#),
+        )];
+        let mut uses = Vec::new();
+        for i in 1..60 {
+            let to = format!(r##"{{"$ref":"#/$defs/n{:02}"}}"##, i - 1);
+            defs.push((format!("n{i:02}"), to));
+            uses.push(format!(r##""u{i:02}":{{"$ref":"#/$defs/n{i:02}"}}"##));
+        }
+        let text = schema(&uses.join(","), &defs);
+        let shape = JsonShape::new(text.as_bytes()).unwrap();
+        let names = shape.shapes.iter().flat_map(|s| &s.props);
+        let held: usize = names.map(|p| p.name.len()).sum();
+        assert!(held < text.len(), "{held} of {}", text.len());
+        assert!(takes(
+            &shape,
+            &format!(r#"{{"u59":{{"7{}":[1]}}}}"#, "k".repeat(200))
+        ));
+        assert!(!takes(&shape, r#"{"u59":[]}"#));
+        assert!(!takes(&shape, r#"{"u59":{"other":1}}"#));
     }
 
     #[test]

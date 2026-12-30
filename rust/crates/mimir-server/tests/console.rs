@@ -10,6 +10,8 @@
 
 mod process;
 
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 use process::http::{console, Client};
@@ -119,6 +121,38 @@ fn backup_download() {
         "{name}"
     );
     drop(server);
+}
+
+/// What is under way when the server is told to stop has time to finish.
+#[test]
+fn a_file_being_sent_is_taken_in_before_a_stop() {
+    let Some(base) = base() else { return };
+    let (db, data) = (Fresh::new(&base, "stopping"), Folder::new("stopping"));
+    let at = port();
+    let mut server = console(&db, &data, at, &[]);
+    let cookie = Client::plain(at).sign_in();
+    let cookie = cookie.split(';').next().unwrap();
+    let file = [7u8; 200_000];
+    let head = format!(
+        "POST /api/uploads HTTP/1.1\r\nhost: localhost:{at}\r\ncookie: {cookie}\r\n\
+         content-type: application/octet-stream\r\ncontent-length: {}\r\n\r\n",
+        file.len()
+    );
+    let mut tcp = TcpStream::connect(("127.0.0.1", at)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    tcp.write_all(head.as_bytes()).unwrap();
+    tcp.write_all(&file[..100_000]).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    server.terminate();
+    server.wait_for(r#""msg":"shutting down""#);
+    std::thread::sleep(Duration::from_secs(6));
+    tcp.write_all(&file[100_000..]).unwrap();
+    let mut answer = String::new();
+    tcp.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    assert!(answer.contains(r#""upload":"#), "{answer}");
+    let (status, log) = server.end();
+    assert!(status.success(), "{log:?}");
 }
 
 #[test]

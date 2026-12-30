@@ -16,9 +16,9 @@ kinetio.workspace = true
 # TLS for the console itself, and for its own calls out.
 kinetio-http = { workspace = true, features = ["tls"] }
 # What an answer goes through before it leaves: watching it needs that.
-kinetio-http-service = "0.2.5"
+kinetio-http-service = "0.2.6"
 # TLS for what the server calls outside: kinetio-http's own, over rustls.
-kinetio-http-tls = "0.2.5"
+kinetio-http-tls = "0.2.6"
 stormbreaker.workspace = true
 mimir-store.workspace = true
 mimir-data.workspace = true
@@ -58,6 +58,8 @@ serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 serde = { version = "1", features = ["derive"] }
 # Query plans and tips are read with patterns.
 regex = "1"
+# Searching a form for its fields.
+memchr = "2"
 # Saved connections reach outside databases through dbio's drivers.
 dbio-postgres = { version = "0.2.0", features = ["kinetio", "tls"] }
 dbio-mysql = { version = "0.2.0", features = ["kinetio", "tls"] }

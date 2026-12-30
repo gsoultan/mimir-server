@@ -18,8 +18,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use kakarot::{Ctx, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::gpu::learns_on_gpu;
 use mimir_arch::Architecture;
-use mimir_cluster::gpu::{self, MAX_MACHINES};
+use mimir_cluster::gpu;
 use mimir_cluster::Status;
 use mimir_os::cpus;
 use mimir_store as tables;
@@ -296,21 +297,21 @@ struct Cloud {
 }
 
 impl Cloud {
-    /// What `machines` cost for a run of this long, in US dollars and
-    /// cents.
-    fn cost(&self, machines: usize, seconds: f64) -> f64 {
+    /// What a run of this long costs, in US dollars and cents.
+    fn cost(&self, seconds: f64) -> f64 {
         if self.price <= 0.0 {
             return 0.0;
         }
         let hours = (seconds + CLOUD_START) / 3600.0;
-        (machines as f64 * hours * self.price * 100.0).round() / 100.0
+        (hours * self.price * 100.0).round() / 100.0
     }
 }
 
 /// Guesses how long a run of `a` takes split between 2 to
-/// [`MAX_GROUP_WORKERS`] workers, and as many rented machines, against one
-/// of them. `work` is the run's examples times its passes, and `able`
-/// names the connected workers that can take it in a group.
+/// [`MAX_GROUP_WORKERS`] workers, against one of them. `work` is the run's
+/// examples times its passes, and `able` names the connected workers that
+/// can take it in a group. Rented machines take part in none: `rented` is
+/// the name of the one there is, or "".
 ///
 /// A group waits for its slowest member, so k workers are guessed at the
 /// pace of the slowest of the k fastest that have run this type, sped up
@@ -323,7 +324,7 @@ fn splits(
     a: &Architecture,
     work: f64,
     able: &[&str],
-    cloud: Option<&Cloud>,
+    rented: &str,
 ) -> Vec<pb::SplitEstimate> {
     let paces = able.iter().filter_map(|name| t.guess(name, &a.name));
     let mut known: Vec<f64> = paces.map(|g| g.millis).collect();
@@ -331,7 +332,6 @@ fn splits(
     if borrowed {
         // Without a rented GPU this server's own paces ("") don't count: its
         // hardware says little of the workers'.
-        let rented = cloud.map_or("", |c| c.name.as_str());
         let elsewhere = t.alone(&a.name).filter(|(place, _)| *place != rented);
         known.extend(elsewhere.map(|(_, xs)| median(xs)).min_by(f64::total_cmp));
     }
@@ -355,24 +355,6 @@ fn splits(
                 ..pb::SplitEstimate::default()
             });
         }
-    }
-    let Some((cloud, g)) = cloud.and_then(|c| Some((c, t.guess(&c.name, &a.name)?))) else {
-        return out;
-    };
-    let alone = g.millis * work / 1000.0;
-    for k in 2..=MAX_MACHINES as usize {
-        let split = alone / speedup_at(share, k);
-        out.push(pb::SplitEstimate {
-            r#where: "cloud".to_owned(),
-            workers: k as i32,
-            measured,
-            seconds: seconds(split),
-            alone_seconds: seconds(alone),
-            cost_usd: cloud.cost(k, split),
-            alone_cost_usd: cloud.cost(1, alone),
-            rough: g.rough,
-            ..pb::SplitEstimate::default()
-        });
     }
     out
 }
@@ -514,8 +496,8 @@ impl Training {
         let p = caller(&ctx)?;
         let db = self.models.db().await?;
         let d = self.datasets.owned(&db, p, &req.dataset_id).await?;
-        let sets = datasets::list(&db, p.team()).await?;
-        let rows = sets.iter().map(|d| (d.id.as_str(), d.rows)).collect();
+        let sets = datasets::row_counts(&db, p.team()).await?;
+        let rows = sets.iter().map(|(id, n)| (id.as_str(), *n)).collect();
         let done = paces(store::jobs(&db, p.team()).await?, &rows);
         let t = Paces::of(&done);
         let epochs = match usize::try_from(req.epochs) {
@@ -546,7 +528,7 @@ impl Training {
         let rented: Vec<&str> = joins_as(&config).collect();
 
         // Where the run could go: this server, each worker that doesn't
-        // only answer, and the rented machines, guessed as one GPU.
+        // only answer, and the rented GPU, for what learns on one.
         let mut places = vec![Place {
             key: "",
             kind: "here",
@@ -564,7 +546,8 @@ impl Training {
                 name: &w.name,
             });
         }
-        if let Some(c) = &cloud {
+        let on_gpu = learns_on_gpu(&req.architecture, false);
+        if let Some(c) = cloud.as_ref().filter(|_| on_gpu) {
             places.push(Place {
                 key: &c.name,
                 kind: "cloud",
@@ -599,7 +582,7 @@ impl Training {
                 r#where: place.kind.to_owned(),
                 name: place.name.to_owned(),
                 seconds: seconds.ceil() as i64,
-                cost_usd: cost.map_or(0.0, |c| c.cost(1, seconds)),
+                cost_usd: cost.map_or(0.0, |c| c.cost(seconds)),
                 runs: g.runs as i32,
                 rough: g.rough,
                 cpus: m.cpus,
@@ -619,7 +602,8 @@ impl Training {
                     .filter(|name| !name.is_empty())
                     .collect();
                 let work = d.rows as f64 * epochs as f64;
-                out.splits = splits(&t, a, work, &able, cloud.as_ref());
+                let rented = cloud.as_ref().map_or("", |c| c.name.as_str());
+                out.splits = splits(&t, a, work, &able, rented);
             }
             out.memory = self.memory_plan(&db, &d, a).await?;
         }
@@ -691,17 +675,8 @@ mod tests {
     fn a_split_waits_for_its_slowest_member() {
         let a = mimir_arch::lookup("table-boost").unwrap();
         let t = table(&[("a", "table-boost", &[1.0]), ("b", "table-boost", &[2.0])]);
-        let cloud = Cloud {
-            name: "Rented GPU".into(),
-            price: 0.8,
-            label: String::new(),
-        };
-        let out = splits(&t, a, 1_000_000.0, &["a", "b"], Some(&cloud));
-        assert_eq!(
-            out.len(),
-            MAX_GROUP_WORKERS - 1,
-            "the rented one has no pace"
-        );
+        let out = splits(&t, a, 1_000_000.0, &["a", "b"], "Rented GPU");
+        assert_eq!(out.len(), MAX_GROUP_WORKERS - 1);
         let two = &out[0];
         assert_eq!((two.workers, two.connected, two.rough), (2, 2, false));
         assert_eq!(two.alone_seconds, 1000);
@@ -732,7 +707,7 @@ mod tests {
             price: 0.8,
             label: String::new(),
         };
-        near(cloud.cost(2, 3360.0), 1.6);
+        near(cloud.cost(3360.0), 0.8);
     }
 
     #[test]

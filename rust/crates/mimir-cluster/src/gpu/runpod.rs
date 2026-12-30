@@ -7,21 +7,25 @@
 //! RunPod (runpod.io): a pod running NVIDIA's CUDA image, through its REST
 //! API.
 
-use kinetio_http::client::Client;
 use kinetio_http::Method;
 use serde_json::{json, Value};
 
 use super::config::Config;
 use super::machine::{machine_name, Env, Machine, CONTAINER_IMAGE};
 use super::providers::gpu_name;
-use super::rest::{escape, gone_is_fine, text, Refused, Rest};
+use super::rest::{escape, gone_is_fine, text, Refused, Rest, Web};
+
+/// Stops the pod from inside, with the program every pod has for it and the
+/// key RunPod gave it, which is for this pod only. The console then sees
+/// that it stopped, and removes it.
+pub(super) const LEAVE: &str = r#"if command -v runpodctl >/dev/null; then runpodctl pod stop "$RUNPOD_POD_ID" || runpodctl stop pod "$RUNPOD_POD_ID"; fi"#;
 
 #[derive(Debug)]
 pub(super) struct RunPod(Rest);
 
 impl RunPod {
-    pub fn new(http: Client) -> RunPod {
-        RunPod(Rest::new(http, "https://rest.runpod.io/v1"))
+    pub fn new(web: Web) -> RunPod {
+        RunPod(Rest::new(web, "https://rest.runpod.io/v1"))
     }
 
     pub async fn start(&self, config: &Config, m: &Machine) -> Result<String, String> {
@@ -35,12 +39,12 @@ impl RunPod {
             "containerDiskInGb": 20,
             "volumeInGb": 0,
             "env": env,
-            "dockerStartCmd": ["sh", "-c", m.container_script()],
+            "dockerStartCmd": ["sh", "-c", m.container_script(LEAVE)],
         });
         let token = &config.token_secret;
         let made = self
             .0
-            .call(Method::Post, "/pods", token, Some(&pod))
+            .make(Method::Post, "/pods", token, Some(&pod))
             .await?;
         match text(&made, "id") {
             "" => Err("RunPod gave no pod id".to_owned()),
@@ -86,6 +90,10 @@ impl RunPod {
 #[cfg(test)]
 impl RunPod {
     pub fn at(base: &str) -> RunPod {
-        RunPod(Rest::new(Client::new(), base))
+        RunPod::over(Web::default(), base)
+    }
+
+    pub fn over(web: Web, base: &str) -> RunPod {
+        RunPod(Rest::new(web, base))
     }
 }

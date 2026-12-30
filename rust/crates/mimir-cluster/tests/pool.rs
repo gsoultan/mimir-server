@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use common::{answered, hello, trainer, within, worker, Fake};
+use common::{answered, hello, poll_once, trainer, within, worker, Fake};
 use kinetio_http::grpc::Code;
 use mimir_api::mimir::v1 as pb;
 use mimir_cluster::{
@@ -114,6 +114,127 @@ fn a_question_is_answered_and_the_weights_go_once() {
             failed.to_string(),
             "cluster: the worker couldn't do it: no room"
         );
+    });
+}
+
+/// Asks for a version and gives up before the question has left: whatever
+/// writes to the link had no turn yet.
+async fn gives_up(pool: &Pool, version: &str) {
+    assert!(poll_once(ask(pool, version, "", LONG)).await.is_none());
+}
+
+fn refused(task_id: &str, error: &str) -> Say {
+    Say::PredictResult(pb::PredictResult {
+        task_id: task_id.to_owned(),
+        error: error.to_owned(),
+        ..pb::PredictResult::default()
+    })
+}
+
+/// A worker that isn't known to have got a new version would go on
+/// answering with the old one, so it is sent it until it has answered.
+#[test]
+fn weights_count_once_the_worker_has_answered_with_them() {
+    kinetio::block_on(async {
+        let pool = Pool::default();
+        let mut w = Fake::join(&pool, worker("w1"), hello(1)).await;
+        let loaded = || pool.statuses()[0].loaded.get("m1").cloned();
+        let asked = asking(&pool, "v1");
+        let task = w.question().await;
+        w.answer(&task.task_id, 1.0).await;
+        within(asked).await.unwrap().unwrap();
+
+        // The weights never left.
+        gives_up(&pool, "v2").await;
+        assert!(matches!(w.next().await, Hear::Cancel(_)));
+        assert_eq!(loaded(), None);
+        // They left, and the caller gave up on the answer.
+        let patience = Duration::from_millis(50);
+        let (failed, task) =
+            kinetio::future::join(ask(&pool, "v2", "", patience), w.question()).await;
+        assert_eq!(failed.unwrap_err().error, Error::TimedOut);
+        assert_eq!(task.weights, b"weights");
+        w.cancelled(&task.task_id).await;
+        // They came, and it couldn't load them.
+        let asked = asking(&pool, "v2");
+        let task = w.question().await;
+        assert_eq!(task.weights, b"weights");
+        w.tell(refused(&task.task_id, "no room")).await;
+        assert!(within(asked).await.unwrap().is_err());
+        assert_eq!(loaded(), None);
+
+        let asked = asking(&pool, "v2");
+        let task = w.question().await;
+        assert_eq!(
+            (task.version.as_str(), task.weights),
+            ("v2", b"weights".to_vec())
+        );
+        w.answer(&task.task_id, 2.0).await;
+        within(asked).await.unwrap().unwrap();
+        assert_eq!(loaded().unwrap(), "v2");
+        // It has them now. A question that goes wrong doesn't change that.
+        for wrong in ["the input is odd", ""] {
+            let asked = asking(&pool, "v2");
+            let task = w.question().await;
+            assert_eq!((task.version.as_str(), task.weights), ("v2", Vec::new()));
+            w.tell(refused(&task.task_id, wrong)).await;
+            assert_eq!(within(asked).await.unwrap().is_err(), !wrong.is_empty());
+        }
+    });
+}
+
+/// A worker that checks the version of a question is asked whether it has
+/// it when that isn't known, so that a model slow to arrive isn't sent
+/// again with every question.
+#[test]
+fn a_worker_that_checks_versions_is_asked_first() {
+    kinetio::block_on(async {
+        let pool = Pool::default();
+        let checks = pb::Hello {
+            checks_version: true,
+            ..hello(1)
+        };
+        let mut w = Fake::join(&pool, worker("w1"), checks).await;
+        let loaded = || pool.statuses()[0].loaded.get("m1").cloned();
+        gives_up(&pool, "v1").await;
+        assert!(matches!(w.next().await, Hear::Cancel(_)));
+
+        let asked = asking(&pool, "v1");
+        let task = w.question().await;
+        assert_eq!((task.version.as_str(), task.weights), ("v1", Vec::new()));
+        assert_eq!(loaded(), None, "it hasn't said so yet");
+        let need = |task_id: &str| {
+            Say::PredictResult(pb::PredictResult {
+                task_id: task_id.to_owned(),
+                need_weights: true,
+                ..pb::PredictResult::default()
+            })
+        };
+        w.tell(need(&task.task_id)).await;
+        let task = w.question().await;
+        assert_eq!(
+            (task.version.as_str(), task.weights),
+            ("v1", b"weights".to_vec())
+        );
+        // The caller is gone when it has loaded them.
+        asked.abort();
+        w.cancelled(&task.task_id).await;
+        let asked = asking(&pool, "v1");
+        let task = w.question().await;
+        assert!(task.weights.is_empty());
+        w.answer(&task.task_id, 1.0).await;
+        within(asked).await.unwrap().unwrap();
+        assert_eq!(loaded().unwrap(), "v1");
+
+        // One that has them and still asks for them has no answer to give.
+        let asked = asking(&pool, "v1");
+        for _ in 0..2 {
+            let task = w.question().await;
+            w.tell(need(&task.task_id)).await;
+        }
+        let failed = within(asked).await.unwrap().unwrap_err();
+        let says = "it keeps asking for the weights";
+        assert_eq!(failed.error, Error::Failed(says.to_owned()));
     });
 }
 
@@ -246,12 +367,13 @@ fn models_are_handed_out_and_forgotten() {
             panic!("want the model");
         };
         assert_eq!(task.weights, b"weights");
+        assert_eq!(task.version, "v1");
         // On its way already: neither a second handout nor a question
-        // sends it again.
+        // sends it again, and the version it has until then will do.
         assert_eq!(within(warm("w1")).await.unwrap(), (0, None));
         let asked = asking(&pool, "v1");
         let question = one.question().await;
-        assert!(question.weights.is_empty());
+        assert!(question.weights.is_empty() && question.version.is_empty());
         one.answer(&question.task_id, 1.0).await;
         assert!(within(asked).await.unwrap().is_ok());
         let loaded = |error: &str| {
@@ -452,6 +574,7 @@ fn a_run_reports_and_ends() {
         let teach = teaching(&pool, None, &stop);
         let task = w.run().await;
         assert_eq!((task.job_id.as_str(), task.group_size), ("j1", 0));
+        assert!(task.confirms);
         // It is full now: another run finds no room, and doesn't wait.
         assert_eq!(
             within(teaching(&pool, None, &stop)).await.unwrap().0,
@@ -473,6 +596,8 @@ fn a_run_reports_and_ends() {
             (&b"made"[..], "w1")
         );
         assert_eq!(epochs, [1, 2]);
+        // The worker needn't keep what it made it from.
+        w.received(&task.task_id).await;
 
         // One asked to stop has a last word, and its slot is free after.
         let teach = teaching(&pool, None, &stop);
@@ -508,6 +633,88 @@ fn a_run_reports_and_ends() {
         drop(w);
         let failed = within(teach).await.unwrap().0.unwrap_err();
         assert!(failed.error.is_lost());
+    });
+}
+
+/// The last word of a run that was told to stop.
+fn stopped(task_id: &str) -> Say {
+    Say::TrainResult(pb::TrainResult {
+        task_id: task_id.to_owned(),
+        cancelled: true,
+        ..pb::TrainResult::default()
+    })
+}
+
+/// A run ends when the console lets its worker go, and hears that this is
+/// why, not that the worker was lost.
+#[test]
+fn a_run_hears_that_its_worker_was_let_go() {
+    kinetio::block_on(async {
+        for let_go in [|p: &Pool| p.drop_worker("w1"), |p: &Pool| p.close()] {
+            let pool = Pool::default();
+            let mut w = Fake::join(&pool, worker("w1"), trainer(1)).await;
+            let teach = teaching(&pool, None, &Stop::new());
+            w.run().await;
+            let_go(&pool);
+            let failed = within(teach).await.unwrap().0.unwrap_err();
+            assert_eq!((failed.worker.as_str(), failed.error), ("w1", Error::LetGo));
+        }
+    });
+}
+
+/// A machine about to be removed gets no more work, and its run ends at
+/// once: with its hours up when it had it for most of them.
+#[test]
+fn a_worker_is_retired_with_its_machine() {
+    kinetio::block_on(async {
+        let hour = Duration::from_secs(3600);
+        for (hours, why) in [
+            (None, Error::LetGo),
+            (Some(hour), Error::LinkLost), // it had just begun
+            (Some(Duration::ZERO), Error::OutOfHours(Duration::ZERO)),
+        ] {
+            let pool = Pool::default();
+            let mut w = Fake::join(&pool, worker("w1"), trainer(2)).await;
+            let teach = teaching(&pool, None, &Stop::new());
+            let task = w.run().await;
+            pool.retire("w2", hours);
+            assert!(pool.can_train("table-mlp", "w1"));
+            pool.retire("w1", hours);
+            let failed = within(teach).await.unwrap().0.unwrap_err();
+            assert_eq!((failed.worker.as_str(), failed.error), ("w1", why));
+            w.cancelled(&task.task_id).await;
+            // It is there until its machine is gone.
+            assert!(pool.online("w1") && pool.statuses()[0].busy == 0);
+            assert!(!pool.can_train("table-mlp", "") && !pool.can_predict("table-mlp", "w1"));
+            assert_eq!(
+                (pool.train_slots(), pool.group_workers("table-mlp").len()),
+                (0, 0)
+            );
+            assert_eq!(ask(&pool, "v1", "", LONG).await, Ok(None));
+            // On its next machine it works as before.
+            drop(w);
+            within(async {
+                while pool.online("w1") {
+                    kinetio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await;
+            let _w = Fake::join(&pool, worker("w1"), trainer(1)).await;
+            assert!(pool.can_train("table-mlp", "w1"));
+        }
+
+        // The run of a group ends for the others too.
+        let pool = Pool::default();
+        let mut one = Fake::join(&pool, worker("alpha"), trainer(1)).await;
+        let mut two = Fake::join(&pool, worker("beta"), trainer(1)).await;
+        let teach = teaching(&pool, TWO, &Stop::new());
+        let (a, b) = (one.run().await, two.run().await);
+        pool.retire("beta", Some(Duration::ZERO));
+        two.cancelled(&b.task_id).await;
+        one.cancelled(&a.task_id).await;
+        one.tell(stopped(&a.task_id)).await;
+        let failed = within(teach).await.unwrap().0.unwrap_err();
+        assert_eq!(failed.error, Error::OutOfHours(Duration::ZERO));
     });
 }
 
@@ -653,6 +860,7 @@ fn a_run_asked_to_split_waits_for_its_workers() {
         assert_eq!(failed.unwrap_err().error, Error::WaitForWorkers);
         one.tell(weights(&task.task_id, b"made")).await;
         within(alone).await.unwrap().0.unwrap();
+        one.received(&task.task_id).await;
         // Two are all there are: enough for a run that wants three.
         let _teach = teaching(&pool, three, &stop);
         assert_eq!(one.run().await.group_size, 2);

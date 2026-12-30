@@ -16,12 +16,17 @@ use kinetio_http::protobuf::Message;
 use kinetio_http::tls::ClientConfig;
 use kinetio_http::HeaderList;
 use mimir_api::mimir::v1 as pb;
+use pb::link_request::Body as Say;
 
 /// The call that is a link.
 const LINK: &str = "/mimir.v1.WorkerService/Link";
 
-/// The most one message may hold: a weights file or a table.
+/// The most one message from the server may hold: a weights file or a table.
 const MAX_MESSAGE: usize = 1 << 30;
+
+/// The most one message to the server may hold: what a console reads of its
+/// workers. It would end the link over a larger one.
+pub const MAX_REPLY_BYTES: usize = 256 << 20;
 
 /// How much is written before the network gets a say.
 const PIECE: usize = 64 << 10;
@@ -48,6 +53,33 @@ pub(super) struct Stream {
 
 fn lost(error: ClientError) -> Status {
     Status::unavailable(error.to_string())
+}
+
+/// Why a message wasn't sent.
+pub(super) enum Unsent {
+    /// It is over [`MAX_REPLY_BYTES`].
+    TooLarge,
+    /// The link ended.
+    Lost(Status),
+}
+
+impl From<Unsent> for Status {
+    fn from(why: Unsent) -> Status {
+        match why {
+            Unsent::TooLarge => Status::resource_exhausted("the message is over 256 MiB"),
+            Unsent::Lost(status) => status,
+        }
+    }
+}
+
+/// How large a message is at least, by the parts of it that can be large.
+fn at_least(message: &pb::LinkRequest) -> usize {
+    match &message.body {
+        Some(Say::TrainResult(r)) => r.weights.len(),
+        Some(Say::GroupShare(r)) => r.values.len().saturating_mul(size_of::<f32>()),
+        Some(Say::ReadReply(r)) => r.result.len(),
+        _ => 0,
+    }
 }
 
 impl Stream {
@@ -81,19 +113,25 @@ impl Stream {
         })
     }
 
-    /// Sends a message, waiting while the server is behind.
-    pub async fn send(&self, message: &pb::LinkRequest) -> Result<(), Status> {
+    /// Sends a message, waiting while the server is behind. One larger than
+    /// the server reads isn't sent, nor copied to find that out: a model far
+    /// too large may take most of the memory there is.
+    pub async fn send(&self, message: &pb::LinkRequest) -> Result<(), Unsent> {
+        if at_least(message) > MAX_REPLY_BYTES {
+            return Err(Unsent::TooLarge);
+        }
         let mut frame = vec![0; 5];
         message.encode(&mut frame);
         let length = u32::try_from(frame.len() - 5)
             .ok()
-            .filter(|n| *n as usize <= MAX_MESSAGE)
-            .ok_or_else(|| Status::resource_exhausted("the message is over 1 GiB"))?;
+            .filter(|n| *n as usize <= MAX_REPLY_BYTES)
+            .ok_or(Unsent::TooLarge)?;
         if let Some(head) = frame.get_mut(1..5) {
             head.copy_from_slice(&length.to_be_bytes());
         }
         for piece in frame.chunks(PIECE) {
-            self.http.write(piece).await.map_err(lost)?;
+            let written = self.http.write(piece).await;
+            written.map_err(|e| Unsent::Lost(lost(e)))?;
         }
         Ok(())
     }
@@ -183,6 +221,7 @@ mod tests {
         let message = pb::LinkResponse {
             body: Some(pb::link_response::Body::Cancel(pb::CancelTask {
                 task_id: "1-2".to_owned(),
+                ..pb::CancelTask::default()
             })),
         };
         let mut wire = vec![0, 0, 0, 0, 7];

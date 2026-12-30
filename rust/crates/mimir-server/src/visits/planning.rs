@@ -24,7 +24,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::making::{ranker, reader, Halt, Making, Progress, Ready};
 use super::offers::{MAX_KM, SCOPE_BRANCH, SCOPE_NEAR};
-use super::reading::{only_admins, write_csv, MAX_CSV_BYTES};
+use super::reading::{only_admins, MAX_CSV_BYTES};
 use super::records::capital;
 use super::service::{
     caller, i32_of, invalid, person_plan_proto, plan_proto, plan_repeat, schedule_json, Visits,
@@ -33,6 +33,7 @@ use super::{example, forecast, plan_store, store};
 use crate::accounts::service::{actor, clean_name, valid_id};
 use crate::accounts::store::new_id;
 use crate::auth::{failed_precondition, internal, Principal, DATABASE_QUERY};
+use crate::connections::fetch::{self, Most};
 use crate::datasets::fixes;
 use crate::files;
 use crate::scorings::models;
@@ -284,8 +285,17 @@ impl Visits {
     /// The rows a query on a database people connected gives, one more than
     /// `most` so that too many show.
     async fn rows_of(&self, conn: &pb::Connection, query: &str, most: usize) -> Result<Vec<u8>> {
-        let (columns, rows) = self.fetch_up_to(conn, query, most + 1).await?;
-        Ok(files::aside(move || write_csv(&columns, &rows)).await)
+        let dsn = conn.dsn.trim();
+        self.conns.check_source(&conn.driver, dsn)?;
+        fetch::as_csv(
+            self.db.url(),
+            &conn.driver,
+            dsn,
+            query,
+            Most::text(most + 1),
+        )
+        .await
+        .map_err(|why| invalid(why.to_string()))
     }
 
     /// The customers a request gives: a file, a query or a dataset.
@@ -455,7 +465,7 @@ impl Visits {
             making.forecast.is_some(),
         )
         .map_err(invalid)?;
-        self.days_off_of(&msg, conn.as_ref(), &mut src.making)
+        self.days_off_of(&mut msg, conn.as_ref(), &mut src.making)
             .await?;
         Ok(src)
     }
@@ -463,12 +473,15 @@ impl Visits {
     /// Where a plan's dates off come from, read once to check them.
     async fn days_off_of(
         &self,
-        msg: &pb::VisitPlanSettings,
+        msg: &mut pb::VisitPlanSettings,
         conn: Option<&pb::Connection>,
         making: &mut Making,
     ) -> Result<()> {
         let from = msg.days_off_from.trim();
-        let list = |b: &[u8]| forecast::read_days_off(b).map_err(|e| invalid(capital(&e) + "."));
+        let list = async |b: Vec<u8>| {
+            let read = files::work(b.len(), move || forecast::read_days_off(&b)).await;
+            read.map_err(|e| invalid(capital(&e) + "."))
+        };
         making.days_off = match from {
             "" => return Ok(()),
             FROM_FORECAST => forecasts_days_off(making.forecast.as_ref())?,
@@ -480,7 +493,7 @@ impl Visits {
                 let conn = conn.ok_or_else(|| invalid("Read the days off from the same database as the customers, or upload them as a file."))?;
                 let rows = self.rows_of(conn, query, MAX_DAYS_OFF).await?;
                 making.settings.days_off_query = query.to_owned();
-                list(&rows)?
+                list(rows).await?
             }
             FROM_UPLOAD => {
                 if msg.days_off_csv.is_empty() {
@@ -489,7 +502,7 @@ impl Visits {
                 if msg.days_off_csv.len() > MAX_CSV_BYTES {
                     return Err(invalid("The days off file is too big."));
                 }
-                let days = list(&msg.days_off_csv)?;
+                let days = list(std::mem::take(&mut msg.days_off_csv)).await?;
                 making.settings.days_off.clone_from(&days);
                 days
             }

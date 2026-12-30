@@ -376,8 +376,9 @@ const ENROLL_ALLOWED: [&str; 4] = [
     "/mimir.v1.AuthService/SignOut",
 ];
 
-/// What anyone may call without signing in.
-const PUBLIC: [&str; 6] = [
+/// What anyone may call without signing in. None of them needs more than a few
+/// lines of text: [`crate::limits::OPEN`] holds them to that.
+pub(crate) const PUBLIC: [&str; 6] = [
     "/mimir.v1.AuthService/GetSetupState",
     "/mimir.v1.AuthService/CheckDatabase",
     "/mimir.v1.AuthService/Setup",

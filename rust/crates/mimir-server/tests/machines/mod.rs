@@ -515,11 +515,13 @@ impl Queue {
     pub fn of(console: &Console, url: &str) -> Queue {
         let data = console.data.display().to_string();
         let shared = mimir_server::app::Shared::new(Some(url.to_owned()), &data);
+        let teacher = shared.teacher.clone();
         let (side, store) = training::side::Side::start(shared).unwrap();
         Queue {
             crew: training::crew::Crew {
                 pool: console.machines.pool().clone(),
                 side: Arc::new(side),
+                teacher,
             },
             store: Some(store),
         }

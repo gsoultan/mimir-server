@@ -2780,7 +2780,8 @@ export type Job = Message<"mimir.v1.Job"> & {
   baseModelId: string;
 
   /**
-   * note says what a pass did with its result, in words.
+   * note says what a pass did with its result, in words, or why no GPU is
+   * rented for a run that waits.
    *
    * @generated from field: string note = 25;
    */
@@ -4468,8 +4469,8 @@ export type EstimateJobResponse = Message<"mimir.v1.EstimateJobResponse"> & {
 
   /**
    * splits guess how long the run takes split between 2 to 16 workers,
-   * and between 2 to 16 rented GPU machines, against one of them. Empty
-   * for a model type that can't be split, or with nothing to guess from.
+   * against one of them. Empty for a model type that can't be split, or
+   * with nothing to guess from.
    *
    * @generated from field: repeated mimir.v1.SplitEstimate splits = 4;
    */
@@ -4485,14 +4486,14 @@ export const EstimateJobResponseSchema: GenMessage<EstimateJobResponse> = /*@__P
 
 /**
  * SplitEstimate is a guess of how long a run takes split between several
- * workers or rented GPU machines, against one of them.
+ * workers, against one of them.
  *
  * @generated from message mimir.v1.SplitEstimate
  */
 export type SplitEstimate = Message<"mimir.v1.SplitEstimate"> & {
   /**
-   * where is "worker" for the connected workers and "cloud" for rented
-   * GPU machines; workers is how many the run is split between.
+   * where is "worker", for the connected workers; workers is how many the
+   * run is split between.
    *
    * @generated from field: string where = 1;
    */
@@ -4517,9 +4518,8 @@ export type SplitEstimate = Message<"mimir.v1.SplitEstimate"> & {
   aloneSeconds: bigint;
 
   /**
-   * cost_usd is about what all the rented machines cost together for
-   * that time, start included; alone_cost_usd is for one machine. 0 for
-   * workers, or when the price isn't known.
+   * cost_usd and alone_cost_usd are 0: workers that share a run teach it
+   * on their processors, so no GPU is rented for one.
    *
    * @generated from field: double cost_usd = 5;
    */
@@ -4532,7 +4532,7 @@ export type SplitEstimate = Message<"mimir.v1.SplitEstimate"> & {
 
   /**
    * connected is how many workers that can take this run in a group are
-   * connected now, rented ones left out; 0 for "cloud".
+   * connected now, rented ones left out.
    *
    * @generated from field: int32 connected = 7;
    */
@@ -4623,7 +4623,8 @@ export const MemoryPlanSchema: GenMessage<MemoryPlan> = /*@__PURE__*/
 export type JobEstimate = Message<"mimir.v1.JobEstimate"> & {
   /**
    * where is "here" for this server, "worker" for a worker and "cloud"
-   * for the rented GPU; name is the worker's name or the GPU.
+   * for the rented GPU, which only takes what learns on one; name is the
+   * worker's name or the GPU.
    *
    * @generated from field: string where = 1;
    */

@@ -10,3 +10,4 @@
 
 pub mod service;
 pub mod store;
+mod tries;

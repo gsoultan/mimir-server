@@ -13,14 +13,16 @@ mod shelf;
 
 use std::fmt::Write;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::schema::Column;
 use mimir_training::exam::Question;
 use mimir_training::jobs::{Benchmark, Dataset, Job, JobStatus, Model, Origin, Sample};
+use mimir_training::memory::{need_memory, BUDGET_SHARE};
 use mimir_training::refresh::requery;
+use mimir_training::renew::score_base;
 use mimir_training::runner::Fit;
 use mimir_training::settings::TABLE_DEFAULTS;
 use mimir_training::{Base, Epoch, Outcome, Report, Settings};
@@ -225,6 +227,52 @@ fn a_worse_pass_is_kept_but_not_live() {
     let says = "Asked for. Learned from scratch, as asked, and replaced the model. This pass is version 4.";
     assert_eq!((&*note, live), (says, true));
     assert_eq!(kept, "Learned from scratch, as asked.");
+}
+
+/// A pass that learned from the rows its memory has room for is compared with
+/// the version before it on some of those, not on rows it never read.
+#[test]
+fn a_pass_short_of_memory_is_compared_on_its_own_rows() {
+    let o = office(200);
+    o.queue("table-mlp", |j| j.settings = quick());
+    o.runner(None).tick();
+
+    // Newer examples, one in five wrong, with room for a tenth of them.
+    let (right, wrong) = (fruit(1000, false), fruit(1000, true));
+    let rows = right.lines().zip(wrong.lines()).enumerate();
+    let rows = rows.map(|(i, (right, wrong))| if i % 5 == 4 { wrong } else { right });
+    let rows: Vec<&str> = rows.collect();
+    o.shelf().datasets.get_mut("d").unwrap().1 = rows.join("\n").into_bytes();
+    let room = need_memory(common::kind("table-mlp"), 100, 2) as f64 / BUDGET_SHARE;
+    o.limit.store(room.ceil() as i64, Ordering::SeqCst);
+
+    // It learns just what that version knows, so on the same rows they are as
+    // good as each other.
+    let (tell, told) = mpsc::channel();
+    let fit: Box<Fit> = Box::new(move |t, follow| {
+        let on = |budget| {
+            let s = Settings {
+                budget,
+                ..t.settings.clone()
+            };
+            score_base(t.source, t.arch, &s, t.base.unwrap(), follow)
+        };
+        let (own, all) = (on(t.settings.budget)?.unwrap(), on(0)?.unwrap());
+        tell.send((own, all)).unwrap();
+        scoring(&[own])(t, follow)
+    });
+    let id = o.queue("table-mlp", |j| {
+        j.settings = quick();
+        j.base_model_id = "m1".into();
+    });
+    o.taught_by(fit).tick();
+    let (own, all) = told.try_recv().unwrap();
+    assert!((own - all).abs() > 0.02, "{own} of its own, {all} of all");
+    let shelf = o.shelf();
+    let note = &shelf.jobs.iter().find(|j| j.id == id).unwrap().note;
+    let share = format!("{:.0}%", own * 100.0);
+    let says = format!("Updated the model with what it learned from the latest examples: {share} right on the examples kept aside, where the previous version got {share}. This pass is version 2.");
+    assert_eq!(*note, says);
 }
 
 #[test]

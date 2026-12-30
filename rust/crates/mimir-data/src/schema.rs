@@ -7,6 +7,7 @@
 //! A table's columns and the numbers a row becomes. Columns are found from
 //! their cells, so a dataset described here reads the same there.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -412,6 +413,10 @@ fn is_code(v: &str) -> bool {
 }
 
 const COUNT_CAP: usize = 1024;
+/// How many cells are counted at a time in columns with more different
+/// values than that, as many as one column of the largest table has: a value
+/// that differs takes about a hundred bytes.
+const COUNT_CELLS: usize = 1_000_000;
 const ID_LOOK: usize = 2000;
 const MIN_ID_CELLS: usize = 20;
 
@@ -547,6 +552,7 @@ impl Detector {
         if v.is_empty() {
             return;
         }
+        c.filled += 1;
         if c.kind.is_empty() || c.kind == CATEGORY {
             if let Some(count) = &mut c.count {
                 if let Some(n) = count.get_mut(v) {
@@ -568,7 +574,6 @@ impl Detector {
         if !c.kind.is_empty() {
             return;
         }
-        c.filled += 1;
         c.length += v.len();
         if c.id_cells < ID_LOOK {
             c.id_cells += 1;
@@ -613,8 +618,9 @@ impl Detector {
     }
 
     /// Replay adds every cell again, for a category column with too many
-    /// values to count the first time.
-    pub fn columns(&self, replay: impl FnOnce(&mut dyn FnMut(usize, &str))) -> Vec<Column> {
+    /// values to count the first time. It may be asked to more than once (see
+    /// [`COUNT_CELLS`]).
+    pub fn columns(&self, replay: impl FnMut(&mut dyn FnMut(usize, &str))) -> Vec<Column> {
         let mut cols = Vec::with_capacity(self.names.len());
         let mut recount = Vec::new();
         for (j, (name, c)) in self.names.iter().zip(&self.cols).enumerate() {
@@ -648,24 +654,47 @@ impl Detector {
                 c.dims = text_dims_for(texts);
             }
         }
-        if !recount.is_empty() {
-            let mut counts: HashMap<usize, HashMap<String, usize>> =
-                recount.iter().map(|&j| (j, HashMap::new())).collect();
+        self.recount(&mut cols, recount, COUNT_CELLS, replay);
+        cols
+    }
+
+    /// The values of the category columns at these places, counted for as many
+    /// columns at a time as have `at_once` cells together, or for one: that is
+    /// all there is in memory however many columns there are.
+    fn recount(
+        &self,
+        cols: &mut [Column],
+        places: Vec<usize>,
+        at_once: usize,
+        mut replay: impl FnMut(&mut dyn FnMut(usize, &str)),
+    ) {
+        let mut places = places.into_iter().peekable();
+        while places.peek().is_some() {
+            let mut counts: HashMap<usize, HashMap<String, usize>> = HashMap::new();
+            let mut cells = 0;
+            let filled = |j: usize| self.cols.get(j).map_or(0, |c| c.filled);
+            while let Some(j) = places.next_if(|&j| cells == 0 || cells + filled(j) <= at_once) {
+                cells += filled(j).max(1);
+                counts.insert(j, HashMap::new());
+            }
             replay(&mut |j, v| {
-                if let Some(count) = counts.get_mut(&j) {
-                    let v = v.trim();
-                    if !v.is_empty() {
-                        *count.entry(v.to_owned()).or_default() += 1;
+                let v = v.trim();
+                let Some(count) = counts.get_mut(&j).filter(|_| !v.is_empty()) else {
+                    return;
+                };
+                match count.get_mut(v) {
+                    Some(n) => *n += 1,
+                    None => {
+                        count.insert(v.to_owned(), 1);
                     }
                 }
             });
-            for j in recount {
-                if let (Some(c), Some(count)) = (cols.get_mut(j), counts.get(&j)) {
+            for (j, count) in &counts {
+                if let Some(c) = cols.get_mut(*j) {
                     c.values = top_values(count);
                 }
             }
         }
-        cols
     }
 }
 
@@ -690,9 +719,9 @@ pub fn encode_row(
     for (i, c) in cols.iter().enumerate() {
         let raw = cells.get(i).map(|s| s.trim()).unwrap_or("");
         let v = if c.reads.is_empty() {
-            raw.to_owned()
+            Cow::Borrowed(raw)
         } else {
-            c.plain(raw)
+            Cow::Owned(c.plain(raw))
         };
         match c.kind.as_str() {
             NUMBER => {
@@ -829,6 +858,37 @@ mod tests {
         assert_eq!(count_words("Héllo, wörld 42!x"), 4);
         assert_eq!(ext("a/b.c/d"), "");
         assert!(is_photo_name("photos/1.JPG"));
+    }
+
+    /// A few columns at a time or all at once, the same values are found.
+    #[test]
+    fn many_values_are_counted_a_few_columns_at_a_time() {
+        let names: Vec<String> = (0..5).map(|j| format!("c{j}")).collect();
+        let hints = names.iter().map(|n| (n.clone(), CATEGORY.to_owned()));
+        // 1,500 different values in 2,000 cells, some of them more than once.
+        let cells = |add: &mut dyn FnMut(usize, &str)| {
+            for i in 0..2000usize {
+                (0..5).for_each(|j| add(j, &format!("v{}", (i * (j + 1)) % 1500)));
+            }
+        };
+        let mut detector = Detector::new(&names, &hints.collect());
+        cells(&mut |j, v| detector.add(j, v));
+        let mut looks = 0;
+        let want = detector.columns(|add| {
+            looks += 1;
+            cells(add);
+        });
+        assert_eq!(looks, 1);
+        assert!(want.iter().all(|c| c.values.len() == MAX_VALUES));
+
+        let mut got = want.clone();
+        got.iter_mut().for_each(|c| c.values.clear());
+        looks = 0;
+        detector.recount(&mut got, (0..5).collect(), 4000, |add| {
+            looks += 1;
+            cells(add);
+        });
+        assert_eq!((looks, got), (3, want));
     }
 
     /// testdata/tables.json holds the Go code's own answers.

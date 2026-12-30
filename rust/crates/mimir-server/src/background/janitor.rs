@@ -51,9 +51,16 @@ pub async fn run(db: Database, log: Database, stop: Stop) {
     }
 }
 
-/// Trims once by the settings and notes how many rows went.
+/// Trims once by the settings and notes how many rows went. A long backlog
+/// is one long statement, so this has its own connection until it is done.
 pub async fn tidy(db: &Database, log: &Database) -> Result<u64, String> {
-    let main = db.get().await?;
+    let main = db.patient();
+    let log = if log.is_same(db) {
+        main.clone()
+    } else {
+        log.patient()
+    };
+    let main = main.get().await?;
     let log = log.get().await?;
     let keep = retention(&main).await?;
     let now = Utc::now();

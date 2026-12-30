@@ -24,6 +24,7 @@ use super::fixes;
 use super::sample::memory;
 use super::sources;
 use super::store::{self, Use, ORIGIN_FORECAST};
+use super::table::MAX_FEATURES;
 use crate::accounts::service::{timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal, MODELS_WRITE};
 use crate::connections::service::Connections;
@@ -272,21 +273,29 @@ impl Datasets {
         let p = caller(&ctx)?;
         let db = self.db().await?;
         let d = self.owned(&db, p, &req.id).await?;
-        let usage = store::uses(&db, p.team(), Some(&d.id)).await?;
+        let versions = store::versions(&db, &d.id).await?;
+        // What reads it and what reads each version are asked for at once.
+        let all = std::iter::once(&d).chain(&versions);
+        let ids: Vec<&str> = all.map(|d| d.id.as_str()).collect();
+        let usage = store::uses(&db, p.team(), Some(&ids)).await?;
         let origin = store::origin(&d, &usage);
+        let mut of: HashMap<String, Vec<Use>> = HashMap::new();
+        for u in usage.uses {
+            of.entry(u.dataset_id.clone()).or_default().push(u);
+        }
+        let uses = of.remove(&d.id).unwrap_or_default();
         let customs = store::customs(&db).await?;
         let mut dataset = self.proto(d.clone(), &customs);
         dataset.origin = origin.to_owned();
         let mut res = pb::GetDatasetResponse {
-            uses: uses_proto(&usage.uses),
+            uses: uses_proto(&uses),
             ..pb::GetDatasetResponse::default()
         };
-        let versions = store::versions(&db, &d.id).await?;
         dataset.versions = i32::try_from(versions.len()).unwrap_or(i32::MAX);
         for v in versions {
-            let vu = store::uses(&db, p.team(), Some(&v.id)).await?;
+            let read = of.remove(&v.id).unwrap_or_default();
+            res.version_uses.extend(uses_proto(&read));
             res.versions.push(self.proto(v, &customs));
-            res.version_uses.extend(uses_proto(&vu.uses));
         }
         res.dataset = Some(dataset);
         if !d.forecast_id.is_empty() && d.version_of.is_empty() {
@@ -300,7 +309,7 @@ impl Datasets {
                 }
             }
         } else if origin == ORIGIN_FORECAST {
-            sources::made_from_queries(&db, p, &mut res, &usage.uses).await?;
+            sources::made_from_queries(&db, p, &mut res, &uses).await?;
         }
         let first = match d.kind {
             archs::TABLE => self.first_rows(&d.id, 5).await,
@@ -518,6 +527,11 @@ pub fn learners(d: &tables::Dataset, customs: &[Architecture]) -> Vec<String> {
     archs::architectures(&shape, customs)
 }
 
+/// The most cells of a row that are kept to be shown, one more than a table
+/// may have: a line of nothing but commas has as many as it has bytes, and each
+/// one kept takes many times that.
+pub(super) const MOST_CELLS: usize = MAX_FEATURES + 2;
+
 /// The header and up to n rows, each cell trimmed, until the first broken
 /// record.
 pub(super) fn sample(b: &[u8], n: usize) -> Vec<Vec<String>> {
@@ -525,7 +539,7 @@ pub(super) fn sample(b: &[u8], n: usize) -> Vec<Vec<String>> {
     r.trim_leading_space = true;
     let mut out = Vec::new();
     while out.len() < n + 1 {
-        match r.read() {
+        match r.read_most(MOST_CELLS) {
             csv::Read::Record(rec) => {
                 out.push(rec.into_iter().map(|c| c.trim().to_owned()).collect());
             }
@@ -544,26 +558,29 @@ pub(super) fn page(
 ) -> (Vec<String>, Vec<Vec<String>>, usize) {
     let mut r = csv::Reader::new(b);
     r.trim_leading_space = true;
-    let trimmed = |rec: &csv::Record| -> Vec<String> {
-        rec.fields().iter().map(|c| c.trim().to_owned()).collect()
-    };
     let mut header: Option<Vec<String>> = None;
     let mut rows = Vec::new();
     let mut total = 0;
-    // Only the page is kept; the other rows are read to be counted.
-    let mut rec = csv::Record::default();
     loop {
-        match r.read_into(&mut rec) {
+        // Only the page is kept; the other rows are read to be counted.
+        let kept = header.is_none() || total >= offset && rows.len() < limit;
+        let mut cells = Vec::new();
+        let step = r.read_each(|i, v| {
+            if kept && i < MOST_CELLS {
+                cells.push(v.trim().to_owned());
+            }
+        });
+        match step {
             csv::Step::Record => {}
             csv::Step::Broken(_) => continue,
             csv::Step::End => break,
         }
         if header.is_none() {
-            header = Some(trimmed(&rec));
+            header = Some(cells);
             continue;
         }
-        if total >= offset && rows.len() < limit {
-            rows.push(trimmed(&rec));
+        if kept {
+            rows.push(cells);
         }
         total += 1;
     }

@@ -15,7 +15,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 use super::daysoff::{self, DayOff};
 use super::{store, CompanyDaysOff, DAYS_OFF_NONE, DAYS_OFF_QUERY, DAYS_OFF_UPLOAD};
 use crate::auth::internal;
-use crate::connections::{conns, fetch, own, source, store as saved};
+use crate::connections::{conns, fetch, own, store as saved};
 use crate::csv;
 use crate::db::Database;
 use crate::log;
@@ -94,8 +94,7 @@ async fn query(
     };
     match got {
         Ok(r) => Ok(csv::write_all(&r.columns, &r.rows).into_bytes()),
-        Err(source::Failure::Bad(msg)) => Err(why(&msg)),
-        Err(source::Failure::TimedOut) => Err(why("context deadline exceeded")),
+        Err(e) => Err(why(&e.of_query())),
     }
 }
 

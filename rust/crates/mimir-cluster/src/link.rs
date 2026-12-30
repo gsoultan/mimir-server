@@ -17,7 +17,7 @@ use aws_lc_rs::signature::{UnparsedPublicKey, ED25519};
 use kinetio::future::{select, Either};
 use kinetio::sync::mpsc::{self, Receiver};
 use kinetio::time::timeout;
-use kinetio_http::grpc::{Sink, Status, Streaming};
+use kinetio_http::grpc::{Code, Sink, Status, Streaming};
 use mimir_api::mimir::v1 as pb;
 use pb::link_request::Body as Reply;
 use pb::link_response::Body as Order;
@@ -42,6 +42,11 @@ const KEY_LEN: usize = 32;
 pub trait Incoming {
     /// The next message, `None` when the worker has sent them all.
     async fn next(&mut self) -> Result<Option<pb::LinkRequest>, Status>;
+
+    /// Has [`next`](Self::next) fail with `DEADLINE_EXCEEDED` from now on
+    /// once nothing at all has come for `limit`. A part of a message counts:
+    /// a large one may take many times as long over a slow line.
+    fn limit_silence(&mut self, limit: Duration);
 }
 
 /// Where a link's messages go.
@@ -54,6 +59,10 @@ pub trait Outgoing {
 impl Incoming for &mut Streaming<pb::LinkRequest> {
     async fn next(&mut self) -> Result<Option<pb::LinkRequest>, Status> {
         self.message().await
+    }
+
+    fn limit_silence(&mut self, limit: Duration) {
+        self.set_read_timeout(Some(limit));
     }
 }
 
@@ -240,12 +249,14 @@ async fn read(
     idle: Duration,
     hooks: &impl Hooks,
 ) -> Result<(), Status> {
+    incoming.limit_silence(idle);
     loop {
-        let Ok(next) = timeout(idle, incoming.next()).await else {
-            return Err(Status::deadline_exceeded(
-                "The worker stopped sending heartbeats.",
-            ));
-        };
+        let next = incoming.next().await.map_err(|why| match why.code() {
+            Code::DeadlineExceeded => {
+                Status::deadline_exceeded("The worker stopped sending heartbeats.")
+            }
+            _ => why,
+        });
         let Some(body) = next?.map(|m| m.body) else {
             return Ok(());
         };

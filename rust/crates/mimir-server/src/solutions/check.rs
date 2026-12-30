@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use kakarot::{Ctx, Result};
+use kakarot::{Code, Ctx, Result};
 use mimir_api::mimir::v1 as pb;
 
 use super::cond::{parse_date, parse_number, truth};
@@ -17,10 +17,13 @@ use super::plan::{self, Source, Stop, Want};
 use super::service::Solutions;
 use crate::auth::internal;
 use crate::datasets::store as datasets;
+use crate::files;
 use crate::rows::Held;
 use crate::scorings::models::{self, caller, invalid};
 
 const COLUMN_SAMPLE: usize = 2000;
+/// What a cell counts for when a sample is looked through, in bytes.
+const CELL: usize = 8;
 const COLUMN_VALUES: usize = 30;
 pub(super) const TRY_ROWS: usize = 20;
 
@@ -144,29 +147,36 @@ impl Solutions {
             columns: header.clone(),
             rows: count,
             first: sample.first().cloned().unwrap_or_default(),
-            kinds: profile_columns(&header, &sample),
             sample: first(TRY_ROWS),
             ..pb::CheckSolutionResponse::default()
         };
+        let size = header.len() * sample.len() * CELL;
+        let (header, kinds) = files::work(size, move || {
+            let kinds = profile_columns(&header, &sample);
+            (header, kinds)
+        })
+        .await;
+        res.kinds = kinds;
         let db = self.db().await?;
         let customs = datasets::customs(&db)
             .await
             .map_err(|e| internal("architectures", e))?;
         for id in &req.model_ids {
-            let Ok(m) = models::owned(&db, p, id).await else {
-                continue;
-            };
-            res.fits.push(plan::fit_of(&m, &header, &customs));
+            match models::owned(&db, p, id).await {
+                Ok(m) => res.fits.push(plan::fit_of(&m, &header, &customs)),
+                Err(e) if e.is(Code::NOT_FOUND) => {}
+                Err(e) => return Err(e),
+            }
         }
         let mut src = Source::new(p.team());
         for id in &req.solution_ids {
-            let Some(sol) = self.sub(&db, &mut src, id).await else {
+            let Some(sol) = self.sub(&db, &mut src, id).await? else {
                 continue;
             };
             let fit = loop {
                 match src.fit_of_solution(&sol, &header, &req.solution_id) {
                     Ok(f) => break f,
-                    Err(Stop::Need(want)) => self.load(&db, &mut src, want).await,
+                    Err(Stop::Need(want)) => self.load(&db, &mut src, want).await?,
                     Err(Stop::Failure(why)) => return Err(internal("plan", why)),
                 }
             };
@@ -174,7 +184,7 @@ impl Solutions {
         }
         let visits = self.visits();
         for id in &req.forecast_ids {
-            self.load(&db, &mut src, Want::Forecast(id.clone())).await;
+            self.load(&db, &mut src, Want::Forecast(id.clone())).await?;
             let Some(fc) = src.forecasts.get(id).cloned().flatten() else {
                 continue;
             };

@@ -20,7 +20,7 @@ pub fn unpack(name: &[u8], b: &[u8], parms: Option<&Dict>, most: usize) -> Optio
             let early = parms.is_none_or(|p| *p.get("EarlyChange") != Obj::Num(0.0));
             predicted(lzw(b, early, most), parms)
         }
-        b"ASCII85Decode" | b"A85" => ascii85(b),
+        b"ASCII85Decode" | b"A85" => ascii85(b, most),
         b"ASCIIHexDecode" | b"AHx" => ascii_hex(b),
         b"RunLengthDecode" | b"RL" => run_length(b, most),
         b"Crypt" => b.to_vec(),
@@ -127,12 +127,14 @@ fn lzw(b: &[u8], early: bool, most: usize) -> Vec<u8> {
     out
 }
 
-fn ascii85(b: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(b.len() / 5 * 4);
+fn ascii85(b: &[u8], most: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity((b.len() / 5 * 4).min(most));
     let (mut v, mut n) = (0u32, 0usize);
     for &c in b {
         match c {
             b'~' => break,
+            // A z is four bytes, so it can grow.
+            _ if out.len() >= most => break,
             b'z' if n == 0 => out.extend([0; 4]),
             b'!'..=b'u' => {
                 v = v.wrapping_mul(85).wrapping_add(u32::from(c - b'!'));
@@ -151,6 +153,7 @@ fn ascii85(b: &[u8]) -> Vec<u8> {
         }
         out.extend(v.to_be_bytes().into_iter().take(n - 1));
     }
+    out.truncate(most);
     out
 }
 
@@ -300,8 +303,8 @@ mod tests {
 
     #[test]
     fn the_older_packings_are_read() {
-        assert_eq!(ascii85(b"87cURD]i,\"Ebo80~>"), b"Hello World!");
-        assert_eq!(ascii85(b"z!!~>"), [0; 5]);
+        assert_eq!(ascii85(b"87cURD]i,\"Ebo80~>", 100), b"Hello World!");
+        assert_eq!(ascii85(b"z!!~>", 100), [0; 5]);
         assert_eq!(ascii_hex(b"48 65 6C6c 6F7>"), b"Hellop");
         assert_eq!(
             run_length(&[2, 1, 2, 3, 254, 9, 128, 7], 100),
@@ -310,6 +313,20 @@ mod tests {
         // The example of the PDF specification.
         let z = [0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01];
         assert_eq!(lzw(&z, true, 100), [45, 45, 45, 45, 45, 65, 45, 45, 45, 66]);
+    }
+
+    #[test]
+    fn no_packing_gives_more_than_it_is_asked() {
+        let codes = [0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01];
+        for (name, b) in [
+            ("FlateDecode", zlib(&[7; 1000])),
+            ("LZWDecode", codes.to_vec()),
+            ("ASCII85Decode", vec![b'z'; 1000]),
+            ("RunLengthDecode", vec![129; 1000]),
+        ] {
+            let out = unpack(name.as_bytes(), &b, None, 6).unwrap();
+            assert_eq!(out.len(), 6, "{name}");
+        }
     }
 
     #[test]

@@ -151,10 +151,8 @@ impl Visits {
             columns: Vec::new(),
         };
         let (own, wait) = (ours.as_ref(), source::TIMEOUT);
-        match fetch::each(src.driver, src.dsn, own, query, 2, wait, &mut kept).await {
-            Ok(_) => {}
-            Err(source::Failure::Bad(msg)) => return Ok(Err(msg)),
-            Err(source::Failure::TimedOut) => return Ok(Err("context deadline exceeded".into())),
+        if let Err(why) = fetch::each(src.driver, src.dsn, own, query, 2, wait, &mut kept).await {
+            return Ok(Err(why.of_query()));
         }
         let Sampling {
             sampler, columns, ..

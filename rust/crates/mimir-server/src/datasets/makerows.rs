@@ -32,6 +32,7 @@ use crate::benchmarks::{self, service::fnv64a};
 use crate::files;
 use crate::models::service::invalid;
 use mimir_data::csv;
+use mimir_data::grid::Grid;
 
 /// Most rows × columns² of one call: each made-up row costs about columns²
 /// steps.
@@ -57,7 +58,7 @@ struct Made {
 }
 
 /// A CSV's header and rows as they are.
-fn read_csv(b: &[u8]) -> std::result::Result<(Vec<String>, Vec<Vec<String>>), String> {
+fn read_csv(b: &[u8]) -> std::result::Result<(Vec<String>, Grid), String> {
     let mut r = csv::Reader::new(b);
     r.trim_leading_space = true;
     let header = match r.read() {
@@ -65,7 +66,7 @@ fn read_csv(b: &[u8]) -> std::result::Result<(Vec<String>, Vec<Vec<String>>), St
         csv::Read::Broken(e) => return Err(e.to_string()),
         csv::Read::End => return Err("EOF".to_owned()),
     };
-    Ok((header, r.read_all().map_err(|e| e.to_string())?))
+    Ok((header, Grid::read(r)?))
 }
 
 impl Like {

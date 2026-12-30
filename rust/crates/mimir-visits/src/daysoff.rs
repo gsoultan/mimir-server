@@ -198,23 +198,49 @@ pub fn cell(row: &[String], i: Option<usize>) -> &str {
 /// The header and the rows, with commas between cells.
 pub fn read_csv(b: &[u8]) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
     let b = tidy::commas(b);
-    let mut r = Reader::new(&b);
-    let mut header = match r.read() {
-        Read::Record(h) => h,
-        Read::End => return Err("the table is empty".into()),
-        Read::Broken(e) => return Err(format!("the table can't be read: {e}")),
-    };
-    if let Some(h) = header.first_mut() {
-        if let Some(s) = h.strip_prefix('\u{feff}') {
-            *h = s.to_owned();
-        }
-    }
+    let (header, mut from) = Rows::of(&b)?;
     let mut rows = Vec::new();
-    loop {
-        match r.read() {
-            Read::Record(row) => rows.push(row),
-            Read::End => return Ok((header, rows)),
-            Read::Broken(e) => return Err(format!("the table can't be read: {e}")),
+    while let Some(row) = from.next()? {
+        rows.push(row);
+    }
+    Ok((header, rows))
+}
+
+/// The rows of a table with commas between cells, one at a time: a list that
+/// may have so many rows is left as soon as it has more.
+pub struct Rows<'a> {
+    from: Reader<'a>,
+    /// How many have been read.
+    pub read: usize,
+}
+
+impl<'a> Rows<'a> {
+    /// The header of `b`, and its rows.
+    pub fn of(b: &'a [u8]) -> Result<(Vec<String>, Rows<'a>), String> {
+        let mut rows = Rows {
+            from: Reader::new(b),
+            read: 0,
+        };
+        let mut header = rows.next()?.ok_or("the table is empty")?;
+        rows.read = 0;
+        if let Some(h) = header.first_mut() {
+            if let Some(s) = h.strip_prefix('\u{feff}') {
+                *h = s.to_owned();
+            }
+        }
+        Ok((header, rows))
+    }
+
+    /// The next row, or none after the last one.
+    #[allow(clippy::should_implement_trait)] // it may fail
+    pub fn next(&mut self) -> Result<Option<Vec<String>>, String> {
+        match self.from.read() {
+            Read::Record(row) => {
+                self.read += 1;
+                Ok(Some(row))
+            }
+            Read::End => Ok(None),
+            Read::Broken(e) => Err(format!("the table can't be read: {e}")),
         }
     }
 }
@@ -300,8 +326,10 @@ pub fn thousands(n: usize) -> String {
 
 /// The days off in a CSV, by start, or why they can't be read.
 pub fn read(b: &[u8]) -> Result<Vec<DayOff>, String> {
-    let (header, rows) =
-        read_csv(&tidy::read(b, false, &[]).csv).map_err(|e| format!("days off: {e}"))?;
+    let unread = |e| format!("days off: {e}");
+    let csv = tidy::read(b, false, &[]).csv;
+    let csv = tidy::commas(&csv);
+    let (header, mut rows) = Rows::of(&csv).map_err(unread)?;
     let Some(cs) = column_index(&header, &COL_START) else {
         return Err("the days off need a date column".into());
     };
@@ -313,7 +341,8 @@ pub fn read(b: &[u8]) -> Result<Vec<DayOff>, String> {
     let mut bad = 0;
     let mut why = Unread::default();
     let (ns, ne) = (column_name(&header, cs), column_name(&header, ce));
-    for row in &rows {
+    while let Some(row) = rows.next().map_err(unread)? {
+        let row = &row;
         let first = cell(row, cs);
         let Some(start) = parse_day(first) else {
             if first.is_empty() {
@@ -362,7 +391,7 @@ pub fn read(b: &[u8]) -> Result<Vec<DayOff>, String> {
         }
     }
     if out.is_empty() && bad > 0 {
-        return Err(why.explain("day off", "days off", rows.len()));
+        return Err(why.explain("day off", "days off", rows.read));
     }
     out.sort_by_key(|d| d.start);
     Ok(out)
@@ -415,5 +444,13 @@ mod tests {
             "the only day off couldn't be read: end 2026-01-01 is before date 2026-01-05"
         );
         assert!(read(b"date\n").unwrap().is_empty());
+        // A list with too many rows is left there: what follows isn't read.
+        let broken = |rows: usize| format!("date\n{}\"never closed\n", "2026-01-05\n".repeat(rows));
+        assert_eq!(
+            read(broken(MAX_DAYS_OFF + 1).as_bytes()).unwrap_err(),
+            "the days off have more than 5000 rows"
+        );
+        let e = read(broken(MAX_DAYS_OFF).as_bytes()).unwrap_err();
+        assert!(e.starts_with("days off: the table can't be read: "), "{e}");
     }
 }

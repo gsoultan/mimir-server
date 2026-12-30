@@ -702,6 +702,18 @@ fn an_ai_assistant_uses_the_tools() {
         "{}",
         got.text()
     );
+    // A batch is of at most 100 messages, whatever they are.
+    let many = |n: usize| format!("[{}]", vec![ping.as_str(); n].join(","));
+    let got = b.send(Post, "/mcp", &many(100));
+    assert_eq!(json(got.text()).as_array().unwrap().len(), 100);
+    let got = b.send(Post, "/mcp", &many(101));
+    assert_eq!(got.status, 400, "{}", got.text());
+    assert!(
+        got.text().contains("at most 100 messages"),
+        "{}",
+        got.text()
+    );
+    assert_eq!(b.send(Post, "/mcp", &format!("[{note}]")).status, 202);
     assert_eq!(b.send(Post, "/mcp", r#"{"jsonrpc":"#).status, 400);
     assert_eq!(b.send(Get, "/mcp", "").status, 405);
     for auth in [None, Some("Bearer mimir_nope")] {

@@ -10,26 +10,57 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use kinetio_http::client::{Client, ClientResponse, Proxies};
+use kinetio_http::client::{Client, ClientBuilder, ClientResponse, Proxies, RequestBuilder};
 use kinetio_http::Method;
 use serde_json::Value;
 
 /// How long one call may take.
 const TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How long a call that makes a machine may take. Its answer says which
+/// machine there is now, so it is awaited for longer than any provider
+/// takes: Google answers a wait after two minutes at most.
+const MAKING: Duration = Duration::from_secs(5 * 60);
+
 /// The most of an answer that is read. EC2's describe of many instances
 /// is the largest and stays well under it.
 const ANSWER: usize = 16 << 20;
 
-/// The client the providers share on one core. It goes through the
+/// The clients the providers share on one core. They go through the
 /// proxies the environment names.
-pub(super) fn client() -> Result<Client, String> {
-    let proxies = Proxies::from_env().map_err(|e| format!("the proxy settings: {e}"))?;
-    Ok(Client::builder()
-        .timeout(TIMEOUT)
-        .max_response_size(ANSWER)
-        .proxies(proxies)
-        .build())
+#[derive(Debug, Clone)]
+pub(super) struct Web {
+    pub quick: Client,
+    /// For the calls that make a machine.
+    pub patient: Client,
+}
+
+impl Web {
+    pub fn new() -> Result<Web, String> {
+        let proxies = Proxies::from_env().map_err(|e| format!("the proxy settings: {e}"))?;
+        let client = |limit| -> ClientBuilder {
+            Client::builder()
+                .timeout(limit)
+                .max_response_size(ANSWER)
+                .proxies(proxies.clone())
+        };
+        Ok(Web {
+            quick: client(TIMEOUT).build(),
+            // A kept connection may be closed by now, and what makes a
+            // machine isn't sent a second time.
+            patient: client(MAKING).max_idle_per_host(0).build(),
+        })
+    }
+}
+
+#[cfg(test)]
+impl Default for Web {
+    fn default() -> Web {
+        Web {
+            quick: Client::new(),
+            patient: Client::new(),
+        }
+    }
 }
 
 /// Why a call failed.
@@ -66,21 +97,21 @@ pub(super) fn gone_is_fine(removed: Result<Value, Refused>) -> Result<(), String
 /// One provider's JSON API.
 #[derive(Debug, Clone)]
 pub(super) struct Rest {
-    http: Client,
+    web: Web,
     /// The API's address, which tests point at a fake.
     base: String,
 }
 
 impl Rest {
-    pub fn new(http: Client, base: &str) -> Rest {
+    pub fn new(web: Web, base: &str) -> Rest {
         Rest {
-            http,
+            web,
             base: base.to_owned(),
         }
     }
 
     pub fn http(&self) -> &Client {
-        &self.http
+        &self.web.quick
     }
 
     /// Calls `path` with the bearer token, sending `body` as JSON when
@@ -93,19 +124,39 @@ impl Rest {
         body: Option<&Value>,
     ) -> Result<Value, Refused> {
         let url = format!("{}{path}", self.base);
-        let mut request = self
-            .http
-            .request(method, &url)
-            .header("accept", "application/json")
-            .header("authorization", &format!("Bearer {token}"));
-        if let Some(body) = body {
-            request = request
-                .header("content-type", "application/json")
-                .body(body.to_string());
-        }
-        let answer = request.send().await;
-        read(&answer.map_err(|e| Refused::Other(e.to_string()))?)
+        send(self.web.quick.request(method, &url), token, body).await
     }
+
+    /// As [`Rest::call`], for a call that makes a machine: it waits for as
+    /// long as that takes.
+    pub async fn make(
+        &self,
+        method: Method,
+        path: &str,
+        token: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, Refused> {
+        let url = format!("{}{path}", self.base);
+        send(self.web.patient.request(method, &url), token, body).await
+    }
+}
+
+/// Sends a request with its token and body, and reads the answer.
+async fn send(
+    request: RequestBuilder,
+    token: &str,
+    body: Option<&Value>,
+) -> Result<Value, Refused> {
+    let mut request = request
+        .header("accept", "application/json")
+        .header("authorization", &format!("Bearer {token}"));
+    if let Some(body) = body {
+        request = request
+            .header("content-type", "application/json")
+            .body(body.to_string());
+    }
+    let answer = request.send().await;
+    read(&answer.map_err(|e| Refused::Other(e.to_string()))?)
 }
 
 /// The JSON of an answer, or what it says went wrong.

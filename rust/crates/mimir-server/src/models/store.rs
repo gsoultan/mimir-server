@@ -24,7 +24,7 @@ use super::proto;
 use super::weights::{self, link_or_copy};
 use crate::accounts::store::new_id;
 use crate::auth::internal;
-use crate::files::aside;
+use crate::files::{self, aside};
 
 pub const JOB_QUEUED: i32 = 1;
 pub const JOB_RUNNING: i32 = 2;
@@ -683,17 +683,100 @@ pub async fn job(db: &AsyncPgDb, id: &str) -> Result<Option<tables::TrainingJob>
         .map_err(db_err("get job"))
 }
 
-/// A team's runs that aren't studies, newest first.
-pub async fn jobs(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::TrainingJob>, Error> {
-    tables::TrainingJob::query()
-        .filter(tables::TrainingJob::TEAM_ID.eq(Some(team.to_owned())))
-        .filter(tables::TrainingJob::STUDY_OF.eq(String::new()))
-        .order_by(tables::TrainingJob::CREATE_TIME.desc())
-        .order_by(tables::TrainingJob::ID.desc())
-        .limit(1000)
+/// The columns of a run that lists read, each named once: all but `report`.
+macro_rules! listed {
+    ($($column:ident: $kind:ty,)*) => {
+        /// A run as a list of them reads it. Its report can take hundreds
+        /// of kilobytes once read, and only the run's own page shows it, so
+        /// it stays in the database.
+        #[derive(Model, Debug, Clone)]
+        #[storm(table = "training_jobs")]
+        struct Listed {
+            #[storm(primary_key)]
+            id: String,
+            $($column: $kind,)*
+        }
+
+        impl From<Listed> for tables::TrainingJob {
+            fn from(j: Listed) -> tables::TrainingJob {
+                tables::TrainingJob {
+                    id: j.id,
+                    report: Value::Null,
+                    $($column: j.$column,)*
+                }
+            }
+        }
+    };
+}
+
+listed! {
+    name: String,
+    description: String,
+    architecture: String,
+    dataset_id: String,
+    epochs: i64,
+    batch_size: i64,
+    learning_rate: f64,
+    hold_out: f64,
+    status: i32,
+    error: String,
+    epoch: i64,
+    step: i64,
+    steps_per_epoch: i64,
+    history: Value,
+    model_id: String,
+    worker: String,
+    created_by: String,
+    create_time: DateTime<Utc>,
+    start_time: Option<DateTime<Utc>>,
+    end_time: Option<DateTime<Utc>>,
+    repeat_seconds: i64,
+    next_run: Option<DateTime<Utc>>,
+    parent_id: String,
+    base_model_id: String,
+    note: String,
+    team_id: Option<String>,
+    run_on: String,
+    layers: String,
+    min_new_rows: i64,
+    trained_rows: i64,
+    check_time: Option<DateTime<Utc>>,
+    check_note: String,
+    start_from: String,
+    balance: bool,
+    rules: String,
+    groups: i64,
+    study_of: String,
+    also: String,
+    days_off: Value,
+    workers: i64,
+    fresh: bool,
+    forecast_id: String,
+    learn_all: bool,
+}
+
+/// The newest `most` of the runs `which` picks, newest first, without their
+/// reports.
+async fn newest(
+    db: &AsyncPgDb,
+    which: Pred<Listed>,
+    most: u64,
+) -> stormbreaker::Result<Vec<tables::TrainingJob>> {
+    let runs = Listed::query()
+        .filter(which)
+        .order_by(Listed::CREATE_TIME.desc())
+        .order_by(Listed::ID.desc())
+        .limit(most)
         .all_async(db)
-        .await
-        .map_err(db_err("list jobs"))
+        .await?;
+    Ok(runs.into_iter().map(Into::into).collect())
+}
+
+/// A team's runs that aren't studies, newest first, without their reports.
+pub async fn jobs(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::TrainingJob>, Error> {
+    let theirs = Listed::TEAM_ID.eq(Some(team.to_owned()));
+    let which = theirs.and(Listed::STUDY_OF.eq(String::new()));
+    newest(db, which, 1000).await.map_err(db_err("list jobs"))
 }
 
 /// The newest study of a run.
@@ -707,14 +790,10 @@ pub async fn latest_study(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Tra
         .map_err(db_err("latest study"))
 }
 
-/// The passes that continued a model, newest first.
+/// The passes that continued a model, newest first, without their reports.
 pub async fn passes_of(db: &AsyncPgDb, model_id: &str) -> Result<Vec<tables::TrainingJob>, Error> {
-    tables::TrainingJob::query()
-        .filter(tables::TrainingJob::BASE_MODEL_ID.eq(model_id.to_owned()))
-        .order_by(tables::TrainingJob::CREATE_TIME.desc())
-        .order_by(tables::TrainingJob::ID.desc())
-        .limit(100)
-        .all_async(db)
+    let which = Listed::BASE_MODEL_ID.eq(model_id.to_owned());
+    newest(db, which, 100)
         .await
         .map_err(db_err("passes of model"))
 }
@@ -794,9 +873,8 @@ pub async fn delete_job(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool, Er
             return Err(e);
         }
     }
-    match std::fs::remove_dir_all(job_dir(data, id)) {
+    match files::remove([job_dir(data, id)]).await {
         Ok(()) => Ok(true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
         Err(e) => Err(internal("delete job files", e)),
     }
 }
@@ -860,15 +938,6 @@ pub async fn claim_renew_warning(
         .await
         .map_err(db_err("claim renew warning"))?;
     Ok(claimed > 0)
-}
-
-/// The names of a team's datasets by id, for the runs that learned from them.
-pub async fn dataset_names(db: &AsyncPgDb, team: &str) -> Result<HashMap<String, String>, Error> {
-    Ok(crate::datasets::store::list(db, team)
-        .await?
-        .into_iter()
-        .map(|d| (d.id, d.name))
-        .collect())
 }
 
 #[cfg(test)]

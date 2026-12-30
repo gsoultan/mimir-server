@@ -19,9 +19,20 @@ const MOST: usize = 128;
 
 #[derive(Debug)]
 struct Room {
+    all: usize,
     free: usize,
-    /// Who waits, first come first.
-    waiting: VecDeque<oneshot::Sender<Place>>,
+    /// Who waits, and for how many places, first come first.
+    waiting: VecDeque<(usize, oneshot::Sender<Place>)>,
+}
+
+impl Room {
+    /// Whoever is next, once there is room for them, which is then theirs.
+    fn next(&mut self) -> Option<(usize, oneshot::Sender<Place>)> {
+        self.waiting.retain(|(_, w)| !w.is_closed());
+        let (size, _) = self.waiting.front()?;
+        self.free = self.free.checked_sub(*size)?;
+        self.waiting.pop_front()
+    }
 }
 
 /// The places the cores share.
@@ -39,27 +50,35 @@ fn lock(room: &Mutex<Room>) -> MutexGuard<'_, Room> {
     room.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A place taken, given on when dropped.
+/// A place taken, or several, given on when dropped.
 #[derive(Debug)]
-pub(crate) struct Place(Option<Arc<Mutex<Room>>>);
+pub(crate) struct Place {
+    room: Option<Arc<Mutex<Room>>>,
+    size: usize,
+}
 
 impl Drop for Place {
     fn drop(&mut self) {
-        let Some(room) = self.0.take() else { return };
+        let Some(room) = self.room.take() else {
+            return;
+        };
+        let mut back = self.size;
         loop {
             let next = {
                 let mut r = lock(&room);
-                let next = r.waiting.pop_front();
-                if next.is_none() {
-                    r.free += 1;
-                }
-                next
+                r.free += back;
+                r.next()
             };
-            let Some(next) = next else { return };
-            match next.send(Place(Some(room.clone()))) {
-                Ok(()) => return,
-                // Whoever waited is gone: the place goes to the next.
-                Err(mut place) => drop(place.0.take()),
+            let Some((size, next)) = next else { return };
+            back = 0;
+            let place = Place {
+                room: Some(room.clone()),
+                size,
+            };
+            if let Err(mut place) = next.send(place) {
+                // Whoever waited is gone: it goes to the next.
+                place.room = None;
+                back = size;
             }
         }
     }
@@ -68,6 +87,7 @@ impl Drop for Place {
 impl Places {
     pub fn new(most: usize) -> Places {
         Places(Arc::new(Mutex::new(Room {
+            all: most,
             free: most,
             waiting: VecDeque::new(),
         })))
@@ -75,24 +95,37 @@ impl Places {
 
     /// A place, waiting for one while there is none.
     pub async fn take(&self) -> Place {
-        let wait = {
+        self.take_many(1).await
+    }
+
+    /// So many places at once, or all there are when that is fewer. Whoever
+    /// came before is served before, so that one who needs many gets them.
+    pub async fn take_many(&self, size: usize) -> Place {
+        let (size, wait) = {
             let mut r = lock(&self.0);
-            if r.free > 0 {
-                r.free -= 1;
-                None
-            } else {
-                let (tx, rx) = oneshot::channel();
-                // Those who left don't pile up.
-                r.waiting.retain(|w| !w.is_closed());
-                r.waiting.push_back(tx);
-                Some(rx)
+            let size = size.min(r.all);
+            // Those who left don't pile up.
+            r.waiting.retain(|(_, w)| !w.is_closed());
+            match r.free.checked_sub(size) {
+                Some(left) if r.waiting.is_empty() => {
+                    r.free = left;
+                    (size, None)
+                }
+                _ => {
+                    let (tx, rx) = oneshot::channel();
+                    r.waiting.push_back((size, tx));
+                    (size, Some(rx))
+                }
             }
         };
         match wait {
-            None => Place(Some(self.0.clone())),
+            None => Place {
+                room: Some(self.0.clone()),
+                size,
+            },
             // A sender is only dropped by sending, so this never fails; if
             // it did, the call would go ahead without a place.
-            Some(rx) => rx.await.unwrap_or(Place(None)),
+            Some(rx) => rx.await.unwrap_or(Place { room: None, size }),
         }
     }
 }
@@ -139,6 +172,35 @@ mod tests {
                 // Given, but never taken up.
             }
             assert_eq!(lock(&places.0).free, 1);
+        });
+    }
+
+    #[test]
+    fn one_who_needs_many_places_isnt_passed_over() {
+        kinetio::block_on(async {
+            let places = Places::new(4);
+            let few = places.take_many(2).await;
+            let there = |n| {
+                let places = places.clone();
+                kinetio::spawn(async move { places.take_many(n).await })
+            };
+            let many = there(9);
+            sleep(SOON).await;
+            // There is room for this one, but the other came first.
+            let mut late = there(1);
+            assert!(timeout(SOON, &mut late).await.is_err());
+            drop(few);
+            let many = timeout(SOON * 100, many).await.unwrap();
+            assert_eq!(lock(&places.0).free, 0);
+            assert!(timeout(SOON, &mut late).await.is_err());
+            drop(many);
+            let late = timeout(SOON * 100, late).await.unwrap();
+            assert_eq!(lock(&places.0).free, 3);
+            // Whoever left is in nobody's way.
+            assert!(timeout(SOON, places.take_many(4)).await.is_err());
+            drop(timeout(SOON, places.take_many(3)).await.unwrap());
+            drop(late);
+            assert_eq!(lock(&places.0).free, 4);
         });
     }
 }

@@ -88,6 +88,9 @@ function Run() {
   const { data: me } = useQuery(whoAmI);
   const canWrite = !!me?.permissions.includes("models.write");
   const renewable = !!files?.renewable && (j.status === JobStatus.SUCCEEDED || !!j.file);
+  // Why no GPU is rented for it, say. The cards of a model that keeps
+  // learning show its note themselves.
+  const waitsWhy = chain || renewable ? "" : j.note;
   // A yes/no run's pictures can set when its model says each answer.
   const answering = useAnswering(j.status === JobStatus.SUCCEEDED && arch?.output === "class" ? j.modelId : "", j.id);
   const regroup = useRegroup(j);
@@ -168,7 +171,7 @@ function Run() {
           <Group gap="xs">
             <StatusPill tone={jobTone[j.status]}>{statusWord[j.status]}</StatusPill>
             {j.status === JobStatus.RUNNING && <Text size="sm" c="dimmed">{t("Pass")}{" "}{Math.min(j.epoch + 1, epochs)}{" "}{t("of")}{" "}{epochs}{j.stepsPerEpoch > 0 && t(", step {step} of {stepsPerEpoch}", { step: j.step, stepsPerEpoch: j.stepsPerEpoch })}</Text>}
-            {j.status === JobStatus.QUEUED && <Text size="sm" c="dimmed">{waitingFor ? (waitingFor.online ? t("It starts on {name} when that worker has room.", { name: waitingFor.name }) : t("It waits for {name}, which is offline. It starts as soon as that worker connects.", { name: waitingFor.name })) : t("Another run is ahead of it, or it's about to begin.")}</Text>}
+            {j.status === JobStatus.QUEUED && <Text size="sm" c="dimmed">{waitingFor ? (waitingFor.online ? t("It starts on {name} when that worker has room.", { name: waitingFor.name }) : t("It waits for {name}, which is offline. It starts as soon as that worker connects.", { name: waitingFor.name })) : waitsWhy || t("Another run is ahead of it, or it's about to begin.")}</Text>}
             {j.status === JobStatus.CANCELLED && <Text size="sm" c="dimmed">{t("Stopped after")}{" "}{j.epoch}{" "}{t("of")}{" "}{epochs}{" "}{t("passes. Resume to carry on from there.")}</Text>}
             {j.status === JobStatus.SUCCEEDED && <Text size="sm" c="dimmed">{t("Finished")}{" "}{ago(j.endTime)}{" "}{t("after")}{" "}{epochs}{" "}{t("passes.")}</Text>}
           </Group>

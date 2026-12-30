@@ -9,15 +9,24 @@
 //! Go's drivers handed it on (`dbsource.run` with caduceus's
 //! `codec.Natural` and go-sql-driver's text rows, then `text`): what models
 //! learned from a database stays what its rows look like now.
+//!
+//! A cell in memory takes 56 bytes and more, so a million rows take gigabytes.
+//! They are handed on as they come instead: counted ([`count`]), written as CSV
+//! ([`as_csv`]), or sampled. Only a query known to give few is kept as it is
+//! ([`run`]).
 
+use std::fmt;
 use std::future::Future;
 use std::time::Duration;
 
 use super::conns::REMOTE;
-use super::source::{my_conn, pg_conn, Failure, NO_SQLITE};
+use super::own::OwnDatabase;
+use super::source::{my_conn, pg_conn, within, Failure, NO_SQLITE};
 use super::{govalue, mydsn, webapi};
+use crate::datasets::table::MAX_TABLE_BYTES;
 use crate::visits::zone::Zone;
 use crate::workers::remote;
+use crate::{csv, files, memguard};
 
 /// The most columns a query may give (`dbsource.MaxColumns`).
 pub const MAX_COLUMNS: usize = 1001;
@@ -75,7 +84,12 @@ pub trait Sink {
 
 /// How many rows, or bytes of cells, are handed over at once.
 pub const BATCH_ROWS: usize = 4096;
-const BATCH_BYTES: usize = 1 << 20;
+pub(super) const BATCH_BYTES: usize = 1 << 20;
+
+/// About what a row takes in memory: an empty cell isn't nothing.
+pub(super) fn weight(row: &[String]) -> usize {
+    row.iter().map(|v| size_of::<String>() + v.len()).sum()
+}
 
 /// Keeps the first rows.
 struct First {
@@ -100,6 +114,121 @@ impl Sink for First {
     }
 }
 
+/// A query's rows counted, and the first few of them.
+#[derive(Debug, Default)]
+pub struct Counted {
+    pub columns: Vec<String>,
+    /// How many there are, a million at most.
+    pub rows: usize,
+    pub first: Vec<Vec<String>>,
+    /// How many are kept.
+    few: usize,
+}
+
+impl Sink for Counted {
+    fn begin(&mut self, columns: Vec<String>) {
+        self.columns = columns;
+        self.rows = 0;
+        self.first.clear();
+    }
+
+    fn room(&self) -> usize {
+        MAX_ROWS.saturating_sub(self.rows).min(BATCH_ROWS)
+    }
+
+    async fn add(&mut self, rows: Vec<Vec<String>>) {
+        self.rows += rows.len();
+        let more = self.few.saturating_sub(self.first.len());
+        self.first.extend(rows.into_iter().take(more));
+    }
+}
+
+/// How much of what a query gives is wanted as CSV.
+#[derive(Clone, Copy, Debug)]
+pub struct Most {
+    /// Rows past these are left out.
+    pub rows: usize,
+    /// More bytes than these are too many.
+    pub bytes: usize,
+}
+
+impl Most {
+    /// What a table that people send may hold.
+    pub const TABLE: Most = Most {
+        rows: MAX_ROWS,
+        bytes: MAX_TABLE_BYTES,
+    };
+
+    /// For rows that are held as text and gone through once: as much as a
+    /// table may hold, and more on a server with the memory for it, up to a
+    /// gigabyte.
+    pub fn text(rows: usize) -> Most {
+        let bytes = text_bytes(memguard::budget());
+        Most { rows, bytes }
+    }
+
+    /// [`Most::text`] of as many rows as a query may give.
+    pub fn all_text() -> Most {
+        Most::text(MAX_ROWS)
+    }
+}
+
+/// How many bytes of text a server with a memory `budget` holds at once.
+fn text_bytes(budget: i64) -> usize {
+    let share = usize::try_from(budget / 16).unwrap_or(0);
+    share.clamp(MAX_TABLE_BYTES, 1 << 30)
+}
+
+/// Writes rows as CSV as they come, away from the core. It has enough once
+/// they are more than wanted.
+struct Csv {
+    out: String,
+    rows: usize,
+    most: Most,
+}
+
+impl Csv {
+    fn new(most: Most) -> Csv {
+        Csv {
+            out: String::new(),
+            rows: 0,
+            most,
+        }
+    }
+
+    fn too_big(&self) -> bool {
+        self.out.len() > self.most.bytes
+    }
+}
+
+impl Sink for Csv {
+    fn begin(&mut self, columns: Vec<String>) {
+        self.rows = 0;
+        self.out.clear();
+        csv::write_record(&mut self.out, &columns);
+    }
+
+    fn room(&self) -> usize {
+        if self.too_big() {
+            return 0;
+        }
+        self.most.rows.saturating_sub(self.rows).min(BATCH_ROWS)
+    }
+
+    async fn add(&mut self, rows: Vec<Vec<String>>) {
+        self.rows += rows.len();
+        let mut out = std::mem::take(&mut self.out);
+        let size = rows.iter().map(|row| weight(row)).sum();
+        let written = files::work(size, move || {
+            for row in &rows {
+                csv::write_record(&mut out, row);
+            }
+            out
+        });
+        self.out = written.await;
+    }
+}
+
 /// The rows waiting to be handed over.
 #[derive(Default)]
 struct Batch {
@@ -111,7 +240,7 @@ impl Batch {
     /// Adds a row, handing the batch over when it is full, and says whether
     /// more are wanted.
     async fn push<S: Sink>(&mut self, row: Vec<String>, to: &mut S) -> bool {
-        self.bytes += row.iter().map(String::len).sum::<usize>();
+        self.bytes += weight(&row);
         self.rows.push(row);
         if self.rows.len() < to.room() && self.bytes < BATCH_BYTES {
             return true;
@@ -131,11 +260,12 @@ impl Batch {
 }
 
 /// `query` read-only, its first `limit` rows kept, wanting at least `need`
-/// columns. Each wait is bounded by `wait`.
+/// columns. It may take `wait` in all. The rows are all held at once, so
+/// `limit` is a small number.
 pub async fn run(
     driver: &str,
     dsn: &str,
-    own: Option<&super::own::OwnDatabase>,
+    own: Option<&OwnDatabase>,
     query: &str,
     limit: usize,
     need: usize,
@@ -149,44 +279,75 @@ pub async fn run(
     Ok(first.out)
 }
 
-/// The rows `query` gives now, as CSV: what a run reads again on its own.
-/// `own` is the server's own database, which is refused. The error is Go's
-/// words after "dbsource: bad query: ".
-pub async fn again(
+/// `query` read-only, its rows counted and the first `few` kept, wanting at
+/// least `need` columns. It may take `wait` in all.
+pub async fn count(
+    driver: &str,
+    dsn: &str,
+    own: Option<&OwnDatabase>,
+    query: &str,
+    few: usize,
+    need: usize,
+    wait: Duration,
+) -> Result<Counted, Failure> {
+    let mut counted = Counted {
+        few,
+        ..Counted::default()
+    };
+    each(driver, dsn, own, query, need, wait, &mut counted).await?;
+    Ok(counted)
+}
+
+/// Why a query gives no CSV.
+#[derive(Debug, PartialEq)]
+pub enum NoCsv {
+    /// It is over these bytes, the most wanted.
+    TooBig(usize),
+    /// It failed, or can't be run: Go's words after "dbsource: bad query: ".
+    Failed(String),
+}
+
+impl fmt::Display for NoCsv {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NoCsv::TooBig(most) => write!(
+                f,
+                "The query gives more than {} MB. Pick fewer rows or columns.",
+                most >> 20
+            ),
+            NoCsv::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+/// The rows `query` gives, as CSV, up to `most`. `own` is the server's own
+/// database, which is refused. It is written as the rows come and stops when
+/// it gets too big, so what is held is `most` and a batch of rows.
+pub async fn as_csv(
     own: Option<&str>,
     driver: &str,
     dsn: &str,
     query: &str,
-) -> Result<Vec<u8>, String> {
-    let own = own.and_then(super::own::OwnDatabase::new);
-    let got = run(
-        driver,
-        dsn,
-        own.as_ref(),
-        query,
-        MAX_ROWS,
-        2,
-        super::source::TIMEOUT,
-    )
-    .await;
-    match got {
-        Ok(r) => {
-            let csv = move || crate::csv::write_all(&r.columns, &r.rows).into_bytes();
-            Ok(crate::files::aside(csv).await)
-        }
-        Err(Failure::Bad(why)) => Err(why),
-        Err(Failure::TimedOut) => Err("context deadline exceeded".into()),
+    most: Most,
+) -> Result<Vec<u8>, NoCsv> {
+    let own = own.and_then(OwnDatabase::new);
+    let mut csv = Csv::new(most);
+    let wait = super::source::TIMEOUT;
+    match each(driver, dsn, own.as_ref(), query, 2, wait, &mut csv).await {
+        Ok(_) if csv.too_big() => Err(NoCsv::TooBig(most.bytes)),
+        Ok(_) => Ok(csv.out.into_bytes()),
+        Err(why) => Err(NoCsv::Failed(why.of_query())),
     }
 }
 
 /// `query` read-only, its rows handed to `out` as they come, wanting at least
-/// `need` columns. Each wait is bounded by `wait`. Gives where in a web API's
-/// answer the rows were. A worker that reads for this server wants the
-/// columns, and bounds the waits, itself.
+/// `need` columns. It may take `wait` in all; a web API has a limit of its
+/// own. Gives where in a web API's answer the rows were. A worker that reads
+/// for this server wants the columns, and keeps the time, itself.
 pub async fn each<S: Sink>(
     driver: &str,
     dsn: &str,
-    own: Option<&super::own::OwnDatabase>,
+    own: Option<&OwnDatabase>,
     query: &str,
     need: usize,
     wait: Duration,
@@ -210,34 +371,31 @@ pub async fn each<S: Sink>(
     if query.trim().is_empty() {
         return Err(Failure::Bad("the query is empty".into()));
     }
-    if driver == "postgres" {
-        run_pg(dsn, own, query, need, wait, out).await?;
-    } else {
-        run_my(dsn, query, need, wait, out).await?;
-    }
+    let read = async {
+        if driver == "postgres" {
+            run_pg(dsn, own, query, need, wait, out).await
+        } else {
+            run_my(dsn, query, need, wait, out).await
+        }
+    };
+    within(wait, read).await?;
     Ok(String::new())
 }
 
-/// A web API's answer, which is read whole.
+/// A web API's answer, which is held whole, its rows read from it a batch at a
+/// time.
 async fn run_api<S: Sink>(
     dsn: &str,
     path: &str,
     need: usize,
     out: &mut S,
 ) -> Result<String, Failure> {
-    let answer = webapi::fetch(dsn, path, webapi::MAX_ROWS, need).await?;
-    out.begin(answer.columns);
-    hand_all(answer.rows, out).await;
-    Ok(answer.found)
-}
-
-/// Hands over rows already read, a batch at a time.
-async fn hand_all<S: Sink>(rows: Vec<Vec<String>>, out: &mut S) {
-    let mut rows = rows.into_iter();
+    let mut answer = webapi::fetch(dsn, path, webapi::MAX_ROWS, need).await?;
+    out.begin(std::mem::take(&mut answer.columns));
     loop {
-        let batch: Vec<_> = rows.by_ref().take(out.room()).collect();
+        let batch = answer.next(out.room()).await;
         if batch.is_empty() {
-            return;
+            return Ok(answer.found);
         }
         out.add(batch).await;
     }
@@ -252,7 +410,7 @@ fn pg_bad(e: &dbio_postgres::Error) -> Failure {
 
 async fn run_pg<S: Sink>(
     dsn: &str,
-    own: Option<&super::own::OwnDatabase>,
+    own: Option<&OwnDatabase>,
     query: &str,
     need: usize,
     wait: Duration,
@@ -521,7 +679,7 @@ pub fn first_word(q: &str) -> &str {
 pub async fn preview(
     driver: &str,
     dsn: &str,
-    own: Option<&super::own::OwnDatabase>,
+    own: Option<&OwnDatabase>,
     query: &str,
 ) -> Result<Preview, Failure> {
     if driver == REMOTE {
@@ -731,6 +889,123 @@ mod tests {
         assert_eq!(kind_of_values(&col(&["", " "]), 0), "empty");
         assert_eq!(kind_of_values(&col(&["1.", "x"]), 0), "text");
     }
+
+    /// Hands rows like `row` to a sink until it has enough, and says how many
+    /// it took.
+    async fn fill(to: &mut impl Sink, row: &[&str]) -> usize {
+        let row: Vec<String> = row.iter().map(|&v| v.to_owned()).collect();
+        let mut batch = Batch::default();
+        let mut took = 1;
+        while batch.push(row.clone(), to).await {
+            took += 1;
+        }
+        took
+    }
+
+    #[test]
+    fn rows_are_counted_and_the_first_kept() {
+        let mut to = Counted {
+            few: 5,
+            ..Counted::default()
+        };
+        kinetio::block_on(async {
+            to.begin(vec!["a".into()]);
+            assert_eq!(fill(&mut to, &["x"]).await, MAX_ROWS);
+            assert_eq!((to.rows, to.first.len()), (MAX_ROWS, 5));
+            // Another worker starts over.
+            to.begin(vec!["b".into()]);
+            assert_eq!((to.rows, to.first.len()), (0, 0));
+            to.add(vec![vec!["y".into()]; 3]).await;
+            to.add(vec![vec!["z".into()]; 3]).await;
+        });
+        assert_eq!((to.rows, to.columns), (6, vec!["b".to_owned()]));
+        assert_eq!(to.first.concat(), ["y", "y", "y", "z", "z"]);
+    }
+
+    #[test]
+    fn a_csv_stops_once_it_is_too_big() {
+        let mut to = Csv::new(Most::TABLE);
+        let kb = "x".repeat(1 << 10);
+        kinetio::block_on(async {
+            to.begin(vec!["a".into(), "b".into()]);
+            let took = fill(&mut to, &[&kb, "y,"]).await;
+            // It is over by less than the last batch.
+            let over = to.out.len() - MAX_TABLE_BYTES;
+            assert!((1..=BATCH_BYTES).contains(&over), "{over}");
+            assert_eq!((to.rows, to.room(), to.too_big()), (took, 0, true));
+            // Another worker starts over.
+            to.begin(vec!["a".into(), "b".into()]);
+            to.add(vec![vec!["1".into(), "2,".into()]]).await;
+        });
+        assert_eq!(to.out, "a,b\n1,\"2,\"\n");
+        assert_eq!((to.rows, to.room(), to.too_big()), (1, BATCH_ROWS, false));
+        assert_eq!(
+            NoCsv::TooBig(MAX_TABLE_BYTES).to_string(),
+            "The query gives more than 64 MB. Pick fewer rows or columns."
+        );
+    }
+
+    #[test]
+    fn a_csv_has_so_many_rows() {
+        let mut to = Csv::new(Most {
+            rows: 3,
+            bytes: 1 << 10,
+        });
+        let took = kinetio::block_on(async {
+            to.begin(vec!["a".into(), "b".into()]);
+            fill(&mut to, &["1", "2"]).await
+        });
+        assert_eq!((took, to.out.as_str()), (3, "a,b\n1,2\n1,2\n1,2\n"));
+
+        // At least what a table may hold, whatever memory there is.
+        assert_eq!(Most::text(7).rows, 7);
+        for (budget, mb) in [(0, 64), (1 << 30, 64), (8 << 30, 512), (64 << 30, 1024)] {
+            assert_eq!(text_bytes(budget), mb << 20, "{budget}");
+        }
+    }
+
+    /// Each wait for a query that gives a row now and then is short, so it is
+    /// all of it together that is bounded.
+    #[test]
+    fn a_query_may_take_so_long_in_all() {
+        let Ok(dsn) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+            eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+            return;
+        };
+        // PostgreSQL sends rows once it has 8 KB of them: each of these alone.
+        let slow = "SELECT repeat('x', 9000), pg_sleep(0.1)::text FROM generate_series(1, 300)";
+        let mut to = Counted::default();
+        let most = Duration::from_secs(1);
+        let got = kinetio::block_on(each("postgres", &dsn, None, slow, 2, most, &mut to));
+        assert!(matches!(got, Err(Failure::TimedOut)), "{got:?}");
+        assert_eq!(to.columns.len(), 2, "it was asked");
+        assert_eq!(
+            Failure::TimedOut.of_query(),
+            "the query took longer than 5 minutes; pick fewer rows or columns"
+        );
+    }
+
+    /// Empty cells take room too: a batch of the widest rows would be 100 MB
+    /// of them.
+    #[test]
+    fn a_batch_of_empty_cells_is_not_free() {
+        /// Takes one batch, and counts its cells.
+        struct One(Option<usize>);
+        impl Sink for One {
+            fn begin(&mut self, _: Vec<String>) {}
+            fn room(&self) -> usize {
+                self.0.map_or(BATCH_ROWS, |_| 0)
+            }
+            async fn add(&mut self, rows: Vec<Vec<String>>) {
+                self.0 = Some(rows.iter().map(Vec::len).sum());
+            }
+        }
+        let mut to = One(None);
+        let took = kinetio::block_on(fill(&mut to, &[""; MAX_COLUMNS]));
+        let bytes = to.0.unwrap() * size_of::<String>();
+        assert!(bytes < 2 * BATCH_BYTES, "{took} rows, {bytes} bytes");
+    }
+
     /// Settings a MySQL connection string may hold, on a server of one's
     /// own: MIMIR_TEST_MYSQL_DSN is a string without any, such as
     /// `root:@tcp(127.0.0.1:3306)/mysql`.

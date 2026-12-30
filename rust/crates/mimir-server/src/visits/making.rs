@@ -258,11 +258,12 @@ async fn ask_all(
 ) -> Result<(), Halt> {
     let total = cs.len();
     progress.at(stage, 0, total).await?;
+    let ready = partners.model(&visits.db().await?, &m.id).await?;
     let mut from = 0;
     while from < total {
         let end = total.min(from + CHUNK);
         let questions: Vec<Fields> = cs.asks(ranker, from..end);
-        let answers = partners.ask(&visits.db().await?, &m.id, &questions).await;
+        let answers = partners.ask(ready.as_deref(), &questions).await;
         take(cs, from, &answers);
         progress.at(stage, end, total).await?;
         from = end;
@@ -418,15 +419,13 @@ impl Visits {
         }
         let mut both = Vec::with_capacity(2);
         for id in [&fc.chance_model_id, &fc.amount_model_id] {
-            match store::model(db, id).await {
-                Ok(Some(m)) => both.push(m),
-                _ => {
-                    return Ok(Err(format!(
-                        "A model of the visit forecast {} was deleted. Teach it again.",
-                        fc.name
-                    )))
-                }
-            }
+            let Some(m) = store::model(db, id).await? else {
+                return Ok(Err(format!(
+                    "A model of the visit forecast {} was deleted. Teach it again.",
+                    fc.name
+                )));
+            };
+            both.push(m);
         }
         let (Some(amount), Some(chance)) = (both.pop(), both.pop()) else {
             return Err(crate::auth::internal("visit forecast", "no models"));

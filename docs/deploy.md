@@ -163,17 +163,24 @@ as unencrypted.
 **nginx**: use [`deploy/nginx/mimir.conf`](../deploy/nginx/mimir.conf),
 with a certificate from certbot or elsewhere. Either way the proxy must:
 
-- **Speak HTTP/2 to the console for gRPC.** Workers link to the console
-  over gRPC, as do apps that use gRPC instead of Connect or JSON. Caddy's
-  config sends everything over HTTP/2; the nginx config sends requests
-  whose `Content-Type` is `application/grpc…` to `grpc_pass` and the rest
-  to `proxy_pass`, through two upstreams (nginx can't share kept-alive
-  connections between the two).
+- **Speak HTTP/2 to the console for gRPC, and HTTP/1.1 for the rest.**
+  Workers link to the console over gRPC, as do apps that use gRPC instead
+  of Connect or JSON. Both configs send requests whose `Content-Type` is
+  `application/grpc…` over HTTP/2 and everything else over HTTP/1.1, where
+  each request has a connection to the console of its own while it runs.
+  (nginx needs two upstreams for that: it can't share kept-alive
+  connections between the two.)
 - **Not time out a worker's link.** It stays open for as long as the
-  worker runs and can go quiet from the console's side, so the gRPC read
-  and send timeouts are a day.
-- **Not buffer responses.** Chat answers, `GenerateStream` and the
-  OpenAI-compatible API's `"stream": true` arrive word by word.
+  worker runs and can go quiet from the console's side, so there is no
+  limit on reading in Caddy's config, and nginx's is a day.
+- **Not limit how much a worker's link carries.** It is one request for as
+  long as the worker runs, and every model the worker trains goes through
+  it, so the limit on uploads would cut it off after a while.
+- **Not buffer responses, and close its connection to the console when the
+  visitor leaves.** Chat answers, `GenerateStream` and the
+  OpenAI-compatible API's `"stream": true` arrive word by word, and stop
+  when nobody waits for them any more. Leave `flush_interval -1` out of
+  Caddy's config: some versions then let the console write on.
 - **Take uploads** at least as large as `-max-model-mb` (256 MB by
   default), at `/api/uploads` as well as the RPCs, and pass them on as
   they arrive rather than buffering them first. Both configs do.
@@ -238,9 +245,9 @@ which applies at once and wins over the flag; or where the worker starts
 shapes, from one machine up:
 
 1. **One machine.** The unit from step 1 as it is (`-role standalone`):
-   the console answers predictions itself and trains runs itself, two at
-   a time (`MIMIR_TRAINING_JOBS`). A training run and the API share the
-   CPUs.
+   the console answers predictions itself and trains runs itself, one at
+   a time, while the next one gets its data ready. A training run and the
+   API share the CPUs, of which a run leaves one free.
 2. **Console plus workers.** Keep the console on its machine and add
    workers with `-tasks all`. Turn off **Training on this console** under
    **Settings → Workers** (or set `MIMIR_TRAIN_HERE=false` in `mimir.env`
@@ -265,10 +272,15 @@ until then, so the API sees no error and no slow first request.
 
 Whatever the shape, a run with no worker to take it waits in the queue
 and starts when one connects, and a worker that stops hands its runs
-back to the queue to resume from their checkpoints. Each worker's page
-under **Settings → Workers** says what it takes (*Teaches only*, *Answers
-only*, or *Teaches and answers*); the teach wizard only offers workers that
-train, and a model's **Runs on** choice only offers workers that answer.
+back to the queue. A network or a fine-tune goes on from its last
+checkpoint when the same worker takes it again. Checkpoints stay on the
+disk of the machine that wrote them, so on another one the run starts
+from the beginning, as do the types that keep none, such as trees. A run
+that loses its worker three times fails and says so, rather than starting
+over for ever. Each worker's page under **Settings → Workers** says what
+it takes (*Teaches only*, *Answers only*, or *Teaches and answers*); the
+teach wizard only offers workers that train, and a model's **Runs on**
+choice only offers workers that answer.
 
 Language models (chat) are the exception: they run on the console
 itself, not on workers, so a console that serves them needs memory for
@@ -328,14 +340,38 @@ the minute, only while a run trains, from [Modal](https://modal.com),
 [AWS EC2](https://aws.amazon.com/ec2/),
 [Google Cloud](https://cloud.google.com/compute),
 [RunPod](https://www.runpod.io), [Lambda Cloud](https://lambda.ai) or
-[Vast.ai](https://vast.ai). When a training run waits that nothing
-connected takes, the console starts a machine with the GPU you chose,
-running this same mimir-server as a worker that teaches only
-(`-tasks train`). It trains the run on the GPU, waits a few minutes for
+[Vast.ai](https://vast.ai). When a training run that learns on a GPU
+waits and nothing connected takes it, the console starts a machine with
+the GPU you chose, running this same mimir-server as a worker that
+teaches only (`-tasks train`). It trains the run, waits a few minutes for
 more, and stops; the console then removes the machine, so nothing is left
 running or billing. The model it made is answered by your serving
 workers, which get the new weights with the first question after it was
 trained.
+
+**What learns on a GPU**
+
+A GPU is rented for these runs alone:
+
+- **Boosted trees**, and the types built on them: *Boosted trees*,
+  *XGBoost*, *Boosted trees for a number*, *XGBoost for a number*,
+  *Counts and amounts with many zeros*, *Several answers at once*,
+  *Several numbers at once*, *Ratings on a scale*, *Put in order*, *Time
+  until it happens*, *Who to target*, *Pick the best action*, *Chance of
+  closing at each discount* and *Learn from a few answers*. Their trees
+  grow on the GPU when the table has more than about 16,000 rows to learn
+  from (some 23,000 in all, as part is kept aside) and no category
+  column, such as a city. Other tables still get the machine but learn on
+  its processor, which for a small one is as quick.
+- **Fine-tunes of a language model** whose file is up to 1 GB, the most a
+  worker is sent. One of a larger model trains on the console.
+
+Everything else learns on the processor for now: networks for photos,
+sounds, text and tables, forests, and a language model taught from
+nothing. No GPU is rented for such a run. It trains on one of your own
+workers or on the console, and its page says what it waits for when
+neither takes it. Workers that share one run learn on their processors
+too, so no machine is rented for a run split between several.
 
 A run uses one GPU, so machines with several are not offered.
 
@@ -346,19 +382,20 @@ A run uses one GPU, so machines with several are not offered.
    **Start a GPU when a training run waits**, pick the provider under
    **Rent from**, paste the credentials, pick a GPU (and a region or zone
    where it asks) and check **This console's address**. Save.
-3. Make sure runs go to it: turn off **Training on this console** (or run
-   the console as `-role console`), so runs placed on *Automatic* that no
-   other worker takes wait for the GPU, or pick **Rented GPU** under
-   **Train on** when you start a run.
+3. Send runs to it: pick **Rented GPU** under **Train on** when you start
+   one. Or turn off **Training on this console** (or run the console as
+   `-role console`), and every run on *Automatic* that learns on a GPU
+   and that no other worker takes goes to it. The other types then need a
+   worker of your own, so leave that switch on if you have none.
 
 | Provider | Credentials | Also asks for | The machine |
 | --- | --- | --- | --- |
 | Modal | API token (`ak-…` and `as-…`) from **Settings → API tokens**; or leave empty and set `MODAL_TOKEN_ID`/`MODAL_TOKEN_SECRET` for the console | | a sandbox from NVIDIA's CUDA 12.6 image; Modal ends it at **Longest per machine** |
 | AWS EC2 | access key of an IAM user allowed `ec2:RunInstances`, `ec2:CreateTags`, `ec2:DescribeInstances`, `ec2:DescribeImages` and `ec2:TerminateInstances`; or leave empty for the console's own AWS credentials | region | an on-demand instance from AWS's *Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04)* with a 100 GB disk, in the region's default VPC; it terminates itself when it powers off |
 | Google Cloud | JSON key of a service account with **Compute Instance Admin (v1)**; the machine starts in its project | zone | a VM from the Deep Learning VM image `common-cu129-ubuntu-2204-nvidia-580` with a 100 GB disk, on the `default` network; Google deletes it at **Longest per machine** |
-| RunPod | API key from **Settings → API Keys** | | a Secure Cloud pod from NVIDIA's CUDA 12.4 image |
-| Lambda Cloud | API key from **API keys** in the dashboard | region, and the name of an SSH key added there (Lambda requires one; the console never uses it) | an instance with Lambda Stack |
-| Vast.ai | API key from **Account → Keys** | | the cheapest verified on-demand offer of that GPU, running NVIDIA's CUDA 12.4 image |
+| RunPod | API key from **Settings → API Keys** | | a Secure Cloud pod from NVIDIA's CUDA 12.4 image; it stops itself once its worker has |
+| Lambda Cloud | API key from **API keys** in the dashboard | region, and the name of an SSH key added there (Lambda requires one; the console never uses it) | an instance with Lambda Stack; it powers itself off, but Lambda bills it until it is terminated, which only the console or you can do |
+| Vast.ai | API key from **Account → Keys** | | the cheapest verified on-demand offer of that GPU, running NVIDIA's CUDA 12.4 image; it deletes itself once its worker has stopped |
 
 AWS gives new accounts no quota for GPU instances: before the first
 start, ask for **Running On-Demand G and VT instances** of at least 4
@@ -371,17 +408,33 @@ Saving adds a worker called **Rented GPU** to the list. Its card says
 *Asleep* until a run waits; then it starts (from under a minute on Modal
 to a few minutes for a VM to boot), shows as online while it trains, and
 goes back to sleep. **Stop it now** stops it at once; a run it was
-training goes back in the queue and resumes from its checkpoint. If it
-can't start or never joins within 15 minutes, the console removes the
-machine, the card says why, and the console tries again after a minute,
-then less often.
+training goes back in the queue and starts from the beginning on the next
+machine, as what it had learned goes with the old one. If a machine can't
+start or never joins within 15 minutes, the console removes it, the card
+says why, and the console tries again after a minute, then less often.
+Before it rents another, it asks the provider whether the one that seemed
+to fail runs after all.
+
+With **Machines at once** above one, the others join as **Rented GPU 2**
+and so on. They start for the runs you place on them under **Train on**,
+so that several learn at the same time.
 
 The console removes a machine when its worker has stopped (after
-**Stop after idle**) and stayed away for 3 minutes, when it has run past
-**Longest per machine**, or when you turn renting off or pick another
-provider. The VMs (AWS, Google Cloud, Lambda) also power themselves off
-when the worker stops and at **Longest per machine**, in case the console
-can't reach the provider then.
+**Stop after idle**) and stayed away for 3 minutes, 5 minutes before it
+reaches **Longest per machine**, and when you turn renting off, pick
+another provider or remove its worker. When the provider doesn't remove
+it, the console tries again after a minute, then less often, at most half
+an hour apart, until it is gone. If that keeps failing, the card says **A
+rented machine may still be running** and what the provider answered:
+stop the machine yourself on the provider's site, and check that the key
+still works. After a restart the console looks for machines left running,
+even when renting was turned off meanwhile.
+
+In case the console is away, a machine also ends by itself once its
+worker stops, and at **Longest per machine**: Modal ends the sandbox, the
+VMs power off, a RunPod pod stops and a Vast.ai instance deletes itself.
+Lambda Cloud goes on billing an instance that is powered off, so if the
+console is gone for good, terminate it in Lambda's dashboard.
 
 What it needs:
 
@@ -391,10 +444,14 @@ What it needs:
   network can't use this.
 - **The program.** The machine downloads mimir-server from the console
   itself (it shows the worker's token for it), so both run the same
-  version. That works when the console runs on linux/amd64, as the
-  release does. Otherwise give a **Download address** for the linux/amd64
-  build of the same version. The proxy must pass `/api/workers/program`
-  (both configs in `deploy/` do; it is about 80 MB).
+  version. That works when the console runs the ordinary build for
+  linux/amd64: the release, the Docker image, or the `.deb`, `.rpm` and
+  Arch packages. The static build (the Alpine package, and the archives
+  named `_static`) can't use a GPU, so it isn't handed out. There, and on
+  another system, give a **Download address** for the ordinary
+  linux/amd64 build of the same version. The proxy must pass
+  `/api/workers/program` (both configs in `deploy/` do; it is about
+  80 MB).
 - **Its identity.** The console makes the worker's token and key itself
   and keeps them, with the provider's credentials, encrypted with its
   other secrets, so every machine it starts is the same worker. The
@@ -418,13 +475,20 @@ to removal. An hour of each GPU when this was written:
 So a 10-minute run on an L4 with the default 5 minutes of waiting costs
 about 15 minutes of the machine, or about $0.20 on Modal or AWS; a VM
 also takes a few minutes to boot. Modal's free Starter plan includes $30
-of use a month. Tables, text and small photo sets train well on a T4, L4
-or A10; large photo sets are where an A100 or H100 pays off. **Longest
-per machine** (6 hours by default, at most 24) caps what one machine can
-cost; a run still going then resumes on a fresh machine. Each machine is
-named `mimir-worker-` and the start of the worker's id at the provider
-(on Modal, it runs under the app `mimir-worker`), where its logs and
-spending are.
+of use a month. A T4, L4 or A10 suits boosted trees and fine-tunes of
+small language models; a larger language model needs a GPU with more
+memory.
+
+**Longest per machine** (6 hours by default, at most 24) caps what one
+machine can cost. A run still going then fails and says so, because
+another machine would have to start it from the beginning: allow more
+hours, pick a faster GPU, or learn from fewer rows or in fewer passes.
+Whatever the reason, a run that loses its worker three times fails rather
+than going round for ever.
+
+Each machine is named `mimir-worker-` and the start of the worker's id at
+the provider (on Modal, it runs under the app `mimir-worker`), where its
+logs and spending are.
 
 ## 7. Backups
 
@@ -590,8 +654,8 @@ rerun it with `mimir-load`.
 | Database connections needed | at most 11 on the main database and 2 on the log database; the default pool of 16 is enough |
 
 Memory: 40 MB idle, under 250 MB serving small models, about 3 GB with a
-1B language model loaded, and about 65 MB more while a model of any size
-is uploaded and converted. Language models are the first limit: run them on
+1B language model loaded, and as much more as the file is big while an
+uploaded model is converted. Language models are the first limit: run them on
 workers. `-training-jobs` and `-model-cache-mb` bound the rest.
 
 ## 10. Keeping an eye on it

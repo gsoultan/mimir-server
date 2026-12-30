@@ -17,6 +17,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
 use crate::auth::internal;
+use crate::files;
 use crate::scorings::models::{JOB_RUNNING, JOB_SUCCEEDED};
 use crate::secret::SecretBox;
 
@@ -184,27 +185,36 @@ pub async fn runs(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::SolutionRun>> 
         .map_err(|e| internal("list solution runs", e))
 }
 
-/// The newest run of each solution. Which reads them with DISTINCT ON.
+/// The newest run of each solution. Which they are is asked first: a run's
+/// notes can be long, and a solution keeps twenty of them.
 pub async fn latest_runs(
     db: &AsyncPgDb,
     ids: &[String],
 ) -> Result<std::collections::HashMap<String, tables::SolutionRun>> {
-    let mut out = std::collections::HashMap::new();
+    type Run = tables::SolutionRun;
+    let failed = |e| internal("latest solution runs", e);
     if ids.is_empty() {
-        return Ok(out);
+        return Ok(std::collections::HashMap::new());
     }
-    let rows = tables::SolutionRun::query()
-        .filter(tables::SolutionRun::SOLUTION_ID.is_in(ids.iter().cloned()))
-        .order_by(tables::SolutionRun::SOLUTION_ID.asc())
-        .order_by(tables::SolutionRun::CREATE_TIME.desc())
-        .order_by(tables::SolutionRun::ID.desc())
+    let mut all: Vec<(String, String)> = Run::query()
+        .filter(Run::SOLUTION_ID.is_in(ids.iter().cloned()))
+        .order_by(Run::SOLUTION_ID.asc())
+        .order_by(Run::CREATE_TIME.desc())
+        .order_by(Run::ID.desc())
+        .project_async(db, (Run::SOLUTION_ID, Run::ID))
+        .await
+        .map_err(failed)?;
+    all.dedup_by(|b, a| a.0 == b.0);
+    if all.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let rows = Run::query()
+        .filter(Run::ID.is_in(all.into_iter().map(|(_, id)| id)))
         .all_async(db)
         .await
-        .map_err(|e| internal("latest solution runs", e))?;
-    for r in rows {
-        out.entry(r.solution_id.clone()).or_insert(r);
-    }
-    Ok(out)
+        .map_err(failed)?;
+    let by = rows.into_iter().map(|r| (r.solution_id.clone(), r));
+    Ok(by.collect())
 }
 
 /// The newest run of one solution.
@@ -237,7 +247,8 @@ pub enum Deleted {
     Missing,
 }
 
-/// Not while a run runs; then its API settings and its folder.
+/// Not while a run runs. Its API settings go with it, and its folder after
+/// that.
 pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<Deleted> {
     let tx = db.begin().await.map_err(|e| internal("begin", e))?;
     let busy = tables::SolutionRun::query()
@@ -271,15 +282,17 @@ pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<Deleted> {
         let _ = tx.rollback().await;
         return Ok(Deleted::Missing);
     }
-    tx.commit().await.map_err(|e| internal("commit", e))?;
-    tables::Setting::query()
+    let settings = tables::Setting::query()
         .filter(tables::Setting::KEY.eq(api_setting(id)))
-        .delete_async(db)
-        .await
-        .map_err(|e| internal("delete solution", e))?;
-    match std::fs::remove_dir_all(dir(data, id)) {
+        .delete_async(&tx)
+        .await;
+    if let Err(e) = settings {
+        let _ = tx.rollback().await;
+        return Err(internal("delete solution", e));
+    }
+    tx.commit().await.map_err(|e| internal("commit", e))?;
+    match files::remove([dir(data, id)]).await {
         Ok(()) => Ok(Deleted::Done),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Deleted::Done),
         Err(e) => Err(internal("delete solution", e)),
     }
 }

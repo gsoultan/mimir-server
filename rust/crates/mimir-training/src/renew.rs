@@ -12,9 +12,11 @@ use std::collections::{HashMap, HashSet};
 
 use mimir_arch::registry::output;
 use mimir_arch::{Architecture, How, Learner, Spec};
+use mimir_data::csv;
+use mimir_data::keys::{Key, Keys};
 
 use crate::error::{Error, Result};
-use crate::holdout::{records, write, Records};
+use crate::holdout::Rows;
 use crate::load::{load, Source};
 use crate::score::judge;
 use crate::settings::Settings;
@@ -46,39 +48,41 @@ impl TableChange {
 
 /// Says what changed between old, the rows a model learned from, and
 /// newer, a newer file of them; both are CSVs with a header. target is the
-/// answer column. old may be empty, when the rows are gone.
+/// answer column. old may be empty, when the rows are gone. Of the rows it
+/// holds a [`Key`] of each old one.
 pub fn compare_tables(old: &[u8], newer: &[u8], target: &str) -> Result<TableChange> {
-    let (new_header, new_rows) = records(newer)?;
-    let (old_header, old_rows): Records = match old {
-        [] => Records::default(),
-        old => records(old)?,
-    };
-    let mut c = TableChange {
-        rows: new_rows.len(),
-        ..TableChange::default()
-    };
-    if old_header.is_empty() {
+    let mut new = Rows::of(newer)?;
+    let mut c = TableChange::default();
+    if old.is_empty() {
+        while new.read()?.is_some() {
+            c.rows += 1;
+        }
         return Ok(c);
     }
+    let mut old = Rows::of(old)?;
     let missing = |from: &[String], of: &[String]| -> Vec<String> {
         let gone = of.iter().filter(|h| *h != target && !from.contains(h));
         gone.cloned().collect()
     };
-    c.added = missing(&old_header, &new_header);
-    c.removed = missing(&new_header, &old_header);
-    let mut common = new_header.clone();
-    common.retain(|h| old_header.contains(h));
+    c.added = missing(&old.header, &new.header);
+    c.removed = missing(&new.header, &old.header);
+    let mut common = new.header.clone();
+    common.retain(|h| old.header.contains(h));
     common.sort_unstable();
+    let mut keys = Keys::default();
     // How many more times the old rows have a row than the newer ones.
-    let mut left: HashMap<String, isize> = HashMap::with_capacity(old_rows.len());
-    let key = ByName::of(&old_header, &common);
-    for r in &old_rows {
-        *left.entry(key.of_row(r)).or_default() += 1;
+    let mut left: HashMap<Key, isize> = HashMap::new();
+    let mut old_rows = 0;
+    let by_name = ByName::of(&old.header, &common);
+    while let Some(r) = old.read()? {
+        *left.entry(keys.of(by_name.cells(r))).or_default() += 1;
+        old_rows += 1;
     }
-    let key = ByName::of(&new_header, &common);
-    let mut alike = c.same_columns() && new_rows.len() == old_rows.len();
-    for r in &new_rows {
-        match left.get_mut(&key.of_row(r)) {
+    let by_name = ByName::of(&new.header, &common);
+    let mut alike = c.same_columns();
+    while let Some(r) = new.read()? {
+        c.rows += 1;
+        match left.get_mut(&keys.of(by_name.cells(r))) {
             Some(n) => {
                 c.overlap += 1;
                 *n -= 1;
@@ -86,7 +90,7 @@ pub fn compare_tables(old: &[u8], newer: &[u8], target: &str) -> Result<TableCha
             None => alike = false,
         }
     }
-    c.identical = alike && left.values().all(|&n| n == 0);
+    c.identical = alike && c.rows == old_rows && left.values().all(|&n| n == 0);
     Ok(c)
 }
 
@@ -100,12 +104,15 @@ impl ByName {
         ByName(cols.iter().map(find).collect())
     }
 
-    /// A row's cells as one text, trimmed as reading the table trims them.
-    /// One a short row lacks is empty.
-    fn of_row(&self, row: &[String]) -> String {
-        let cell = |at: &Option<usize>| at.and_then(|i| row.get(i)).map_or("", |c| c.trim());
-        let cells: Vec<&str> = self.0.iter().map(cell).collect();
-        cells.join("\x1f")
+    /// A row's cells, trimmed as reading the table trims them. One a short row
+    /// lacks is empty.
+    fn cells<'a>(&'a self, row: &'a [String]) -> impl Iterator<Item = &'a str> {
+        self.as_they_are(row).map(str::trim)
+    }
+
+    fn as_they_are<'a>(&'a self, row: &'a [String]) -> impl Iterator<Item = &'a str> {
+        let cell = |at: &Option<usize>| at.and_then(|i| row.get(i)).map_or("", String::as_str);
+        self.0.iter().map(cell)
     }
 }
 
@@ -120,42 +127,46 @@ pub struct Added {
 
 /// Adds the rows of newer that old doesn't have at the end of old, in its
 /// column order. Both must have the same columns, in any order. A row
-/// newer repeats is added each time, as it may be another case alike.
+/// newer repeats is added each time, as it may be another case alike. Of the
+/// rows it holds a [`Key`] of each old one, beside the table it makes.
 pub fn add_rows(old: &[u8], newer: &[u8]) -> Result<Added> {
-    let (old_header, old_rows) = records(old)?;
-    let (new_header, new_rows) = records(newer)?;
+    let (mut old, mut new) = (Rows::of(old)?, Rows::of(newer)?);
     let sorted = |h: &[String]| {
         let mut h = h.to_vec();
         h.sort_unstable();
         h
     };
-    let names = sorted(&old_header);
-    if names != sorted(&new_header) {
+    let names = sorted(&old.header);
+    if names != sorted(&new.header) {
         return Err(Error::Table(format!(
             "to add rows, the file needs the same columns as the examples ({})",
-            old_header.join(", ")
+            old.header.join(", ")
         )));
     }
-    let key = ByName::of(&old_header, &names);
-    let have: HashSet<String> = old_rows.iter().map(|r| key.of_row(r)).collect();
-    let key = ByName::of(&new_header, &names);
-    let order = ByName::of(&new_header, &old_header);
-    let more: Vec<Vec<String>> = new_rows
-        .iter()
-        .filter(|r| !have.contains(&key.of_row(r)))
-        .map(|r| {
-            let cell = |at: &Option<usize>| at.and_then(|i| r.get(i)).cloned();
-            order
-                .0
-                .iter()
-                .map(|at| cell(at).unwrap_or_default())
-                .collect()
-        })
-        .collect();
+    let mut table = String::new();
+    csv::write_record(&mut table, &old.header);
+    let mut keys = Keys::default();
+    let mut have: HashSet<Key> = HashSet::new();
+    let by_name = ByName::of(&old.header, &names);
+    while let Some(r) = old.read()? {
+        have.insert(keys.of(by_name.cells(r)));
+        csv::write_record(&mut table, r);
+    }
+    let by_name = ByName::of(&new.header, &names);
+    let order = ByName::of(&new.header, &old.header);
+    let (mut added, mut duplicates) = (0, 0);
+    while let Some(r) = new.read()? {
+        if have.contains(&keys.of(by_name.cells(r))) {
+            duplicates += 1;
+            continue;
+        }
+        csv::write_cells(&mut table, order.as_they_are(r));
+        added += 1;
+    }
     Ok(Added {
-        table: write(&old_header, old_rows.iter().chain(&more)),
-        added: more.len(),
-        duplicates: new_rows.len() - more.len(),
+        table: table.into_bytes(),
+        added,
+        duplicates,
     })
 }
 

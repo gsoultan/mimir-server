@@ -270,9 +270,9 @@ impl Uploads {
 
 /// Throws away what is left of a refused file, for as long as a small one
 /// takes to arrive. Most programs send all of a file before they read the
-/// answer, and answering first closes the connection under them: they then
-/// see a lost connection instead of the reason.
-async fn passed_over(body: &mut BodyReader) {
+/// answer, and a call that ends before that closes the connection under
+/// them: they then see a lost connection instead of the reason.
+pub(crate) async fn passed_over(body: &mut BodyReader) {
     let rest = async {
         let mut piece = Vec::with_capacity(PIECE);
         while matches!(body.read(&mut piece).await, Ok(n) if n > 0) {

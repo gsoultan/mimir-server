@@ -126,9 +126,12 @@ impl Scorings {
             Some(sc) if sc.row.team_id.as_deref() == Some(p.team()) => sc,
             _ => return Err(no_scoring()),
         };
-        let m = models::owned(db, p, &sc.row.model_id)
-            .await
-            .map_err(|_| no_scoring())?;
+        let m = models::owned(db, p, &sc.row.model_id).await.map_err(|e| {
+            match e.is(Code::NOT_FOUND) {
+                true => no_scoring(),
+                false => e,
+            }
+        })?;
         Ok((sc, m))
     }
 

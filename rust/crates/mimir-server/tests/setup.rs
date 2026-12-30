@@ -345,3 +345,36 @@ fn first_owner_of_a_database() {
     server.terminate();
     assert!(server.end().0.success());
 }
+
+/// Being asked to stop while the setup call is at work isn't forgotten: the
+/// call finishes, and the full server doesn't start.
+#[test]
+#[cfg(unix)]
+fn a_stop_while_setup_finishes_isnt_forgotten() {
+    let Some(base) = base() else { return };
+    let db = Fresh::new(&base, "setupstop");
+    let data = Folder::new("setupstop");
+    let at = port();
+    let mut server = Program::start(
+        &["-data", &data.0, "-addr", &format!("127.0.0.1:{at}")],
+        &[("MIMIR_SETUP_TOKEN", TOKEN)],
+    );
+    server.wait_for("no configuration yet");
+    wait_until_up(at);
+    let url = db.url.clone();
+    let asked =
+        std::thread::spawn(move || setup(addr(at), serde_json::json!({"databaseUrl": url})).0);
+    // Its tables are being made.
+    let watching = PgDb::connect(&db.url).unwrap();
+    while tables::Setting::query().count(&watching).is_err() {
+        assert!(!asked.is_finished(), "setup ended without its tables");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    server.terminate();
+    let (status, log) = server.end();
+    assert!(status.success(), "{log:?}");
+    assert_eq!(asked.join().unwrap(), StatusCode::OK, "{log:?}");
+    let said = |what: &str| log.iter().any(|l| l.contains(what));
+    assert!(said("setup: done") && !said("database ready"), "{log:?}");
+    assert!(std::path::Path::new(&format!("{}/mimir.json", data.0)).exists());
+}

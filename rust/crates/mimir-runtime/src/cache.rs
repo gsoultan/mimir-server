@@ -34,10 +34,42 @@ use crate::safe;
 /// [`in_memory`] for bytes.
 pub type Loader<'a> = &'a (dyn Fn() -> Result<Map> + 'a);
 
-/// Reads the weights file at path, in one copy that the model then works
-/// from.
+/// The size from which a model's file is mapped rather than read. Smaller
+/// ones aren't worth a mapping of their own.
+const MAPPED_FROM: u64 = 8 << 20;
+
+/// Whether a model's file of size bytes is mapped, and so takes none of
+/// this process's own memory. Windows doesn't let a mapped file be replaced
+/// or removed, so there it never is.
+pub(crate) fn mapped(size: u64) -> bool {
+    cfg!(unix) && size >= MAPPED_FROM
+}
+
+/// The weights file at path, which the model then works from.
+///
+/// A large one is mapped: its pages come from the disk as they are used, and
+/// the system may take them back when memory runs short, so a language model
+/// isn't in the memory this process holds. A small one is read whole, and on
+/// Windows any one is.
+///
+/// The file must not be written to again, nor made shorter, for as long as
+/// the map is in use. Nothing here does: a model's file is written under a
+/// name of its own and then renamed to its place, and a newer version, an
+/// update of it and a restored backup are each another file. Removing it, or
+/// renaming another over it, leaves the map as it was.
+#[allow(unsafe_code)]
 pub fn open_weights(path: &Path) -> Result<Map> {
-    Map::read(path).map_err(|e| Error::Other(format!("open {}: {e}", path.display())))
+    let failed =
+        |why: &dyn std::fmt::Display| Error::Other(format!("open {}: {why}", path.display()));
+    let size = std::fs::metadata(path).map_err(|e| failed(&e))?.len();
+    let opened = if mapped(size) {
+        // SAFETY: as the text above says, nobody writes to the file or makes
+        // it shorter while it is mapped.
+        unsafe { Map::open(path) }
+    } else {
+        Map::read(path)
+    };
+    opened.map_err(|e| failed(&e))
 }
 
 /// A file received over the network or taken from an archive.

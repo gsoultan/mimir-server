@@ -10,7 +10,7 @@
 //! making one needs a one-time token that only someone who can read the
 //! server's log (or set its environment) knows.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use kakarot::{Code, Ctx, Error, Result};
@@ -79,13 +79,39 @@ impl Opening {
         Opening(Arc::new(Mutex::new(token)))
     }
 
-    /// The token, taken so that only one caller at a time makes an owner.
-    fn take(&self) -> String {
-        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    /// The token, for one caller at a time to make an owner with; `None`
+    /// while another does, and once there is one.
+    fn take(&self) -> Option<Turn<'_>> {
+        let token = std::mem::take(&mut *self.token());
+        (!token.is_empty()).then_some(Turn {
+            opening: self,
+            token,
+        })
     }
 
-    fn give_back(&self, token: String) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = token;
+    fn token(&self) -> MutexGuard<'_, String> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The token while an owner is made with it. Setup is open again when this
+/// is dropped, unless there is an owner: a caller who hangs up part way
+/// doesn't leave it shut until the server restarts.
+struct Turn<'a> {
+    opening: &'a Opening,
+    token: String,
+}
+
+impl Turn<'_> {
+    /// There is an owner: setup stays shut.
+    fn made(mut self) {
+        self.token.clear();
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        *self.opening.token() = std::mem::take(&mut self.token);
     }
 }
 
@@ -97,18 +123,15 @@ pub async fn make(
     ctx: &Ctx,
     req: pb::SetupRequest,
 ) -> Result<pb::SetupResponse> {
-    let token = opening.take();
-    if token.is_empty() {
+    let Some(turn) = opening.take() else {
         return Err(Error::new(
             failed_precondition(),
             "Setup isn't open. Restart the server and use the setup token it prints in its log.",
         ));
-    }
-    let made = make_with(accounts, &token, ctx, req).await;
-    if made.is_err() {
-        opening.give_back(token);
-    }
-    made
+    };
+    let made = make_with(accounts, &turn.token, ctx, req).await?;
+    turn.made();
+    Ok(made)
 }
 
 async fn make_with(
@@ -184,6 +207,9 @@ async fn make_with(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use std::future::Future as _;
+    use std::task::{Context, Waker};
+
     use super::*;
 
     #[test]
@@ -207,10 +233,29 @@ mod tests {
     #[test]
     fn one_owner_at_a_time() {
         let open = Opening::new("t".into());
-        assert_eq!(open.take(), "t");
-        assert_eq!(open.take(), "");
-        open.give_back("t".into());
-        assert_eq!(open.clone().take(), "t");
-        assert_eq!(Opening::default().take(), "");
+        let turn = open.take().unwrap();
+        assert_eq!(turn.token, "t");
+        assert!(open.take().is_none());
+        turn.made();
+        assert!(open.take().is_none() && Opening::default().take().is_none());
+    }
+
+    #[test]
+    fn a_caller_who_hangs_up_leaves_setup_open() {
+        let open = Opening::new("t".into());
+        let mut making = Box::pin(async {
+            let turn = open.take().unwrap();
+            std::future::pending::<()>().await;
+            turn.made();
+        });
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(making.as_mut().poll(&mut cx).is_pending());
+        assert!(open.take().is_none(), "its turn");
+        drop(making);
+        assert_eq!(open.take().unwrap().token, "t");
+        assert!(
+            open.take().is_some(),
+            "given back by whoever didn't make one"
+        );
     }
 }

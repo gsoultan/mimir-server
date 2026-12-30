@@ -32,6 +32,12 @@ pub enum Error {
     NoWorker,
     /// The worker teaching a run went away.
     WorkerLost(String),
+    /// The server let the worker teaching a run go itself, as when a person
+    /// removed it. That isn't the run's fault.
+    LetGo,
+    /// The rented machine teaching a run was up for as long as it may be,
+    /// this many hours, before the run was done.
+    OutOfHours(u64),
     /// Too few of the workers a run is split between are free.
     WaitForWorkers,
     /// A job, model, dataset or file that is gone.
@@ -88,6 +94,11 @@ impl fmt::Display for Error {
                 f.write_str("no worker is connected that can train this kind of model")
             }
             Error::WorkerLost(m) => with(f, "the worker disconnected", m),
+            Error::LetGo => f.write_str("the server let the worker go"),
+            Error::OutOfHours(hours) => write!(
+                f,
+                "the rented machine reached its limit of {hours} hours before the run was done"
+            ),
             Error::WaitForWorkers => {
                 f.write_str("waiting for the workers this run is split between to be free")
             }

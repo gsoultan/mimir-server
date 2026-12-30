@@ -10,6 +10,7 @@
 mod common;
 use base64::Engine as _;
 use common::*;
+use stormbreaker::driver::postgres::AsyncPgDb;
 
 fn model(team: &str, name: &str, arch: &str, features: &[&str]) -> tables::MlModel {
     let now = at("2026-03-01T00:00:00Z");
@@ -408,6 +409,80 @@ fn scorings_are_queued_cancelled_and_queued_again() {
             ("June".to_owned(), "churn with forest".to_owned()),
         ]
     );
+    tables::Scoring::query()
+        .filter(tables::Scoring::MODEL_ID.eq(forest.id.clone()))
+        .delete(&db)
+        .unwrap();
+}
+
+#[test]
+fn cancelling_a_repeating_scoring_ends_only_that_run() {
+    let url = url_of_test();
+    if url.is_empty() {
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let home = team(&db, "Repeated");
+    let admin = user(&db, &home.id, &format!("rp-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let mut forest = model(&home.id, "forest", "table-forest", &["age"]);
+    forest.insert(&db).unwrap();
+    let day = chrono::Duration::days(1);
+    let waiting = |name: &str, repeat: i64, next: Option<DateTime<Utc>>| {
+        let mut s = scoring(&home.id, &forest.id, name, 1);
+        (s.repeat_seconds, s.next_run, s.end_time) = (repeat, next, None);
+        s.insert(&db).unwrap();
+        s.id
+    };
+    let row = |id: &str| {
+        let found = tables::Scoring::find(&db, id.to_owned());
+        found.unwrap().unwrap()
+    };
+    let rust = server(url.clone());
+    // The scoring as the call gives it back, and its row.
+    let cancel = |id: &str| {
+        let body = format!(r#"{{"id":"{id}"}}"#);
+        let who = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+        let (status, body) = call(rust.addr, "ScoringService/CancelScoring", &body, &who);
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let shown = json(&body)["scoring"].clone();
+        assert_eq!(shown["status"], "JOB_STATUS_CANCELLED");
+        (shown, row(id))
+    };
+
+    // Queued because it was due, which took its next run away; or one that
+    // came due again while it ran.
+    let past = Some(at("2026-03-01T00:00:00Z"));
+    for (name, next) in [("nightly", None), ("late", past)] {
+        let nightly = waiting(name, day.num_seconds(), next);
+        let before = Utc::now();
+        let (shown, kept) = cancel(&nightly);
+        let next = kept.next_run.unwrap();
+        let from = next - day;
+        // The database keeps milliseconds.
+        assert!(
+            from > before - Duration::from_millis(1) && from <= Utc::now(),
+            "{name}: {next}"
+        );
+        assert!(shown["nextRunTime"].is_string(), "{shown}");
+        // Then it is queued again, and not before.
+        kinetio::Runtime::new().unwrap().block_on(async {
+            let pg = AsyncPgDb::connect(&url).await.unwrap();
+            let soon = next - Duration::from_secs(1);
+            scorings::queue::queue_due(&pg, soon).await.unwrap();
+            assert_eq!(row(&nightly).status, 5, "{name}");
+            scorings::queue::queue_due(&pg, next).await.unwrap();
+            assert_eq!(row(&nightly).status, 1, "{name}");
+        });
+    }
+
+    // Run by hand before its time: that time stays.
+    let ahead = Some(at("2100-03-01T00:00:00Z"));
+    let early = waiting("early", day.num_seconds(), ahead);
+    assert_eq!(cancel(&early).1.next_run, ahead);
+    // One that doesn't repeat has no next run.
+    assert_eq!(cancel(&waiting("once", 0, None)).1.next_run, None);
     tables::Scoring::query()
         .filter(tables::Scoring::MODEL_ID.eq(forest.id.clone()))
         .delete(&db)

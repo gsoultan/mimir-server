@@ -175,6 +175,11 @@ pub fn read_colours(name: &str, table: &[u8]) -> Result<(Vec<String>, Vec<Colour
                 "{name} gives two kinds of thing the colour {written}"
             ));
         }
+        // Said here, not after the last line: each is looked for among all
+        // that came before, which would take hours for a million of them.
+        if labels.len() == MAX_LABELS {
+            return bad_table(format!("at most {MAX_LABELS} kinds of thing"));
+        }
         labels.push(what.to_owned());
         colours.push(colour);
     }
@@ -183,9 +188,6 @@ pub fn read_colours(name: &str, table: &[u8]) -> Result<(Vec<String>, Vec<Colour
             "{name} names no colour but black; add a row for each kind of thing, like \
              #ff0000,crack"
         ));
-    }
-    if labels.len() > MAX_LABELS {
-        return bad_table(format!("at most {MAX_LABELS} kinds of thing"));
     }
     Ok((labels, colours))
 }

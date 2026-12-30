@@ -18,8 +18,9 @@ use super::super::aws::Aws;
 use super::super::aws_auth::Finder;
 use super::super::gcp::Gcp;
 use super::super::lambda::Lambda;
-use super::super::runpod::RunPod;
-use super::super::vast::Vast;
+use super::super::rest::Web;
+use super::super::runpod::{self, RunPod};
+use super::super::vast::{self, Vast};
 use super::super::Config;
 use super::{machine, WORKER};
 
@@ -162,7 +163,7 @@ async fn runpod() {
             "gpuTypeIds": ["NVIDIA A100 80GB PCIe"], "gpuCount": 4, "cloudType": "SECURE",
             "containerDiskInGb": 20, "volumeInGb": 0,
             "env": {"MIMIR_DEVICE": "gpu", "MIMIR_WORKER_SECRET": "mimirw_abc"},
-            "dockerStartCmd": ["sh", "-c", m.container_script()],
+            "dockerStartCmd": ["sh", "-c", m.container_script(runpod::LEAVE)],
         })
     );
     assert_eq!(r.exited(&c, "pod1").await, Ok(None));
@@ -353,6 +354,15 @@ async fn gcp() {
     assert_eq!(said, "Google refused the service account: no such account");
 }
 
+/// EC2 refusing a call.
+fn refused(code: &str, said: &str) -> (u16, String) {
+    let error = format!("<Error><Code>{code}</Code><Message>{said}</Message></Error>");
+    (
+        400,
+        format!("<Response><Errors>{error}</Errors></Response>"),
+    )
+}
+
 /// What the stand-in for EC2 answers.
 fn ec2(got: &Got, state: &str) -> (u16, String) {
     let form = got.form();
@@ -362,13 +372,6 @@ fn ec2(got: &Got, state: &str) -> (u16, String) {
     assert!(got.auth.contains("/eu-west-1/ec2/aws4_request"));
     assert_eq!(form["Version"], "2016-11-15");
     let id = form.get("InstanceId.1").map(String::as_str);
-    let refused = |code: &str, said: &str| {
-        let error = format!("<Error><Code>{code}</Code><Message>{said}</Message></Error>");
-        (
-            400,
-            format!("<Response><Errors>{error}</Errors></Response>"),
-        )
-    };
     match (form["Action"].as_str(), id) {
         ("DescribeImages", _) => {
             assert_eq!(form["Owner.1"], "amazon");
@@ -393,18 +396,21 @@ fn ec2(got: &Got, state: &str) -> (u16, String) {
     }
 }
 
+fn on_ec2() -> Config {
+    Config {
+        provider: "aws".to_owned(),
+        region: "eu-west-1".to_owned(),
+        token_id: "AKIAEXAMPLE".to_owned(),
+        ..with_key("secret")
+    }
+}
+
 #[kinetio::test]
 async fn aws() {
     let state = Arc::new(Mutex::new("running"));
     let told = state.clone();
     let (base, seen) = serve(move |got| ec2(got, *told.lock().unwrap()));
-    let a = Aws::at(&base);
-    let c = Config {
-        provider: "aws".to_owned(),
-        region: "eu-west-1".to_owned(),
-        token_id: "AKIAEXAMPLE".to_owned(),
-        ..with_key("secret")
-    };
+    let (a, c) = (Aws::at(&base), on_ec2());
     let id = a.start(&c, &machine()).await.unwrap();
     assert_eq!(id, "i-123");
     assert_eq!(a.find(&c, WORKER).await.unwrap().unwrap(), id);
@@ -429,6 +435,123 @@ async fn aws() {
     };
     let said = a.stop(&nowhere, &id).await.unwrap_err();
     assert_eq!(said, "choose the AWS region to start machines in");
+}
+
+/// EC2 takes a while to know a new instance, which seems to be gone until
+/// then.
+#[kinetio::test]
+async fn a_new_instance_is_known_once_it_is_started() {
+    let asked = Mutex::new(0);
+    let (base, _) = serve(move |got| {
+        if got.form()["Action"] == "DescribeInstances" {
+            let mut asked = asked.lock().unwrap();
+            *asked += 1;
+            if *asked < 3 {
+                return refused("InvalidInstanceID.NotFound", "no such instance");
+            }
+        }
+        ec2(got, "pending")
+    });
+    let (a, c) = (Aws::at(&base), on_ec2());
+    let id = a.start(&c, &machine()).await.unwrap();
+    assert_eq!(a.exited(&c, &id).await, Ok(None));
+}
+
+/// The calls that make a machine go through the client that waits for as
+/// long as that takes. The other one is known here by the short answers it
+/// takes.
+#[kinetio::test]
+async fn a_machine_is_waited_for_while_it_is_made() {
+    let web = || Web {
+        quick: Client::builder().max_response_size(2000).build(),
+        patient: Client::new(),
+    };
+    let long = " ".repeat(4000);
+    let (c, mut m) = (with_key("key"), machine());
+    let (base, _) = api([("POST /pods", json!({"id": "pod1", "more": long}))]);
+    let made = RunPod::over(web(), &base).start(&c, &m).await;
+    assert_eq!(made.unwrap(), "pod1");
+
+    let launched = json!({"data": {"instance_ids": ["i1"]}, "more": long});
+    let (base, _) = api([("POST /instance-operations/launch", launched)]);
+    let made = Lambda::over(web(), &base).start(&c, &m).await;
+    assert_eq!(made.unwrap(), "i1");
+
+    let rented = json!({"success": true, "new_contract": 777, "more": long});
+    let (base, _) = api([
+        ("POST /bundles/", json!({"offers": [{"id": 42}]})),
+        ("PUT /asks/42/", rented),
+    ]);
+    let made = Vast::over(web(), &base).start(&c, &m).await;
+    assert_eq!(made.unwrap(), "777");
+
+    let operation = |status: &str| json!({"name": "op1", "status": status, "more": long});
+    let token = json!({"access_token": "ya29", "expires_in": 3600});
+    let (base, _) = api([
+        ("POST /token", token),
+        (&format!("POST {ZONE}/instances"), operation("RUNNING")),
+        (
+            &format!("POST {ZONE}/operations/op1/wait"),
+            operation("DONE"),
+        ),
+    ]);
+    (m.gpu, m.region) = ("nvidia-l4".to_owned(), "us-central1-a".to_owned());
+    let made = Gcp::over(web(), &base).start(&account(), &m).await;
+    assert_eq!(made.unwrap(), m.name);
+
+    let (base, _) = serve(move |got| {
+        let (status, answer) = ec2(got, "running");
+        let made = got.form()["Action"] == "RunInstances";
+        (status, answer + if made { &long } else { "" })
+    });
+    let made = Aws::over(web(), &base).start(&on_ec2(), &m).await;
+    assert_eq!(made.unwrap(), "i-123");
+}
+
+/// What a container of a provider that would go on being paid for does once
+/// its worker ends, or is ended after its hours, or can't be fetched.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_container_stops_its_machine() {
+    let said = |setup: &str, worker: &str, tool: &str, leave: &str| {
+        let m = super::Machine {
+            setup: setup.to_owned(),
+            run: worker.to_owned(),
+            timeout: std::time::Duration::from_secs(1),
+            ..machine()
+        };
+        let script = m.container_script(leave);
+        // It would wait for the console from then on.
+        let script = script.replace("exec sleep infinity", "exit");
+        // Nor does it wait here before it tries again.
+        let script = format!("{tool}() {{ echo \"$@\"; }}\nsleep() {{ true; }}\n{script}");
+        let said = std::process::Command::new("timeout")
+            .args(["10", "sh", "-c", &script])
+            .envs([("RUNPOD_POD_ID", "pod1"), ("CONTAINER_ID", "777")])
+            .env("CONTAINER_API_KEY", "its-own")
+            .output()
+            .unwrap();
+        String::from_utf8(said.stdout).unwrap()
+    };
+    let goes_on = said("true", "sleep 60", "runpodctl", runpod::LEAVE);
+    assert!(goes_on.starts_with("pod stop pod1\n"), "{goes_on}");
+    let ended = said("true", "true", "curl", vast::LEAVE);
+    assert!(
+        ended.starts_with("-fsS -X DELETE -H Authorization: Bearer its-own https://console.vast.ai/api/v0/instances/777/\n"),
+        "{ended}"
+    );
+    // The console it gets the program from is gone.
+    let setup = "echo asked\nfalse\necho got";
+    let empty = said(setup, "echo taught", "runpodctl", runpod::LEAVE);
+    let asked = "asked\n".repeat(5);
+    assert!(
+        empty.starts_with(&format!("{asked}pod stop pod1\n")),
+        "{empty}"
+    );
+    // It was only away for a moment.
+    let setup = "[ -z \"$try\" ] || [ $try = 3 ]\necho got";
+    let late = said(setup, "echo taught", "runpodctl", runpod::LEAVE);
+    assert!(late.starts_with("got\ntaught\npod stop pod1\n"), "{late}");
 }
 
 /// A console on EC2 uses its instance's role.

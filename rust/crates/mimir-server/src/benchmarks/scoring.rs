@@ -32,7 +32,8 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 use super::service::{fits, headline, score_proto, BenchmarkService, Benchmarks};
 use super::store;
 use crate::asking::{self, Engine, Fault, Ready};
-use crate::background::{self, runs::BROKE};
+use crate::background::insist::{end, insist};
+use crate::background::{self, runs::BROKE, Stop};
 use crate::csv;
 use crate::datasets::store as datasets;
 use crate::files::aside;
@@ -200,8 +201,13 @@ impl Scoring {
         }));
     }
 
+    /// Scores a model on a benchmark and stores how it went, however long the
+    /// database is away.
     async fn run(&self, id: &str, b: tables::Benchmark, m: tables::MlModel) -> Result<()> {
-        if !store::set_running(&self.models.db().await?, id).await? {
+        // It ends with the server, not before.
+        let (db, stop) = (self.models.database(), Stop::new());
+        let begun = insist(db, &stop, async |db| store::set_running(db, id).await);
+        if !begun.await.transpose()?.unwrap_or(false) {
             // The benchmark or the model was deleted meanwhile.
             return Ok(());
         }
@@ -209,8 +215,11 @@ impl Scoring {
         let work = async move { s.score(&of, &m).await };
         let done = background::run("scoring a model on a benchmark", work).await;
         let done = done.unwrap_or_else(|| Err(BROKE.to_owned()));
-        let done = done.map(|report| (headline(&b, &report), report));
-        store::finish(&self.models.db().await?, id, done).await
+        let mut done = done.map(|report| (headline(&b, &report), report));
+        let write = async |db: &AsyncPgDb, done: &_| store::finish(db, id, done).await;
+        // One it won't take is in the log.
+        end(db, &stop, &mut done, write).await;
+        Ok(())
     }
 
     /// Asks a model each of a benchmark's rows and sums up how it did, or says

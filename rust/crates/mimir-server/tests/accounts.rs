@@ -13,6 +13,8 @@
 
 mod common;
 
+use base64::engine::general_purpose::STANDARD_NO_PAD;
+use base64::Engine as _;
 use common::*;
 
 #[test]
@@ -2522,4 +2524,166 @@ fn dataset_rows_are_paged_and_datasets_deleted() {
             ),
         ]
     );
+}
+
+/// What `bodies`, all sent to `method` at once, are answered.
+fn at_once(
+    addr: SocketAddr,
+    method: &str,
+    bodies: Vec<String>,
+    headers: &[(&str, &str)],
+) -> Vec<(StatusCode, String)> {
+    let url = format!("http://{addr}/mimir.v1.{method}");
+    kinetio::Runtime::new().unwrap().block_on(async {
+        let mut calls = Vec::new();
+        for body in bodies {
+            let mut req = Client::new()
+                .post(&url)
+                .header("content-type", "application/json")
+                .header("user-agent", CHROME)
+                .body(body.into_bytes());
+            for (name, value) in headers {
+                req = req.header(name, value);
+            }
+            calls.push(kinetio::spawn(async move {
+                let res = req.send().await.unwrap();
+                (res.status(), res.text().unwrap_or_default().to_owned())
+            }));
+        }
+        let mut answers = Vec::new();
+        for call in calls {
+            answers.push(call.await.unwrap());
+        }
+        answers
+    })
+}
+
+/// `password` as it is stored, but checked in a tenth of the time.
+fn quick_hash(password: &str) -> String {
+    let (salt, mut key) = ([7; 16], [0; 32]);
+    let params = argon2::Params::new(2048, 2, 1, Some(key.len())).unwrap();
+    argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params)
+        .hash_password_into(password.as_bytes(), &salt, &mut key)
+        .unwrap();
+    let [salt, key] = [&salt[..], &key].map(|b| STANDARD_NO_PAD.encode(b));
+    format!("$argon2id$v=19$m=2048,t=2,p=1${salt}${key}")
+}
+
+/// How many of `answers` are `status` with `why`.
+fn told(answers: &[(StatusCode, String)], status: StatusCode, why: &str) -> usize {
+    let same = |(s, body): &&(StatusCode, String)| *s == status && body.contains(why);
+    answers.iter().filter(same).count()
+}
+
+/// Sent all at once, tries are held to the limits as if they came one after
+/// the other: none is told whether it was right once ten were wrong. Right
+/// ones never count, however many come from one address.
+#[test]
+fn a_burst_of_sign_ins_gets_no_more_tries() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut team = tables::Team {
+        id: id(),
+        name: format!("Burst {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    team.insert(&db).unwrap();
+    let email = format!("ann-{suffix}@example.com");
+    let mut ann = user(&db, &team.id, &email, 2, "");
+    ann.password_hash = quick_hash("the right password");
+    ann.update(&db).unwrap();
+    // The limits go by address: these are nobody else's.
+    let rust = server_with(url, |s| {
+        s.proxies = mimir_server::proxies::Proxies::parse("127.0.0.1").unwrap();
+    });
+    let sign_in = |from: &str, passwords: Vec<String>| {
+        let bodies = passwords
+            .iter()
+            .map(|p| format!(r#"{{"email":"{email}","password":"{p}"}}"#));
+        let from = [("x-forwarded-for", from)];
+        at_once(rust.addr, "AuthService/SignIn", bodies.collect(), &from)
+    };
+    let right = || "the right password".to_owned();
+
+    // An office where everybody comes back at once.
+    let answers = sign_in("192.0.2.1", vec![right(); 12]);
+    assert_eq!(told(&answers, StatusCode::OK, "lastSignInTime"), 12);
+
+    let guesses = (0..40).map(|i| format!("wrong password {i}")).collect();
+    let answers = sign_in("192.0.2.2", guesses);
+    let wrong = told(
+        &answers,
+        StatusCode::UNAUTHORIZED,
+        "Wrong email or password.",
+    );
+    let wait = told(
+        &answers,
+        StatusCode::TOO_MANY_REQUESTS,
+        "Too many attempts. Try again in ",
+    );
+    assert!((6..=10).contains(&wrong), "{wrong}: {answers:?}");
+    assert_eq!(wrong + wait, 40, "{answers:?}");
+    // Nor does the right one get in from there now. Elsewhere it does.
+    let answers = sign_in("192.0.2.2", vec![right()]);
+    assert_eq!(told(&answers, StatusCode::TOO_MANY_REQUESTS, "Too many"), 1);
+    let answers = sign_in("192.0.2.3", vec![right()]);
+    assert_eq!(told(&answers, StatusCode::OK, ""), 1);
+}
+
+/// The same for the recovery codes of someone whose password is known.
+#[test]
+fn a_burst_of_recovery_codes_gets_no_more_tries() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut team = tables::Team {
+        id: id(),
+        name: format!("Codes {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    team.insert(&db).unwrap();
+    let ann = user(
+        &db,
+        &team.id,
+        &format!("codes-{suffix}@example.com"),
+        2,
+        "on",
+    );
+    let mut code = tables::RecoveryCode {
+        user_id: ann.id.clone(),
+        code_hash: hash_token("k7f32m9qx4hp"),
+    };
+    code.insert(&db).unwrap();
+    // Signed in but for the code.
+    let (mut half, cookie) = session(&db, &ann);
+    half.pending = true;
+    half.update(&db).unwrap();
+    let rust = server_with(url, |s| {
+        s.proxies = mimir_server::proxies::Proxies::parse("127.0.0.1").unwrap();
+    });
+    let verify = |codes: Vec<String>| {
+        let bodies = codes.iter().map(|c| format!(r#"{{"code":"{c}"}}"#));
+        let headers = [("x-forwarded-for", "192.0.2.4"), ("cookie", &*cookie)];
+        let method = "AuthService/VerifySecondFactor";
+        at_once(rust.addr, method, bodies.collect(), &headers)
+    };
+    let guesses = (0..40).map(|i| format!("aaaa-bbbb-cc{i:02}")).collect();
+    let answers = verify(guesses);
+    let wrong = told(
+        &answers,
+        StatusCode::UNAUTHORIZED,
+        "That recovery code isn't right",
+    );
+    let wait = told(&answers, StatusCode::TOO_MANY_REQUESTS, "Too many attempts");
+    assert!((6..=10).contains(&wrong), "{wrong}: {answers:?}");
+    assert_eq!(wrong + wait, 40, "{answers:?}");
 }

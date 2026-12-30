@@ -32,6 +32,7 @@ use mimir_store as tables;
 use super::words::{top, Scored};
 use super::{lexemes, words};
 use crate::auth::internal;
+use crate::files;
 
 /// How many passages each way of matching puts forward before the two are
 /// merged.
@@ -124,6 +125,21 @@ pub struct Index {
     bytes: usize,
     /// Set once nobody will search it again, so its graph isn't finished.
     gone: AtomicBool,
+}
+
+/// Whoever has it last lets go of it, which may be a core that has others
+/// waiting.
+impl Drop for Index {
+    fn drop(&mut self) {
+        let words = std::mem::take(&mut self.words);
+        let rest = (
+            std::mem::take(&mut self.passages),
+            std::mem::take(&mut self.groups),
+        );
+        if self.bytes > files::SMALL {
+            files::let_go((words, rest));
+        }
+    }
 }
 
 impl Index {
@@ -487,7 +503,7 @@ impl Indexes {
 /// every passage is compared.
 fn build(index: Arc<Index>) {
     drop(kinetio::spawn(async move {
-        let building = async { crate::files::aside(move || index.build_graphs()).await };
+        let building = async { files::aside(move || index.build_graphs()).await };
         crate::background::run("building a search index", building).await;
     }));
 }

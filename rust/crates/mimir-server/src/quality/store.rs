@@ -16,7 +16,7 @@ use stormbreaker::driver::postgres::{AsyncPgDb, AsyncPgTx};
 use stormbreaker::prelude::*;
 use stormbreaker::OnConflict;
 
-use super::answers::{right, Answer};
+use super::answers::{kept_label, right, Answer};
 use crate::auth::internal;
 use crate::models::store::{day, now};
 
@@ -71,9 +71,10 @@ fn row(a: &Answer) -> A {
 /// Stores answers and counts them on their days, in one transaction. An
 /// answer stored before is neither stored nor counted again, so a flush
 /// may be tried twice; one whose model was deleted since is let go, as
-/// the model's other answers went.
-pub async fn add(db: &AsyncPgDb, answers: &[Answer]) -> Result<(), Error> {
-    let tx = db.begin().await.map_err(failed("begin"))?;
+/// the model's other answers went. When it fails nothing is stored, and
+/// [`refused`] says whether asking again could help.
+pub async fn add(db: &AsyncPgDb, answers: &[Answer]) -> stormbreaker::Result<()> {
+    let tx = db.begin().await?;
     let done = async {
         let models = models_there(&tx, answers).await?;
         let mut days = Days::new();
@@ -97,22 +98,44 @@ pub async fn add(db: &AsyncPgDb, answers: &[Answer]) -> Result<(), Error> {
         count(&tx, &days).await
     }
     .await;
-    finish(tx, done, "add answers").await
+    settle(tx, done).await
+}
+
+/// Whether the database turned down what it was given, as it would each
+/// time, rather than being out of reach or in trouble: a rule of the table
+/// is broken, or a value is one its column can't hold.
+pub fn refused(e: &stormbreaker::Error) -> bool {
+    use dbio_postgres::Error as Pg;
+    let stormbreaker::Error::Driver(why) = e else {
+        return matches!(e, stormbreaker::Error::Constraint(_));
+    };
+    match why.downcast_ref::<Pg>() {
+        // The driver knows some of them before it asks.
+        Some(Pg::Conversion(_)) => true,
+        // The classes of SQLSTATE for bad data and for broken rules.
+        Some(e) => matches!(e.code().and_then(|c| c.get(..2)), Some("22" | "23")),
+        None => false,
+    }
 }
 
 /// Commits what went well and undoes the rest.
+async fn settle<T>(tx: AsyncPgTx, done: stormbreaker::Result<T>) -> stormbreaker::Result<T> {
+    match done {
+        Ok(v) => tx.commit().await.map(|()| v),
+        Err(e) => {
+            let _ = tx.rollback().await;
+            Err(e)
+        }
+    }
+}
+
+/// The same, telling what failed.
 async fn finish<T>(
     tx: AsyncPgTx,
     done: stormbreaker::Result<T>,
     what: &'static str,
 ) -> Result<T, Error> {
-    match done {
-        Ok(v) => tx.commit().await.map(|()| v).map_err(failed(what)),
-        Err(e) => {
-            let _ = tx.rollback().await;
-            Err(internal(what, e))
-        }
-    }
+    settle(tx, done).await.map_err(failed(what))
 }
 
 /// Which of the answers' models are still there, their rows locked in one
@@ -229,13 +252,15 @@ pub async fn get(db: &AsyncPgDb, id: &str) -> Result<Option<A>, Error> {
 /// Records what an answer should have been and gives the answer judged by
 /// it. Feedback sent again replaces the earlier one, and the day's counts
 /// follow. The answers versions on trial gave to copies of the question
-/// are judged by it too; they aren't counted.
+/// are judged by it too; they aren't counted. The label is cut as the
+/// answers' own were, so that a long one matches and fits its column.
 pub async fn set_feedback(
     db: &AsyncPgDb,
     id: &str,
     label: &str,
     value: f64,
 ) -> Result<Option<A>, Error> {
+    let label = &*kept_label(label);
     let tx = db.begin().await.map_err(failed("begin"))?;
     let done = async {
         // The model first, as a flush locks them.

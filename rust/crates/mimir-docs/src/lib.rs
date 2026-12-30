@@ -17,6 +17,7 @@ pub mod index;
 pub mod pdf;
 mod read;
 pub mod split;
+mod work;
 
 pub use read::{read, Kind, MAX_TEXT};
 pub use split::{split, split_said, Said};

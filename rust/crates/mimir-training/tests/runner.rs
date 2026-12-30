@@ -18,8 +18,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mimir_training::jobs::{Job, JobStatus, Origin, Ran};
-use mimir_training::runner::MAX_LOW_MEMORY_STOPS;
-use mimir_training::{Epoch, Error, Follow, Outcome, Result, Settings, Task, Workers};
+use mimir_training::runner::{MAX_LOST_WORKERS, MAX_LOW_MEMORY_STOPS};
+use mimir_training::{Epoch, Error, Follow, Jobs, Outcome, Result, Settings, Task, Workers};
 use shelf::{ends, Office};
 
 fn kinds() -> String {
@@ -205,6 +205,44 @@ fn a_run_that_breaks_fails_alone() {
 
 /// Nothing starts here while memory is short.
 #[test]
+fn an_end_the_store_refuses_is_a_failure_of_the_server() {
+    let o = office();
+    let refuse = |status| o.refuses.lock().unwrap().insert(status);
+    let teach = || o.taught_by(Box::new(|_, _| Ok(made()))).tick();
+    let id = o.queue("table-mlp", |_| {});
+    refuse(JobStatus::Succeeded);
+    teach();
+    let j = o.job(&id).unwrap();
+    assert_eq!(j.status, JobStatus::Failed);
+    assert!(j.error.starts_with("Training stopped with an internal"));
+    assert_eq!(*o.done.lock().unwrap(), [JobStatus::Failed]);
+
+    // One that can't be stored at all is left for the next start, and nobody
+    // hears that it is over.
+    let id = o.queue("table-mlp", |_| {});
+    refuse(JobStatus::Failed);
+    teach();
+    assert_eq!(o.status(&id), JobStatus::Running);
+    assert_eq!(o.done.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_job_claimed_with_the_answer_lost_waits_again() {
+    let o = office();
+    let id = o.queue("table-mlp", |_| {});
+    o.loses.store(true, Ordering::SeqCst);
+    let runner = o.taught_by(Box::new(|_, _| Ok(made())));
+    thread::scope(|s| {
+        s.spawn(|| runner.run());
+        wait_for(|| o.looks.load(Ordering::SeqCst) > 0);
+        runner.kick();
+        wait_for(|| o.status(&id) == JobStatus::Succeeded);
+        runner.stop();
+    });
+    assert_eq!(o.shelf().models.len(), 1);
+}
+
+#[test]
 fn runs_wait_for_memory() {
     let o = office();
     let ids = two_jobs(&o);
@@ -284,6 +322,74 @@ fn runs_a_worker_hands_back_are_queued() {
         assert_eq!(o.status(&id), JobStatus::Queued, "{e}");
         assert!(o.done.lock().unwrap().is_empty());
     }
+}
+
+/// How a run is left by each of these ends of it on a worker, one after the
+/// other with a while between. A person has it run again when it failed.
+fn left_by(ends: Vec<Error>) -> Vec<(JobStatus, String)> {
+    let o = office();
+    o.local.store(false, Ordering::SeqCst);
+    o.queue("table-mlp", |_| {});
+    let times = ends.len();
+    let ends = Mutex::new(ends.into_iter());
+    let r = o.runner(Some(pool(move |_: &dyn Follow| {
+        let end = ends.lock().unwrap().next().unwrap();
+        Some(("w1".into(), Err(end)))
+    })));
+    let mut left = Vec::new();
+    for _ in 0..times {
+        r.tick();
+        o.later(Duration::from_secs(61));
+        let j = &mut o.shelf().jobs[0];
+        left.push((j.status, std::mem::take(&mut j.error)));
+        j.status = JobStatus::Queued;
+    }
+    left
+}
+
+/// A run that keeps losing its worker isn't taught from the beginning for
+/// ever: it fails, and says what to look at.
+#[test]
+fn a_run_that_keeps_losing_its_worker_fails() {
+    let lost = Error::WorkerLost(String::new());
+    let mut left = left_by(vec![lost; MAX_LOST_WORKERS + 1]);
+    let again = (JobStatus::Queued, String::new());
+    // Run again, it may lose as many as at first.
+    assert_eq!(left.pop(), Some(again.clone()));
+    let (status, says) = left.pop().unwrap();
+    assert_eq!(status, JobStatus::Failed);
+    let begins = "The worker teaching this run went away 3 times before it was done.";
+    assert!(says.starts_with(begins), "{says}");
+    assert!(left.iter().all(|end| *end == again), "{left:?}");
+}
+
+/// A worker the server let go itself isn't one that went away, and stops
+/// for memory are counted apart from those that did.
+#[test]
+fn only_a_worker_that_went_away_counts() {
+    let lost = Error::WorkerLost("w1".into());
+    let short = Error::LowMemory("w1".into());
+    let ends = [
+        vec![Error::LetGo; MAX_LOST_WORKERS + 1],
+        vec![lost.clone(), short.clone(), lost, short],
+        vec![Error::LetGo, Error::NoWorker],
+    ];
+    let left = left_by(ends.concat());
+    let queued = |end: &(JobStatus, String)| end.0 == JobStatus::Queued;
+    assert!(left.iter().all(queued), "{left:?}");
+}
+
+/// Another machine for as many hours would get no further, so one is
+/// enough.
+#[test]
+fn a_run_longer_than_its_machine_may_be_up_fails_once() {
+    let left = left_by(vec![Error::OutOfHours(6)]);
+    let [(status, says)] = &left[..] else {
+        panic!("{left:?}");
+    };
+    assert_eq!(*status, JobStatus::Failed);
+    let begins = "The rented GPU reached its limit of 6 hours before this run was done. ";
+    assert!(says.starts_with(begins), "{says}");
 }
 
 #[test]

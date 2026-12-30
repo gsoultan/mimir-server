@@ -14,6 +14,7 @@ use chrono::NaiveDate;
 use kakarot::{Error, Result};
 use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
+use stormbreaker::prelude::*;
 use tables::{Dataset, VisitForecast as Forecast};
 
 use super::records::{self, capital};
@@ -27,7 +28,6 @@ use crate::datasets::keep::{self, trim_name};
 use crate::datasets::store as datasets;
 use crate::datasets::table::Described;
 use crate::files;
-use crate::models;
 
 /// Whether `name` is what a model from a history called the examples it kept
 /// when it learned, before it had a dataset of its own: "<model>, 22 Dec
@@ -95,18 +95,21 @@ impl Visits {
         Ok(lead)
     }
 
-    /// The runs that learned from the examples of `fc`.
-    async fn history_runs(
-        &self,
-        db: &AsyncPgDb,
-        fc: &Forecast,
-    ) -> Result<impl Iterator<Item = tables::TrainingJob>> {
-        let name = fc.name.clone();
-        let team = fc.team_id.as_deref().unwrap_or_default();
-        Ok(models::store::jobs(db, team)
-            .await?
-            .into_iter()
-            .filter(move |j| j.description == HISTORY_TAUGHT && j.name == name))
+    /// The datasets the runs that learned from the examples of `fc` read,
+    /// those of the newest runs first.
+    async fn history_sets(&self, db: &AsyncPgDb, fc: &Forecast) -> Result<Vec<String>> {
+        type J = tables::TrainingJob;
+        J::query()
+            .filter(J::TEAM_ID.eq(Some(fc.team_id.clone().unwrap_or_default())))
+            .filter(J::STUDY_OF.eq(String::new()))
+            .filter(J::DESCRIPTION.eq(HISTORY_TAUGHT.to_owned()))
+            .filter(J::NAME.eq(fc.name.clone()))
+            .order_by(J::CREATE_TIME.desc())
+            .order_by(J::ID.desc())
+            .limit(1000)
+            .pluck_async(db, J::DATASET_ID)
+            .await
+            .map_err(|e| internal("runs of a history", e))
     }
 
     /// Makes the datasets `fc` kept before it had one of its own, one each
@@ -118,11 +121,7 @@ impl Visits {
         fc: &Forecast,
         lead: &Dataset,
     ) -> Result<()> {
-        let old: Vec<String> = self
-            .history_runs(db, fc)
-            .await?
-            .map(|j| j.dataset_id)
-            .collect();
+        let old = self.history_sets(db, fc).await?;
         let team = fc.team_id.as_deref().unwrap_or_default();
         for d in datasets::list(db, team).await? {
             let plain = d.version_of.is_empty()
@@ -167,8 +166,8 @@ impl Visits {
         }
         // The rows the newest run it taught learned from.
         let mut newest: Option<Dataset> = None;
-        for j in self.history_runs(db, fc).await? {
-            let Some(d) = datasets::get(db, &j.dataset_id).await? else {
+        for id in self.history_sets(db, fc).await? {
+            let Some(d) = datasets::get(db, &id).await? else {
                 continue;
             };
             let later = newest

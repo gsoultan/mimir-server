@@ -9,6 +9,8 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use crate::work::Work;
+
 /// Elements that start a new paragraph.
 const BLOCKS: [&str; 30] = [
     "p",
@@ -67,11 +69,16 @@ static ENTITIES: LazyLock<HashMap<&'static str, String>> = LazyLock::new(|| {
 /// The longest name of [`ENTITIES`].
 const LONGEST: usize = 32;
 
-pub fn text(s: &str) -> String {
+/// The text of page s, as far as there is work left for it. Nothing is
+/// looked at twice, so it takes as long as the page is.
+pub fn text(s: &str, work: &Work<'_>) -> String {
     let mut out = String::new();
     let mut rest = s;
     let mut skip = 0usize;
     while let Some(i) = rest.find('<') {
+        if !work.pass(i + 1) {
+            return out;
+        }
         let (before, tag) = rest.split_at_checked(i).unwrap_or((rest, ""));
         if skip == 0 {
             letters(before, &mut out);
@@ -287,7 +294,7 @@ mod tests {
             ("text <", "text <"),
             ("<!doctype html><?php x ?></3>é", "é"),
         ] {
-            let got = text(s);
+            let got = text(s, &Work::new(0, &|| false));
             // The title in a drawing ends with a gap of its own.
             assert_eq!(
                 got.replace("\n\n", if want.contains('\n') { "\n\n" } else { "" }),

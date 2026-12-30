@@ -15,7 +15,9 @@ use std::sync::OnceLock;
 use mimir_data::plain::go_parse_float;
 use mimir_data::tidy;
 
-use crate::daysoff::{self, cell, column_index, column_name, parse_day, read_csv, DayOff, Unread};
+use crate::daysoff::{
+    self, cell, column_index, column_name, parse_day, read_csv, DayOff, Rows, Unread,
+};
 use crate::offers::Together;
 use crate::reasons::{self, Part};
 
@@ -929,8 +931,10 @@ pub fn go_max(a: f64, b: f64) -> f64 {
 
 /// A promo list by start, or why it can't be read.
 pub fn read_promos(b: &[u8]) -> Result<Vec<Promo>, String> {
-    let (header, rows) =
-        read_csv(&tidy::read(b, false, &[]).csv).map_err(|e| format!("promos: {e}"))?;
+    let unread = |e| format!("promos: {e}");
+    let csv = tidy::read(b, false, &[]).csv;
+    let csv = tidy::commas(&csv);
+    let (header, mut rows) = Rows::of(&csv).map_err(unread)?;
     let cn = column_index(&header, &COL_PROMO_NAME);
     let cs = column_index(&header, &COL_PROMO_START);
     let ce = column_index(&header, &COL_PROMO_END);
@@ -947,7 +951,8 @@ pub fn read_promos(b: &[u8]) -> Result<Vec<Promo>, String> {
         column_name(&header, cs),
         column_name(&header, ce),
     );
-    for row in &rows {
+    while let Some(row) = rows.next().map_err(unread)? {
+        let row = &row;
         let name = cell(row, cn);
         let (sc, ec) = (cell(row, cs), cell(row, ce));
         let start = parse_day(sc);
@@ -984,7 +989,7 @@ pub fn read_promos(b: &[u8]) -> Result<Vec<Promo>, String> {
         }
     }
     if out.is_empty() {
-        return Err(why.explain("promo", "promos", rows.len()));
+        return Err(why.explain("promo", "promos", rows.read));
     }
     out.sort_by_key(|p| p.start);
     Ok(out)
@@ -1328,5 +1333,19 @@ mod tests {
         }
         assert_eq!(go_lower("İX"), "ix");
         assert!(equal_fold("Kelvin", "\u{212a}elvin"));
+    }
+
+    #[test]
+    fn a_list_with_too_many_promos_is_left_there() {
+        let list = |rows: usize| {
+            let row = "Fair,2026-01-05,2026-01-09\n".repeat(rows);
+            format!("promo,start_date,end_date\n{row}\"never closed\n")
+        };
+        assert_eq!(
+            read_promos(list(MAX_PROMOS + 1).as_bytes()).unwrap_err(),
+            "the promo list has more than 5000 promos"
+        );
+        let e = read_promos(list(MAX_PROMOS).as_bytes()).unwrap_err();
+        assert!(e.starts_with("promos: the table can't be read: "), "{e}");
     }
 }

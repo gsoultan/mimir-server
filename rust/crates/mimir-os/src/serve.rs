@@ -17,7 +17,28 @@ pub use kinetio_http::Server;
 #[cfg(windows)]
 pub use one_core::Server;
 
+use std::io;
+use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
+
 use crate::cpus;
+
+/// Where to listen for `addr`, once nothing else does. The cores share a
+/// port, and the system would let another program of the same user share it
+/// with them: a server started twice would then be two, working on one
+/// database. Of a name with several addresses, such as `localhost`, it is
+/// the first of IPv4, where a proxy beside the server looks for it.
+///
+/// # Errors
+/// If the name isn't known, or nothing can listen there.
+pub fn free(addr: &str) -> io::Result<SocketAddr> {
+    let all: Vec<SocketAddr> = addr.to_socket_addrs()?.collect();
+    let at = all.iter().find(|at| at.is_ipv4()).or(all.first());
+    let at = *at.ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "address resolved to nothing")
+    })?;
+    TcpListener::bind(at)?;
+    Ok(at)
+}
 
 /// How many cores a [`Server`] answers on.
 pub fn cores() -> usize {
@@ -113,5 +134,31 @@ mod one_core {
             }
             serve_on(listener, service, self.config, stop).await
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_its_ipv4_address() {
+        let at = free("localhost:0").unwrap();
+        assert_eq!(at.ip(), std::net::Ipv4Addr::LOCALHOST);
+        assert!(free("127.0.0.1:http").is_err());
+    }
+
+    /// Also when the one that listens there would share.
+    #[test]
+    #[cfg(unix)]
+    fn an_address_in_use_is_refused() {
+        let taken = kinetio::net::TcpListener::bind_reuseport("127.0.0.1:0").unwrap();
+        let at = taken.local_addr().unwrap();
+        kinetio::net::TcpListener::bind_reuseport(at).unwrap();
+        let why = free(&at.to_string()).unwrap_err();
+        assert_eq!(why.kind(), io::ErrorKind::AddrInUse);
+        drop(taken);
+        assert_eq!(free(&at.to_string()).unwrap(), at);
     }
 }

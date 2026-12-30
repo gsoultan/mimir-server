@@ -10,7 +10,7 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
-use super::Check;
+use super::{Check, Row};
 use crate::datasets::schema::go_float;
 
 /// The most different values a column's shares are kept for.
@@ -80,17 +80,17 @@ impl Stats {
         }
     }
 
-    pub fn add(&mut self, row: &[String]) {
+    pub fn add(&mut self, row: &Row) {
         self.step(row, 1);
     }
 
-    pub fn remove(&mut self, row: &[String]) {
+    pub fn remove(&mut self, row: &Row) {
         self.step(row, -1);
     }
 
-    fn step(&mut self, row: &[String], by: i64) {
+    fn step(&mut self, row: &Row, by: i64) {
         self.rows += by;
-        for (column, cell) in self.columns.iter_mut().zip(row) {
+        for (column, cell) in self.columns.iter_mut().zip(row.cells()) {
             let v = cell.trim();
             if v.is_empty() {
                 continue;

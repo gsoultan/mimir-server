@@ -108,10 +108,12 @@ impl Link {
             .answers(&task.architecture, !task.weights.is_empty())
             .map_err(Unanswered::Failed)?;
         let model = if task.weights.is_empty() {
-            self.models.borrow_mut().get(&task.model_id)
+            // Another version than the question names is as good as none.
+            let held = self.models.borrow_mut().get(&task.model_id);
+            held.filter(|m| task.version.is_empty() || m.server_version == task.version)
         } else {
-            let (id, spec) = (task.model_id, task.spec);
-            let named = named(id, &task.architecture, spec);
+            let (id, version) = (task.model_id, task.version);
+            let named = named(id, version, &task.architecture, task.spec);
             Some(
                 self.install(&answers, named, task.weights)
                     .await
@@ -137,7 +139,8 @@ impl Link {
     pub async fn load(&self, task: pb::LoadTask) {
         let loaded = match self.answers(&task.architecture, true) {
             Ok(answers) => {
-                let named = named(task.model_id, &task.architecture, task.spec);
+                let (id, version) = (task.model_id, task.version);
+                let named = named(id, version, &task.architecture, task.spec);
                 self.install(&answers, named, task.weights).await.err()
             }
             Err(error) => Some(error),
@@ -194,7 +197,12 @@ impl Link {
     }
 }
 
-fn named(id: String, architecture: &str, spec: Option<pb::ModelSpec>) -> Model {
+fn named(
+    id: String,
+    server_version: String,
+    architecture: &str,
+    spec: Option<pb::ModelSpec>,
+) -> Model {
     let spec = spec.unwrap_or_default();
     Model {
         id,
@@ -203,5 +211,6 @@ fn named(id: String, architecture: &str, spec: Option<pb::ModelSpec>) -> Model {
         labels: spec.labels,
         features: spec.features,
         version: String::new(),
+        server_version,
     }
 }

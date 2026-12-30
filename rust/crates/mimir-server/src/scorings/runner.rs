@@ -7,20 +7,23 @@
 //! Queued scorings run in the background, a few at a time. Each answers every
 //! row of its table with a model, into a file its team downloads.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use kinetio::JoinSet;
 use mimir_runtime::Cancel;
+use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::queue::{self, Results};
 use super::store::{self, Scoring};
 use crate::app::{Core, Shared};
 use crate::asking::{problem, Engine, RowAsker};
+use crate::background::insist::{end, insist};
 use crate::background::runs::{remove, Ended, Runs, BROKE, CHECK, PAGE};
 use crate::background::{caught, Every, Queue, Stop};
-use crate::connections::fetch;
+use crate::connections::fetch::{self, Most, NoCsv};
 use crate::models::event::Json;
 use crate::rows::{Held, Out};
 use crate::solutions::plan::unique;
@@ -50,7 +53,7 @@ pub async fn serve(shared: Shared, stop: Stop) {
     let runs = Runs::of(&Core::new(&shared));
     let mut again = Every::new(AGAIN);
     loop {
-        let back = async { queue::reset(&runs.db().await?).await };
+        let back = async { queue::reset(&runs.db().await?, Vec::new()).await };
         match stop.or(back).await {
             Some(Ok(_)) => return run(runs, shared.scorings.clone(), stop, LOOK).await,
             Some(Err(e)) => log::warn(
@@ -73,9 +76,13 @@ pub async fn run(runs: Runs, queue: Queue, stop: Stop, every: Duration) {
     let runs = Rc::new(runs);
     let mut every = Every::new(every);
     let mut going: JoinSet<()> = JoinSet::new();
+    let mut lost = false;
     loop {
-        if let Err(e) = start_waiting(&runs, &queue, &stop, &mut going).await {
+        let started = start_waiting(&runs, &queue, &stop, &mut going, lost).await;
+        lost = started.is_err();
+        if let Err(e) = started {
             log::error("scoring: queue", &[("error", e.message.as_str().into())]);
+            every.within(AGAIN);
         }
         let look = queue.wait(&mut every, &stop);
         if going.is_empty() {
@@ -94,22 +101,26 @@ pub async fn run(runs: Runs, queue: Queue, stop: Stop, every: Duration) {
     going.join_all().await;
 }
 
-/// Starts waiting scorings while there is room.
+/// Starts waiting scorings while there is room. After a failure one may have
+/// been claimed and `lost`, the answer never having come: it waits again.
 async fn start_waiting(
     runs: &Rc<Runs>,
     queue: &Queue,
     stop: &Stop,
     going: &mut JoinSet<()>,
+    lost: bool,
 ) -> Result<(), kakarot::Error> {
     let db = runs.db().await?;
+    if lost {
+        queue::reset(&db, queue.ids()).await?;
+    }
     queue::queue_due(&db, chrono::Utc::now()).await?;
     while going.len() < AT_ONCE && !stop.stopped() {
-        let claimed = queue::claim(&db, runs.secrets.as_ref(), queue.ids()).await?;
-        let Some(sc) = claimed else {
+        let Some(row) = queue::claim(&db, queue.ids()).await? else {
             break;
         };
         let (runs, queue, stop) = (runs.clone(), queue.clone(), stop.clone());
-        going.spawn(async move { run_one(&runs, &queue, &stop, sc).await });
+        going.spawn(async move { run_one(&runs, &queue, &stop, row).await });
         // Listed as going before the next is claimed.
         kinetio::yield_now().await;
     }
@@ -117,31 +128,44 @@ async fn start_waiting(
 }
 
 /// Runs one claimed scoring to its end and records how it went.
-async fn run_one(runs: &Rc<Runs>, queue: &Queue, stop: &Stop, sc: Scoring) {
+async fn run_one(runs: &Rc<Runs>, queue: &Queue, stop: &Stop, row: tables::Scoring) {
     let began = Instant::now();
-    let id = sc.row.id.clone();
+    let id = row.id.clone();
     let temp = store::temp_path(&runs.data, &id);
+    // Listed until its end is kept, so that it isn't started again before.
+    let going = queue.list(&id);
     let what = format!("scoring {id}");
-    let work = caught(&what, score(runs, &sc));
-    let Some(done) = queue.work(&id, stop, work).await else {
+    let work = caught(&what, score(runs, row));
+    let Some(done) = stop.or(going.unless_cut(work)).await.flatten() else {
         // Cancelled, or the server is stopping.
         remove(&temp).await;
         return;
     };
-    let ended = done.unwrap_or_else(|| Err(BROKE.to_owned()));
-    let kept = keep(runs, &id, &ended).await;
-    let of = ("scoring_id", (&id).into());
-    remove(&temp).await;
-    match kept {
-        Ok(true) => {}
-        Ok(false) => return,
-        Err(e) => {
-            return log::error(
-                "scoring: finish",
-                &[of, ("error", e.message.as_str().into())],
-            )
-        }
+    let mut ended = done.unwrap_or_else(|| Err(BROKE.to_owned()));
+    // The results are there before it reads as finished, so no one sees it
+    // finished without them.
+    let placed = ended.is_ok() && place(&runs.data, &id).await;
+    if ended.is_ok() && !placed {
+        ended = Err(NOT_WRITTEN.to_owned());
     }
+    let write = async |db: &AsyncPgDb, ended: &_| queue::finish(db, &id, ended).await;
+    let stored = going
+        .unless_cut(end(&runs.db, stop, &mut ended, write))
+        .await;
+    // Not known when the server stops while the database is away. The next
+    // start does it again or finds that it was stored, so what it made
+    // stays. Else it was cancelled meanwhile.
+    let known = stored != Some(None);
+    let stored = stored.flatten() == Some(true);
+    if placed && known {
+        settle(&runs.data, &id, stored && ended.is_ok()).await;
+    }
+    remove(&temp).await;
+    drop(going);
+    if !stored {
+        return;
+    }
+    let of = ("scoring_id", (&id).into());
     match &ended {
         Ok(r) => log::info(
             "scoring finished",
@@ -163,56 +187,49 @@ fn took(began: Instant) -> i64 {
     ms.map_or(i64::MAX, |ms| ms.saturating_mul(1_000_000))
 }
 
-/// Puts the results in place and ends the scoring; false when it was
-/// cancelled meanwhile. The results are there before it reads as
-/// finished, so no one sees it finished without them, and the last run's
-/// are kept aside until then, to be put back if it was cancelled.
-async fn keep(
-    runs: &Runs,
-    id: &str,
-    ended: &Result<Results, String>,
-) -> Result<bool, kakarot::Error> {
-    let (temp, result) = (
-        store::temp_path(&runs.data, id),
-        store::result_path(&runs.data, id),
-    );
+/// Where a scoring's results are, and where the last run's are kept aside
+/// until the new ones count.
+fn results(data: &str, id: &str) -> (PathBuf, PathBuf) {
+    let result = store::result_path(data, id);
     let mut prev = result.clone().into_os_string();
     prev.push(".prev");
-    let prev = std::path::PathBuf::from(prev);
-    let mut placed = false;
-    if ended.is_ok() {
-        let (temp, result, prev) = (temp, result.clone(), prev.clone());
-        placed = files::aside(move || {
-            let had = std::fs::rename(&result, &prev).is_ok();
-            let done = std::fs::rename(&temp, &result);
-            if done.is_err() && had {
-                let _ = std::fs::rename(&prev, &result);
-            }
-            done
-        })
-        .await
-        .map_err(|e| {
-            log::error(
-                "scoring: keep results",
-                &[("scoring_id", id.into()), ("error", e.to_string().into())],
-            )
-        })
-        .is_ok();
-    }
-    let finished = match runs.db().await {
-        Ok(db) => queue::finish(&db, id, ended).await,
-        Err(e) => Err(e),
-    };
-    if matches!(finished, Ok(true)) {
-        remove(&prev).await;
-    } else if placed {
-        files::aside(move || {
-            let _ = std::fs::remove_file(&result);
+    (result, prev.into())
+}
+
+/// Puts a run's results in place, with the last run's kept aside; false when
+/// they couldn't be.
+async fn place(data: &str, id: &str) -> bool {
+    let temp = store::temp_path(data, id);
+    let (result, prev) = results(data, id);
+    let placed = files::aside(move || {
+        let had = std::fs::rename(&result, &prev).is_ok();
+        let done = std::fs::rename(&temp, &result);
+        if done.is_err() && had {
             let _ = std::fs::rename(&prev, &result);
-        })
-        .await;
+        }
+        done
+    });
+    let placed = placed.await.map_err(|e| {
+        log::error(
+            "scoring: keep results",
+            &[("scoring_id", id.into()), ("error", e.to_string().into())],
+        )
+    });
+    placed.is_ok()
+}
+
+/// Lets go of the last run's results once the new ones count, or puts them
+/// back.
+async fn settle(data: &str, id: &str, count: bool) {
+    let (result, prev) = results(data, id);
+    if count {
+        return remove(&prev).await;
     }
-    finished
+    files::aside(move || {
+        let _ = std::fs::remove_file(&result);
+        let _ = std::fs::rename(&prev, &result);
+    })
+    .await;
 }
 
 /// Tells how a scoring ended, as it is kept now.
@@ -257,11 +274,17 @@ async fn tell(runs: &Runs, id: &str, failure: Option<&str>) {
 
 /// Answers every row of a scoring into its temporary results file. The error
 /// says why it couldn't, for people.
-async fn score(runs: &Runs, sc: &Scoring) -> Result<Results, String> {
+async fn score(runs: &Runs, row: tables::Scoring) -> Result<Results, String> {
+    let sc = &store::open(runs.secrets.as_ref(), row).map_err(|_| {
+        "The saved connection can't be opened with this server's secret key. Make a new scoring."
+    })?;
+    // Whoever waits for this drops it when it is time to stop.
+    let go_on = Stop::new();
+    let read = async |db: &AsyncPgDb| runs.shelf.get(db, &sc.row.model_id).await;
+    let model = insist(&runs.db, &go_on, read).await.transpose();
+    let model = model.map_err(|e| e.message)?.flatten();
+    let model = model.ok_or("The model was deleted.")?;
     let db = runs.db().await.map_err(|e| e.message)?;
-    let Ok(Some(model)) = runs.shelf.get(&db, &sc.row.model_id).await else {
-        return Err("The model was deleted.".into());
-    };
     let csv = rows_of(runs, sc).await?;
     let csv = files::work(csv.len(), move || datasets::tidy::commas(&csv)).await;
     let Some((header, rows)) = Held::open(csv) else {
@@ -407,9 +430,13 @@ async fn rows_of(runs: &Runs, sc: &Scoring) -> Result<Vec<u8>, String> {
     if r.driver == storage::DRIVER {
         return stored(&sc.dsn, &r.source_query).await;
     }
-    fetch::again(runs.db.url(), &r.driver, &sc.dsn, &r.source_query)
+    let (own, most) = (runs.db.url(), Most::all_text());
+    fetch::as_csv(own, &r.driver, &sc.dsn, &r.source_query, most)
         .await
-        .map_err(|why| format!("The query didn't give rows: {why}"))
+        .map_err(|why| match why {
+            NoCsv::TooBig(_) => why.to_string(),
+            NoCsv::Failed(why) => format!("The query didn't give rows: {why}"),
+        })
 }
 
 /// The tables at `path` in storage, as one.

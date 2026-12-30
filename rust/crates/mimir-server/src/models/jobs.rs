@@ -24,6 +24,7 @@ use super::store::{self, JOB_RUNNING, JOB_SUCCEEDED};
 use crate::accounts::service::valid_id;
 use crate::auth::{internal, Guard, Principal};
 use crate::datasets::archs::TABLE;
+use crate::datasets::store::names as dataset_names;
 
 kakarot::grpc_service!(pub TrainingService = "mimir.v1.TrainingService");
 
@@ -87,7 +88,7 @@ impl Models {
         let p = caller(&ctx)?;
         let db = self.db().await?;
         let js = store::jobs(&db, p.team()).await?;
-        let names = store::dataset_names(&db, p.team()).await?;
+        let names = dataset_names(&db, p.team()).await?;
         Ok(pb::ListJobsResponse {
             jobs: js
                 .iter()
@@ -173,9 +174,7 @@ impl Models {
         let Some(j) = store::job(&db, &j.id).await? else {
             return Err(internal("get job", "gone"));
         };
-        let names = store::dataset_names(&db, p.team())
-            .await
-            .unwrap_or_default();
+        let names = dataset_names(&db, p.team()).await.unwrap_or_default();
         Ok(pb::SetRepeatResponse {
             job: Some(job_proto(
                 &j,
@@ -209,7 +208,7 @@ impl Models {
         for id in ids {
             js.push(self.job(&db, p, id).await?);
         }
-        let names = store::dataset_names(&db, p.team()).await?;
+        let names = dataset_names(&db, p.team()).await?;
         Ok(pb::CompareJobsResponse {
             differs: differs(&js),
             best_id: best(&js),

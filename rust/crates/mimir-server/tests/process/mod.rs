@@ -105,9 +105,16 @@ pub fn wait_until_up(port: u16) {
     }
 }
 
+/// The program that is tried: the one built with the tests, or the one that
+/// MIMIR_TEST_PROGRAM names, such as a release build.
+fn program() -> std::ffi::OsString {
+    std::env::var_os("MIMIR_TEST_PROGRAM")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_mimir-server").into())
+}
+
 /// The program with none of the test's own settings in its environment.
 pub fn command(args: &[&str]) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_mimir-server"));
+    let mut c = Command::new(program());
     for (name, _) in std::env::vars() {
         if name.starts_with("MIMIR_") {
             c.env_remove(name);

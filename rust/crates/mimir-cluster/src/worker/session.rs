@@ -29,8 +29,9 @@ use pb::link_response::Body as Order;
 
 use super::cache::Cache;
 use super::stats::Sampler;
-use super::stream::{Inbox, Stream};
+use super::stream::{Inbox, Stream, Unsent};
 use super::teach::stopped;
+use super::work::aside;
 use super::{Machine, Model, Tasks};
 use crate::event::{Stop, Why};
 use crate::memguard::Level;
@@ -82,6 +83,9 @@ pub(super) struct Link {
     pub models: RefCell<Cache>,
     /// Where each run taught with others gets its means.
     pub groups: RefCell<HashMap<String, Sender<pb::GroupMean>>>,
+    /// The job of each run whose result the server hasn't confirmed yet, by
+    /// task: one for each run that ended well over this link at most.
+    pub unconfirmed: RefCell<HashMap<String, String>>,
     out: Sender<pb::LinkRequest>,
     running: RefCell<HashMap<String, Running>>,
     places: Semaphore,
@@ -164,14 +168,41 @@ async fn read_stats(mut sampler: Sampler) -> (Sampler, pb::Stats) {
     .await
 }
 
-/// Sends what the tasks have to say, in order.
-async fn write(stream: &Stream, mut queue: Receiver<pb::LinkRequest>) -> Status {
-    while let Some(message) = queue.recv().await {
-        if let Err(status) = stream.send(&message).await {
-            return status;
-        }
-    }
-    Status::cancelled("nothing more to say")
+/// What a task says in place of a message too large for the server, and
+/// which task that is. The kinds left out are never large.
+fn too_large(message: pb::LinkRequest) -> Option<(String, pb::LinkRequest)> {
+    let said = message.body?;
+    let id = match &said {
+        Say::TrainResult(r) => r.task_id.clone(),
+        Say::GroupShare(r) => r.task_id.clone(),
+        Say::ReadReply(r) => r.task_id.clone(),
+        Say::PredictResult(r) => r.task_id.clone(),
+        _ => return None,
+    };
+    let task_id = id.clone();
+    let run = |error: &str| {
+        Say::TrainResult(pb::TrainResult {
+            task_id: id.clone(),
+            error: error.to_owned(),
+            ..pb::TrainResult::default()
+        })
+    };
+    let body = match said {
+        Say::TrainResult(_) => run("the model it made is over 256 MB, which is too large to send back. Choose a smaller model, or train this one on the console itself"),
+        Say::GroupShare(_) => run("this model is over 256 MB, which is too large for workers to train together. Train it on one of them"),
+        Say::ReadReply(_) => Say::ReadReply(pb::ReadReply {
+            task_id: id,
+            done: true,
+            error: "what it read is over 256 MB in one piece, which is too large to send. Leave out the largest columns".to_owned(),
+            ..pb::ReadReply::default()
+        }),
+        _ => Say::PredictResult(pb::PredictResult {
+            task_id: id,
+            error: "the answer is over 256 MB, which is too large to send".to_owned(),
+            ..pb::PredictResult::default()
+        }),
+    };
+    Some((task_id, pb::LinkRequest { body: Some(body) }))
 }
 
 impl Machine {
@@ -243,6 +274,7 @@ impl Link {
             },
             models: RefCell::new(Cache::new(machine.cache_bytes)),
             groups: RefCell::default(),
+            unconfirmed: RefCell::default(),
             out,
             running: RefCell::default(),
             places: Semaphore::new(places),
@@ -263,7 +295,7 @@ impl Link {
         end: &Stop,
     ) -> Status {
         let hearing = pin!(self.listen(stream, inbox));
-        let speaking = pin!(write(stream, queue));
+        let speaking = pin!(self.speak(stream, queue));
         let telling = pin!(join(self.beat(), self.mind_memory()));
         let working = select(select(hearing, speaking), telling);
         match select(pin!(end.wait()), working).await {
@@ -282,6 +314,52 @@ impl Link {
     /// Where other threads queue messages.
     pub fn out(&self) -> Sender<pb::LinkRequest> {
         self.out.clone()
+    }
+
+    /// Sends what the tasks have to say, in order. The server would end the
+    /// link over a message larger than it reads, and with it every other
+    /// task, each time this one was tried again: its task fails instead.
+    async fn speak(&self, stream: &Stream, mut queue: Receiver<pb::LinkRequest>) -> Status {
+        while let Some(message) = queue.recv().await {
+            let sent = match stream.send(&message).await {
+                Err(Unsent::TooLarge) => match too_large(message) {
+                    Some((task_id, instead)) => {
+                        // Made again, it would be as large.
+                        self.forget(&task_id).await;
+                        self.cancel(&task_id);
+                        stream.send(&instead).await
+                    }
+                    None => Ok(()),
+                },
+                sent => sent,
+            };
+            if let Err(why) = sent {
+                return why.into();
+            }
+        }
+        Status::cancelled("nothing more to say")
+    }
+
+    /// Tells a task to stop, if it is still going on. What is kept for a
+    /// run stays, even when it has ended: the server may start it again.
+    fn cancel(&self, task_id: &str) {
+        self.unconfirmed.borrow_mut().remove(task_id);
+        if let Some(task) = self.running.borrow().get(task_id) {
+            task.stop.stop(Why::Asked);
+        }
+    }
+
+    /// Has what is kept for a run that ended well go: the server has its
+    /// result, or never will.
+    pub async fn forget(&self, task_id: &str) {
+        let job = self.unconfirmed.borrow_mut().remove(task_id);
+        if let Some((job, teaches)) = job.zip(self.machine.crew.teaches.clone()) {
+            let _ = aside("clearing up after a run".to_owned(), move || {
+                teaches.forget(&job);
+                Ok(())
+            })
+            .await;
+        }
     }
 
     /// Takes the server's orders until the link ends.
@@ -351,11 +429,12 @@ impl Link {
                 let gone = self.models.borrow_mut().forget(&f.model_id);
                 self.unload(gone);
             }
-            Order::Cancel(c) => {
-                if let Some(task) = self.running.borrow().get(&c.task_id) {
-                    task.stop.stop(Why::Asked);
-                }
+            Order::Cancel(c) if c.received => {
+                self.start(c.task_id.clone(), false, |link, _| async move {
+                    link.forget(&c.task_id).await;
+                });
             }
+            Order::Cancel(c) => self.cancel(&c.task_id),
             Order::Welcome(_) | Order::Challenge(_) => {}
         }
     }

@@ -6,7 +6,6 @@
 
 //! SolutionService's reading, deleting, looking up and pinning. Checking, trying, making, changing, running, cancelling and answering are in [`super::calls`] and [`super::making`].
 
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -19,7 +18,7 @@ use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
-use super::lookup::{self, KeyAt};
+use super::lookup;
 use super::sources::Origin;
 use super::steps;
 use super::store::{self, Deleted, Pin, Pinned, Solution};
@@ -241,8 +240,8 @@ impl Solutions {
         let db = self.db().await?;
         let sol = self.owned(&db, p, &req.id).await?;
         // The newest run before the newest result.
-        let latest = store::latest_run(&db, &sol.row.id).await.ok().flatten();
-        let result = store::latest_result(&db, &sol.row.id).await.ok().flatten();
+        let latest = store::latest_run(&db, &sol.row.id).await?;
+        let result = store::latest_result(&db, &sol.row.id).await?;
         let mut names = Names::new(&db).await;
         let mut res = pb::GetSolutionResponse {
             solution: Some(
@@ -256,7 +255,9 @@ impl Solutions {
                 lazy: true,
                 skip_broken: true,
             };
-            if let Some((_, rows)) = files::head(&store::result_path(&self.data, r), SAMPLE, o) {
+            let path = store::result_path(&self.data, r);
+            let head = crate::files::aside(move || files::head(&path, SAMPLE, o));
+            if let Some((_, rows)) = head.await {
                 res.sample = rows.into_iter().map(|values| pb::Row { values }).collect();
             }
         }
@@ -304,10 +305,13 @@ impl Solutions {
         let Some(run) = store::run(db, id).await? else {
             return Err(no_run());
         };
-        let sol = self
-            .owned(db, p, &run.solution_id)
-            .await
-            .map_err(|_| no_run())?;
+        let sol =
+            self.owned(db, p, &run.solution_id)
+                .await
+                .map_err(|e| match e.is(Code::NOT_FOUND) {
+                    true => no_run(),
+                    false => e,
+                })?;
         Ok((sol, run))
     }
 
@@ -371,13 +375,8 @@ impl Solutions {
             ));
         };
         let picked = steps::s(&sol.steps()["result"], "key");
-        // The files can be large, so they are read off the serving core.
-        let data = self.data.clone();
-        crate::files::aside(move || {
-            let res = find_keys(&data, &run, &picked, &keys).map_err(lookup_failed)?;
-            Ok((run, res))
-        })
-        .await
+        let res = lookup::find(&self.data, &run, &picked, &keys).await;
+        Ok((run, res.map_err(lookup_failed)?))
     }
 
     async fn list_pins(
@@ -806,107 +805,21 @@ fn pins_proto(pins: &[Pin]) -> Vec<pb::SolutionPin> {
         .collect()
 }
 
-/// The rows of `run`'s result for each of `keys`.
-fn find_keys(
-    data: &str,
-    run: &tables::SolutionRun,
-    picked: &str,
-    keys: &[String],
-) -> std::io::Result<pb::LookupSolutionResponse> {
-    let mut index = Index::open(data, run, picked)?;
-    let mut res = pb::LookupSolutionResponse {
-        columns: run.columns.clone(),
-        run: Some(run_proto(run)),
-        ..pb::LookupSolutionResponse::default()
-    };
-    for k in keys {
-        let k = k.trim();
-        let rows = index.rows(k)?;
-        if rows.is_empty() {
-            res.missing.push(k.to_owned());
-            continue;
-        }
-        let mut found = pb::SolutionLookup {
-            key: k.to_owned(),
-            ..pb::SolutionLookup::default()
-        };
-        for row in rows {
-            let mut fields = HashMap::new();
-            for (i, c) in run.columns.iter().enumerate() {
-                fields.insert(c.clone(), lookup::cell(&row, i));
-            }
-            found.rows.push(pb::SolutionInput { fields });
-        }
-        res.found.push(found);
-    }
-    Ok(res)
-}
-
 /// A lookup's failure: a missing file is a result without ids.
-fn lookup_failed(e: std::io::Error) -> Error {
-    if e.kind() == std::io::ErrorKind::NotFound {
-        return Error::new(
+fn lookup_failed(e: lookup::Failure) -> Error {
+    match e {
+        lookup::Failure::Io(e) if e.kind() == std::io::ErrorKind::NotFound => Error::new(
             auth::failed_precondition(),
             "This result has no column of ids to look up. Pick the id column in step 4 of the solution, then run it.",
-        );
-    }
-    internal("look up solution", e)
-}
-
-/// How a result's rows are found by id: the run's keys file, or else the
-/// columns that look like ids, each read once a call.
-enum Index {
-    Keys {
-        path: std::path::PathBuf,
-        keys: Vec<KeyAt>,
-    },
-    Scan {
-        path: std::path::PathBuf,
-        cols: Vec<usize>,
-        read: HashMap<usize, Vec<KeyAt>>,
-    },
-}
-
-impl Index {
-    fn open(data: &str, run: &tables::SolutionRun, picked: &str) -> std::io::Result<Index> {
-        let path = store::result_path(data, run);
-        match lookup::read_keys(&store::keys_path(data, run)) {
-            Ok(keys) => Ok(Index::Keys { path, keys }),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Index::Scan {
-                path,
-                cols: lookup::id_columns(&run.columns, picked),
-                read: HashMap::new(),
-            }),
-            Err(e) => Err(e),
-        }
-    }
-
-    /// The rows with `key`.
-    fn rows(&mut self, key: &str) -> std::io::Result<Vec<Vec<String>>> {
-        match self {
-            Index::Keys { path, keys } => lookup::rows_at(path, keys, key),
-            Index::Scan { path, cols, read } => {
-                if cols.is_empty() {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::NotFound,
-                        "no id column",
-                    ));
-                }
-                for &c in cols.iter() {
-                    let ks = match read.entry(c) {
-                        std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                        std::collections::hash_map::Entry::Vacant(e) => {
-                            e.insert(lookup::scan_keys(path, c)?)
-                        }
-                    };
-                    let rows = lookup::rows_at(path, ks, key)?;
-                    if !rows.is_empty() {
-                        return Ok(rows);
-                    }
-                }
-                Ok(Vec::new())
-            }
-        }
+        ),
+        lookup::Failure::Busy => Error::new(
+            auth::rate_limited(),
+            "The server is busy reading other results. Try again in a moment.",
+        ),
+        lookup::Failure::Io(e) => internal("look up solution", e),
+        lookup::Failure::TooMuch => invalid(
+            "Those ids have more rows than can be given at once. Look up fewer ids at a time, or download the whole result.",
+        ),
     }
 }
 

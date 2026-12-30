@@ -237,11 +237,13 @@ pub async fn still_wanted(db: &AsyncPgDb, id: &str) -> Result<bool, Error> {
 
 /// Ends a plan being made: with what it came to, in place of its last run's,
 /// or failed with why; and says when it is made next. A plan cancelled
-/// meanwhile stays cancelled, and there is none to give back.
+/// meanwhile stays cancelled, and there is none to give back. One that has
+/// ended this way already is as it is: an earlier try was stored and its
+/// answer lost.
 pub async fn finish(
     db: &AsyncPgDb,
     id: &str,
-    made: Result<(Summary, Vec<Made>), String>,
+    made: &Result<(Summary, Vec<Made>), String>,
 ) -> Result<Option<Plan>, Error> {
     let tx = db.begin().await.map_err(db_err("finish visit plan"))?;
     match finish_in(&tx, id, made).await {
@@ -259,37 +261,39 @@ pub async fn finish(
 async fn finish_in<E>(
     tx: &E,
     id: &str,
-    made: Result<(Summary, Vec<Made>), String>,
+    made: &Result<(Summary, Vec<Made>), String>,
 ) -> Result<Option<Plan>, Error>
 where
     E: stormbreaker::aio::AsyncExecutor
         + stormbreaker::shard::Reaches<stormbreaker::shard::Unsharded>
         + ?Sized,
 {
+    let over = match made {
+        Ok(_) => JOB_SUCCEEDED,
+        Err(_) => JOB_FAILED,
+    };
     let found = Plan::query()
         .filter(Plan::ID.eq(id.to_owned()))
-        .filter(Plan::STATUS.eq(JOB_RUNNING))
+        .filter(Plan::STATUS.is_in([JOB_RUNNING, over]))
         .for_update()
         .first_async(tx)
         .await
         .map_err(db_err("finish visit plan"))?;
-    let Some(mut plan) = found else {
-        return Ok(None);
+    let mut plan = match found {
+        Some(plan) if plan.status == JOB_RUNNING => plan,
+        already => return Ok(already),
     };
     let ended = now();
     plan.end_time = Some(ended);
     plan.stage = String::new();
+    plan.status = over;
     match made {
-        Err(why) => {
-            plan.status = JOB_FAILED;
-            plan.error = why;
-        }
+        Err(why) => plan.error.clone_from(why),
         Ok((summary, people)) => {
             replace_people(tx, id, people, ended).await?;
-            plan.status = JOB_SUCCEEDED;
             plan.error = String::new();
             plan.runs += 1;
-            sum_up(&mut plan, summary);
+            sum_up(&mut plan, summary.clone());
         }
     }
     if plan.repeat_seconds > 0 {
@@ -348,7 +352,7 @@ pub fn person_row(plan_id: &str, m: Made, at: DateTime<Utc>) -> Person {
 async fn replace_people<E>(
     tx: &E,
     plan_id: &str,
-    people: Vec<Made>,
+    people: &[Made],
     at: DateTime<Utc>,
 ) -> Result<(), Error>
 where
@@ -361,38 +365,52 @@ where
         .delete_async(tx)
         .await
         .map_err(db_err("finish visit plan"))?;
-    let mut people = people.into_iter();
-    loop {
-        let mut rows: Vec<Person> = people
-            .by_ref()
-            .take(WRITE_AT_ONCE)
-            .map(|m| person_row(plan_id, m, at))
-            .collect();
-        if rows.is_empty() {
-            return Ok(());
-        }
+    for part in people.chunks(WRITE_AT_ONCE) {
+        let row = |m: &Made| person_row(plan_id, m.clone(), at);
+        let mut rows: Vec<Person> = part.iter().map(row).collect();
         Person::insert_many_async(&mut rows, tx)
             .await
             .map_err(db_err("finish visit plan"))?;
     }
+    Ok(())
 }
 
-/// Stops a plan that waits or is being made, and says whether it did.
+/// Stops a plan that waits or is being made, and says whether it did. Only
+/// this run: one that repeats is due again as after a run that ended, because
+/// queueing it took its next run away, and without one it would never be made
+/// again. A next run still to come stays, as when a person ran it in between.
 pub async fn cancel(db: &AsyncPgDb, id: &str) -> Result<bool, Error> {
-    let n = Plan::query()
+    let failed = db_err("cancel visit plan");
+    let tx = db.begin().await.map_err(&failed)?;
+    let plan = Plan::query()
         .filter(Plan::ID.eq(id.to_owned()))
         .filter(Plan::STATUS.is_in([JOB_QUEUED, JOB_RUNNING]))
-        .update_async(
-            db,
-            vec![
-                Plan::STATUS.set(JOB_CANCELLED),
-                Plan::END_TIME.set(Some(now())),
-                Plan::STAGE.set(String::new()),
-            ],
-        )
+        .for_update()
+        .first_async(&tx)
         .await
-        .map_err(db_err("cancel visit plan"))?;
-    Ok(n > 0)
+        .map_err(&failed)?;
+    let Some(plan) = plan else {
+        tx.rollback().await.map_err(&failed)?;
+        return Ok(false);
+    };
+    let at = now();
+    let mut set = vec![
+        Plan::STATUS.set(JOB_CANCELLED),
+        Plan::END_TIME.set(Some(at)),
+        Plan::STAGE.set(String::new()),
+    ];
+    if plan.repeat_seconds > 0 && plan.next_run.is_none_or(|t| t <= at) {
+        let zone = js(&plan.settings, "time_zone");
+        let next = next_run(plan.repeat_seconds, &plan.schedule, &zone, at);
+        set.push(Plan::NEXT_RUN.set(next));
+    }
+    Plan::query()
+        .filter(Plan::ID.eq(plan.id))
+        .update_async(&tx, set)
+        .await
+        .map_err(&failed)?;
+    tx.commit().await.map_err(&failed)?;
+    Ok(true)
 }
 
 /// Queues a plan that doesn't wait and isn't being made, and says whether it
@@ -434,12 +452,15 @@ pub async fn queue_due(db: &AsyncPgDb, at: DateTime<Utc>) -> Result<u64, Error> 
         .map_err(db_err("queue due visit plans"))
 }
 
-/// Queues again the plans a server that stopped left half made. For the start,
-/// before any plan is claimed.
-pub async fn reset_running(db: &AsyncPgDb) -> Result<u64, Error> {
-    Plan::query()
-        .filter(Plan::STATUS.eq(JOB_RUNNING))
-        .update_async(db, vec![Plan::STATUS.set(JOB_QUEUED)])
+/// Queues again the plans marked as being made that aren't, which are all but
+/// `but`: a server that stopped left them, or the answer to a claim was lost on
+/// its way here.
+pub async fn reset_running(db: &AsyncPgDb, but: Vec<String>) -> Result<u64, Error> {
+    let mut left = Plan::query().filter(Plan::STATUS.eq(JOB_RUNNING));
+    if !but.is_empty() {
+        left = left.filter(Plan::ID.not_in(but));
+    }
+    left.update_async(db, vec![Plan::STATUS.set(JOB_QUEUED)])
         .await
         .map_err(db_err("reset running visit plans"))
 }

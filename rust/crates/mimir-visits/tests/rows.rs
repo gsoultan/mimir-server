@@ -13,6 +13,7 @@
 mod common;
 
 use common::{int, sum, text, yes, Lcg};
+use mimir_data::grid::Grid;
 use mimir_data::schema;
 use mimir_visits::daysoff::date;
 use mimir_visits::drift;
@@ -264,7 +265,10 @@ fn makes_up_the_rows_go_makes_up() {
         } else {
             HashMap::new()
         };
-        let rows = mixed(at(0), at(1));
+        let mut rows = Grid::default();
+        for row in mixed(at(0), at(1)) {
+            rows.push(row.iter().map(String::as_str)).unwrap();
+        }
         let seed = at(0) as u64 * 1_234_567_890_123;
         let m = match Model::fit(&strings(&MIXED), &rows, &kinds, seed) {
             Err(TooFew) => {

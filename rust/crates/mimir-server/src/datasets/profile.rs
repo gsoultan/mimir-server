@@ -6,7 +6,7 @@
 
 //! What is in a table: each column, how full it is, what's odd about it, how
 //! the rows move over time and what goes with the answer, from one pass over
-//! the CSV.
+//! the CSV, or a few when it has many columns.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -16,10 +16,11 @@ use mimir_api::mimir::v1 as pb;
 use super::gosort::sort_by;
 use super::gotime::{self, from_unix, GoTime, Tok, Tok::*};
 use super::schema::{go_float, go_lower};
-use super::table;
+use super::table::{self, MAX_FEATURES};
 use super::tidy::{TidyColumn, THOUSANDS};
 use crate::csv;
 use crate::visits::gorand::{Pcg, Rand};
+use mimir_data::grid::Grid;
 
 /// Rows looked at; the rest are only counted.
 const MAX_READ: i64 = 2_000_000;
@@ -29,6 +30,10 @@ const MAX_DISTINCT: usize = 10_000;
 const KEEP_NUMBERS: usize = 200_000;
 /// Whole rows kept to compare columns with the answer.
 const KEEP_ROWS: usize = 50_000;
+/// Columns looked at in one pass over the table, beside the answer. What is
+/// kept of one can take three megabytes: its different values, its numbers and
+/// its cells in the rows kept. A thousand at once would take gigabytes.
+const AT_ONCE: usize = 64;
 /// Values on each side taken for codes for "no value".
 const MAX_CODES: usize = 3;
 /// Days with no rows that make a gap serious.
@@ -58,7 +63,6 @@ fn fk(f: f64) -> u64 {
 
 #[derive(Default)]
 struct Col {
-    name: String,
     filled: i64,
     counts: HashMap<String, i64>,
     more: bool,
@@ -187,13 +191,12 @@ impl Col {
         }
         if let Some(f) = number(v) {
             self.numbers += 1;
-            self.num_seen += 1;
-            if self.nums.len() < KEEP_NUMBERS {
-                self.nums.push(f);
-            } else {
-                let j = rng.int_n(usize::try_from(self.num_seen).unwrap_or(0));
-                if let Some(slot) = self.nums.get_mut(j) {
-                    *slot = f;
+            match self.place(rng) {
+                None => self.nums.push(f),
+                Some(j) => {
+                    if let Some(slot) = self.nums.get_mut(j) {
+                        *slot = f;
+                    }
                 }
             }
         } else if let Some(t) = date(v) {
@@ -217,6 +220,57 @@ impl Col {
             }
         }
         self.words += i64::try_from(v.split_whitespace().count()).unwrap_or(0);
+    }
+
+    /// Which of the numbers kept the next one takes the place of, if it is
+    /// one of them; None while there is room for it too.
+    fn place(&mut self, rng: &mut Rand) -> Option<usize> {
+        self.num_seen += 1;
+        let seen = usize::try_from(self.num_seen).unwrap_or(0);
+        (seen > KEEP_NUMBERS).then(|| rng.int_n(seen))
+    }
+
+    /// Draws from rng for a cell as [`Col::add`] does, and keeps nothing.
+    fn pass_by(&mut self, v: &str, rng: &mut Rand) {
+        if number(v).is_some() {
+            self.place(rng);
+        }
+    }
+
+    /// What there is to say of the column, called name, of a table of this
+    /// many rows, once every cell was added.
+    fn said(&self, name: &str, rows: i64) -> Said {
+        let kind = self.kind(rows);
+        let mut cp = pb::ColumnProfile {
+            name: name.to_owned(),
+            kind: kind.to_owned(),
+            filled: self.filled,
+            distinct: self.counts.len() as i64,
+            distinct_more: self.more,
+            ..pb::ColumnProfile::default()
+        };
+        if kind != "id" {
+            cp.top = top(&self.counts, 8);
+        }
+        let (mut codes, mut odd) = (HashSet::new(), None);
+        match kind {
+            "number" => {
+                codes = self.codes();
+                self.number_stats(&mut cp, &codes);
+                odd = code_finding(&cp, self, &codes);
+            }
+            "category" | "yesno" => odd = variants(&cp, self),
+            "date" => self.date_stats(&mut cp),
+            "text" if self.filled > 0 => {
+                cp.words = (self.words as f64 / self.filled as f64).round() as i32;
+            }
+            _ => {}
+        }
+        Said {
+            profile: cp,
+            codes,
+            odd,
+        }
     }
 
     fn kind(&self, rows: i64) -> &'static str {
@@ -438,11 +492,140 @@ fn reader(b: &[u8]) -> csv::Reader<'_> {
     r
 }
 
+/// What is said of a column.
+struct Said {
+    profile: pb::ColumnProfile,
+    /// The numbers in it that stand for "no value".
+    codes: HashSet<u64>,
+    /// What is odd about its values: such codes, or one value written several
+    /// ways.
+    odd: Option<pb::ProfileFinding>,
+}
+
+/// What one pass over a table sees.
+struct Pass {
+    /// Rows there are, and how many of them were looked at.
+    rows: i64,
+    read: i64,
+    duplicates: i64,
+    /// Cells that have something in them.
+    filled: i64,
+    /// Which of the table's columns are looked at.
+    places: Vec<usize>,
+    cols: Vec<Col>,
+    /// The cells of some whole rows in those columns.
+    kept: Grid,
+}
+
+/// The columns each pass looks at: the answer, which the others are compared
+/// with, and at_once of those.
+fn parts(width: usize, answer: Option<usize>, at_once: usize) -> Vec<Vec<usize>> {
+    let others: Vec<usize> = (0..width).filter(|&i| Some(i) != answer).collect();
+    let with_answer = |part: &[usize]| answer.iter().chain(part).copied().collect();
+    if others.is_empty() {
+        return vec![with_answer(&[])];
+    }
+    others.chunks(at_once).map(with_answer).collect()
+}
+
+impl Pass {
+    /// Looks at the columns in these places of a table of `width` columns.
+    /// The rows and numbers kept of a long table are picked at random, the
+    /// same ones whichever columns go together: `draws` says that a column
+    /// may have more numbers than are kept.
+    fn over(b: &[u8], width: usize, places: Vec<usize>, draws: bool) -> Pass {
+        // Where each column of the table is among those looked at.
+        let mut at: Vec<Option<usize>> = vec![None; width];
+        for (k, &place) in places.iter().enumerate() {
+            if let Some(at) = at.get_mut(place) {
+                *at = Some(k);
+            }
+        }
+        let mut pass = Pass {
+            rows: 0,
+            read: 0,
+            duplicates: 0,
+            filled: 0,
+            cols: places.iter().map(|_| Col::default()).collect(),
+            places,
+            kept: Grid::default(),
+        };
+        let mut others: Vec<Col> = (0..width).map(|_| Col::default()).collect();
+        let mut rng = Rand::new(Pcg::new(7, 11));
+        let mut seen = HashSet::new();
+        let mut row = vec![String::new(); width];
+        let mut r = reader(b);
+        r.read_each(|_, _| {}); // the header
+        loop {
+            row.iter_mut().for_each(String::clear);
+            let step = r.read_each(|i, v| {
+                if let Some(cell) = row.get_mut(i) {
+                    cell.push_str(v.trim());
+                }
+            });
+            match step {
+                csv::Step::Record => {}
+                csv::Step::Broken(_) => continue,
+                csv::Step::End => return pass,
+            }
+            pass.rows += 1;
+            if pass.read >= MAX_READ {
+                continue;
+            }
+            pass.read += 1;
+            if !seen.insert(hash_row(&row)) {
+                pass.duplicates += 1;
+            }
+            for ((v, at), other) in row.iter().zip(&at).zip(&mut others) {
+                if v.is_empty() {
+                    continue;
+                }
+                pass.filled += 1;
+                match at.and_then(|k| pass.cols.get_mut(k)) {
+                    Some(c) => c.add(v, &mut rng),
+                    None if draws => other.pass_by(v, &mut rng),
+                    None => {}
+                }
+            }
+            let cells = pass.places.iter().filter_map(|&i| row.get(i));
+            let cells = cells.map(String::as_str);
+            // They are part of a file far smaller than a Grid can hold.
+            let _ = if pass.kept.len() < KEEP_ROWS {
+                pass.kept.push(cells)
+            } else {
+                let j = rng.int_n(usize::try_from(pass.read).unwrap_or(0));
+                pass.kept.replace(j, cells)
+            };
+        }
+    }
+
+    /// What there is to say of each column looked at, with its place, and what
+    /// it says about the answer, when that is the first of them.
+    fn said(&self, header: &[String], answer: bool) -> Vec<(usize, Said, Option<Told>)> {
+        let name = |i: usize| header.get(i).map_or("", String::as_str);
+        let each = self.places.iter().zip(&self.cols);
+        let said: Vec<Said> = each.map(|(&i, c)| c.said(name(i), self.read)).collect();
+        let answer = said.first().filter(|_| answer);
+        let answer = answer.map(|a| Compared::with(a, &self.kept));
+        let tells = |(k, c): (usize, &Said)| answer.as_ref().and_then(|a| a.told_by(k, c));
+        let told: Vec<Option<Told>> = said.iter().enumerate().map(tells).collect();
+        let each = self.places.iter().zip(said).zip(told);
+        each.map(|((&i, c), told)| (i, c, told)).collect()
+    }
+}
+
 /// A CSV table with a header row profiled. The error is Go's text for a header
-/// that can't be read.
+/// that can't be read, or says that it has too many columns.
+///
+/// It takes a few hundred megabytes at most, for the largest table: what is
+/// kept of [`AT_ONCE`] columns, and eight bytes for each row.
 pub fn of(b: &[u8], o: &Options) -> Result<pb::DataProfile, String> {
-    let mut r = reader(b);
-    let header: Vec<String> = match r.read() {
+    in_parts(b, o, AT_ONCE)
+}
+
+/// [`of`], looking at so many columns at once.
+fn in_parts(b: &[u8], o: &Options, at_once: usize) -> Result<pb::DataProfile, String> {
+    let header: Vec<String> = match reader(b).read_most(MAX_FEATURES + 2) {
         csv::Read::End => return Ok(pb::DataProfile::default()),
         csv::Read::Broken(e) => return Err(e.to_string()),
         csv::Read::Record(h) => h
@@ -450,93 +633,38 @@ pub fn of(b: &[u8], o: &Options) -> Result<pb::DataProfile, String> {
             .map(|h| h.strip_prefix('\u{feff}').unwrap_or(h).trim().to_owned())
             .collect(),
     };
-    let mut cols: Vec<Col> = header
+    if header.len() > MAX_FEATURES + 1 {
+        return Err(format!("at most {} columns", MAX_FEATURES + 1));
+    }
+    let answer = header
         .iter()
-        .map(|h| Col {
-            name: h.clone(),
-            ..Col::default()
-        })
-        .collect();
-    let mut rng = Rand::new(Pcg::new(7, 11));
-    let mut seen = HashSet::new();
+        .rposition(|h| !o.answer.is_empty() && h == o.answer);
+    let lines = b.iter().filter(|&&c| c == b'\n').count() + 1;
+
     let mut p = pb::DataProfile::default();
-    let mut kept: Vec<Vec<String>> = Vec::new();
-    let (mut filled, mut cells) = (0i64, 0i64);
-    loop {
-        let rec = match r.read() {
-            csv::Read::Record(rec) => rec,
-            csv::Read::Broken(_) => continue,
-            csv::Read::End => break,
-        };
-        p.rows += 1;
-        if p.read >= MAX_READ {
-            continue;
+    let mut said = Vec::with_capacity(header.len());
+    for places in parts(header.len(), answer, at_once) {
+        let pass = Pass::over(b, header.len(), places, lines > KEEP_NUMBERS);
+        (p.rows, p.read, p.duplicates) = (pass.rows, pass.read, pass.duplicates);
+        let cells = pass.read * header.len() as i64;
+        if cells > 0 {
+            p.filled = pass.filled as f64 / cells as f64;
         }
-        p.read += 1;
-        let row: Vec<String> = (0..cols.len())
-            .map(|i| rec.get(i).map(|v| v.trim().to_owned()).unwrap_or_default())
-            .collect();
-        if !seen.insert(hash_row(&row)) {
-            p.duplicates += 1;
-        }
-        for (c, v) in cols.iter_mut().zip(row.iter()) {
-            cells += 1;
-            if v.is_empty() {
-                continue;
-            }
-            filled += 1;
-            c.add(v, &mut rng);
-        }
-        if kept.len() < KEEP_ROWS {
-            kept.push(row);
-        } else {
-            let j = rng.int_n(usize::try_from(p.read).unwrap_or(0));
-            if let Some(slot) = kept.get_mut(j) {
-                *slot = row;
-            }
-        }
+        said.extend(pass.said(&header, answer.is_some()));
     }
-    if cells > 0 {
-        p.filled = filled as f64 / cells as f64;
+    // The answer was in every part, and said the same each time.
+    said.sort_by_key(|&(i, ..)| i);
+    said.dedup_by_key(|&mut (i, ..)| i);
+    let (mut odd, mut told) = (Vec::new(), Vec::new());
+    for (_, c, about) in said {
+        p.columns.push(c.profile);
+        odd.extend(c.odd);
+        told.push(about);
     }
-    let kinds: Vec<&str> = cols.iter().map(|c| c.kind(p.read)).collect();
-    let mut codes: Vec<HashSet<u64>> = vec![HashSet::new(); cols.len()];
-    for (i, c) in cols.iter().enumerate() {
-        let kind = kinds.get(i).copied().unwrap_or("category");
-        let mut cp = pb::ColumnProfile {
-            name: c.name.clone(),
-            kind: kind.to_owned(),
-            filled: c.filled,
-            distinct: c.counts.len() as i64,
-            distinct_more: c.more,
-            ..pb::ColumnProfile::default()
-        };
-        if kind != "id" {
-            cp.top = top(&c.counts, 8);
-        }
-        match kind {
-            "number" => {
-                let cs = c.codes();
-                c.number_stats(&mut cp, &cs);
-                if let Some(slot) = codes.get_mut(i) {
-                    *slot = cs;
-                }
-            }
-            "date" => c.date_stats(&mut cp),
-            "text" if c.filled > 0 => {
-                cp.words = (c.words as f64 / c.filled as f64).round() as i32;
-            }
-            _ => {}
-        }
-        p.columns.push(cp);
-    }
-    let mut answer: Option<usize> = None;
-    for (i, c) in cols.iter().enumerate() {
-        if !o.answer.is_empty() && c.name == o.answer {
-            answer = Some(i);
-            if let Some(cp) = p.columns.get_mut(i) {
-                cp.role = "answer".into();
-            }
+
+    for cp in &mut p.columns {
+        if !o.answer.is_empty() && cp.name == o.answer {
+            cp.role = "answer".into();
         }
     }
     let who = find_who(&p.columns, answer);
@@ -556,10 +684,10 @@ pub fn of(b: &[u8], o: &Options) -> Result<pb::DataProfile, String> {
         }
         p.time = time_profile(b, w, who, o.now);
     }
-    if let Some(a) = answer {
-        p.answer = Some(answer_profile(&kept, &p.columns, a, who, &codes));
+    if let Some(cp) = answer.and_then(|a| p.columns.get(a)) {
+        p.answer = Some(answer_profile(cp, told, &header, who));
     }
-    p.findings = findings(&p, &cols, o.read);
+    p.findings = findings(&p, odd, o.read);
     Ok(p)
 }
 
@@ -643,35 +771,45 @@ fn add_date(secs: i64, months: i64, days: i64) -> i64 {
 /// How the rows spread over time.
 fn time_profile(b: &[u8], when: usize, who: Option<usize>, now: i64) -> Option<pb::TimeProfile> {
     let mut r = reader(b);
-    if !matches!(r.read(), csv::Read::Record(_)) {
+    if r.read_each(|_, _| {}) != csv::Step::Record {
         return None;
     }
     let mut stamps: Vec<i64> = Vec::new();
     let mut things: HashMap<String, Vec<i64>> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
     let mut has_time = false;
-    let mut read = 0;
+    let (mut read, mut cell, mut id) = (0, String::new(), String::new());
     while read < MAX_READ {
-        let rec = match r.read() {
-            csv::Read::Record(rec) => rec,
-            csv::Read::Broken(_) => continue,
-            csv::Read::End => break,
-        };
-        let Some(cell) = rec.get(when) else { continue };
+        let mut long = false; // enough to have the cell
+        id.clear();
+        let step = r.read_each(|i, v| {
+            if i == when {
+                long = true;
+                v.trim().clone_into(&mut cell);
+            } else if Some(i) == who {
+                v.trim().clone_into(&mut id);
+            }
+        });
+        match step {
+            csv::Step::Record if long => {}
+            csv::Step::End => break,
+            _ => continue,
+        }
         read += 1;
-        let Some(t) = date(cell.trim()) else { continue };
+        let Some(t) = date(&cell) else { continue };
         if t.hour != 0 || t.min != 0 {
             has_time = true;
         }
         let s = t.unix();
         stamps.push(s);
-        if let Some(id) = who.and_then(|w| rec.get(w)).map(|v| v.trim()) {
-            if !id.is_empty() {
-                if !things.contains_key(id) {
-                    order.push(id.to_owned());
-                }
-                things.entry(id.to_owned()).or_default().push(s);
-            }
+        if id.is_empty() {
+            continue;
+        }
+        if let Some(times) = things.get_mut(&id) {
+            times.push(s);
+        } else {
+            order.push(id.clone());
+            things.insert(id.clone(), vec![s]);
         }
     }
     if stamps.is_empty() {
@@ -1044,87 +1182,119 @@ fn positive(v: &str) -> bool {
     )
 }
 
-/// Each column compared on its own with the answer.
-fn answer_profile(
-    rows: &[Vec<String>],
-    cols: &[pb::ColumnProfile],
-    answer: usize,
-    who: Option<usize>,
-    codes: &[HashSet<u64>],
-) -> pb::AnswerProfile {
-    let Some(ac) = cols.get(answer) else {
-        return pb::AnswerProfile::default();
-    };
-    let mut ap = pb::AnswerProfile {
-        column: ac.name.clone(),
-        number: ac.kind == "number",
-        values: ac.top.clone(),
-        ..pb::AnswerProfile::default()
-    };
-    if !ap.number {
-        ap.focus = focus(&ac.top);
-        if ap.focus.is_empty() {
-            return ap;
-        }
-    }
-    let no_codes = HashSet::new();
-    let answer_codes = codes.get(answer).unwrap_or(&no_codes);
-    let is_number = ap.number;
-    let focus_value = ap.focus.clone();
-    let y = |r: &[String]| -> Option<f64> {
-        let v = r.get(answer).map_or("", String::as_str);
-        if v.is_empty() {
-            return None;
-        }
-        if is_number {
-            let f = number(v)?;
-            if answer_codes.contains(&fk(f)) {
+/// What a column says about the answer on its own.
+enum Told {
+    /// It gives the answer away.
+    All,
+    Link(pb::AnswerLink),
+}
+
+/// The answer, as the other columns are compared with it in the rows kept.
+struct Compared<'a> {
+    rows: &'a Grid,
+    number: bool,
+    /// Whether the answer is one of two values.
+    two: bool,
+    /// Each row's answer as a number: itself, or 1 for the value whose share
+    /// is shown and 0 for the others. None where it has none.
+    y: Vec<Option<f64>>,
+    /// How far the answers are apart; None when there is nothing to compare.
+    spread: Option<f64>,
+}
+
+/// Where the answer is among the columns of a pass.
+const ANSWER: usize = 0;
+
+impl<'a> Compared<'a> {
+    fn with(a: &Said, rows: &'a Grid) -> Compared<'a> {
+        let number_answer = a.profile.kind == "number";
+        let focus = focus(&a.profile.top);
+        let y = |row: usize| -> Option<f64> {
+            let v = rows.cell(row, ANSWER);
+            if v.is_empty() {
                 return None;
             }
-            return Some(f);
-        }
-        Some(if v == focus_value { 1.0 } else { 0.0 })
-    };
-    let mut spread = 1.0;
-    if is_number {
-        let ys: Vec<f64> = rows.iter().filter_map(|r| y(r)).collect();
-        spread = std(&ys);
-        if spread == 0.0 {
-            return ap;
+            if number_answer {
+                return number(v).filter(|&f| !a.codes.contains(&fk(f)));
+            }
+            Some(if v == focus { 1.0 } else { 0.0 })
+        };
+        let y: Vec<Option<f64>> = (0..rows.len()).map(y).collect();
+        let spread = if number_answer {
+            let ys: Vec<f64> = y.iter().copied().flatten().collect();
+            Some(std(&ys)).filter(|&s| s != 0.0)
+        } else {
+            (!focus.is_empty()).then_some(1.0)
+        };
+        Compared {
+            rows,
+            number: number_answer,
+            two: a.profile.top.len() == 2,
+            y,
+            spread,
         }
     }
-    for (j, c) in cols.iter().enumerate() {
-        if j == answer || Some(j) == who {
-            continue;
+
+    /// Compares a column on its own, the k-th of the pass.
+    fn told_by(&self, k: usize, c: &Said) -> Option<Told> {
+        let spread = self.spread?;
+        let cp = &c.profile;
+        if k == ANSWER || !matches!(cp.kind.as_str(), "number" | "category" | "yesno") {
+            return None;
         }
-        if !matches!(c.kind.as_str(), "number" | "category" | "yesno") {
-            continue;
-        }
-        if gives_away(rows, j, answer)
-            || c.kind == "number"
-                && (is_number || ap.values.len() == 2)
-                && number_gives_away(rows, j, &y, is_number)
+        let numbers = cp.kind == "number";
+        if gives_away(self.rows, k, ANSWER)
+            || numbers
+                && (self.number || self.two)
+                && number_gives_away(self.rows, k, &self.y, self.number)
         {
-            ap.gives_away.push(c.name.clone());
-            continue;
+            return Some(Told::All);
         }
-        let link = if c.kind == "number" && c.distinct > 6 {
-            ranges(rows, j, &y, codes.get(j).unwrap_or(&no_codes))
+        let mut link = if numbers && cp.distinct > 6 {
+            ranges(self.rows, k, &self.y, &c.codes)?
         } else {
-            Some(values(rows, j, &y))
+            values(self.rows, k, &self.y)
         };
-        let Some(mut link) = link else { continue };
         if link.groups.len() < 2 {
-            continue;
+            return None;
         }
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
         for g in &link.groups {
             lo = lo.min(g.value);
             hi = hi.max(g.value);
         }
-        link.column = c.name.clone();
+        link.column = cp.name.clone();
         link.spread = (hi - lo) / spread;
-        ap.links.push(link);
+        Some(Told::Link(link))
+    }
+}
+
+/// The answer, whose column ac is, with what each column tells about it.
+fn answer_profile(
+    ac: &pb::ColumnProfile,
+    told: Vec<Option<Told>>,
+    names: &[String],
+    who: Option<usize>,
+) -> pb::AnswerProfile {
+    let number = ac.kind == "number";
+    let mut ap = pb::AnswerProfile {
+        column: ac.name.clone(),
+        number,
+        values: ac.top.clone(),
+        ..pb::AnswerProfile::default()
+    };
+    if !number {
+        ap.focus = focus(&ac.top);
+    }
+    for (j, told) in told.into_iter().enumerate() {
+        if Some(j) == who {
+            continue;
+        }
+        match told {
+            Some(Told::All) => ap.gives_away.extend(names.get(j).cloned()),
+            Some(Told::Link(link)) => ap.links.push(link),
+            None => {}
+        }
     }
     ap.links.sort_by(|a, b| {
         b.spread
@@ -1172,16 +1342,12 @@ fn std(v: &[f64]) -> f64 {
     (s / (v.len() - 1) as f64).sqrt()
 }
 
-fn cell(r: &[String], i: usize) -> &str {
-    r.get(i).map_or("", String::as_str)
-}
-
 /// A column whose values each go with one answer.
-fn gives_away(rows: &[Vec<String>], col: usize, answer: usize) -> bool {
+fn gives_away(rows: &Grid, col: usize, answer: usize) -> bool {
     let mut by: HashMap<&str, HashMap<&str, usize>> = HashMap::new();
     let mut n = 0usize;
-    for r in rows {
-        let (x, a) = (cell(r, col), cell(r, answer));
+    for r in 0..rows.len() {
+        let (x, a) = (rows.cell(r, col), rows.cell(r, answer));
         if x.is_empty() || a.is_empty() {
             continue;
         }
@@ -1218,16 +1384,15 @@ fn gives_away(rows: &[Vec<String>], col: usize, answer: usize) -> bool {
     answers.len() >= 2 && pure as f64 >= 0.99 * n as f64
 }
 
-fn number_gives_away(
-    rows: &[Vec<String>],
-    col: usize,
-    y: &impl Fn(&[String]) -> Option<f64>,
-    number_answer: bool,
-) -> bool {
+/// The rows that have an answer, with it.
+fn answered(y: &[Option<f64>]) -> impl Iterator<Item = (usize, f64)> + '_ {
+    y.iter().enumerate().filter_map(|(r, y)| Some((r, (*y)?)))
+}
+
+fn number_gives_away(rows: &Grid, col: usize, y: &[Option<f64>], number_answer: bool) -> bool {
     let (mut xs, mut ys) = (Vec::new(), Vec::new());
-    for r in rows {
-        let Some(f) = y(r) else { continue };
-        xs.push(number(cell(r, col)).unwrap_or(f64::NAN));
+    for (r, f) in answered(y) {
+        xs.push(number(rows.cell(r, col)).unwrap_or(f64::NAN));
         ys.push(f);
     }
     if number_answer {
@@ -1237,16 +1402,11 @@ fn number_gives_away(
     table::cut(&xs, &is)
 }
 
-fn values(
-    rows: &[Vec<String>],
-    col: usize,
-    y: &impl Fn(&[String]) -> Option<f64>,
-) -> pb::AnswerLink {
+fn values(rows: &Grid, col: usize, y: &[Option<f64>]) -> pb::AnswerLink {
     let mut by: HashMap<&str, (i64, f64)> = HashMap::new();
     let mut total = 0i64;
-    for r in rows {
-        let x = cell(r, col);
-        let Some(f) = y(r) else { continue };
+    for (r, f) in answered(y) {
+        let x = rows.cell(r, col);
         if x.is_empty() {
             continue;
         }
@@ -1281,20 +1441,19 @@ fn values(
 }
 
 fn ranges(
-    rows: &[Vec<String>],
+    rows: &Grid,
     col: usize,
-    y: &impl Fn(&[String]) -> Option<f64>,
+    y: &[Option<f64>],
     codes: &HashSet<u64>,
 ) -> Option<pb::AnswerLink> {
     let mut ps: Vec<(f64, f64)> = Vec::new();
-    for r in rows {
-        let Some(x) = number(cell(r, col)) else {
+    for (r, f) in answered(y) {
+        let Some(x) = number(rows.cell(r, col)) else {
             continue;
         };
         if codes.contains(&fk(x)) {
             continue;
         }
-        let Some(f) = y(r) else { continue };
         ps.push((x, f));
     }
     if ps.len() < 50 {
@@ -1340,8 +1499,13 @@ fn finding(code: &str, level: &str) -> pb::ProfileFinding {
     }
 }
 
-/// What's worth a look, most important first.
-fn findings(p: &pb::DataProfile, cols: &[Col], read: &[TidyColumn]) -> Vec<pb::ProfileFinding> {
+/// What's worth a look, most important first; odd is what is odd about the
+/// values of single columns, in their order.
+fn findings(
+    p: &pb::DataProfile,
+    mut odd: Vec<pb::ProfileFinding>,
+    read: &[TidyColumn],
+) -> Vec<pb::ProfileFinding> {
     let mut out = Vec::new();
     if let Some(a) = &p.answer {
         for c in &a.gives_away {
@@ -1407,20 +1571,9 @@ fn findings(p: &pb::DataProfile, cols: &[Col], read: &[TidyColumn]) -> Vec<pb::P
             });
         }
     }
-    for (c, col) in p.columns.iter().zip(cols) {
-        if c.kind == "number" {
-            if let Some(f) = code_finding(c, col) {
-                out.push(f);
-            }
-        }
-    }
-    for (c, col) in p.columns.iter().zip(cols) {
-        if c.kind == "category" || c.kind == "yesno" {
-            if let Some(f) = variants(c, col) {
-                out.push(f);
-            }
-        }
-    }
+    // Codes in numbers come before values written several ways.
+    odd.sort_by_key(|f| f.code != "code");
+    out.append(&mut odd);
     for c in &p.columns {
         let empty = p.read - c.filled;
         if p.read > 0 && c.filled > 0 && empty as f64 > 0.05 * p.read as f64 {
@@ -1516,8 +1669,11 @@ fn short_last(t: &pb::TimeProfile) -> Option<pb::ProfileFinding> {
     None
 }
 
-fn code_finding(cp: &pb::ColumnProfile, c: &Col) -> Option<pb::ProfileFinding> {
-    let codes = c.codes();
+fn code_finding(
+    cp: &pb::ColumnProfile,
+    c: &Col,
+    codes: &HashSet<u64>,
+) -> Option<pb::ProfileFinding> {
     if codes.is_empty() {
         return None;
     }
@@ -1630,7 +1786,7 @@ pub fn says(f: &pb::ProfileFinding, p: &pb::DataProfile) -> String {
 mod tests {
     use super::*;
     use kinetio_http::protobuf::Message;
-    use serde_json::Value;
+    use serde_json::{json, Value};
 
     /// A large table built the same way as the Go program built it, past
     /// the rows and numbers kept whole.
@@ -1667,9 +1823,17 @@ mod tests {
         b
     }
 
+    fn shown(p: Result<pb::DataProfile, String>) -> Value {
+        match p {
+            Ok(p) => serde_json::from_slice(&p.encode_json_to_vec()).unwrap(),
+            Err(e) => Value::from(format!("error: {e}")),
+        }
+    }
+
     /// testdata/tidy.json holds the Go code's own profiles of tables (some
     /// tidied first, as ProfileData tidies them), of its tidy cases and
-    /// of every table in testdata/tables.json.
+    /// of every table in testdata/tables.json. How many columns are looked at
+    /// together changes nothing.
     #[test]
     fn tables_are_profiled() {
         let all: Value = serde_json::from_str(include_str!(concat!(
@@ -1705,23 +1869,56 @@ mod tests {
                     columns: Vec::new(),
                 }
             };
-            let got = of(
-                &t.csv,
-                &Options {
-                    answer: c["Answer"].as_str().unwrap(),
-                    now: c["Now"].as_i64().unwrap(),
-                    read: &t.columns,
-                },
-            );
-            let got = match got {
-                Ok(p) => serde_json::from_slice::<Value>(&p.encode_json_to_vec()).unwrap(),
-                Err(e) => Value::from(format!("error: {e}")),
+            let o = Options {
+                answer: c["Answer"].as_str().unwrap(),
+                now: c["Now"].as_i64().unwrap(),
+                read: &t.columns,
             };
+            let got = shown(of(&t.csv, &o));
             if got != c["Profile"] {
                 bad.push(format!("#{n}: {got}\n   want {}", c["Profile"]));
+            }
+            let parts = shown(in_parts(&t.csv, &o, 1 + n % 3));
+            if parts != got {
+                bad.push(format!("#{n} in parts: {parts}\n   whole {got}"));
             }
         }
         assert!(cases.len() > 900);
         assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+    }
+
+    /// Of a table this long, rows and numbers are picked at random, the same
+    /// ones whichever columns are looked at together.
+    #[test]
+    fn a_long_table_is_the_same_in_parts() {
+        let mut b = String::from("a,b,late,c\n");
+        for i in 0..KEEP_NUMBERS + 3000 {
+            let late = ["yes", "no", "no"][i * 31 % 3];
+            b.push_str(&format!(
+                "{},x{},{late},{}\n",
+                i * 7919 % 100_003,
+                i % 7,
+                i % 1009
+            ));
+        }
+        let o = Options {
+            answer: "late",
+            ..Options::default()
+        };
+        let whole = shown(of(b.as_bytes(), &o));
+        assert_eq!(whole["read"], json!((KEEP_NUMBERS + 3000).to_string()));
+        assert_eq!(shown(in_parts(b.as_bytes(), &o, 1)), whole);
+    }
+
+    #[test]
+    fn a_table_with_too_many_columns_is_refused() {
+        let wide = |n: usize| format!("{}\n", vec!["a"; n].join(","));
+        let of = |b: &str| of(b.as_bytes(), &Options::default());
+        assert_eq!(of(&wide(1001)).unwrap().columns.len(), 1001);
+        assert_eq!(of(&wide(1002)).unwrap_err(), "at most 1001 columns");
+        assert_eq!(
+            of(&",".repeat(1 << 20)).unwrap_err(),
+            "at most 1001 columns"
+        );
     }
 }

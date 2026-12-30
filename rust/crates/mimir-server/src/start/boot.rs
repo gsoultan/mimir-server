@@ -8,7 +8,9 @@
 //! TLS, first-run setup when there is no database yet, the secret key, the
 //! database, and the token its first owner needs.
 
-use mimir_os::serve::Server;
+use std::time::Duration;
+
+use mimir_os::serve::{self, Server};
 
 use super::database::{self, Opened};
 use super::owner::{setup_token, Opening, TOKEN_ENV};
@@ -52,10 +54,7 @@ pub fn console(mut cfg: Config) -> Result<Option<Ready>, String> {
         let Some((file, server)) = first_run(&cfg, &proxies, tls.as_ref())? else {
             return Ok(None);
         };
-        waiting = match take_setup(&mut cfg, &file, server) {
-            Next::Serve(waiting) => waiting,
-            Next::Stop => return Ok(None),
-        };
+        waiting = take_setup(&mut cfg, &file, server);
         proxies = parse_proxies(&cfg)?;
     }
     let secrets = own_key(&cfg)?;
@@ -68,7 +67,7 @@ pub fn console(mut cfg: Config) -> Result<Option<Ready>, String> {
             &[("proxies", proxies.to_string().into())],
         );
     }
-    let memory = memguard::Guard::new(cfg.memory_limit, "console");
+    let memory = memguard::Guard::new(cfg.memory_limit, "console").rules();
     Ok(Some(Ready {
         proxies: proxies.with_tls(tls.is_some()),
         cfg,
@@ -81,17 +80,22 @@ pub fn console(mut cfg: Config) -> Result<Option<Ready>, String> {
     }))
 }
 
+/// How long the calls under way have to finish once the server is told to
+/// stop: a chat that is being answered, a file being sent. What the server
+/// does beside the calls then has [`FINISH`](crate::background::start::FINISH).
+const LAST_ANSWERS: Duration = Duration::from_secs(15);
+
 impl Ready {
-    /// The socket the console serves on, taken over from the setup server
-    /// if one still answers there. `None` when the server was told to stop
-    /// meanwhile.
-    pub fn listen(&mut self) -> Result<Option<Server>, String> {
-        let cfg = &self.cfg;
-        let server = Server::bind(cfg.addr.as_str())
-            .map_err(|e| format!("listen tcp {}: {}", cfg.listen, plain(&e)))?;
-        if self.waiting.take().is_some_and(Waiting::stop) {
-            return Ok(None);
+    /// The server at the console's address, taken over from the setup server
+    /// if one still answers there.
+    pub fn listen(&mut self) -> Result<Server, String> {
+        if let Some(waiting) = self.waiting.take() {
+            waiting.stop();
         }
+        let cfg = &self.cfg;
+        let server = serve::free(&cfg.addr)
+            .and_then(Server::bind)
+            .map_err(|e| format!("listen tcp {}: {}", cfg.listen, plain(&e)))?;
         if cfg.metrics_token.is_empty() && !cfg.loopback_only() {
             log::warn(
                 "/metrics is open to anyone who can reach this address; set -metrics-token ($MIMIR_METRICS_TOKEN) to require a token",
@@ -108,10 +112,13 @@ impl Ready {
                 ("version", crate::VERSION.into()),
             ],
         );
-        Ok(Some(match &self.tls {
+        let mut config = kinetio_http::Config::default();
+        config.shutdown_grace = LAST_ANSWERS;
+        let server = server.config(config);
+        Ok(match &self.tls {
             Some(tls) => server.with_tls(tls.config.clone()),
             None => server,
-        }))
+        })
     }
 }
 
@@ -165,31 +172,21 @@ fn first_run(
     })
 }
 
-/// What follows first-run setup.
-enum Next {
-    /// The console, whose place the setup server keeps until then.
-    Serve(Option<Waiting>),
-    /// Nothing: the server was told to stop.
-    Stop,
-}
-
 /// Takes what setup saved. When setup moved the console, the setup server
 /// ends now and the console starts at the new address; otherwise it answers
-/// until the console does.
-fn take_setup(cfg: &mut Config, file: &File, waiting: Waiting) -> Next {
+/// until the console does, and is given back.
+fn take_setup(cfg: &mut Config, file: &File, waiting: Waiting) -> Option<Waiting> {
     let from = cfg.listen.clone();
     cfg.take_file(file);
     if cfg.listen == from {
-        return Next::Serve(Some(waiting));
+        return Some(waiting);
     }
     log::info(
         "setup: moving to the new listen address",
         &[("from", from.into()), ("to", cfg.listen.as_str().into())],
     );
-    if waiting.stop() {
-        return Next::Stop;
-    }
-    Next::Serve(None)
+    waiting.stop();
+    None
 }
 
 /// The key stored secrets are sealed with, made when there is none.

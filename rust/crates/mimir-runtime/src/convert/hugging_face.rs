@@ -9,7 +9,7 @@
 use std::borrow::Cow;
 
 use mim::import::{
-    from_hugging_face, merge, parse_safetensors, HfFiles, Source, LLAMA_ARCHITECTURES,
+    from_hugging_face, merge, parse_safetensors, HfFiles, Source, SourceTensor, LLAMA_ARCHITECTURES,
 };
 
 use serde_json::Value;
@@ -28,6 +28,11 @@ const MAX_SIDE_FILE: u64 = 64 << 20;
 /// compression are read in place and don't count.
 pub const MAX_UNPACKED: u64 = 4 << 30;
 
+/// The highest id of a token that the importer takes, and the most bytes it
+/// makes of each up to the highest there is: it names those left out.
+const MAX_ID: u64 = 1 << 24;
+const PER_ID: u64 = 220;
+
 /// The settings files beside the weights, in the order [`Side`] keeps them.
 const SIDE_FILES: [&str; 6] = [
     "config.json",
@@ -38,10 +43,98 @@ const SIDE_FILES: [&str; 6] = [
     "config_sentence_transformers.json",
 ];
 
+/// How many bytes of memory reading a ZIP may still take. They are counted
+/// before they are taken: what is packed may be a thousand times its size,
+/// and the importer makes hundreds of bytes of one of a text.
+struct Room(u64);
+
+impl Room {
+    /// Takes `n` bytes of it, or says that they aren't there.
+    fn take(&mut self, n: u64) -> bool {
+        let left = self.0.checked_sub(n);
+        self.0 = left.unwrap_or(self.0);
+        left.is_some()
+    }
+
+    /// Takes the `n` bytes that reading `what` needs.
+    fn read(&mut self, what: &str, n: u64) -> Result<()> {
+        if self.take(n) {
+            return Ok(());
+        }
+        unsupported(format_args!(
+            "{what} takes {} MB of memory to read, more than this server has to spare; try again \
+             when it is less busy",
+            megabytes(n)
+        ))
+    }
+}
+
+/// Bytes as whole megabytes, a part of one counting as one.
+fn megabytes(n: u64) -> u64 {
+    n.div_ceil(1 << 20)
+}
+
+/// The most bytes that the importer makes of a JSON text, by what stands in
+/// it: a tree, then the lists and texts of the model it describes. Each is a
+/// little more than long lists of nothing else were measured to take.
+fn made_of(json: &[u8]) -> u64 {
+    let each = json.iter().map(|b| match b {
+        b'{' => 640,  // a map, whose first part has room for 11 entries
+        b':' => 240,  // an entry, in parts that are half full
+        b'[' => 144,  // a list, with room for 4 items
+        b',' => 112,  // an item, and the merge of two tokens it may be
+        b'\\' => 640, // any of these, as a list of ids can be a text itself
+        _ => 4,       // a text, copied up to the file that is written
+    });
+    each.sum()
+}
+
+/// The highest whole number in a JSON text that can be the id of a token,
+/// besides those in its strings.
+fn highest_id(json: &[u8]) -> u64 {
+    let mut highest = 0;
+    let mut quoted = false;
+    for part in json.split(|&b| b == b'"') {
+        if quoted {
+            // A quote after a backslash doesn't end the string, unless that
+            // is one of two.
+            let slashes = part.iter().rev().take_while(|&&b| b == b'\\').count();
+            quoted = slashes % 2 == 1;
+            continue;
+        }
+        let other = |b: &u8| !matches!(b, b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-');
+        let numbers = part.split(other).map(std::str::from_utf8);
+        let ids = numbers.filter_map(|n| n.ok()?.parse().ok().filter(|n| *n <= MAX_ID));
+        highest = ids.fold(highest, u64::max);
+        quoted = true;
+    }
+    highest
+}
+
+/// The most bytes that the importer writes anew of a weight, whatever model
+/// it is of: it turns those of queries and keys around, and widens those of
+/// norms.
+fn rewritten(t: &SourceTensor<'_>) -> u64 {
+    let times = match t.name.as_str() {
+        n if n.ends_with("q_proj.weight") || n.ends_with("k_proj.weight") => 1,
+        n if n.ends_with("norm.weight") => 2,
+        _ => 0,
+    };
+    times * t.data.len() as u64
+}
+
 /// Reads a ZIP of a model folder: its config.json, the side files beside it
 /// and its safetensors weights, describes the model with them, and passes
-/// it to then.
-pub(super) fn open<T>(b: &[u8], then: impl FnOnce(&Source<'_>) -> Result<T>) -> Result<T> {
+/// it to then. That takes at most `room` bytes of memory besides the ZIP.
+/// The `held` bytes that the ZIP itself takes count too where its weights
+/// are packed.
+pub(super) fn open<T>(
+    b: &[u8],
+    room: u64,
+    held: u64,
+    then: impl FnOnce(&Source<'_>) -> Result<T>,
+) -> Result<T> {
+    let mut room = Room(room);
     let files = match list(b, MAX_ENTRIES) {
         None => return unsupported("the ZIP can't be read: zip: not a valid zip file"),
         Some(Err(n)) => {
@@ -58,8 +151,7 @@ pub(super) fn open<T>(b: &[u8], then: impl FnOnce(&Source<'_>) -> Result<T>) -> 
         return unsupported("the ZIP has no config.json; ZIP the whole Hugging Face model folder");
     };
     let inside = || files.iter().filter(|f| f.folder() == folder);
-    let side = |f: Option<&Entry>| f.map(|f| settings(b, f)).transpose();
-    let read = |name: &str| side(inside().find(|f| f.base() == name));
+    let mut side = |f: Option<&Entry>| f.map(|f| settings(b, f, &mut room)).transpose();
     // 1_Pooling/config.json of a sentence-transformers model.
     let pooling = side(files.iter().find(|f| {
         let up = f.folder().strip_suffix("1_Pooling");
@@ -68,8 +160,17 @@ pub(super) fn open<T>(b: &[u8], then: impl FnOnce(&Source<'_>) -> Result<T>) -> 
     }))?;
     let mut found: [Option<Cow<'_, [u8]>>; SIDE_FILES.len()] = Default::default();
     for (to, name) in found.iter_mut().zip(SIDE_FILES) {
-        *to = read(name)?;
+        *to = side(inside().find(|f| f.base() == name))?;
     }
+    let [config, generation_config, preprocessor, tokenizer, tokenizer_config, sentence_transformers] =
+        &found;
+    // A vocabulary is as long as config.json says, or goes up to the highest
+    // id in tokenizer.json.
+    let ids = [config, tokenizer]
+        .into_iter()
+        .flatten()
+        .map(|b| highest_id(b));
+    room.read("its vocabulary", ids.max().unwrap_or(0) * PER_ID)?;
     let mut weights: Vec<&Entry> = inside()
         .filter(|f| f.name.ends_with(".safetensors"))
         .collect();
@@ -80,18 +181,20 @@ pub(super) fn open<T>(b: &[u8], then: impl FnOnce(&Source<'_>) -> Result<T>) -> 
         );
     }
     weights.sort_by(|a, b| a.name.cmp(&b.name));
-    let unpacked = unpack(b, &weights)?;
+    let unpacked = unpack(b, held, &weights, &mut room)?;
 
     let mut parts = Vec::with_capacity(weights.len());
     for (f, data) in weights.iter().zip(&unpacked) {
+        room.read(f.base(), made_of(header(data)))?;
         match parse_safetensors(data) {
-            Ok(s) => parts.push(s),
+            Ok(s) => {
+                room.read(f.base(), s.tensors.iter().map(rewritten).sum())?;
+                parts.push(s);
+            }
             Err(e) => return unsupported(format_args!("{}: {}", f.base(), e.detail())),
         }
     }
     let mut source = merge(parts).or_else(|e| refused(&e))?;
-    let [config, generation_config, preprocessor, tokenizer, tokenizer_config, sentence_transformers] =
-        &found;
     let described = from_hugging_face(
         &mut source,
         &HfFiles {
@@ -147,7 +250,7 @@ fn plain(v: Option<&Value>) -> String {
 }
 
 /// The bytes of a settings file.
-fn settings<'a>(zip: &'a [u8], f: &Entry) -> Result<Cow<'a, [u8]>> {
+fn settings<'a>(zip: &'a [u8], f: &Entry, room: &mut Room) -> Result<Cow<'a, [u8]>> {
     let name = f.base();
     if f.size > MAX_SIDE_FILE {
         let size = f.size >> 20;
@@ -155,20 +258,38 @@ fn settings<'a>(zip: &'a [u8], f: &Entry) -> Result<Cow<'a, [u8]>> {
             "{name} is {size} MB, too large for a settings file"
         ));
     }
-    f.bytes(zip).or_else(|e| match e {
+    if !f.stored() {
+        room.read(name, f.size)?;
+    }
+    let b = f.bytes(zip).or_else(|e| match e {
         Fault::Damaged => unsupported(format_args!("{name} can't be read: zip: checksum error")),
         Fault::Unknown(why) => unsupported(format_args!("{name} can't be read: {why}")),
-    })
+    })?;
+    room.read(name, made_of(&b))?;
+    Ok(b)
 }
 
-/// The bytes of the weights, unpacked where they are compressed.
-fn unpack<'a>(zip: &'a [u8], weights: &[&Entry]) -> Result<Vec<Cow<'a, [u8]>>> {
+/// The bytes of the weights, unpacked where they are compressed. The ZIP
+/// itself takes `held` bytes of memory.
+fn unpack<'a>(
+    zip: &'a [u8],
+    held: u64,
+    weights: &[&Entry],
+    room: &mut Room,
+) -> Result<Vec<Cow<'a, [u8]>>> {
     let packed = weights.iter().filter(|f| !f.stored());
     let size = packed.fold(0u64, |n, f| n.saturating_add(f.size));
     if size > MAX_UNPACKED {
         return unsupported(format_args!(
             "the ZIP holds {} GB of compressed weights; ZIP the folder without compressing it",
             size >> 30
+        ));
+    }
+    if size > 0 && !room.take(size.saturating_add(held)) {
+        return unsupported(format_args!(
+            "unpacking its weights takes {} MB of memory, more than this server has to spare; \
+             ZIP the folder without compressing it and upload that",
+            megabytes(size)
         ));
     }
     let bytes = weights.iter().map(|f| {
@@ -179,4 +300,26 @@ fn unpack<'a>(zip: &'a [u8], weights: &[&Entry]) -> Result<Vec<Cow<'a, [u8]>>> {
         })
     });
     bytes.collect()
+}
+
+/// The JSON at the start of a safetensors file, which says how long it is.
+fn header(weights: &[u8]) -> &[u8] {
+    let whole = || {
+        let (size, rest) = weights.split_first_chunk()?;
+        rest.get(..usize::try_from(u64::from_le_bytes(*size)).ok()?)
+    };
+    whole().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_highest_id_stands_outside_the_texts() {
+        let json = br#"{"a":7,"900":3,"\"901":4,"b\\":12,"c":-13,"d":[14.5,1e3],"e":99999999}"#;
+        assert_eq!(highest_id(json), 12);
+        assert_eq!(highest_id(b"[1, 16777216,16777217 ]"), MAX_ID);
+        assert_eq!(highest_id(b""), 0);
+    }
 }

@@ -507,12 +507,15 @@ pub async fn events(log: &AsyncPgDb, name: &str, limit: u64) -> Result<Vec<Audit
 }
 
 /// What deciding whether to rent a machine asks of a waiting run.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Waiting {
+    pub id: String,
     pub architecture: String,
     pub run_on: String,
-    /// How many workers it asked to be split between.
-    pub workers: i64,
+    /// The model it goes on from, such as the language model it fine-tunes.
+    pub base_model_id: String,
+    /// What its page says of it.
+    pub note: String,
 }
 
 /// The runs that wait to be trained, oldest first.
@@ -525,19 +528,64 @@ pub async fn waiting_runs(db: &AsyncPgDb, limit: u64) -> Result<Vec<Waiting>, Er
         .project_async(
             db,
             (
+                TrainingJob::ID,
                 TrainingJob::ARCHITECTURE,
                 TrainingJob::RUN_ON,
-                TrainingJob::WORKERS,
+                TrainingJob::BASE_MODEL_ID,
+                TrainingJob::NOTE,
             ),
         )
         .await
         .map_err(db_err("queued jobs"))?;
-    let run = |(architecture, run_on, workers)| Waiting {
+    let run = |(id, architecture, run_on, base_model_id, note)| Waiting {
+        id,
         architecture,
         run_on,
-        workers,
+        base_model_id,
+        note,
     };
     Ok(rows.into_iter().map(run).collect())
+}
+
+/// Lets anything take a run that still waits, wherever it was placed, and
+/// has its page say `note`.
+pub async fn place_anywhere(db: &AsyncPgDb, id: &str, note: String) -> Result<(), Error> {
+    let sets = vec![
+        TrainingJob::RUN_ON.set(String::new()),
+        TrainingJob::NOTE.set(note),
+    ];
+    TrainingJob::query()
+        .filter(TrainingJob::ID.eq(id.to_owned()))
+        .filter(TrainingJob::STATUS.eq(QUEUED))
+        .update_async(db, sets)
+        .await
+        .map(drop)
+        .map_err(db_err("place a run anywhere"))
+}
+
+/// The size of the files a run that goes on from model `id` is sent with:
+/// the model's own and, for a fine-tune, that of the language model it was
+/// made from. A model that is gone has none.
+pub async fn base_bytes(db: &AsyncPgDb, id: &str) -> Result<i64, Error> {
+    let mut all = 0i64;
+    let mut next = id.to_owned();
+    // A fine-tune names the language model itself, whatever it went on
+    // from, so there are two files at most.
+    for _ in 0..2 {
+        if next.is_empty() {
+            break;
+        }
+        let found = MlModel::query()
+            .filter(MlModel::ID.eq(next))
+            .limit(1)
+            .project_async(db, (MlModel::SIZE_BYTES, MlModel::BASE_MODEL_ID))
+            .await
+            .map_err(db_err("the size of a model"))?;
+        let (size, base) = found.into_iter().next().unwrap_or_default();
+        all = all.saturating_add(size);
+        next = base;
+    }
+    Ok(all)
 }
 
 /// Sets the worker a model runs on, "" for any; false when the model is

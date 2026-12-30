@@ -13,8 +13,10 @@
 //! - [`font`]: what the bytes of its text say.
 //! - [`page`]: where a page's text stands, and the lines it makes.
 //!
-//! None of it panics, whatever the bytes are, and how much work a file can
-//! ask for is bounded.
+//! None of it panics, whatever the bytes are. How much work a file can ask
+//! for is bounded, to a gigabyte looked at or unpacked, and so is each thing
+//! kept of it, by the limits at the top of these files: together a few
+//! hundred megabytes, for a file made to take all it can.
 
 mod crypt;
 mod file;
@@ -24,7 +26,9 @@ mod object;
 mod page;
 
 pub use file::Broken;
+pub(crate) use file::MOST;
 
+use crate::work::Work;
 use file::File;
 use object::{Dict, Obj};
 use page::Reader;
@@ -33,10 +37,16 @@ use page::Reader;
 const DEPTH: usize = 32;
 const PAGES: usize = 100_000;
 
-/// The text of each page of a PDF, to at most most bytes in all; the last
-/// is cut short when there is more.
+/// The text of each page of a PDF, up to most bytes in all, or a letter and
+/// a line's end more; the last is cut short when there is more.
 pub fn pages(b: &[u8], most: usize) -> Result<Vec<String>, Broken> {
-    let f = File::open(b)?;
+    pages_within(b, most, &Work::new(MOST, &|| false))
+}
+
+/// The same with no more work than is left. What it gives means nothing once
+/// that was given up.
+pub(crate) fn pages_within(b: &[u8], most: usize, work: &Work<'_>) -> Result<Vec<String>, Broken> {
+    let f = File::open(b, work)?;
     let root = f.root();
     let Some(root) = root.dict() else {
         return Err(Broken::Unreadable);
@@ -69,11 +79,11 @@ struct Pages<'a> {
 
 impl Pages<'_> {
     /// Reads the pages below d, which take the resources of those above
-    /// when they have none.
-    fn walk(&mut self, d: &Dict, above: &Obj, depth: usize) {
+    /// when they have none; false when there are to be no more.
+    fn walk(&mut self, d: &Dict, above: &Obj, depth: usize) -> bool {
         self.seen += 1;
         if self.seen > PAGES || self.left == 0 {
-            return;
+            return false;
         }
         let own = match self.file.get(d, "Resources") {
             Obj::Null => above.clone(),
@@ -81,17 +91,21 @@ impl Pages<'_> {
         };
         let kids = self.file.get(d, "Kids");
         if kids == Obj::Null {
-            let text = self.reader.page(d, &own);
+            let text = self.reader.page(d, &own, self.left);
             self.left = self.left.saturating_sub(text.len());
             self.out.push(text);
-            return;
+            return true;
         }
-        if depth < DEPTH {
-            for k in kids.array() {
-                if let Some(k) = self.file.follow(k).dict() {
-                    self.walk(k, &own, depth + 1);
-                }
+        if depth == DEPTH {
+            return true;
+        }
+        for k in kids.array() {
+            let k = self.file.follow(k);
+            let more = k.dict().is_none_or(|k| self.walk(k, &own, depth + 1));
+            if !more || !self.file.work.spend(1) {
+                return false;
             }
         }
+        true
     }
 }

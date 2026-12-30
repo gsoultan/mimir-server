@@ -8,8 +8,10 @@
 //! TLS part way, as mail servers want (STARTTLS).
 
 use std::io;
+use std::task::{Context, Waker};
 use std::time::Duration;
 
+use kinetio::io::PollStream;
 use kinetio::net::TcpStream;
 use kinetio_http_tls::rustls::{self, CertificateError};
 use kinetio_http_tls::{ClientConfig, Connection};
@@ -101,6 +103,17 @@ impl Stream {
         Ok(())
     }
 
+    /// Whether an idle connection can carry another request, found without
+    /// waiting: it can't once the other side has closed it, or said
+    /// something nobody asked for.
+    pub fn is_quiet(&self) -> bool {
+        let mut byte = [0];
+        let mut cx = Context::from_waker(Waker::noop());
+        PollStream::new(Lent(&self.tcp))
+            .poll_read(&mut cx, &mut byte)
+            .is_pending()
+    }
+
     /// Says goodbye, so the other side can tell an end from a break.
     pub async fn close(mut self) {
         if let Some(tls) = self.tls.as_mut() {
@@ -139,6 +152,23 @@ impl Stream {
             *tls.outgoing() = out;
         }
         sent
+    }
+}
+
+/// A socket lent for one look at it.
+struct Lent<'a>(&'a TcpStream);
+
+#[cfg(unix)]
+impl std::os::fd::AsRawFd for Lent<'_> {
+    fn as_raw_fd(&self) -> std::os::fd::RawFd {
+        std::os::fd::AsRawFd::as_raw_fd(self.0)
+    }
+}
+
+#[cfg(windows)]
+impl std::os::windows::io::AsRawSocket for Lent<'_> {
+    fn as_raw_socket(&self) -> std::os::windows::io::RawSocket {
+        std::os::windows::io::AsRawSocket::as_raw_socket(self.0)
     }
 }
 

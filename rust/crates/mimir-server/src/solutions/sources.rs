@@ -26,8 +26,8 @@ use super::service::Solutions;
 use super::shape::COMPANY_DAYS_OFF;
 use super::store::{self, Solution};
 use crate::auth::{failed_precondition, internal, Principal, DATABASE_QUERY};
-use crate::connections::{conns, fetch};
-use crate::csv;
+use crate::connections::conns;
+use crate::connections::fetch::{self, Most, NoCsv};
 use crate::datasets::archs::TABLE;
 use crate::datasets::tidy;
 use crate::files;
@@ -38,8 +38,6 @@ use crate::text::go_quote;
 
 /// Go's `maxCSVBytes` (`training.MaxTableBytes`).
 pub const MAX_CSV_BYTES: usize = 64 << 20;
-/// `training.MaxRows`: the most rows a query gives.
-const MAX_ROWS: usize = 1_000_000;
 const MAX_LISTS: usize = 10;
 /// The longest name of a list.
 const LONGEST_NAME: usize = 60;
@@ -119,12 +117,6 @@ pub async fn list_file(b: Vec<u8>) -> Result<Vec<u8>> {
         })
 }
 
-/// The CSV of a query's rows.
-async fn as_csv(got: fetch::Fetched) -> Vec<u8> {
-    let csv = move || csv::write_all(&got.columns, &got.rows).into_bytes();
-    files::aside(csv).await
-}
-
 /// A list's name in a request, checked against those `seen` before it.
 fn list_name(name: &str, seen: &mut Vec<String>) -> Result<String> {
     let name = name.trim();
@@ -184,16 +176,8 @@ impl Solutions {
         if asked {
             let (conn, connection_id) = self.query_connection(p, &rows).await?;
             let query = rows.query.trim().to_owned();
-            let got = self.sets().fetch(&conn, &query, MAX_ROWS).await?;
-            let rows = as_csv(got).await;
-            if rows.len() > MAX_CSV_BYTES {
-                return Err(invalid(format!(
-                    "The query gives more than {} MB. Pick fewer rows or columns.",
-                    MAX_CSV_BYTES >> 20
-                )));
-            }
             return Ok(Given {
-                rows,
+                rows: self.sets().fetch_csv(&conn, &query, Most::TABLE).await?,
                 from: Origin::Query {
                     conn,
                     connection_id,
@@ -255,17 +239,16 @@ impl Solutions {
     pub(super) async fn stored_rows(&self, sol: &Solution) -> std::result::Result<Vec<u8>, String> {
         let row = &sol.row;
         if !row.driver.is_empty() {
-            let b = self
+            return self
                 .query(&row.driver, &sol.dsn, &row.source_query)
                 .await
-                .map_err(|why| format!("The query didn't give the list: {why}"))?;
-            if b.len() > MAX_CSV_BYTES {
-                return Err(format!(
-                    "The query gives more than {} MB. Pick fewer rows or columns under Change.",
-                    MAX_CSV_BYTES >> 20
-                ));
-            }
-            return Ok(b);
+                .map_err(|why| match why {
+                    NoCsv::TooBig(most) => format!(
+                        "The query gives more than {} MB. Pick fewer rows or columns under Change.",
+                        most >> 20
+                    ),
+                    NoCsv::Failed(why) => format!("The query didn't give the list: {why}"),
+                });
         }
         if row.dataset_id.is_empty() {
             return files::read(store::rows_path(&self.data, &row.id))
@@ -287,8 +270,8 @@ impl Solutions {
         driver: &str,
         dsn: &str,
         query: &str,
-    ) -> std::result::Result<Vec<u8>, String> {
-        fetch::again(self.db.url(), driver, dsn, query).await
+    ) -> std::result::Result<Vec<u8>, NoCsv> {
+        fetch::as_csv(self.db.url(), driver, dsn, query, Most::TABLE).await
     }
 
     /// A request's lists as they are kept, and the files sent for them. A list
@@ -356,8 +339,8 @@ impl Solutions {
     /// A solution of `team`, by its id; none when there isn't one.
     pub(super) async fn other(&self, team: &str, id: &str) -> Result<Option<Solution>> {
         let db = self.db().await?;
-        let sol = store::get(&db, self.secrets.as_ref(), id).await;
-        Ok(sol.ok().flatten().filter(|s| s.team() == team))
+        let sol = store::get(&db, self.secrets.as_ref(), id).await?;
+        Ok(sol.filter(|s| s.team() == team))
     }
 
     /// What a list of the solution `me` holds now, as CSV, or why it can't be
@@ -382,15 +365,20 @@ impl Solutions {
             let c = crate::connections::store::get(&db, secrets, &l.connection_id).await;
             drop(db);
             let c = c
-                .ok()
-                .flatten()
+                .map_err(broken)?
                 .filter(|c| conns::is_database(&c.kind) || c.kind == "webapi")
                 .ok_or_else(gone)?;
             let (driver, dsn) = conns::source(&c.kind, &c.settings, &c.secret);
             return self
                 .query(&driver, &dsn, &l.query)
                 .await
-                .map_err(|why| format!("The query for {name} didn't give a list: {why}"));
+                .map_err(|why| match why {
+                    NoCsv::TooBig(most) => format!(
+                        "The query for {name} gives more than {} MB. Pick fewer rows or columns.",
+                        most >> 20
+                    ),
+                    NoCsv::Failed(why) => format!("The query for {name} didn't give a list: {why}"),
+                });
         }
         if !l.solution_id.is_empty() {
             let sol = self.other(team, &l.solution_id).await.map_err(broken)?;
@@ -401,8 +389,7 @@ impl Solutions {
             let run = store::latest_result(&db, &sol.row.id).await;
             drop(db);
             let run = run
-                .ok()
-                .flatten()
+                .map_err(broken)?
                 .ok_or_else(|| format!("{} has no result yet. Run it first.", sol.row.name))?;
             return files::read(store::result_path(&self.data, &run))
                 .await
@@ -471,17 +458,25 @@ impl Solutions {
             match src.plan(header, steps, 1, &path) {
                 Ok(plan) => return Ok(plan),
                 Err(Stop::Failure(why)) => return Err(why),
-                Err(Stop::Need(want)) => self.load(db, src, want).await,
+                Err(Stop::Need(want)) => {
+                    let read = self.load(db, src, want).await;
+                    read.map_err(|e| e.message)?;
+                }
             }
         }
     }
 
     /// A solution of `src`'s team; none when there isn't one.
-    pub(super) async fn sub(&self, db: &AsyncPgDb, src: &mut Source, id: &str) -> Option<Rc<Sol>> {
+    pub(super) async fn sub(
+        &self,
+        db: &AsyncPgDb,
+        src: &mut Source,
+        id: &str,
+    ) -> Result<Option<Rc<Sol>>> {
         if !src.solutions.contains_key(id) {
-            self.load(db, src, Want::Solution(id.to_owned())).await;
+            self.load(db, src, Want::Solution(id.to_owned())).await?;
         }
-        src.solutions.get(id).cloned().flatten()
+        Ok(src.solutions.get(id).cloned().flatten())
     }
 
     /// Whether `steps` ask solution `id`, directly or deeper down.
@@ -491,25 +486,24 @@ impl Solutions {
         src: &mut Source,
         steps: &Steps,
         id: &str,
-    ) -> bool {
+    ) -> Result<bool> {
         loop {
             match src.asks(steps, id, 1) {
-                Ok(asks) => return asks,
-                Err(Stop::Failure(_)) => return false,
-                Err(Stop::Need(want)) => self.load(db, src, want).await,
+                Ok(asks) => return Ok(asks),
+                Err(Stop::Failure(_)) => return Ok(false),
+                Err(Stop::Need(want)) => self.load(db, src, want).await?,
             }
         }
     }
 
     /// Reads what a plan needs into `src`: only what is its team's.
-    pub(super) async fn load(&self, db: &AsyncPgDb, src: &mut Source, want: Want) {
+    pub(super) async fn load(&self, db: &AsyncPgDb, src: &mut Source, want: Want) -> Result<()> {
         let team = src.team.clone();
         let theirs = |t: &Option<String>| t.as_deref().unwrap_or("") == team;
         match want {
             Want::Solution(id) => {
-                let sol = store::get(db, self.secrets.as_ref(), &id).await;
-                let sol = sol.ok().flatten().filter(|s| s.team() == team);
-                let sol = sol.map(|s| {
+                let sol = store::get(db, self.secrets.as_ref(), &id).await?;
+                let sol = sol.filter(|s| s.team() == team).map(|s| {
                     Rc::new(Sol {
                         steps: Steps::of(s.steps()),
                         id: s.row.id,
@@ -519,17 +513,16 @@ impl Solutions {
                 src.solutions.insert(id, sol);
             }
             Want::Model(id) => {
-                let m = self.shelf.get(db, &id).await.ok().flatten();
+                let m = self.shelf.get(db, &id).await?;
                 src.models.insert(id, m.filter(|m| theirs(&m.row.team_id)));
             }
             Want::Forecast(id) => {
-                let fc = crate::visits::store::forecast(db, &id).await;
-                let fc = fc.ok().flatten().filter(|f| theirs(&f.team_id));
-                src.forecasts.insert(id, fc);
+                let fc = crate::visits::store::forecast(db, &id).await?;
+                src.forecasts.insert(id, fc.filter(|f| theirs(&f.team_id)));
             }
             Want::Ready(id) => {
-                let fc = crate::visits::store::forecast(db, &id).await;
-                let ready = match fc.ok().flatten().filter(|f| theirs(&f.team_id)) {
+                let fc = crate::visits::store::forecast(db, &id).await?;
+                let ready = match fc.filter(|f| theirs(&f.team_id)) {
                     Some(fc) => self.histories.get(&self.visits(), &fc).await,
                     None => Err("It was deleted. Pick another one.".into()),
                 };
@@ -547,6 +540,7 @@ impl Solutions {
                 src.lists.insert(id, lists.map(Arc::new));
             }
         }
+        Ok(())
     }
 }
 

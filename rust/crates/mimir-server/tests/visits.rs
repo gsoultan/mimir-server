@@ -14,6 +14,7 @@ mod common;
 use common::*;
 
 use serde_json::{json, Value};
+use stormbreaker::driver::postgres::AsyncPgDb;
 
 /// A team, its owner and an editor who sees only `models`.
 struct Home {
@@ -310,6 +311,20 @@ fn plans_are_planned_listed_and_shown() {
         body.contains(r#""message":"There is nobody to visit; add a salesperson.""#),
         "{body}"
     );
+    // A larger plan, which isn't made on the core.
+    let stop = |i: i32| {
+        json!({"id": format!("C{i}"), "latitude": -6.1 - f64::from(i % 20) / 500.0,
+            "longitude": 106.8 + f64::from(i / 20) / 500.0, "visitMinutes": 2})
+    };
+    let stops: Vec<serde_json::Value> = (0..200).map(stop).collect();
+    let salesperson = json!({"id": "S1", "startLatitude": -6.12, "startLongitude": 106.82});
+    let large = json!({"days": 2, "stops": stops, "salespeople": [salesperson]}).to_string();
+    let (status, body) = call(a, "VisitService/PlanVisits", &large, &as_(&h.editor));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let b = get(&body);
+    let visits = |r: &serde_json::Value| r["visits"].as_array().unwrap().len();
+    let days: Vec<usize> = b["routes"].as_array().unwrap().iter().map(visits).collect();
+    assert_eq!(days.iter().sum::<usize>(), 200, "{days:?}");
 
     // The owner sees the plans newest first; the editor not the one
     // whose model they may not see.
@@ -1000,4 +1015,87 @@ fn examples_are_made() {
     assert_eq!(b["detailsName"], "example-companies.csv");
     assert_eq!(b["spec"]["logs"][1]["name"], "visits");
     assert_eq!(b["spec"]["question"]["name"], "invoice_next_30d");
+}
+
+#[test]
+fn cancelling_a_repeating_plan_ends_only_that_run() {
+    if url_of_test().is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let h = home(&[]);
+    let day = chrono::Duration::days(1);
+    let making = |name: &str, change: &dyn Fn(&mut tables::VisitPlan)| {
+        let mut p = plan(&h.team.id, name, "2026-03-01T00:00:05Z");
+        p.driver = "postgres".into();
+        p.customers_query = "select * from customers".into();
+        (p.status, p.end_time, p.stage) = (2, None, "Planning the days".into());
+        p.repeat_seconds = day.num_seconds();
+        change(&mut p);
+        p.insert(&h.db).unwrap();
+        p.id
+    };
+    let row = |id: &str| {
+        let found = tables::VisitPlan::find(&h.db, id.to_owned());
+        found.unwrap().unwrap()
+    };
+    let rust = server(url_of_test());
+    // The plan as the call gives it back, and its row.
+    let cancel = |id: &str| {
+        let body = format!(r#"{{"id":"{id}"}}"#);
+        let method = "VisitService/CancelVisitPlan";
+        let (status, body) = call(rust.addr, method, &body, &as_(&h.owner));
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let shown = get(&body)["plan"].clone();
+        assert_eq!(shown["status"], "JOB_STATUS_CANCELLED");
+        let kept = row(id);
+        assert_eq!(kept.stage, "");
+        (shown, kept)
+    };
+
+    // Every day: queueing it for this run took its next one away.
+    let nightly = making("Nightly", &|_| {});
+    let before = Utc::now();
+    let (shown, kept) = cancel(&nightly);
+    let next = kept.next_run.unwrap();
+    // The database keeps milliseconds.
+    assert!(next - day > before - Duration::from_millis(1) && next - day <= Utc::now());
+    assert!(shown["nextRunTime"].is_string(), "{shown}");
+    kinetio::Runtime::new().unwrap().block_on(async {
+        let pg = AsyncPgDb::connect(&url_of_test()).await.unwrap();
+        let soon = next - Duration::from_secs(1);
+        visits::plan_store::queue_due(&pg, soon).await.unwrap();
+        assert_eq!(row(&nightly).status, 5);
+        visits::plan_store::queue_due(&pg, next).await.unwrap();
+        assert_eq!(row(&nightly).status, 1);
+    });
+
+    // On a schedule: the next Monday or Friday at half past six in Jakarta,
+    // which is seven hours ahead all year. Its last time passed as it ran.
+    let weekly = making("Weekly", &|p| {
+        p.schedule = json!({"at_minute": 390, "weekdays": [1, 5]});
+        p.next_run = Some(at("2026-03-01T00:00:00Z"));
+    });
+    let before = Utc::now();
+    let next = cancel(&weekly).1.next_run.unwrap();
+    assert!(next > before && next <= Utc::now() + chrono::Duration::days(7));
+    let there = (next + chrono::Duration::hours(7)).format("%a %H:%M:%S");
+    let there = there.to_string();
+    assert!(
+        ["Mon 06:30:00", "Fri 06:30:00"].contains(&there.as_str()),
+        "{there}"
+    );
+
+    // Made by hand before its time: that time stays. And one that doesn't
+    // repeat has none.
+    let ahead = Some(at("2100-03-01T00:00:00Z"));
+    let early = making("Early", &|p| p.next_run = ahead);
+    assert_eq!(cancel(&early).1.next_run, ahead);
+    let once = making("Once", &|p| p.repeat_seconds = 0);
+    assert_eq!(cancel(&once).1.next_run, None);
+    tables::VisitPlan::query()
+        .filter(tables::VisitPlan::TEAM_ID.eq(Some(h.team.id.clone())))
+        .delete(&h.db)
+        .unwrap();
 }

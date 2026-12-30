@@ -22,7 +22,7 @@ use crate::balance::balance;
 use crate::digits;
 use crate::error::{Error, Result};
 use crate::examples::{split, Answers, Examples, Inputs, Parting, Pool};
-use crate::memory::{fit_memory, keep};
+use crate::memory::{keep, rows_that_fit};
 use crate::settings::{DatasetKind, Settings};
 
 /// Where a job's examples come from: a table, a ZIP, or writing held in
@@ -48,13 +48,23 @@ impl Source {
         hints(&self.columns)
     }
 
-    /// The table the source is.
+    /// The table the source is, all but its rows' numbers: those of a whole
+    /// table may not fit in memory (see [`Table::numbers`]).
     pub fn table(&self) -> Result<Table> {
         self.parse(&self.file)
     }
 
+    /// The same for a table to learn from, whose rows are numbers alone.
+    pub(crate) fn table_of_numbers(&self) -> Result<Table> {
+        let t = self.table()?;
+        if schema::photo_column(&t.columns).is_some() {
+            return Err(Error::table("a table with a photo column needs its photos; upload a ZIP with the table and the photos"));
+        }
+        Ok(t)
+    }
+
     fn parse(&self, b: &[u8]) -> Result<Table> {
-        table::parse_table(b, &self.target, &self.hints(), &self.columns).map_err(Error::Table)
+        table::read_table(b, &self.target, &self.hints(), &self.columns).map_err(Error::Table)
     }
 }
 
@@ -113,16 +123,18 @@ pub fn load(
 }
 
 fn load_table(src: &Source, a: &Architecture, s: &Settings, seed: u64) -> Result<Loaded> {
-    let mut t = src.table()?;
-    if schema::photo_column(&t.columns).is_some() {
-        return Err(Error::table("a table with a photo column needs its photos; upload a ZIP with the table and the photos"));
-    }
-    let left = fit_memory(&mut t, a, s.budget);
-    let inputs = Inputs::Rows {
-        x: std::mem::take(&mut t.x),
-        width: t.features.len(),
+    let mut t = src.table_of_numbers()?;
+    let all = t.rows;
+    let x = match rows_that_fit(&t, a, s.budget) {
+        Some(rows) => {
+            keep(&mut t, &rows);
+            t.numbers(&src.file, rows.into_iter())
+        }
+        None => t.numbers(&src.file, 0..all),
     };
-    let mut l = from_table(t, a, s, seed, inputs)?;
+    let left = all - t.rows;
+    let width = t.features.len();
+    let mut l = from_table(&mut t, a, s, seed, Inputs::Rows { x, width })?;
     l.left = left;
     if s.balance && a.answers != output::NUMBER {
         if let Some(more) = balance(&l.train, &l.columns, &l.spec.std, seed) {
@@ -161,6 +173,7 @@ fn load_photo_table(
         }
     }
     let skipped = t.rows - kept.len();
+    let x = t.numbers(&csv, kept.iter().copied());
     keep(&mut t, &kept);
     t.skipped += skipped;
     if t.rows < MIN_ROWS {
@@ -172,15 +185,17 @@ fn load_photo_table(
     let inputs = Inputs::Photos {
         pixels,
         size: PHOTO_PIXELS,
-        x: std::mem::take(&mut t.x),
+        x,
         width: t.features.len(),
     };
-    from_table(t, a, s, seed, inputs)
+    from_table(&mut t, a, s, seed, inputs)
 }
 
-/// Splits a parsed table for a model of kind a; inputs are its rows.
-fn from_table(
-    t: Table,
+/// Splits a table for a model of kind a, taking its answers; inputs are its
+/// rows. Rows without numbers are examples to pick from by their answers,
+/// before any numbers are made.
+pub(crate) fn from_table(
+    t: &mut Table,
     a: &Architecture,
     s: &Settings,
     seed: u64,
@@ -206,12 +221,12 @@ fn from_table(
             )));
         }
         let (mean, std) = stats(&t.v, 1, t.rows);
-        spec.labels = vec![t.target];
+        spec.labels = vec![t.target.clone()];
         spec.target_mean = mean.first().copied().unwrap_or_default();
         spec.target_std = std.first().copied().unwrap_or(1.0);
-        Answers::Numbers(t.v)
+        Answers::Numbers(std::mem::take(&mut t.v))
     } else {
-        spec.labels = t.classes.ok_or_else(|| {
+        spec.labels = t.classes.take().ok_or_else(|| {
             Error::Table(format!("the {quoted} column has too many different values to pick from; try a number model"))
         })?;
         Answers::Labels(
@@ -226,7 +241,7 @@ fn from_table(
     };
     let (train, test) = split(Pool { inputs, answers }, shape, &how)?;
     let held_out_by = if test.is_some() {
-        t.date_column
+        t.date_column.clone()
     } else {
         String::new()
     };
@@ -234,8 +249,8 @@ fn from_table(
         train,
         test,
         spec,
-        features: t.features,
-        columns: t.columns,
+        features: t.features.clone(),
+        columns: t.columns.clone(),
         skipped: t.skipped,
         held_out_by,
         made: 0,

@@ -15,10 +15,11 @@
 //! (`RssAnon`): mapped model files and the page cache are not in it.
 
 use std::fmt;
-use std::path::Path;
 use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
+
+use mimir_os::memory;
 
 use crate::log;
 
@@ -106,6 +107,13 @@ impl fmt::Debug for Guard {
 }
 
 impl Guard {
+    /// Makes this guard's budget the one of the whole process ([`budget`]).
+    #[must_use]
+    pub fn rules(self) -> Guard {
+        BUDGET.store(self.limit(), Ordering::Relaxed);
+        self
+    }
+
     /// A guard that is off.
     pub fn off() -> Guard {
         Guard::default()
@@ -126,7 +134,7 @@ impl Guard {
             return Guard::off();
         }
         let (limit, from) = match limit {
-            0 => detect(&Places::system()),
+            0 => detect(&Found::here()),
             set => (set, "setting"),
         };
         if limit <= 0 {
@@ -406,71 +414,47 @@ fn kilobytes(text: &str, name: &str) -> Option<i64> {
         .checked_mul(1024)
 }
 
-/// Where the budget is looked for; tests move it.
-struct Places<'a> {
-    cgroup: &'a Path,
-    meminfo: &'a Path,
+/// What a budget is taken from when nobody gives one.
+struct Found {
     gomemlimit: Option<String>,
+    /// What this process's container or service allows, 0 for all.
+    limit: i64,
+    /// The machine's memory, 0 where it can't be read.
+    machine: i64,
 }
 
-impl Places<'_> {
-    fn system() -> Places<'static> {
-        Places {
-            cgroup: Path::new("/sys/fs/cgroup"),
-            meminfo: Path::new("/proc/meminfo"),
+impl Found {
+    fn here() -> Found {
+        Found {
             gomemlimit: std::env::var("GOMEMLIMIT").ok(),
+            limit: memory::limit(),
+            machine: memory::machine(),
         }
     }
-
-    /// The memory limit of this process's cgroup, v2 or v1, or 0.
-    fn container(&self) -> i64 {
-        let machine = self.machine();
-        for file in ["memory.max", "memory/memory.limit_in_bytes"] {
-            let Ok(text) = std::fs::read_to_string(self.cgroup.join(file)) else {
-                continue;
-            };
-            let n = text.trim().parse::<i64>().unwrap_or(0);
-            // v1 says "no limit" with a number near the largest one.
-            if n <= 0 || (machine > 0 && n >= machine) {
-                return 0;
-            }
-            return n;
-        }
-        0
-    }
-
-    /// The machine's memory in bytes, or 0 where it can't be read.
-    fn machine(&self) -> i64 {
-        std::fs::read_to_string(self.meminfo)
-            .ok()
-            .and_then(|s| kilobytes(&s, "MemTotal:"))
-            .unwrap_or(0)
-    }
-
-    fn total(&self) -> i64 {
-        match self.container() {
-            0 => self.machine(),
-            n => n,
-        }
-    }
-}
-
-/// The machine's memory in bytes, or 0 where it can't be read.
-pub fn machine_memory() -> i64 {
-    Places::system().machine()
 }
 
 /// Finds a budget and says where it came from; 0 when there is none.
-fn detect(places: &Places<'_>) -> (i64, &'static str) {
-    if let Some(limit) = places.gomemlimit.as_deref().and_then(go_limit) {
+fn detect(found: &Found) -> (i64, &'static str) {
+    if let Some(limit) = found.gomemlimit.as_deref().and_then(go_limit) {
         return (limit, "$GOMEMLIMIT");
     }
-    match places.container() {
-        0 => match places.machine() {
-            0 => (0, ""),
-            n => (share_of(n, SHARE), "machine memory"),
-        },
-        n => (share_of(n, SHARE), "container limit"),
+    match (found.limit, found.machine) {
+        (0, 0) => (0, ""),
+        (0, n) => (share_of(n, SHARE), "machine memory"),
+        (n, _) => (share_of(n, SHARE), "container limit"),
+    }
+}
+
+/// The budget this process keeps to, 0 until [`Guard::rules`] says one.
+static BUDGET: AtomicI64 = AtomicI64::new(0);
+
+/// The memory this process has for all it does, for those that plan how
+/// much to read and don't watch how much is in use: the budget it keeps
+/// to, else the one there is to be found; 0 without either.
+pub fn budget() -> i64 {
+    match BUDGET.load(Ordering::Relaxed) {
+        0 => detect(&Found::here()).0,
+        set => set,
     }
 }
 
@@ -496,10 +480,11 @@ fn go_limit(v: &str) -> Option<i64> {
 /// (512MiB, 4GB, 6g), a share of the container's or machine's memory
 /// (75%), or "off", which is -1. "" is 0: find it.
 pub fn parse(s: &str) -> Result<i64, String> {
-    parse_in(s, &Places::system())
+    parse_in(s, memory::total)
 }
 
-fn parse_in(s: &str, places: &Places<'_>) -> Result<i64, String> {
+/// `total` is the memory that a share is of.
+fn parse_in(s: &str, total: fn() -> i64) -> Result<i64, String> {
     const UNITS: [(&str, f64); 13] = [
         ("kib", 1024.0),
         ("mib", 1_048_576.0),
@@ -529,7 +514,7 @@ fn parse_in(s: &str, places: &Places<'_>) -> Result<i64, String> {
                 "memory limit {s:?}: want a share between 0% and 100%"
             ));
         }
-        let total = places.total();
+        let total = total();
         if total <= 0 {
             return Err(format!("memory limit {s:?}: this machine's memory can't be read; give it in bytes, such as 4GiB"));
         }
@@ -698,32 +683,29 @@ mod tests {
     /// from the machine's memory, and a share is of whichever it is.
     #[test]
     fn finds_a_budget() {
-        let dir = std::env::temp_dir().join(format!("mimir-memguard-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let meminfo = dir.join("meminfo");
-        std::fs::write(&meminfo, "MemTotal:       16777216 kB\nMemFree: 1 kB\n").unwrap();
-        let mut places = Places {
-            cgroup: &dir,
-            meminfo: &meminfo,
+        let mut found = Found {
             gomemlimit: None,
+            limit: 0,
+            machine: 16 << 30,
         };
         assert_eq!(
-            detect(&places),
+            detect(&found),
             (share_of(16 << 30, SHARE), "machine memory")
         );
-        std::fs::write(dir.join("memory.max"), "max\n").unwrap();
-        assert_eq!(detect(&places).1, "machine memory");
-        std::fs::write(dir.join("memory.max"), "4294967296\n").unwrap();
+        found.limit = 4 << 30;
         assert_eq!(
-            detect(&places),
+            detect(&found),
             (share_of(4 << 30, SHARE), "container limit")
         );
-        assert_eq!(parse_in("50%", &places), Ok(2 << 30));
-        places.gomemlimit = Some("3GiB".into());
-        assert_eq!(detect(&places), (3 << 30, "$GOMEMLIMIT"));
-        places.gomemlimit = Some("off".into());
-        assert_eq!(detect(&places).1, "container limit");
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(parse_in("50%", || 4 << 30), Ok(2 << 30));
+        assert!(parse_in("50%", || 0).is_err());
+        found.gomemlimit = Some("3GiB".into());
+        assert_eq!(detect(&found), (3 << 30, "$GOMEMLIMIT"));
+        found.gomemlimit = Some("off".into());
+        assert_eq!(detect(&found).1, "container limit");
+        found.gomemlimit = None;
+        (found.limit, found.machine) = (0, 0);
+        assert_eq!(detect(&found), (0, ""));
     }
 
     #[test]

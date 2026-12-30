@@ -9,14 +9,17 @@
 
 use std::fmt::Write;
 
-use kinetio_http::client::Client;
 use kinetio_http::Method;
 use serde_json::{json, Value};
 
 use super::config::Config;
 use super::machine::{machine_name, Machine, CONTAINER_IMAGE};
 use super::providers::gpu_name;
-use super::rest::{escape, gone_is_fine, list, text, Refused, Rest};
+use super::rest::{escape, gone_is_fine, list, text, Refused, Rest, Web};
+
+/// Deletes the instance from inside, with the key Vast.ai gave it, which is
+/// for this instance only. Stopping it would leave its disk to pay for.
+pub(super) const LEAVE: &str = r#"if [ -n "$CONTAINER_API_KEY" ]; then curl -fsS -X DELETE -H "Authorization: Bearer $CONTAINER_API_KEY" "https://console.vast.ai/api/v0/instances/$CONTAINER_ID/"; fi"#;
 
 #[derive(Debug)]
 pub(super) struct Vast(Rest);
@@ -42,8 +45,8 @@ fn flags(m: &Machine) -> Result<String, String> {
 }
 
 impl Vast {
-    pub fn new(http: Client) -> Vast {
-        Vast(Rest::new(http, "https://console.vast.ai/api/v0"))
+    pub fn new(web: Web) -> Vast {
+        Vast(Rest::new(web, "https://console.vast.ai/api/v0"))
     }
 
     /// The cheapest offer for the machine.
@@ -85,11 +88,11 @@ impl Vast {
             "disk": 20,
             "env": flags(m)?,
             "runtype": "args",
-            "args": ["sh", "-c", m.container_script()],
+            "args": ["sh", "-c", m.container_script(LEAVE)],
         });
         let token = &config.token_secret;
         let path = format!("/asks/{offer}/");
-        let made = self.0.call(Method::Put, &path, token, Some(&ask)).await?;
+        let made = self.0.make(Method::Put, &path, token, Some(&ask)).await?;
         let id = match made.get("new_contract") {
             Some(Value::String(id)) => id.clone(),
             Some(Value::Number(id)) => id.to_string(),
@@ -145,6 +148,10 @@ impl Vast {
 #[cfg(test)]
 impl Vast {
     pub fn at(base: &str) -> Vast {
-        Vast(Rest::new(Client::new(), base))
+        Vast::over(Web::default(), base)
+    }
+
+    pub fn over(web: Web, base: &str) -> Vast {
+        Vast(Rest::new(web, base))
     }
 }
