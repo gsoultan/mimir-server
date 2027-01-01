@@ -91,6 +91,7 @@ fn model(team: &str, m: &Value) -> tables::MlModel {
         cutoff_percent: 0,
         review_below: 0,
         retrain_on_alert: false,
+        piece: 0,
     }
 }
 

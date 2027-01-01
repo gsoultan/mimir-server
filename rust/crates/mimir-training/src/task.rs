@@ -20,7 +20,7 @@ use crate::group::Group;
 use crate::load::{load, Loaded, Source};
 use crate::report::Report;
 use crate::settings::{DatasetKind, Epoch, Settings};
-use crate::{cells, either, elsewhere, learn, network, study};
+use crate::{cells, closely, either, elsewhere, learn, network, study};
 
 /// The seed the examples are parted and shuffled by, the same for every
 /// run, so two kinds of model are scored on the same rows.
@@ -226,6 +226,9 @@ pub fn fit(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
     }
     if learns_all(t, &l) {
         out = learn_all(t, network, out, follow)?;
+    }
+    if l.piece > 0 && !out.weights.is_empty() {
+        out.weights = closely::noted(&out.weights, l.piece)?;
     }
     Ok(out)
 }

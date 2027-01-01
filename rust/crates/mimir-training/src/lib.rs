@@ -36,6 +36,7 @@ pub mod archive;
 pub mod balance;
 pub mod baseline;
 mod cells;
+pub mod closely;
 pub mod digits;
 mod either;
 mod elsewhere;

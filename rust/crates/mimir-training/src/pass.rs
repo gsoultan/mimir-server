@@ -348,6 +348,7 @@ impl Runner {
             m.labels.clone_from(&made.spec.labels);
             m.features.clone_from(&made.features);
             m.columns.clone_from(&made.columns);
+            m.piece = crate::closely::piece_of(&made.weights);
         }
         m
     }

@@ -66,6 +66,7 @@ pub fn model_of(m: tables::MlModel) -> Model {
         labels: m.labels,
         features: m.features,
         new_version_share: m.new_version_share,
+        piece: usize::try_from(m.piece).unwrap_or(0),
     }
 }
 
@@ -104,6 +105,7 @@ fn taught(m: &Model) -> NewModel {
         worker_id: m.worker_id.clone(),
         base_model_id: m.base_model_id.clone(),
         chat: chat(&m.language),
+        piece: i64::try_from(m.piece).unwrap_or(0),
     }
 }
 

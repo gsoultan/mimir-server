@@ -79,6 +79,8 @@ pub struct NewModel {
     /// The model a fine-tune runs on.
     pub base_model_id: String,
     pub chat: Chat,
+    /// Above 0, the size of the pieces it cuts photos into.
+    pub piece: i64,
 }
 
 impl NewModel {
@@ -126,6 +128,7 @@ impl NewModel {
             cutoff_percent: 0,
             review_below: 0,
             retrain_on_alert: false,
+            piece: self.piece,
         }
     }
 }
@@ -168,6 +171,7 @@ fn first_version(m: &tables::MlModel) -> tables::ModelVersion {
         job_id: m.job_id.clone(),
         accuracy: m.accuracy,
         note: String::new(),
+        piece: m.piece,
     }
 }
 
@@ -313,6 +317,7 @@ where
         M::JOB_ID.set(v.job_id.clone()),
         M::ACCURACY.set(v.accuracy),
         M::COLUMNS.set(v.columns.clone()),
+        M::PIECE.set(v.piece),
         M::VERSION_ID.set(v.id.clone()),
         // A trial compares a version with the one live; a new live one
         // ends it, whether it is the version tried or not.

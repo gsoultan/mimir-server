@@ -188,9 +188,12 @@ fn fits(a: &Architecture, d: &Shape) -> bool {
             a.input == input::IMAGE && !a.fixed() || a.from_folders && a.input == "photos_words"
         }
         SOUNDS => a.input == input::SOUND || a.from_folders && a.input == "recording",
-        // Photos with masks are outlined; photos with boxes, found.
+        // Photos with masks are outlined; photos with boxes, found, or
+        // looked at closely by a picture classifier, whose pieces the boxes
+        // mark.
         BOXES => {
             a.input == input::SCENE && (a.answers == output::OUTLINE) == (d.target == "outline")
+                || a.input == input::IMAGE && !a.fixed() && !a.custom && d.target != "outline"
         }
         PHOTO_TABLE => a.input == input::PHOTO_TABLE,
         MNIST => a.input == input::IMAGE && same_shape(a, d.input_shape),

@@ -274,6 +274,7 @@ fn a_restored_model_answers_with_the_version_its_row_names() {
     let team = tables::Team::query().first(&there).unwrap().unwrap();
     let mut m = model(&team.id, "Switched", "", "first");
     let version = |number: i32, id: &str| tables::ModelVersion {
+        piece: 0,
         id: id.to_owned(),
         create_time: m.create_time,
         model_id: m.id.clone(),

@@ -379,6 +379,22 @@ export function Ask({ model, arch, answer, where, explainable, sample }: { model
               <Text component="p" ff="var(--font-display)" fw={750} fz={table ? 40 : 56} lh={1.05} c="var(--mantine-primary-color-light-color)" className="break-words">{best.label}</Text>
               <Text c="dimmed">{predict.data.values ? (arch?.name === "plan-ahead" ? t("Expected to bring about {n1} in all from here on, the most of any step.", { n1: reward(expected(best.label)) }) : t("Expected to bring about {n1}, the most of any action.", { n1: reward(expected(best.label)) })) : topics ? t("{n} of 100 of the text is about this topic.", { n: Math.round(best.probability * 100) }) : t("{sureness}: {n} out of 100.", { sureness: sureness(best.probability), n: Math.round(best.probability * 100) })}</Text>
             </Group>
+            {preview && (predict.data.boxes?.length ?? 0) > 0 && (
+              <>
+                <div className="relative mt-3 self-start">
+                  <img src={preview} alt={t("The photo you picked")} className="block max-h-96 max-w-full rounded-lg" />
+                  {predict.data.boxes!.map((b, i) => (
+                    <div
+                      key={i}
+                      className="absolute rounded border-2 border-[var(--mantine-color-orange-6)]"
+                      style={{ left: `${b.left * 100}%`, top: `${b.top * 100}%`, width: `${b.width * 100}%`, height: `${b.height * 100}%` }}
+                      title={t("{label}, sure about {n} of 100", { label: b.label, n: Math.round(b.score * 100) })}
+                    />
+                  ))}
+                </div>
+                <Text size="sm" c="dimmed" mt={4}>{predict.data.boxes!.length === 1 ? t("The box is the piece of the photo where it is surest something is there.") : t("The boxes are the {n} pieces of the photo where it is surest something is there.", { n: predict.data.boxes!.length })}</Text>
+              </>
+            )}
             <Stack gap="xs" mt="lg">
               <Text size="sm" fw={600}>{ranked ? t("Top {length}, best first", { length: predict.data.guesses!.length }) : topics ? t("How much of it is about each topic") : t("Top guesses")}</Text>
               {predict.data.guesses!.map((g, i) => (

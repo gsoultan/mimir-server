@@ -116,6 +116,7 @@ impl Parts<'_> {
             held_out_by: String::new(),
             made: 0,
             left: 0,
+            piece: self.l.piece,
         };
         let known = sample(&part.train, SAMPLE);
         let mut learned = 0.0;

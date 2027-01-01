@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Small defects in big photos
+
+Picture classifiers can now **look closely**: each photo is cut into
+pieces at full detail, overlapping by half, instead of the whole photo
+shrunk to 48 by 48 pixels, where a scratch a few pixels wide disappears.
+
+- **Teach it on photos with boxes.** Upload photos and a boxes.csv, as for
+  "Find things", and pick a picture classifier. The pieces with a box
+  learn what the box says; the rest of each photo learns to be "normal".
+  Rows with an empty `what` add photos with nothing wrong. The piece size
+  fits the boxes, or you set it.
+- **Or on folders,** with "Look closely" under the teaching settings, for
+  things that fill much of a photo.
+- **The answer says where.** A photo is as far from normal as its least
+  normal piece, and the answer has boxes around the pieces that show
+  something, drawn on the photo in the Ask panel.
+- A photo's pieces are all learned from or all kept aside for scoring, so
+  the score is of photos the model never saw. Teaching takes up to 64
+  pieces of each photo; answering looks at every piece, which takes longer
+  on big photos.
+- The API: `TrainingSettings.look_closely`, and `PredictResponse.boxes`
+  for such a model.
+
 ### The server is written in Rust
 
 The console, its workers, `mimir-one` and the browser runtime are now one

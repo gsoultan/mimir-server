@@ -211,6 +211,10 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const [holdOut, setHoldOut] = useState<number | string>(20);
   const [balance, setBalance] = useState(false);
   const [learnAll, setLearnAll] = useState(false);
+  // Looking at photos closely, piece by piece, and the size of a piece in
+  // the photo's own pixels: empty fits it to the boxes, or is 96.
+  const [closely, setClosely] = useState(false);
+  const [piece, setPiece] = useState<number | string>("");
   const [runWorkers, setRunWorkers] = useState(0);
   // The saved connection the rows are read through, and its kind.
   const [connId, setConnId] = useState("");
@@ -458,11 +462,16 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const balanceable = dataset?.kind === DatasetKind.TABLE && dataset.labels.length >= 2 && !dataset.numberTarget && chosenArch?.input === "table" && chosenArch.output === "class" && !chosenArch.target;
   // A table model can learn once more from every row once it is scored.
   const learnsAll = dataset?.kind === DatasetKind.TABLE && chosenArch?.input === "table" && (chosenArch.output === "class" || chosenArch.output === "number") && (!expert || Number(holdOut) > 0);
+  // A picture classifier can look at photos closely; photos with boxes
+  // always are, as the boxes mark the pieces.
+  const boxed = dataset?.kind === DatasetKind.BOXES;
+  const closeable = (dataset?.kind === DatasetKind.PHOTOS || boxed) && chosenArch?.input === "image" && chosenArch.output === "class";
+  const lookClosely = !closeable || (!boxed && !closely) ? 0 : Number(piece) || (boxed ? 0 : 96);
   const start = () => dataset && createJob.mutate({
     name, description, architecture: arch, datasetId: dataset.id, repeatSeconds: fromQuery ? BigInt(repeat) : 0n, minNewRows: fromQuery && repeat !== "0" ? BigInt(waitRows) : 0n, workerId: runOn, startFromModelId: earlier.some((m) => m.id === startFrom) ? startFrom : "",
     // Outside the expert settings, zero lets the server pick what suits the examples.
     settings: {
-      epochs: chosenEpochs, batchSize: expert ? Number(batch) : 0, learningRate: expert ? Number(rate) : 0, holdOut: expert ? Number(holdOut) / 100 : 0.2, balance: balanceable && balance, learnAll: learnsAll && learnAll,
+      epochs: chosenEpochs, batchSize: expert ? Number(batch) : 0, learningRate: expert ? Number(rate) : 0, holdOut: expert ? Number(holdOut) / 100 : 0.2, balance: balanceable && balance, learnAll: learnsAll && learnAll, lookClosely,
       layers: chosenArch?.designable ? layersOf(size, shapeSteps, inputs) : [],
       rules: chosenRules,
       also: chosenAlso,
@@ -803,6 +812,31 @@ function Wizard({ data: dataType }: { data: DataType }) {
                   {t("Once it is scored on the rows kept aside, it learns once more from all the rows, those too, so none go unused. The scores stay the ones from before. It takes about twice as long, and isn't done when the run is split between workers.")}
                   {!chosenArch?.learned && <>{" "}{t("When it keeps learning, each pass then starts from scratch, as the version before knows the rows it is scored on.")}</>}
                 </>}
+              />
+            )}
+            {closeable && !boxed && (
+              <Switch
+                mt="lg"
+                checked={closely}
+                onChange={(e) => setClosely(e.currentTarget.checked)}
+                label={t("Look closely")}
+                description={t("For small things in big photos, such as scratches, dents or stains. The model looks at each photo piece by piece at full detail, instead of the whole photo shrunk to 48 by 48 pixels. A photo's answer is then its pieces' answers together. Teaching and answers take longer.")}
+              />
+            )}
+            {closeable && boxed && (
+              <Text mt="lg" size="sm" c="dimmed">{t("The model looks at each photo closely, piece by piece at full detail, and your boxes say which pieces show a thing. The rest of each photo learns to be \"normal\". A photo's answer is its least normal piece, with boxes around the pieces that show something.")}</Text>
+            )}
+            {closeable && (boxed || closely) && (
+              <NumberInput
+                mt="sm"
+                maw={320}
+                label={t("Piece size, in pixels")}
+                description={boxed ? t("Leave it empty to fit the pieces to your boxes: twice the size of a usual box.") : t("About twice the size of the smallest thing to find. Empty is 96.")}
+                min={16}
+                max={4096}
+                allowDecimal={false}
+                value={piece}
+                onChange={setPiece}
               />
             )}
             <UnstyledButton mt="md" onClick={toggle} className="text-sm text-[var(--mantine-color-teal-7)] underline">{expert ? t("Hide expert settings") : t("Expert settings")}</UnstyledButton>

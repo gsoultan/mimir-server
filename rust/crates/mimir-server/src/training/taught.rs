@@ -49,6 +49,7 @@ fn version(
         job_id: new.job_id,
         accuracy: new.accuracy,
         note,
+        piece: new.piece,
     }
 }
 

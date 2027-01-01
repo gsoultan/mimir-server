@@ -428,6 +428,10 @@ pub struct ModelVersion {
     pub accuracy: f64,
     #[storm(default = "''::text")]
     pub note: String,
+    /// Above 0, the size of the pieces its photos are cut into (see
+    /// `mimir_arch::tensors::PIECE`).
+    #[storm(default = "0")]
+    pub piece: i64,
 }
 
 /// The `sessions` table.
@@ -1287,6 +1291,10 @@ pub struct MlModel {
     pub review_below: i32,
     #[storm(default = "false")]
     pub retrain_on_alert: bool,
+    /// Above 0, the size of the pieces its photos are cut into (see
+    /// `mimir_arch::tensors::PIECE`).
+    #[storm(default = "0")]
+    pub piece: i64,
 }
 
 /// The `passages` table.
@@ -1719,6 +1727,8 @@ pub struct TrainingJob {
     pub forecast_id: String,
     #[storm(default = "false")]
     pub learn_all: bool,
+    #[storm(default = "0")]
+    pub look_closely: i64,
 }
 
 /// The `usage` table.

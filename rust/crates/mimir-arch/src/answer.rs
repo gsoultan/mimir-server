@@ -150,6 +150,109 @@ pub fn found(out: &[f32], labels: &[String]) -> Vec<Found> {
     all
 }
 
+/// What the pieces of a photo that show no thing answer, when a model
+/// learned its pieces from boxes (see [`crate::media::pieces`]).
+pub const NORMAL: &str = "normal";
+/// The least chance a piece gives a thing for the piece to be shown.
+pub const PIECE_THRESHOLD: f32 = 0.5;
+/// The most pieces shown.
+pub const MOST_PIECES_SHOWN: usize = 20;
+/// How much a piece may overlap a surer one of the same thing and still be
+/// shown: past it, both show the same thing.
+const PIECES_OVERLAP: f32 = 0.25;
+
+/// What a photo looked at closely says, from the chances each of its pieces
+/// gives each label, and where the pieces are in a photo `size` dots wide
+/// and high.
+///
+/// With a [`NORMAL`] label, a photo is as far from normal as its least
+/// normal piece: normal has the least chance any piece gives it, and the
+/// rest share what is left by the most any piece gives each. The pieces
+/// that show a thing are found too, surest first, one of each place.
+/// Without it, every piece showed what the whole photo does, and the
+/// chances are their average.
+#[allow(clippy::cast_precision_loss)]
+pub fn of_pieces(
+    chances: &[Vec<f32>],
+    places: &[[u32; 4]],
+    (width, height): (usize, usize),
+    labels: &[String],
+) -> (Vec<f32>, Vec<Found>) {
+    let n = labels.len();
+    let Some(normal) = labels.iter().position(|l| l == NORMAL) else {
+        let mut sum = vec![0.0f32; n];
+        for one in chances {
+            for (s, p) in sum.iter_mut().zip(one) {
+                *s += p;
+            }
+        }
+        let count = chances.len().max(1) as f32;
+        return (sum.into_iter().map(|s| s / count).collect(), Vec::new());
+    };
+    let mut most = vec![0.0f32; n];
+    let mut least_normal = 1.0f32;
+    let mut found = Vec::new();
+    let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+    for (one, at) in chances.iter().zip(places) {
+        for (m, p) in most.iter_mut().zip(one) {
+            *m = m.max(*p);
+        }
+        least_normal = least_normal.min(one.get(normal).copied().unwrap_or(1.0));
+        let best = one
+            .iter()
+            .enumerate()
+            .filter(|&(c, _)| c != normal)
+            .max_by(|a, b| a.1.total_cmp(b.1));
+        if let Some((c, &score)) = best.filter(|(_, &p)| p >= PIECE_THRESHOLD) {
+            let [x, y, pw, ph] = at.map(|v| v as f32);
+            found.push(Found {
+                label: labels.get(c).cloned().unwrap_or_default(),
+                score,
+                left: x / w,
+                top: y / h,
+                width: pw / w,
+                height: ph / h,
+            });
+        }
+    }
+    let others: f32 = most
+        .iter()
+        .enumerate()
+        .filter(|&(c, _)| c != normal)
+        .map(|(_, m)| m)
+        .sum();
+    let left = 1.0 - least_normal;
+    let photo = (0..n)
+        .map(|c| match c {
+            _ if c == normal => least_normal,
+            _ if others > 0.0 => left * most.get(c).copied().unwrap_or(0.0) / others,
+            _ => 0.0,
+        })
+        .collect();
+    found.sort_by(|a, b| b.score.total_cmp(&a.score));
+    let mut shown: Vec<Found> = Vec::new();
+    for f in found {
+        let same = |s: &Found| s.label == f.label && overlap(s, &f) > PIECES_OVERLAP;
+        if shown.len() < MOST_PIECES_SHOWN && !shown.iter().any(same) {
+            shown.push(f);
+        }
+    }
+    (photo, shown)
+}
+
+/// How much two places overlap: what they share over what they cover.
+fn overlap(a: &Found, b: &Found) -> f32 {
+    let across = ((a.left + a.width).min(b.left + b.width) - a.left.max(b.left)).max(0.0);
+    let down = ((a.top + a.height).min(b.top + b.height) - a.top.max(b.top)).max(0.0);
+    let shared = across * down;
+    let all = a.width * a.height + b.width * b.height - shared;
+    if all > 0.0 {
+        shared / all
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -222,5 +325,47 @@ mod tests {
         assert_eq!(f.len(), 2);
         assert_eq!((f[0].left, f[0].width), (0.5, 0.5));
         assert!(f[1].left == 0.0 && (f[1].width - 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_photo_is_as_far_from_normal_as_its_least_normal_piece() {
+        let labels = names(&["dent", "normal", "scratch"]);
+        let chances = vec![
+            vec![0.0, 1.0, 0.0],
+            vec![0.1, 0.2, 0.7],
+            vec![0.05, 0.3, 0.65],
+            vec![0.3, 0.6, 0.1],
+        ];
+        let places = [
+            [0, 0, 100, 100],
+            [200, 100, 100, 100],
+            [250, 100, 100, 100],
+            [0, 300, 100, 100],
+        ];
+        let (photo, found) = of_pieces(&chances, &places, (400, 400), &labels);
+        assert!((photo[1] - 0.2).abs() < 1e-6);
+        // What is left is shared by the most each other thing got.
+        assert!((photo[0] - 0.8 * 0.3 / 1.0).abs() < 1e-6);
+        assert!((photo[2] - 0.8 * 0.7 / 1.0).abs() < 1e-6);
+        // The two scratch pieces overlap by half: the surer one is shown.
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].label, "scratch");
+        assert_eq!(
+            (found[0].left, found[0].top, found[0].width),
+            (0.5, 0.25, 0.25)
+        );
+    }
+
+    #[test]
+    fn without_normal_the_pieces_are_averaged() {
+        let labels = names(&["bad", "ok"]);
+        let (photo, found) = of_pieces(
+            &[vec![0.2, 0.8], vec![0.6, 0.4]],
+            &[[0; 4]; 2],
+            (9, 9),
+            &labels,
+        );
+        assert!((photo[0] - 0.4).abs() < 1e-6 && (photo[1] - 0.6).abs() < 1e-6);
+        assert!(found.is_empty());
     }
 }

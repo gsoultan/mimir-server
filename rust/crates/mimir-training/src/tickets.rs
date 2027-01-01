@@ -78,6 +78,19 @@ pub(crate) fn of_files(inputs: &Inputs, s: &Settings, seed: u64) -> Vec<u64> {
     draw(files(inputs), seed)
 }
 
+/// The same for the pieces of photos looked at closely, `counts` of each
+/// photo in turn: every piece draws its photo's ticket, so a photo's pieces
+/// are kept aside together and none of a photo scored on was learned from.
+pub(crate) fn of_pieces(photos: &[u64], counts: &[usize], s: &Settings, seed: u64) -> Vec<u64> {
+    if !say(s, &[]) {
+        return Vec::new();
+    }
+    let drawn = draw(photos.to_vec(), seed);
+    let each = drawn.iter().zip(counts);
+    each.flat_map(|(&t, &n)| std::iter::repeat_n(t, n))
+        .collect()
+}
+
 /// Whether tickets say what a run with settings s keeps aside. They don't when
 /// it keeps nothing aside or, of rows with dates, the latest.
 fn say(s: &Settings, when: &[i64]) -> bool {
