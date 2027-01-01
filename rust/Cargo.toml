@@ -52,7 +52,7 @@ mimir-training = { path = "crates/mimir-training" }
 mimir-teach = { path = "crates/mimir-teach" }
 # The machine learning (github.com/gsoultan/ferrostat) and the reader and
 # writer of .mim model files it is built on, at the revision it pins.
-ferrostat = { git = "https://github.com/gsoultan/ferrostat", rev = "59ef760" }
+ferrostat = { git = "https://github.com/gsoultan/ferrostat", rev = "6a77cd0f35d92205db071c94032f901ae20d2ed2" }
 mim = { git = "https://github.com/gsoultan/mimir-model", rev = "cd6ce982bf247a7908655b3f866304393728c862" }
 
 [workspace.lints.rust]
