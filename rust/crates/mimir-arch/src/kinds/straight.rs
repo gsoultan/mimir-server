@@ -7,10 +7,12 @@
 //! Straight lines, support vector machines, nearest neighbours and naive
 //! Bayes.
 
+use ferrostat::linalg::Matrix;
 use ferrostat::ml::{
     FittedLinearRegression, FittedLogisticRegression, Gamma, GaussianNb, Kernel, KnnClassifier,
-    KnnRegressor, LinearRegression, LogisticRegression, Svc, Svr, Weights,
+    KnnRegressor, LinearRegression, LogisticRegression, Solver, Svc, Svr, Weights,
 };
+use ferrostat::StatError;
 
 use super::auto::blended;
 use super::fitted::{keep, scaled, table, Scaler, Seen};
@@ -21,6 +23,11 @@ use crate::tensors::Tensors;
 
 /// How much a straight line's slopes are held down.
 const L2: f64 = 1e-4;
+/// The most numbers that ferrostat finds all at once. It walks to more of them.
+const AT_ONCE: usize = 1000;
+/// How near to the best lines it walks at first, and for how many steps.
+const NEAR: f64 = 1e-5;
+const STEPS: usize = 3000;
 /// The most rows a support vector machine learns from: a larger table is
 /// sampled down to it, as its fit grows with the square of the rows.
 const SVM_ROWS: usize = 10_000;
@@ -69,14 +76,39 @@ pub(super) fn straight(d: &Data, task: Task, _: &Inputs<'_>, w: &dyn Watch) -> R
         Task::Regression => keep(&LinearRegression::new().l2(L2).fit(&x, &d.values())?),
         Task::Classification(k) => {
             let seen = Seen::of(d, k);
-            seen.note(keep(
-                &LogisticRegression::new().l2(L2).fit(&x, &seen.labels)?,
-            )?)
+            seen.note(keep(&lines(&x, &seen.labels, w)?)?)
         }
     }?;
     go_on(w)?;
     w.progress(1, 1);
     unscale(made, &s)
+}
+
+/// The lines that tell rows with these labels apart best.
+///
+/// There is one for each label, or for two labels one. Close to the best ones a
+/// step makes them better by less than their numbers show: ferrostat would walk
+/// on for ever there, and then give up. So it stops a little before, and where
+/// columns say nearly the same as each other, a little before that.
+fn lines(x: &Matrix, labels: &[usize], w: &dyn Watch) -> Result<FittedLogisticRegression> {
+    let of = LogisticRegression::new().l2(L2);
+    let different = labels.iter().max().map_or(0, |most| most + 1);
+    let lines = if different > 2 { different } else { 1 };
+    if lines.saturating_mul(x.cols() + 1) <= AT_ONCE {
+        match of.fit(x, labels) {
+            Err(StatError::NoConvergence { .. }) => {}
+            done => return Ok(done?),
+        }
+    }
+    let of = of.solver(Solver::ProximalGradient).max_iter(STEPS);
+    let mut near = NEAR;
+    loop {
+        go_on(w)?;
+        match of.tol(near).fit(x, labels) {
+            Err(StatError::NoConvergence { .. }) if near < 0.1 => near *= 10.0,
+            done => return Ok(done?),
+        }
+    }
 }
 
 /// The mean of straight lines learned from separate shares of the rows.

@@ -15,10 +15,55 @@
 mod common;
 
 use common::{all, Fixture};
+use image::codecs::png::PngEncoder;
+use image::{ExtendedColorType, ImageEncoder, Rgb, RgbImage};
 use mimir_arch::ask::{encode, Files};
 use mimir_arch::kinds::auto::softmax;
-use mimir_arch::registry::output;
+use mimir_arch::media::{decode, PHOTO_SIZE, SCENE_SIZE};
+use mimir_arch::registry::{self, output};
 use mimir_arch::{open, Learner};
+
+/// The photo of a question as the Go server showed it to f's model: every dot the
+/// mean of at most 8 by 8 of those it stands for, each dimmed by how see-through it
+/// is. Photos are shrunk with more care now, so a large one looks a little
+/// different. A file that can't be read stays as it is.
+fn shown_by_go(f: &Fixture, photo: &[u8]) -> Vec<u8> {
+    let whole = f.arch.input == registry::input::SCENE;
+    let size = if whole { SCENE_SIZE } else { PHOTO_SIZE };
+    let Ok(img) = decode(photo) else {
+        return photo.to_vec();
+    };
+    let img = img.to_rgba8();
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let (wide, high) = if whole { (w, h) } else { (w.min(h), w.min(h)) };
+    let (left, top) = ((w - wide) / 2, (h - high) / 2);
+    // Where the dots of the photo lie that one of those shown stands for, and how
+    // many are skipped between two that are looked at.
+    let part = |i: u32, first: usize, all: usize| {
+        let (from, to) = (i as usize * all / size, (i as usize + 1) * all / size);
+        let to = to.max(from + 1);
+        (first + from..first + to).step_by(((to - from) / 8).max(1))
+    };
+    let shown = RgbImage::from_fn(size as u32, size as u32, |x, y| {
+        let (mut sum, mut n) = ([0u64; 3], 0);
+        for y in part(y, top, high) {
+            for x in part(x, left, wide) {
+                let [r, g, b, opaque] = img.get_pixel(x as u32, y as u32).0;
+                for (sum, v) in sum.iter_mut().zip([r, g, b]) {
+                    *sum += u64::from(v) * 0x101 * u64::from(opaque) / 0xff;
+                }
+                n += 1;
+            }
+        }
+        Rgb(sum.map(|sum| ((sum / n) >> 8) as u8))
+    });
+    let mut png = Vec::new();
+    let size = (shown.width(), shown.height());
+    PngEncoder::new(&mut png)
+        .write_image(&shown, size.0, size.1, ExtendedColorType::Rgb8)
+        .unwrap();
+    png
+}
 
 /// How far f's model answers from the Go server, at most; an error when a
 /// question can't be asked.
@@ -26,10 +71,11 @@ fn furthest(f: &Fixture) -> Result<f32, String> {
     let model = open(&f.arch, &f.spec, &f.model).map_err(|e| e.to_string())?;
     let mut most = 0f32;
     for (i, q) in f.asked.iter().enumerate() {
+        let shown = shown_by_go(f, &q.file);
         let (photo, sound) = if f.kind_of_file_is_sound() {
             (&[][..], &q.file[..])
         } else {
-            (&q.file[..], &[][..])
+            (&shown[..], &[][..])
         };
         let files = Files { photo, sound };
         let x = encode(&f.arch, &f.columns, &f.features, &q.fields, files);

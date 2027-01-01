@@ -523,6 +523,13 @@ pub fn job_proto(j: &tables::TrainingJob, dataset_name: &str) -> pb::Job {
     }
 }
 
+/// Gives a run what its report says: how the model did and, also of a kind that
+/// isn't scored, how many rows it had no memory for.
+pub fn tell_report(j: &mut pb::Job, report: &Value) {
+    j.report = report_proto(report);
+    j.left_rows = i64_of(report, "left");
+}
+
 /// From the report a run keeps (Go's `reportOf`: none without a kind).
 pub fn report_proto(r: &Value) -> Option<pb::RunReport> {
     let kind = str_of(r, "kind");

@@ -43,7 +43,7 @@ impl Reads {
     /// How many numbers that is: the values, their mean, how many there
     /// are, the place in the season as a sine and a cosine, and the days
     /// off.
-    fn width(&self) -> usize {
+    pub fn width(&self) -> usize {
         let season = if self.season > 0 { 2 } else { 0 };
         self.lags + 2 + season + if self.inputs { INPUTS } else { 0 }
     }

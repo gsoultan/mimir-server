@@ -16,10 +16,12 @@ use super::auto::best;
 use super::cells::table_error;
 use super::decide::MOST_ACTIONS;
 use super::fitted::table;
-use super::rows::{answer, aside, cell, Described, Trees};
+use super::rows::{answer, answered, aside, cell, shares, Described, Trees};
 use super::trees::{Settings, OURS};
 use crate::error::Result;
-use crate::learner::{Cells, Data, How, Learned, Learner, Stage, Task, Watch};
+use crate::learner::{
+    ByCells, Cells, Data, How, Inputs, Learned, Learner, Makes, Stage, Task, Watch,
+};
 
 /// The most rounds of self-training.
 const ROUNDS: usize = 5;
@@ -29,8 +31,8 @@ const SURE: f32 = 0.9;
 const EACH_ANSWER: usize = 5;
 /// The fewest answered rows kept aside that a score means something on.
 const FEWEST_SCORED: usize = 10;
-/// The most trees.
-const TREES: usize = 300;
+/// The most rounds of trees.
+pub const TREES: usize = 300;
 
 /// A table where some rows have an answer.
 struct Few<'a> {
@@ -42,6 +44,8 @@ struct Few<'a> {
     labels: usize,
     /// The rows without an answer.
     open: Vec<usize>,
+    /// How many bytes a model may take; 0 for no bound.
+    room: usize,
     watch: &'a dyn Watch,
 }
 
@@ -59,7 +63,12 @@ impl Few<'_> {
             ..OURS
         };
         let task = Task::Classification(self.labels);
-        Trees::beside(data, None, task, &self.d.columns, w, settings)
+        let of = Inputs {
+            columns: &self.d.columns,
+            room: self.room,
+            ..Inputs::default()
+        };
+        Trees::beside(data, None, task, &of, w, settings)
     }
 
     /// The rows among pool that m is surest of, and what it says of them:
@@ -189,15 +198,8 @@ fn chance(scores: &[f32], l: usize) -> f32 {
     1.0 / scores.iter().map(|s| (s - at).exp()).sum::<f32>()
 }
 
-/// Learns to pick a category from a table where only some rows have an
-/// answer, by self-training: boosted trees learn from the answered rows,
-/// label the unanswered rows they are surest of, and learn again with
-/// them, for a few rounds. Rows it kept aside, which always have a real
-/// answer, decide how many rounds help; when none do, it keeps what it
-/// learned from the answered rows alone.
-fn few_answers(c: &Cells, w: &dyn Watch) -> Result<Learned> {
-    let ans = answer(c)?;
-    let said: Vec<&str> = c.rows.iter().map(|r| cell(r, ans)).collect();
+/// The answers that enough rows say to be learned.
+fn learnable<'a>(said: &[&'a str]) -> Vec<&'a str> {
     let mut count: HashMap<&str, usize> = HashMap::new();
     for v in said.iter().filter(|v| !v.is_empty()) {
         *count.entry(v).or_default() += 1;
@@ -208,6 +210,35 @@ fn few_answers(c: &Cells, w: &dyn Watch) -> Result<Learned> {
         .map(|(v, _)| v)
         .collect();
     labels.sort_unstable();
+    labels
+}
+
+/// What [`few_answers`] makes of a table, and a score of each answer for each
+/// row.
+fn makes(c: &Cells) -> Makes {
+    let made = answered(c, |_| true);
+    let labels = c
+        .find(&c.target)
+        .map_or(0, |j| learnable(&c.column(j)).len());
+    if labels > MOST_ACTIONS {
+        return Makes::default();
+    }
+    Makes {
+        beside: made.rows * labels,
+        ..made
+    }
+}
+
+/// Learns to pick a category from a table where only some rows have an
+/// answer, by self-training: boosted trees learn from the answered rows,
+/// label the unanswered rows they are surest of, and learn again with
+/// them, for a few rounds. Rows it kept aside, which always have a real
+/// answer, decide how many rounds help; when none do, it keeps what it
+/// learned from the answered rows alone.
+fn few_answers(c: &Cells, w: &dyn Watch) -> Result<Learned> {
+    let ans = answer(c)?;
+    let said: Vec<&str> = c.rows.iter().map(|r| cell(r, ans)).collect();
+    let labels = learnable(&said);
     let target = go_quote(&c.target);
     if labels.len() < 2 {
         return table_error(format!("the {target} column needs at least 2 answers that each show up in {EACH_ANSWER} rows or more; leave the cell empty in rows that have no answer yet"));
@@ -232,6 +263,8 @@ fn few_answers(c: &Cells, w: &dyn Watch) -> Result<Learned> {
         // Rows whose answer is too rare to learn are left out.
         said: said.iter().map(|v| labels.binary_search(v).ok()).collect(),
         labels: labels.len(),
+        // One is held while the next is made of what it said.
+        room: c.room / 2,
         watch: w,
     };
     let answered: Vec<usize> = (0..said.len())
@@ -250,7 +283,11 @@ fn few_answers(c: &Cells, w: &dyn Watch) -> Result<Learned> {
 }
 
 pub static FEW_ANSWERS: Learner = Learner {
-    how: How::Cells(few_answers),
+    how: How::Cells(ByCells {
+        learn: few_answers,
+        makes,
+        keeps: shares,
+    }),
     build: table,
     merge: None,
     holds_back: false,

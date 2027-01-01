@@ -133,6 +133,7 @@ pub(crate) fn learn(
             Together::Shared => sums.as_ref().map(|s| s as &dyn ferrostat::ml::Group),
             _ => None,
         },
+        room: room_for_model(t, l, spec.labels.len(), group.map_or(1, |g| g.size())),
     };
     let start = Instant::now();
     let shown: &dyn Follow = if lead { follow } else { &Nobody };
@@ -241,6 +242,12 @@ pub(crate) fn learn(
         report,
         ..part_done
     })
+}
+
+/// How many bytes a model of this many answers may take beside the rows. Each
+/// member of a group learns from its share of those.
+fn room_for_model(t: &Task<'_>, l: &Loaded, answers: usize, members: usize) -> usize {
+    l.plan(t.arch, answers, members).room(t.settings.budget)
 }
 
 /// Says how far a fit is to those who are shown it, and stops it for whom

@@ -21,7 +21,9 @@ use serde::{Deserialize, Serialize};
 use super::cells::table_error;
 use super::fitted::{keep, table, Scaler};
 use crate::error::{Error, Result};
-use crate::learner::{go_on, matrix, tended, Cells, How, Learned, Learner, Watch};
+use crate::learner::{
+    go_on, matrix, tended, ByCells, Cells, How, Keeps, Learned, Learner, Makes, Watch,
+};
 use crate::module::{questions, Module};
 use crate::picture::{Fit, Grouped};
 use crate::tensors::Tensors;
@@ -415,7 +417,7 @@ fn how_unusual() -> Vec<String> {
 /// how unusual a row is, from 0 to 1.
 fn odd_one(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     go_on(w)?;
-    let (cols, x) = c.encode(&c.all());
+    let (cols, mut x) = c.encode(&c.all());
     let width: usize = cols.iter().map(Column::width).sum();
     if width == 0 {
         return table_error("no column holds numbers, categories or text to compare");
@@ -424,20 +426,17 @@ fn odd_one(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     // A cell left empty counts as an ordinary one, as the forest compares
     // numbers only.
     let s = Scaler::fit(&x, width);
-    let filled: Vec<f32> = x
-        .iter()
-        .enumerate()
-        .map(|(i, &v)| {
+    for row in x.chunks_exact_mut(width) {
+        for (v, mean) in row.iter_mut().zip(&s.mean) {
             if v.is_nan() {
-                s.mean.get(i % width).copied().unwrap_or_default()
-            } else {
-                v
+                *v = *mean;
             }
-        })
-        .collect();
-    let x = matrix(&filled, width)?;
+        }
+    }
+    let rows = matrix(&x, width)?;
+    drop(x);
     let forest = IsolationForest::new(ISOLATION_TREES);
-    let m = tended(w, || Ok(forest.fit(&x, &mut rng)?))?;
+    let m = tended(w, || Ok(forest.fit(&rows, &mut rng)?))?;
     w.progress(1, 1);
     Ok(Learned {
         model: keep(&m)?,
@@ -548,29 +547,25 @@ impl Module for Local {
 /// outlier factor.
 fn odd_local(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     go_on(w)?;
-    let (cols, mut x) = c.encode(&c.all());
-    let width: usize = cols.iter().map(Column::width).sum();
+    let read = c.read(&c.all());
+    let width = read.width();
     if width == 0 {
         return table_error("no column holds numbers, categories or text to compare");
     }
-    let mut n = x.len() / width;
+    let mut n = c.rows.len();
     if n < 25 {
         return table_error(format!(
             "spotting the odd one by its neighbors needs at least 25 rows; there are {n}"
         ));
     }
+    let mut rows = c.rows.clone();
     if n > LOCAL_ROWS {
         // Every so many rows, evenly over the table.
-        x = (0..LOCAL_ROWS)
-            .filter_map(|i| {
-                let r = i * n / LOCAL_ROWS;
-                x.get(r * width..(r + 1) * width)
-            })
-            .flatten()
-            .copied()
-            .collect();
+        let some: Vec<usize> = (0..LOCAL_ROWS).map(|i| i * n / LOCAL_ROWS).collect();
+        rows = rows.only(&some);
         n = LOCAL_ROWS;
     }
+    let (x, cols) = (read.numbers(&rows), read.columns);
     let s = Scaler::fit(&x, width);
     let shape = LocalShape {
         features: width,
@@ -650,22 +645,49 @@ fn open_local(shape: &str, t: &Tensors) -> Result<Arc<dyn Module>> {
     }))
 }
 
+/// What every row becomes, read by every column.
+fn all_rows(c: &Cells) -> Makes {
+    Makes {
+        rows: c.rows.len(),
+        width: c.read(&c.all()).width(),
+        ..Makes::default()
+    }
+}
+
 pub static GROUPS: Learner = Learner {
-    how: How::Cells(groups),
+    how: How::Cells(ByCells {
+        learn: groups,
+        makes: all_rows,
+        keeps: |_| Keeps::Any,
+    }),
     build: table,
     merge: None,
     holds_back: false,
 };
 
 pub static ODD_ONE: Learner = Learner {
-    how: How::Cells(odd_one),
+    how: How::Cells(ByCells {
+        learn: odd_one,
+        makes: all_rows,
+        keeps: |_| Keeps::Any,
+    }),
     build: table,
     merge: None,
     holds_back: false,
 };
 
 pub static ODD_LOCAL: Learner = Learner {
-    how: How::Cells(odd_local),
+    how: How::Cells(ByCells {
+        learn: odd_local,
+        makes: |c| {
+            let made = all_rows(c);
+            Makes {
+                rows: made.rows.min(LOCAL_ROWS),
+                ..made
+            }
+        },
+        keeps: |_| Keeps::Any,
+    }),
     build: open_local,
     merge: None,
     holds_back: false,

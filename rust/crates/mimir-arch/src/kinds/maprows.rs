@@ -23,7 +23,7 @@ use super::cells::{index, numbers, table_error};
 use super::fitted::Scaler;
 use super::recommend::cell;
 use crate::error::{Error, Result};
-use crate::learner::{go_on, Cells, How, Learned, Learner, Watch};
+use crate::learner::{go_on, ByCells, Cells, How, Keeps, Learned, Learner, Makes, Watch};
 use crate::module::{questions, Module};
 use crate::tensors::Tensors;
 
@@ -231,6 +231,21 @@ fn telling(c: &Cells) -> Vec<usize> {
     (0..c.header.len()).filter(|j| !names(j)).collect()
 }
 
+/// What [`map_rows`] makes of a table, beside how every two of a row's
+/// numbers vary together.
+fn makes(c: &Cells) -> Makes {
+    let width = c.read(&telling(c)).width();
+    if width > MOST_NUMBERS {
+        return Makes::default();
+    }
+    Makes {
+        rows: c.rows.len(),
+        width,
+        beside: width * width,
+        ..Makes::default()
+    }
+}
+
 /// Draws a table's rows on a map.
 fn map_rows(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     let (columns, x) = c.encode(&telling(c));
@@ -328,7 +343,11 @@ fn report(
 }
 
 pub static MAP_ROWS: Learner = Learner {
-    how: How::Cells(map_rows),
+    how: How::Cells(ByCells {
+        learn: map_rows,
+        makes,
+        keeps: |_| Keeps::Any,
+    }),
     build: open,
     merge: None,
     holds_back: false,
@@ -373,7 +392,7 @@ mod tests {
     fn says_what_a_table_lacks() {
         let c = Cells {
             header: vec!["spend".into()],
-            rows: (0..20).map(|i| vec![i.to_string()]).collect(),
+            rows: (0..20).map(|i| [i.to_string()]).collect(),
             ..Cells::default()
         };
         assert_eq!(

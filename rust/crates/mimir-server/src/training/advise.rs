@@ -7,9 +7,8 @@
 //! Which kind of model suits a table: over the rules and the test in
 //! [`mimir_training`].
 
-use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
 use kakarot::{Ctx, Result};
 use mimir_api::mimir::v1 as pb;
@@ -20,6 +19,7 @@ use mimir_training::{Follow, Source};
 
 use super::calls::Training;
 use super::datasets::{dataset_of, source};
+use super::memo::{Memo, RowsOf};
 use super::threads;
 use crate::auth::internal;
 use crate::datasets::archs::TABLE;
@@ -27,9 +27,6 @@ use crate::datasets::service::learners;
 use crate::datasets::store as datasets;
 use crate::files;
 use crate::models::service::{caller, invalid};
-
-/// How many quick tests are kept; past it the oldest go first.
-const MOST_TESTS: usize = 200;
 
 /// The table kinds by the size of the model they make and how fast it
 /// answers, smallest first.
@@ -39,64 +36,12 @@ const SMALL_FIRST: [&str; 6] = ["linear", "bayes", "svm", "boost", "forest", "kn
 /// size, and a number's R² to count as close.
 const NEAR: f64 = 0.02;
 
-/// What a quick test was of: a dataset whose rows change gets a new one.
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct Tested {
-    dataset: String,
-    number: bool,
-    rows: i64,
-    /// When the rows were read again last.
-    read: Option<i64>,
-}
-
-impl Tested {
-    fn of(d: &tables::Dataset, number: bool) -> Tested {
-        let read = d.refresh_time.and_then(|t| t.timestamp_nanos_opt());
-        Tested {
-            dataset: d.id.clone(),
-            number,
-            rows: d.rows,
-            read,
-        }
-    }
-}
-
-/// Each dataset's quick test, so going back and forth while teaching
-/// doesn't run it again.
-#[derive(Default)]
-pub struct Tests(Mutex<Found>);
-
-#[derive(Default)]
-struct Found {
-    results: HashMap<Tested, Arc<QuickResult>>,
-    order: VecDeque<Tested>,
-}
-
-impl Tests {
-    fn found(&self) -> MutexGuard<'_, Found> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn get(&self, of: &Tested) -> Option<Arc<QuickResult>> {
-        self.found().results.get(of).cloned()
-    }
-
-    fn keep(&self, of: Tested, r: Arc<QuickResult>) {
-        let mut found = self.found();
-        if found.results.insert(of.clone(), r).is_none() {
-            found.order.push_back(of);
-        }
-        while found.order.len() > MOST_TESTS {
-            if let Some(oldest) = found.order.pop_front() {
-                found.results.remove(&oldest);
-            }
-        }
-    }
-}
+/// Each dataset's quick test, by its rows and whether their answer is a number.
+pub type Tests = Memo<(RowsOf, bool), Arc<QuickResult>>;
 
 /// Work that is stopped when whoever waits for it goes away.
 #[derive(Clone, Default)]
-struct Wanted(Arc<AtomicBool>);
+pub(super) struct Wanted(Arc<AtomicBool>);
 
 impl Follow for Wanted {
     fn stopped(&self) -> bool {
@@ -105,7 +50,7 @@ impl Follow for Wanted {
 }
 
 /// Says so when it is dropped.
-struct Leaves(Wanted);
+pub(super) struct Leaves(pub Wanted);
 
 impl Drop for Leaves {
     fn drop(&mut self) {
@@ -129,7 +74,7 @@ impl Training {
     }
 
     /// Does `work` on a table's rows, off the cores.
-    async fn with_rows<T: Send + 'static>(
+    pub(super) async fn with_rows<T: Send + 'static>(
         &self,
         d: &tables::Dataset,
         work: impl FnOnce(&Source) -> mimir_training::Result<T> + Send + 'static,
@@ -156,7 +101,7 @@ impl Training {
             .await?;
         let goal = Goal::of(&req.goal).unwrap_or_default();
         let mut kinds = recommend(&profile, goal);
-        let test = self.tests().get(&Tested::of(&d, number));
+        let test = self.tests().get(&(RowsOf::now(&d), number));
         if let Some(test) = &test {
             kinds = settle(kinds, test, goal);
         }
@@ -189,7 +134,7 @@ impl Training {
         req: pb::QuickTestRequest,
     ) -> Result<pb::QuickTestResponse> {
         let (d, number) = (self.table(&ctx, &req.dataset_id).await?, req.number);
-        let of = Tested::of(&d, number);
+        let of = (RowsOf::now(&d), number);
         let answer = |r: &QuickResult| pb::QuickTestResponse {
             test: Some(test_proto(r)),
         };
@@ -393,21 +338,5 @@ mod tests {
         let mut failed = tried(&[("forest", 0.0)], false);
         failed.tries[0].failed = true;
         assert_eq!(first(Goal::Explain, &failed), ("boost", ""));
-    }
-
-    #[test]
-    fn the_oldest_tests_go_first() {
-        let tests = Tests::default();
-        let of = |n: usize| Tested {
-            dataset: n.to_string(),
-            number: false,
-            rows: 1,
-            read: None,
-        };
-        for n in 0..=MOST_TESTS {
-            tests.keep(of(n), Arc::default());
-        }
-        assert!(tests.get(&of(0)).is_none());
-        assert!(tests.get(&of(1)).is_some() && tests.get(&of(MOST_TESTS)).is_some());
     }
 }

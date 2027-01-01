@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use common::{one, Fixture};
 use mimir_arch::kinds::learner;
-use mimir_arch::learner::{How, Learned};
+use mimir_arch::learner::{ByCells, How, Learned};
 use mimir_arch::{Cells, Module, Tensors, Unwatched};
 
 /// A kind taught again from its fixture's table.
@@ -36,7 +36,7 @@ fn teach(name: &str) -> Option<Taught> {
         ..go.cells()
     };
     let l = learner(name).expect("a learner");
-    let How::Cells(fit) = l.how else {
+    let How::Cells(ByCells { learn: fit, .. }) = l.how else {
         panic!("{name} doesn't read cells")
     };
     let learned = fit(&cells, &Unwatched).unwrap();

@@ -19,7 +19,7 @@ use super::cells::{index, pick, table_error};
 use super::recommend::{cell, no_column, places, repeating, TOP, WHO_WORDS};
 use super::steps::row_of;
 use crate::error::{Error, Result};
-use crate::learner::{go_on, Cells, How, Learned, Learner, Watch};
+use crate::learner::{go_on, ByCells, Cells, How, Keeps, Learned, Learner, Makes, Watch};
 use crate::module::{questions, Module};
 use crate::tensors::Tensors;
 
@@ -126,6 +126,12 @@ fn orders(c: &Cells, order: usize, item: usize, items: &[String]) -> Vec<Vec<u32
     out
 }
 
+/// How many of n orders have to hold two items for the pair to say something:
+/// 3, and 1 in 500, as a share of them.
+fn often(n: usize) -> f64 {
+    (3.0 / n as f64).max(0.002)
+}
+
 /// Works out, row by row, each item's score for every other: the lift of
 /// the rule "orders with this hold that" when enough orders hold both, and
 /// a last row of the share of orders holding each.
@@ -150,9 +156,8 @@ fn score<B: AsRef<[u32]> + Sync>(orders: &[B], items: usize) -> Result<Together>
         *share = n as f32 / orders.len() as f32;
     }
     if orders.len() >= 3 {
-        // A pair in at least 3 orders, and 1 in 500, says something.
         let found = Apriori::new()
-            .min_support((3.0 / orders.len() as f64).max(0.002))
+            .min_support(often(orders.len()))
             .min_confidence(0.0)
             .max_len(2)
             .fit(orders)?;
@@ -200,18 +205,49 @@ fn hit_rate(orders: &[Vec<u32>], items: usize) -> Result<f64> {
     Ok(held.iter().filter(listed).count() as f64 / held.len() as f64)
 }
 
+/// The column that says which order each item belongs to, or failing that the
+/// customer, whose purchases then make one basket.
+fn order_column(c: &Cells, item: usize) -> Option<usize> {
+    let others: Vec<usize> = (0..c.header.len()).filter(|&j| j != item).collect();
+    pick(&c.header, &others, ORDER_WORDS)
+        .or_else(|| pick(&c.header, &others, WHO_WORDS))
+        .or_else(|| repeating(c, &others))
+}
+
+/// What [`together`] makes of a table: a score for every two items, beside
+/// what it notes of each pair that enough orders hold, of which there can be
+/// no more than so many times as many as all orders hold pairs.
+fn makes(c: &Cells) -> Makes {
+    let at = c.find(&c.target);
+    let Some((item, order)) = at.and_then(|item| Some((item, order_column(c, item)?))) else {
+        return Makes::default();
+    };
+    let mut items = index(&c.column(item));
+    items.truncate(MOST_ITEMS);
+    let orders = orders(c, order, item, &items);
+    let pairs = |n: usize| n * n.saturating_sub(1) / 2;
+    let held: usize = orders.iter().map(|o| pairs(o.len().min(items.len()))).sum();
+    let enough = often(orders.len()) * orders.len() as f64;
+    Makes {
+        rows: items.len() + 1,
+        width: items.len(),
+        beside: pairs(items.len()).min((held as f64 / enough) as usize),
+        ..Makes::default()
+    }
+}
+
+/// Whole orders, as part of one says less of what goes together.
+fn keeps(c: &Cells) -> Keeps {
+    let order = c.find(&c.target).and_then(|item| order_column(c, item));
+    order.map_or(Keeps::Any, Keeps::Whole)
+}
+
 /// Learns which items are bought in the same orders.
 fn together(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     let Some(item) = c.find(&c.target) else {
         return no_column(&c.target);
     };
-    let others: Vec<usize> = (0..c.header.len()).filter(|&j| j != item).collect();
-    // The order each item belongs to, or failing that the customer, whose
-    // purchases then make one basket.
-    let order = pick(&c.header, &others, ORDER_WORDS)
-        .or_else(|| pick(&c.header, &others, WHO_WORDS))
-        .or_else(|| repeating(c, &others));
-    let Some(order) = order else {
+    let Some(order) = order_column(c, item) else {
         return table_error(
             "no column says which order each item was in; name one order_id, invoice or customer",
         );
@@ -252,7 +288,11 @@ fn together(c: &Cells, w: &dyn Watch) -> Result<Learned> {
 }
 
 pub static TOGETHER: Learner = Learner {
-    how: How::Cells(together),
+    how: How::Cells(ByCells {
+        learn: together,
+        makes,
+        keeps,
+    }),
     build: open,
     merge: None,
     holds_back: false,
@@ -267,10 +307,7 @@ mod tests {
     fn table(rows: &[(&str, &str)]) -> Cells {
         Cells {
             header: vec!["invoice".into(), "item".into()],
-            rows: rows
-                .iter()
-                .map(|(o, i)| vec![(*o).to_owned(), (*i).to_owned()])
-                .collect(),
+            rows: rows.iter().map(|(o, i)| [*o, *i]).collect(),
             target: "item".into(),
             ..Cells::default()
         }

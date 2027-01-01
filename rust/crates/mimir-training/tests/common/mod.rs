@@ -17,6 +17,7 @@ use mimir_training::{
     fit, DatasetKind, Epoch, Error, Follow, Group, Nobody, Outcome, Result, Settings, Source, Task,
 };
 
+pub mod example;
 mod room;
 #[allow(unused_imports)] // not every test has a group
 pub use room::together;

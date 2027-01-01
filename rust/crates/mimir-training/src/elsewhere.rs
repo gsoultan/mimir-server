@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use mimir_arch::media::SCENE_SIZE;
 use mimir_arch::registry::output;
-use mimir_arch::{Cells, Spec, Watch};
+use mimir_arch::{Spec, Watch};
 use mimir_data::schema::is_sound_name;
 use mimir_runtime::LanguageModel;
 use mimir_teach::writing::{Message, Writing};
@@ -202,7 +202,7 @@ pub(crate) fn file(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
         )));
     }
     let cells = read_cells(t.source)?;
-    whole(&Within::new(t, follow, cells_bytes(&cells)), |watch| {
+    whole(&Within::new(t, follow, cells.rows.bytes()), |watch| {
         search::teach(&cells, t.arch.name == RERANKER, watch).map_err(|e| match e {
             // The person who uploaded the table is told what went wrong,
             // whatever it was.
@@ -299,14 +299,6 @@ impl Watch for Within<'_> {
     fn room(&self) -> Option<usize> {
         self.follow.room()
     }
-}
-
-/// About the bytes the cells of a table hold.
-fn cells_bytes(cells: &Cells) -> usize {
-    let cell = |c: &String| c.capacity() + std::mem::size_of::<String>();
-    let row =
-        |r: &Vec<String>| r.iter().map(cell).sum::<usize>() + std::mem::size_of::<Vec<String>>();
-    cells.rows.iter().map(row).sum()
 }
 
 fn one_epoch(start: Instant, accuracy: f64) -> Vec<Epoch> {
@@ -423,12 +415,5 @@ mod tests {
         let small = task(base as i64 + 1000);
         let left = Within::new(&small, &Quiet, 500).budget();
         assert_eq!(left, Some((base + 1000) / 2 - 1000 - 500));
-
-        let cells = Cells {
-            rows: vec![vec!["ab".into(), String::new()]],
-            ..Cells::default()
-        };
-        let one = std::mem::size_of::<String>();
-        assert!(cells_bytes(&cells) >= 2 + 2 * one);
     }
 }

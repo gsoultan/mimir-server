@@ -80,7 +80,7 @@ fn comments() -> Option<Cells> {
     kinds.insert("topic".into(), "category".into());
     Some(Cells {
         header,
-        rows,
+        rows: rows.into_iter().collect(),
         target: "topic".into(),
         kinds,
         ..Cells::default()

@@ -20,12 +20,13 @@ use base64::Engine as _;
 use common::line::Line;
 use common::*;
 use mimir_data::gorand::{Pcg, Rand};
+use mimir_server::memguard::Guard;
 use mimir_server::templates::jpeg::{self, Rgba};
 use mimir_server::templates::zip::Writer;
 use mimir_server::training::calls::Training;
 use mimir_server::training::models::StoredModels;
 use mimir_server::training::side::Side;
-use mimir_server::training::{rows, Teaching, LEAVE};
+use mimir_server::training::{rows, Options, Teacher, Teaching, LEAVE};
 use mimir_training::jobs::{self, Job, JobStatus};
 use mimir_training::Models as _;
 use serde_json::{json, Value};
@@ -42,6 +43,8 @@ struct School {
     cookie: String,
     team: String,
     addr: SocketAddr,
+    /// The memory it teaches within; as much as it likes when none is said.
+    memory: Guard,
     /// What runs, in the order it stops: the calls, then the queue.
     open: Option<(Running, Teaching)>,
     /// What they share.
@@ -68,6 +71,7 @@ impl School {
             cookie,
             team,
             addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+            memory: Guard::off(),
             open: None,
             shared: None,
         };
@@ -76,7 +80,13 @@ impl School {
     }
 
     fn start(&mut self) {
-        let shared = alone(self.url.clone(), &self.data);
+        let mut shared = alone(self.url.clone(), &self.data);
+        shared.teacher = Teacher::new(Options {
+            standalone: true,
+            train_here: true,
+            at_once: 0,
+            memory: self.memory.clone(),
+        });
         let teaching = shared.teacher.start(&shared).unwrap();
         self.shared = Some(shared.clone());
         let calls = serve(shared);
@@ -237,7 +247,8 @@ fn a_table_model_is_taught_and_kept() {
     assert_eq!(guess["estimates"][0]["where"], "here", "{guess}");
     assert_eq!(guess["estimates"][0]["runs"], 1, "{guess}");
     assert_eq!(guess["rows"], "300");
-    assert!(guess["memory"]["need"].is_string(), "{guess}");
+    // Nothing limits its memory here, so there is nothing to say of it.
+    assert!(guess["memory"].is_null(), "{guess}");
 }
 
 /// How long a run takes is guessed from the latest ten of its type. The
@@ -288,6 +299,86 @@ fn a_guess_reads_the_passes_of_the_latest_runs() {
     assert!(of_usual.is_err(), "it knows them all");
     assert_eq!(guess(4), took("18"));
     assert_eq!(guess(0), took("41"), "of nine passes");
+}
+
+/// People who got an offer or didn't, and the few of them who bought.
+fn visits(rows: usize) -> String {
+    let mut r = Rand::new(Pcg::new(11, 7));
+    let mut csv = String::from("city,page,age,got_offer,bought\n");
+    for _ in 0..rows {
+        let (city, page, age) = (r.int_n(40), r.int_n(40), 18 + r.int_n(60));
+        let offer = r.int_n(2) == 1;
+        let bought = r.int_n(100) < 5 + city / 4 + usize::from(offer) * 6;
+        let said = |yes: bool| if yes { "yes" } else { "no" };
+        let (offer, bought) = (said(offer), said(bought));
+        writeln!(csv, "c{city},p{page},{age},{offer},{bought}").unwrap();
+    }
+    csv
+}
+
+/// A number the API gives as text, and leaves out when it is 0.
+fn large(v: &Value) -> i64 {
+    v.as_str().map_or(0, |n| n.parse().unwrap())
+}
+
+/// On a server with little memory, what is said of a run before it is made is
+/// what it then does: how many rows it learns from, and how many it makes up.
+#[test]
+fn a_run_leaves_out_as_many_rows_as_was_said() {
+    let _one = serial();
+    let Some(mut school) = School::new("Small") else {
+        return;
+    };
+    school.stop();
+    school.memory = Guard::new(400 << 20, "tests");
+    school.start();
+    let rows = 20_000;
+    let visits = school.table("Visits", &visits(rows), "bought");
+    let said = |kind: &str, set: &Value| {
+        let mut ask = set.clone();
+        (ask["architecture"], ask["datasetId"]) = (json!(kind), json!(visits));
+        let mut told = school.call("TrainingService/EstimateJob", &ask).unwrap();
+        told["memory"].take()
+    };
+
+    let plain = json!({});
+    let boost = said("table-boost", &plain);
+    let more = said("table-boost", &json!({"balance": true}));
+    // Made-up rows take some of the room of the real ones.
+    assert!(
+        large(&more["keep"]) < large(&boost["keep"]),
+        "{boost} {more}"
+    );
+    assert!((large(&boost["wanted"]), large(&boost["made"])) == (0, 0));
+    assert!(large(&more["made"]) < large(&more["wanted"]), "{more}");
+    // Kinds that take less learn from them all.
+    let others = boost["fitAll"].as_array().unwrap();
+    assert!(!others.is_empty(), "{boost}");
+    for other in others {
+        let told = said(other.as_str().unwrap(), &plain);
+        assert_eq!(large(&told["keep"]), 0, "{told}");
+        assert!(large(&told["need"]) < large(&told["have"]), "{told}");
+    }
+
+    for (kind, set) in [
+        ("table-boost", json!({"balance": true, "holdOut": 0.25})),
+        ("who-to-target", plain),
+    ] {
+        let told = said(kind, &set);
+        assert_eq!(told["picked"], "answers", "{kind}: {told}");
+        let left = rows as i64 - large(&told["keep"]);
+        assert!((1000..rows as i64 - 1999).contains(&left), "{kind}: {told}");
+        let j = school.finished(&school.queue(&visits, kind, set).unwrap());
+        // Each answer's share of the rows is a whole number.
+        let did = large(&j["leftRows"]);
+        assert!((left - did).abs() <= 2, "{kind}: {told} {did}");
+        let made = large(&j["report"]["made"]);
+        let may = large(&told["made"]);
+        assert!(
+            made <= may && may - made <= may / 10,
+            "{kind}: {told} {made}"
+        );
+    }
 }
 
 /// What homes of a size sell for.

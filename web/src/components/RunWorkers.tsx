@@ -8,6 +8,7 @@ import type { Worker } from "../api/gen/mimir/v1/worker_pb";
 import { TrainingService } from "../api/gen/mimir/v1/training_pb";
 import { settings } from "../api/queries";
 import { roughly } from "../lib/estimate";
+import type { Ahead } from "./RunEstimate";
 import { saved, WorkerAdvice } from "./SplitAdvice";
 import { t } from "../i18n";
 
@@ -18,14 +19,13 @@ export const MostRunWorkers = 16;
 // RunWorkers chooses how many workers one run is split between: the
 // server's setting, one, or any number up to 16. It says how many that
 // can take the run are connected now, and warns when the table is small
-// enough that splitting may cost a little accuracy. With datasetId, it
-// also says how much time splitting saves, guessed from earlier runs.
-export function RunWorkers({ arch, rows, workers, value, onChange, datasetId, epochs }: {
-  arch: Architecture; rows: number; workers: Worker[]; value: number; onChange: (n: number) => void;
-  datasetId?: string; epochs?: number;
+// enough that splitting may cost a little accuracy. With run, it also says
+// how much time splitting that one saves, guessed from earlier runs.
+export function RunWorkers({ arch, rows, workers, value, onChange, run }: {
+  arch: Architecture; rows: number; workers: Worker[]; value: number; onChange: (n: number) => void; run?: Ahead;
 }) {
   const { data } = useQuery({ ...settings, retry: false });
-  const { data: guess } = useRpc(TrainingService.method.estimateJob, { architecture: arch.name, datasetId: datasetId ?? "", epochs: epochs ?? 0 }, { enabled: !!datasetId, retry: false });
+  const { data: guess } = useRpc(TrainingService.method.estimateJob, run ?? {}, { enabled: !!run, retry: false });
   const usual = Math.max(1, data?.training?.groupWorkers ?? 1);
   const able = workers.filter((w) => w.online && w.trains && w.architectures.includes(arch.name)).length;
   const choices = [

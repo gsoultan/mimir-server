@@ -219,6 +219,10 @@ There is no Go left.
   are refused, large uploads take turns, and a document, training run, scoring,
   visit plan or run of a solution that the server goes down with again and
   again is left alone, instead of taking it down at every start.
+- **Large tables on small servers.** A run of any model type learns from as many
+  rows as fit the server's memory, where a large table could take it down
+  before. The last step of teaching says how many rows that is and which types
+  would learn from all of them, and the run says how many it left out.
 - **Files from Excel.** "CSV UTF-8" files and tables with semicolons are read
   everywhere a table is taken, also in ZIPs of photos. A fix to a column works
   when its name in the file has a space beside it. Workers of 0.7.1 and before

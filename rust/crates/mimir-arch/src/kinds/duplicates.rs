@@ -16,8 +16,9 @@ use serde::{Deserialize, Serialize};
 use super::cells::{distinct, numbers, table_error};
 use super::rows::{cell, named};
 use crate::error::{Error, Result};
-use crate::learner::{go_on, Cells, How, Learned, Learner, Watch};
+use crate::learner::{go_on, ByCells, Cells, How, Keeps, Learned, Learner, Makes, Watch};
 use crate::module::{questions, Module};
+use crate::sheet::Row;
 use crate::tensors::Tensors;
 
 /// The answer when no account looks the same.
@@ -251,13 +252,13 @@ impl Columns {
     }
 
     /// The accounts of c: the rows with an id not seen before and a name.
-    fn accounts<'a>(&self, c: &'a Cells) -> Vec<&'a Vec<String>> {
+    fn accounts<'a>(&self, c: &'a Cells) -> Vec<Row<'a>> {
         let mut seen = HashSet::new();
         c.rows
             .iter()
             .filter(|r| {
-                let id = cell(r, self.id);
-                !id.is_empty() && !cell(r, self.name).is_empty() && seen.insert(id)
+                let id = cell(*r, self.id);
+                !id.is_empty() && !cell(*r, self.name).is_empty() && seen.insert(id)
             })
             .take(MOST_ACCOUNTS)
             .collect()
@@ -321,7 +322,7 @@ fn find_duplicates(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     for (k, &j) in texts.clone().enumerate() {
         go_on(w)?;
         let mut bags = Vec::with_capacity(rows.len() * TEXT_DIMS);
-        rows.iter().for_each(|r| bag(&mut bags, cell(r, j)));
+        rows.iter().for_each(|r| bag(&mut bags, cell(*r, j)));
         let mut weight = rarity(&bags);
         if k == 0 {
             for form in legal.as_chunks::<TEXT_DIMS>().0 {
@@ -341,11 +342,11 @@ fn find_duplicates(c: &Cells, w: &dyn Watch) -> Result<Learned> {
 
     let ids: Vec<String> = rows
         .iter()
-        .map(|r| cell(r, columns.id).to_owned())
+        .map(|r| cell(*r, columns.id).to_owned())
         .collect();
     let mut used = HashSet::with_capacity(rows.len());
     let mut labels = Vec::with_capacity(rows.len() + 1);
-    for (id, r) in ids.iter().zip(&rows) {
+    for (id, &r) in ids.iter().zip(&rows) {
         let mut label = format!("{id} {}", cell(r, columns.name));
         while !used.insert(label.clone()) {
             label.push('\'');
@@ -370,6 +371,18 @@ fn find_duplicates(c: &Cells, w: &dyn Watch) -> Result<Learned> {
         labels,
         ..Learned::default()
     })
+}
+
+/// What [`find_duplicates`] makes of a table.
+fn makes(c: &Cells) -> Makes {
+    Columns::find(c).map_or_else(
+        |_| Makes::default(),
+        |at| Makes {
+            rows: at.accounts(c).len(),
+            width: (1 + at.details.len()) * TEXT_DIMS,
+            ..Makes::default()
+        },
+    )
 }
 
 fn open(shape: &str, t: &Tensors) -> Result<Arc<dyn Module>> {
@@ -399,7 +412,12 @@ fn open(shape: &str, t: &Tensors) -> Result<Arc<dyn Module>> {
 }
 
 pub static FIND_DUPLICATES: Learner = Learner {
-    how: How::Cells(find_duplicates),
+    how: How::Cells(ByCells {
+        learn: find_duplicates,
+        makes,
+        // As it keeps the first of too many accounts.
+        keeps: |_| Keeps::First,
+    }),
     build: open,
     merge: None,
     holds_back: false,

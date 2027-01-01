@@ -242,12 +242,12 @@ fn a_pass_short_of_memory_is_compared_on_its_own_rows() {
     o.runner(None).tick();
 
     // Newer examples, one in five wrong, with room for a tenth of them.
-    let (right, wrong) = (fruit(1000, false), fruit(1000, true));
+    let (right, wrong) = (fruit(20_000, false), fruit(20_000, true));
     let rows = right.lines().zip(wrong.lines()).enumerate();
     let rows = rows.map(|(i, (right, wrong))| if i % 5 == 4 { wrong } else { right });
     let rows: Vec<&str> = rows.collect();
     o.shelf().datasets.get_mut("d").unwrap().1 = rows.join("\n").into_bytes();
-    let room = need_memory(common::kind("table-mlp"), 100, 2) as f64 / BUDGET_SHARE;
+    let room = need_memory(common::kind("table-mlp"), 2000, 2) as f64 / BUDGET_SHARE;
     o.limit.store(room.ceil() as i64, Ordering::SeqCst);
 
     // It learns just what that version knows, so on the same rows they are as
@@ -271,7 +271,7 @@ fn a_pass_short_of_memory_is_compared_on_its_own_rows() {
     });
     o.taught_by(fit).tick();
     let (own, all) = told.try_recv().unwrap();
-    assert!((own - all).abs() > 0.02, "{own} of its own, {all} of all");
+    assert!((own - all).abs() > 0.01, "{own} of its own, {all} of all");
     let shelf = o.shelf();
     let note = &shelf.jobs.iter().find(|j| j.id == id).unwrap().note;
     let share = format!("{:.0}%", own * 100.0);

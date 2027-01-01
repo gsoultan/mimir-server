@@ -14,7 +14,7 @@ mod common;
 
 use mimir_arch::kinds::learner;
 use mimir_arch::learner::{DayOff, How};
-use mimir_arch::{Cells, Module, Tensors, Unwatched};
+use mimir_arch::{Cells, Keeps, Module, Tensors, Unwatched};
 use mimir_data::gorand::{Pcg, Rand};
 
 /// The kinds, with the columns each needs, the answer first.
@@ -127,7 +127,7 @@ fn table(needs: &[&str], r: &mut Rand) -> Cells {
         };
         (0..cells)
             .map(|j| cell(ways.get(j).copied().unwrap_or(7), i, odd, r))
-            .collect()
+            .collect::<Vec<_>>()
     };
     let off = |r: &mut Rand| DayOff {
         first: 20_400 + r.int_n(400) as i64,
@@ -175,14 +175,23 @@ fn any_table() {
     let mut r = Rand::new(Pcg::new(71, 72));
     for (name, needs) in KINDS {
         let l = learner(name).unwrap();
-        let How::Cells(fit) = l.how else { panic!() };
+        let How::Cells(by) = l.how else { panic!() };
         let mut taught = 0;
         for _ in 0..60 {
             let c = table(needs, &mut r);
-            let Ok(got) = fit(&c, &Unwatched) else {
+            let made = (by.makes)(&c);
+            if let Keeps::Latest(of) = (by.keeps)(&c) {
+                assert_eq!(of.len(), c.rows.len(), "{name}");
+            }
+            let Ok(got) = (by.learn)(&c, &Unwatched) else {
                 continue;
             };
             taught += 1;
+            let some = made.rows * made.width + made.beside;
+            assert!(
+                some > 0,
+                "{name} says it makes nothing of a table it learns"
+            );
             let t = Tensors::read(&got.model.write().unwrap()).unwrap();
             let m = (l.build)(t.shape().unwrap(), &t).unwrap();
             assert!(got.accuracy.is_finite() && got.mae.is_finite(), "{name}");

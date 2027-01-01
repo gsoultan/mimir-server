@@ -13,6 +13,7 @@ use ferrostat::StatError;
 use mimir_arch::{Architecture, Learner, Made, Tensors};
 
 use crate::error::{Error, Result};
+use crate::memory::Fit;
 
 /// The workers one run is split between, as one of them sees it.
 ///
@@ -229,6 +230,26 @@ fn read_part(b: &[u8]) -> Result<(u64, Tensors)> {
         String::from_utf8_lossy(shape).into_owned(),
     );
     Ok((u64::from_le_bytes(*rows), t))
+}
+
+/// What all of a group learn from, when this is what fits this member: as much
+/// as fits every one of them. Members that read other rows than each other would
+/// not take as many steps, and one could learn from what another scores on.
+pub(crate) fn agreed(group: &dyn Group, fits: Fit) -> Result<Fit> {
+    let mut mine = Vec::new();
+    for n in [fits.rows, fits.made] {
+        mine.extend((n as u64).to_le_bytes());
+    }
+    let all = gather(group, &mine)?;
+    let least = |place: usize| {
+        let of = all.iter().filter_map(|b| b.as_chunks::<8>().0.get(place));
+        let least = of.map(|n| u64::from_le_bytes(*n)).min();
+        least.and_then(|n| usize::try_from(n).ok()).unwrap_or(0)
+    };
+    Ok(Fit {
+        rows: least(0),
+        made: least(1),
+    })
 }
 
 /// How many 16-bit words a blob's length is sent as.

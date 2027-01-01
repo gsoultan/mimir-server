@@ -441,10 +441,6 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const chosenArch = archs.architectures.find((a) => a.name === arch);
   // A network that starts from a ready-made one forgets it in big steps.
   const rate = typedRate ?? (chosenArch?.startsFrom ? 0.0003 : dataset?.kind === DatasetKind.MNIST ? 0.001 : 0.005);
-  // How many rows the run learns from: fewer than the table's when they
-  // don't all fit this server's memory.
-  const plan = useRPC(TrainingService.method.estimateJob, { architecture: arch, datasetId: dataset?.id ?? "", epochs: 0 }, { enabled: !!arch && !!dataset?.id, retry: false });
-  const keep = plan.data?.memory?.keep ?? 0n;
   const earlier = models.models.filter((m) => m.architecture === arch);
   const picked = !!dataset && !!ownKind(dataset);
   const busy = createDataset.isPending || checkDataset.isPending;
@@ -490,6 +486,18 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const togetherColumns = chosenArch?.keepsTogether && dataset && (!expert || Number(holdOut) > 0)
     ? dataset.columns.filter((c) => c.name !== dataset.target && c.kind !== "photo").map((c) => c.name)
     : [];
+  // The run as it is set up so far, to ask beforehand how long it takes and
+  // how much memory.
+  const ahead = {
+    architecture: arch, datasetId: dataset?.id ?? "",
+    balance: balanceable && balance, learnAll: learnsAll && learnAll, also: chosenAlso,
+    holdOut: expert ? Number(holdOut) / 100 : 0.2,
+  };
+  const passes = chosenArch?.learned ? 0 : Math.max(0, Math.round(Number(chosenEpochs) || 0));
+  // How many rows it learns from: fewer than the table's when they don't
+  // all fit this server's memory, however many passes it makes.
+  const plan = useRPC(TrainingService.method.estimateJob, { ...ahead, epochs: 0 }, { enabled: !!arch && !!dataset?.id, retry: false });
+  const keep = plan.data?.memory?.keep ?? 0n;
   const start = () => dataset && createJob.mutate({
     name, description, architecture: arch, datasetId: dataset.id, repeatSeconds: fromQuery ? BigInt(repeat) : 0n, minNewRows: fromQuery && repeat !== "0" ? BigInt(waitRows) : 0n, workerId: runOn, startFromModelId: earlier.some((m) => m.id === startFrom) ? startFrom : "",
     // Outside the expert settings, zero lets the server pick what suits the examples.
@@ -902,7 +910,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
               {chosenArch?.splits && workers.length > 0 && !runOn && (
                 <div className="mt-4 max-w-xl">
                   <RunWorkers arch={chosenArch} rows={Number(keep > 0n ? keep : dataset?.rows ?? 0n)} workers={workers} value={runWorkers} onChange={setRunWorkers}
-                    datasetId={dataset?.id} epochs={chosenArch?.learned ? 0 : Math.max(0, Math.round(Number(chosenEpochs) || 0))} />
+                    run={dataset && { ...ahead, epochs: passes }} />
                 </div>
               )}
             </Collapse>
@@ -942,7 +950,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
                 )}
               </Stack>
             )}
-            {dataset && arch && <RunEstimate architecture={arch} datasetId={dataset.id} epochs={chosenArch?.learned ? 0 : Math.max(0, Math.round(Number(chosenEpochs) || 0))}
+            {dataset && arch && <RunEstimate run={{ ...ahead, epochs: passes }}
               titleOf={(n) => archs.architectures.find((a) => a.name === n)?.title ?? n}
               onPick={(n) => { setArch(n); setTouched(true); }} />}
             <Text size="sm" c="dimmed" mt="md">

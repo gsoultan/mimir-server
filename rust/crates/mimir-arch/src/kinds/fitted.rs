@@ -22,9 +22,14 @@ use crate::tensors::{Tensors, SHAPE};
 /// model.
 const OWN: &str = "ferrostat.shape";
 
+/// What the names of trees' weights begin with that only the program in
+/// ferrostat's file reads, which goes through many trees at once. It isn't kept:
+/// a model is opened from the others here, which say the same in less.
+const WALK: &str = "Walk.";
+
 /// The weights of a fitted model, its shape noted.
 pub fn keep(m: &impl Export) -> Result<Made> {
-    let mut t = Tensors::read(&m.to_mim()?)?;
+    let mut t = Tensors::read_those(&m.to_mim()?, |name| !name.starts_with(WALK))?;
     if let Some(shape) = t.notes.remove(OWN) {
         t.notes.insert(SHAPE.to_owned(), shape);
     }

@@ -65,7 +65,7 @@ impl Fixture {
         let of = |c: &Column| (c.name.clone(), c.kind.clone());
         Cells {
             header,
-            rows,
+            rows: rows.into_iter().collect(),
             target: self.target.clone(),
             kinds: self.known.iter().map(of).collect(),
             ..Cells::default()

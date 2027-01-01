@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use super::cells::table_error;
 use crate::error::{Error, Result};
-use crate::learner::{go_on, Cells, How, Learned, Learner, Watch};
+use crate::learner::{go_on, ByCells, Cells, How, Keeps, Learned, Learner, Makes, Watch};
 use crate::module::{questions, Module};
 use crate::tensors::Tensors;
 
@@ -131,7 +131,7 @@ fn text_column(c: &Cells) -> Option<(usize, Column)> {
     let mut best = None;
     let mut most = 0;
     for (j, name) in c.header.iter().enumerate() {
-        let cells = || c.rows.iter().map(|r| r.get(j).map_or("", String::as_str));
+        let cells = || c.rows.iter().map(|r| r.get(j).unwrap_or_default());
         let mut d = Detector::new(std::slice::from_ref(name), &c.kinds);
         cells().for_each(|v| d.add(0, v));
         let found = d.columns(|add| cells().for_each(|v| add(0, v)));
@@ -468,27 +468,45 @@ impl Texts {
     }
 }
 
+/// What column j says in each row where it says a few words.
+fn texts(c: &Cells, j: usize) -> Vec<&str> {
+    let said = c.rows.iter().filter_map(|r| r.get(j));
+    said.filter(|v| count_words(v) >= 2).collect()
+}
+
+/// Those of texts the topics are found from, in the order they are read.
+fn sample<'a>(texts: &[&'a str]) -> Vec<&'a str> {
+    let order = Rand::new(Pcg::new(109, 113)).perm(texts.len());
+    let some = order.iter().take(MOST_TEXTS);
+    some.filter_map(|&i| texts.get(i).copied()).collect()
+}
+
+/// What [`topics`] makes of a table, beside the words of the texts it finds
+/// the topics from, which take as much as they are long.
+fn makes(c: &Cells) -> Makes {
+    let Some((at, column)) = text_column(c) else {
+        return Makes::default();
+    };
+    let sample = sample(&texts(c, at));
+    Makes {
+        rows: sample.len(),
+        width: column.width(),
+        beside: sample.iter().map(|v| v.len()).sum(),
+        ..Makes::default()
+    }
+}
+
 /// Finds what a table's texts are about.
 fn topics(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     let Some((at, column)) = text_column(c) else {
         return table_error("no column holds free text, like a message, review or note; add one, or pick another kind of model");
     };
     let name = go_quote(&column.name);
-    let texts: Vec<&str> = c
-        .rows
-        .iter()
-        .filter_map(|r| r.get(at).map(String::as_str))
-        .filter(|v| count_words(v) >= 2)
-        .collect();
+    let texts = texts(c, at);
     if texts.len() < FEWEST_TEXTS {
         return table_error(format!("only {} rows of {name} have a few words of text; at least {FEWEST_TEXTS} are needed to find topics", texts.len()));
     }
-    let order = Rand::new(Pcg::new(109, 113)).perm(texts.len());
-    let sample: Vec<&str> = order
-        .iter()
-        .take(MOST_TEXTS)
-        .filter_map(|&i| texts.get(i).copied())
-        .collect();
+    let sample = sample(&texts);
     go_on(w)?;
     let bag = Bag::of(&sample);
     if bag.vocabulary.len() < FEWEST_WORDS {
@@ -538,7 +556,11 @@ fn topics(c: &Cells, w: &dyn Watch) -> Result<Learned> {
 }
 
 pub static TOPICS: Learner = Learner {
-    how: How::Cells(topics),
+    how: How::Cells(ByCells {
+        learn: topics,
+        makes,
+        keeps: |_| Keeps::Any,
+    }),
     build: open,
     merge: None,
     holds_back: false,
@@ -575,13 +597,13 @@ mod tests {
     fn says_what_a_table_lacks() {
         let mut c = Cells {
             header: vec!["n".into()],
-            rows: (0..200).map(|i| vec![i.to_string()]).collect(),
+            rows: (0..200).map(|i| [i.to_string()]).collect(),
             ..Cells::default()
         };
         let why = |c: &Cells| topics(c, &Unwatched).unwrap_err().to_string();
         assert!(why(&c).contains("no column holds free text"), "{}", why(&c));
         c.rows = (0..50)
-            .map(|i| vec![format!("the parcel number {i} came very late again to me")])
+            .map(|i| [format!("the parcel number {i} came very late again to me")])
             .collect();
         assert!(why(&c).contains("only 50 rows of \"n\""), "{}", why(&c));
     }

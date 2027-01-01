@@ -19,7 +19,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::ended::Run;
 use super::gofmt::duration_secs;
-use super::proto::{self, job_proto, report_proto};
+use super::proto::{self, job_proto, report_proto, tell_report};
 use super::service::{caller, endpoint, invalid, precondition, Models};
 use super::store::{self, JOB_RUNNING, JOB_SUCCEEDED};
 use crate::accounts::service::valid_id;
@@ -112,7 +112,7 @@ impl Models {
         let db = self.db().await?;
         let j = self.job(&db, p, &req.id).await?;
         let mut jp = self.with_dataset(&db, &j).await?;
-        jp.report = report_proto(&j.report);
+        tell_report(&mut jp, &j.report);
         if let Ok(Some(f)) = store::example_file_of(&db, &j.base_model_id, &j.id).await {
             jp.file = Some(proto::file_proto(&f, None, ""));
         }
@@ -227,7 +227,7 @@ impl Models {
                 .iter()
                 .map(|j| {
                     let mut jp = job_proto(j, names.get(&j.dataset_id).map_or("", String::as_str));
-                    jp.report = report_proto(&j.report);
+                    tell_report(&mut jp, &j.report);
                     jp
                 })
                 .collect(),

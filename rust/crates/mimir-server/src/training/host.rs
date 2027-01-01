@@ -14,6 +14,7 @@ use mimir_arch::starting::Starting;
 use mimir_cluster::{Stop, Why};
 use mimir_training::digits::missing;
 use mimir_training::jobs::{Job, Level};
+use mimir_training::memory::planned_limit;
 use mimir_training::{Error, Follow, Host, Result};
 
 use super::done;
@@ -82,7 +83,7 @@ impl Host for Here {
     }
 
     fn memory_limit(&self) -> Option<i64> {
-        Some(self.memory.limit()).filter(|&n| n > 0)
+        Some(planned_limit(self.memory.limit())).filter(|&n| n > 0)
     }
 
     /// A quarter of what computing may take, three quarters of the limit,

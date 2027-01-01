@@ -23,8 +23,9 @@ use crate::archive::{good_photo_labels, photo_labels, sound_labels, Archive, Fol
 use crate::balance::balance;
 use crate::error::{Error, Result};
 use crate::examples::{split, Answers, Examples, Inputs, Parting, Pool};
+use crate::group::{agreed, Group};
 use crate::holdout::go_by_no_date;
-use crate::memory::{keep, narrow, rows_that_fit};
+use crate::memory::{fit_table, keep, narrow, Plan, Shares, Size};
 use crate::settings::{DatasetKind, Settings};
 use crate::tickets;
 use crate::{closely, digits};
@@ -127,10 +128,23 @@ pub fn load(
     seed: u64,
     watch: &dyn Watch,
 ) -> Result<Loaded> {
+    load_together(src, a, s, seed, watch, None)
+}
+
+/// The same for a member of a group. They all learn from the same rows, as many
+/// as the one with the least memory can.
+pub(crate) fn load_together(
+    src: &Source,
+    a: &Architecture,
+    s: &Settings,
+    seed: u64,
+    watch: &dyn Watch,
+    group: Option<&dyn Group>,
+) -> Result<Loaded> {
     // A model that learns from good photos alone tells good from odd.
     let good = a.name == ODD_PHOTO;
     match src.kind {
-        DatasetKind::Table => load_table(src, a, s, seed),
+        DatasetKind::Table => load_table(src, a, s, seed, group),
         DatasetKind::Photos if s.look_closely > 0 => {
             closely::from_folders(src, s, seed, good, watch)
         }
@@ -148,14 +162,25 @@ pub fn load(
     }
 }
 
-fn load_table(src: &Source, a: &Architecture, s: &Settings, seed: u64) -> Result<Loaded> {
+fn load_table(
+    src: &Source,
+    a: &Architecture,
+    s: &Settings,
+    seed: u64,
+    group: Option<&dyn Group>,
+) -> Result<Loaded> {
     let mut t = src.table_of_numbers()?;
     if s.hold_out > 0.0 && !s.keep_together.is_empty() {
         go_by_no_date(&mut t);
     }
     let mut tickets = tickets::of_table(&t, &src.file, s, seed)?;
     let all = t.rows;
-    let x = match rows_that_fit(&t, a, s.budget) {
+    let answers = Shares::of(&t.y, all);
+    let mut fit = fit_table(&t, &answers, a, s, group.map_or(1, Group::size));
+    if let Some(group) = group {
+        fit = agreed(group, fit)?;
+    }
+    let x = match (fit.rows < all).then(|| answers.pick(fit.rows)) {
         Some(rows) => {
             keep(&mut t, &rows);
             narrow(&mut tickets, &rows);
@@ -168,7 +193,7 @@ fn load_table(src: &Source, a: &Architecture, s: &Settings, seed: u64) -> Result
     let mut l = from_table(&mut t, a, s, seed, Inputs::Rows { x, width }, &tickets)?;
     l.left = left;
     if s.balance && a.answers != output::NUMBER {
-        if let Some(more) = balance(&l.train, &l.columns, &l.spec.std, seed) {
+        if let Some(more) = balance(&l.train, &l.columns, &l.spec.std, fit.made, seed) {
             l.made = more.made();
             l.train = more;
         }
@@ -489,6 +514,19 @@ impl Loaded {
     /// See [`Examples::last_ticket`]; 0 when none are kept aside.
     pub fn last_ticket(&self) -> u64 {
         self.test.as_ref().map_or(0, Examples::last_ticket)
+    }
+
+    /// The memory a run of kind a plans with that learns from these, with this
+    /// many answers to pick from, when so many members share them.
+    pub(crate) fn plan(&self, a: &Architecture, answers: usize, members: usize) -> Plan {
+        let kept = self.test.as_ref().map(Examples::len);
+        let size = Size {
+            every: kept.is_none(),
+            members,
+            ..Size::of(a, &self.columns, self.features.len(), answers)
+        };
+        let real = self.train.len() - self.made + kept.unwrap_or(0);
+        Plan::of(a, size.counting(real, self.made), size)
     }
 
     /// Examples that aren't from a table.

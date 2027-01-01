@@ -97,10 +97,15 @@ impl Tensors {
 
     /// Reads a file's weights and its text notes.
     pub fn read(file: &[u8]) -> Result<Tensors> {
+        Tensors::read_those(file, |_| true)
+    }
+
+    /// The same, but only the weights of these names.
+    pub(crate) fn read_those(file: &[u8], these: impl Fn(&str) -> bool) -> Result<Tensors> {
         let f = mim::File::parse(file)
             .map_err(|e| Error::Weights(format!("not a Mimir Model file: {e}")))?;
         let mut out = Tensors::new();
-        for t in f.tensors() {
+        for t in f.tensors().filter(|t| these(t.name)) {
             out.tensors.insert(
                 t.name.to_owned(),
                 Tensor {

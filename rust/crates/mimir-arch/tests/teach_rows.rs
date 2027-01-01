@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use common::Fixture;
 use mimir_arch::kinds::learner;
-use mimir_arch::learner::{How, Learned, Watch};
+use mimir_arch::learner::{ByCells, How, Learned, Watch};
 use mimir_arch::{Cells, Error, Module, Tensors, Unwatched};
 use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::schema::encode_row;
@@ -48,7 +48,7 @@ const KINDS: [(&str, &str); 12] = [
 
 /// Teaches the kind called name from c.
 fn teach(name: &str, c: &Cells) -> Result<Learned, Error> {
-    let How::Cells(learn) = learner(name).unwrap().how else {
+    let How::Cells(ByCells { learn, .. }) = learner(name).unwrap().how else {
         panic!("{name} reads numbers")
     };
     learn(c, &Unwatched)
@@ -165,7 +165,9 @@ fn learns_as_well_as_the_go_server() {
         let n = go.len() as f64;
         for (seed, go) in (1..).zip(go) {
             let mut c = table.clone();
-            dice(seed, 1).shuffle(&mut c.rows);
+            let mut order: Vec<usize> = (0..c.rows.len()).collect();
+            dice(seed, 1).shuffle(&mut order);
+            c.rows = c.rows.only(&order);
             let l = teach(name, &c).unwrap();
             for (sum, v) in mine.iter_mut().zip([l.accuracy, l.mae]) {
                 *sum += v / n;
@@ -943,7 +945,7 @@ fn stops_when_told() {
         "who-to-target",
         "put-in-order",
     ] {
-        let How::Cells(learn) = learner(name).unwrap().how else {
+        let How::Cells(ByCells { learn, .. }) = learner(name).unwrap().how else {
             panic!("{name} reads numbers")
         };
         let said = learn(&c, &Stops(AtomicUsize::new(0)));
@@ -957,7 +959,7 @@ fn stops_when_told() {
         "rating-scale",
         "few-answers",
     ] {
-        let How::Cells(learn) = learner(name).unwrap().how else {
+        let How::Cells(ByCells { learn, .. }) = learner(name).unwrap().how else {
             panic!("{name} reads numbers")
         };
         let said = learn(&c, &Stops(AtomicUsize::new(0)));

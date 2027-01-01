@@ -11,6 +11,7 @@ mod common;
 
 use common::{large, table, task, taught, together, Heard};
 use mimir_arch::Tensors;
+use mimir_training::memory::{Plan, Size};
 use mimir_training::settings::TABLE_DEFAULTS;
 use mimir_training::{fit, Settings};
 
@@ -64,5 +65,36 @@ fn tables_learned_in_parts() {
         }
         let (one, all) = (alone.history[0].accuracy, got[0].history[0].accuracy);
         assert!(all >= one - 0.03, "{name}: in parts {all}, alone {one}");
+    }
+}
+
+/// Members with unlike memory learn from the same rows, as many as the one
+/// with the least can. With rows of their own they would not take as many
+/// steps, and wait for each other until the run fails.
+#[test]
+fn members_with_little_memory_hold_back_the_others() {
+    let src = table(large(6000), "label");
+    for name in ["table-mlp", "table-boost", "table-linear"] {
+        let a = common::kind(name);
+        let t = src.table().unwrap();
+        let answers = t.classes.map_or(0, |c| c.len());
+        let size = Size {
+            members: 3,
+            ..Size::of(a, &t.columns, t.features.len(), answers)
+        };
+        let rows = |rows| Plan::of(a, rows, size).least();
+        let budgets = [rows(5000), rows(2000), 0];
+        let got = together(3, |g| {
+            let s = Settings {
+                budget: budgets[g.rank()],
+                epochs: 2,
+                ..TABLE_DEFAULTS
+            };
+            let mut t = task(name, &src, s);
+            t.group = Some(g);
+            fit(&t, &mimir_training::Nobody).unwrap()
+        });
+        let left = got[0].report.as_ref().unwrap().left;
+        assert!((3990..=4010).contains(&left), "{name} left {left} out");
     }
 }

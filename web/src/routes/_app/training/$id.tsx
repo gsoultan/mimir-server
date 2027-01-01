@@ -15,7 +15,7 @@ import { Page } from "../../../components/Page";
 import { StatusPill } from "../../../components/ui";
 import { useWorkerChoices } from "../../../components/Placement";
 import { useAnswering } from "../../../components/Cutoff";
-import { RunReport } from "../../../components/RunReport";
+import { leftOut, RunReport } from "../../../components/RunReport";
 import { useRegroup } from "../../../components/GroupPictures";
 import { StudyCard } from "../../../components/StudyPictures";
 import { TrainingChart } from "../../../components/TrainingChart";
@@ -208,6 +208,7 @@ function Run() {
             <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
           </Alert>
         )}
+        {j.leftRows > 0n && (!j.report || j.report.kind === "groups" || j.report.kind === "map") && <Text size="sm" c="dimmed" mb="md">{leftOut(j.leftRows)}</Text>}
         {j.report?.kind !== "plan" && (active(j) || j.history.length > 1) && <TrainingChart history={j.history} epochs={epochs} number={number} />}
       </Card>
 

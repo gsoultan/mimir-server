@@ -21,7 +21,7 @@ use mimir_cluster::worker::{
 };
 use mimir_cluster::{Guard, Level};
 use mimir_runtime::{compute_budget_at, in_memory, set_compute_budget, Answer, Cache, Cancel};
-use mimir_training::memory::BUDGET_SHARE;
+use mimir_training::memory::budget_of;
 use mimir_training::{DatasetKind, Epoch, Error, Follow, Task};
 
 use super::{digits, starting, tasks};
@@ -122,15 +122,6 @@ impl Builtin {
                 let _ = std::fs::remove_dir_all(folder.path());
             }
         }
-    }
-
-    /// The memory in bytes a run plans to fit, 0 for no plan. Each member
-    /// of a group learns from its share of the rows, so the table it may
-    /// plan for is that much larger.
-    fn budget(&self, members: usize) -> i64 {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // bytes
-        let own = (self.memory.limit().max(0) as f64 * BUDGET_SHARE) as i64;
-        own.saturating_mul(i64::try_from(members).unwrap_or(1).max(1))
     }
 
     /// Where a job's checkpoints go; nowhere for one whose id isn't the
@@ -261,7 +252,7 @@ impl Teaches for Builtin {
         let base = tasks::base(&mut task)?;
         let group = run.group().map(|group| Together { group, run });
         let mut settings = tasks::settings(task.settings.take().unwrap_or_default());
-        settings.budget = self.budget(group.as_ref().map_or(1, |g| g.group.size));
+        settings.budget = budget_of(self.memory.limit());
         let checkpoints = self.checkpoints(&job);
         let taught = mimir_training::fit(
             &Task {

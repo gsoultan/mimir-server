@@ -12,6 +12,7 @@
 //! - [`tensors`]: a model file's weights and notes, read and written.
 //! - [`module`]: an opened model, which answers questions.
 //! - [`learner`]: teaching one from a whole table.
+//! - [`sheet`]: a table's rows as text.
 //! - [`starting`]: networks taught elsewhere that one can start from.
 //! - [`sureness`]: making one as sure as it is right.
 //! - [`answer`]: what a model's numbers say.
@@ -31,12 +32,16 @@ pub mod module;
 pub mod picture;
 pub mod registry;
 pub mod rules;
+pub mod sheet;
 pub mod starting;
 pub mod sureness;
 pub mod tensors;
 
 pub use error::{Error, Result};
-pub use learner::{Cells, Data, How, Inputs, Learned, Learner, Made, Task, Unwatched, Watch};
+pub use learner::{
+    ByCells, Cells, Data, How, Inputs, Keeps, Learned, Learner, Made, Makes, Task, Unwatched, Watch,
+};
 pub use module::{open, Module, Spec};
 pub use registry::{lookup, Architecture};
+pub use sheet::Sheet;
 pub use tensors::Tensors;

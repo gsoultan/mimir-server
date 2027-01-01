@@ -29,8 +29,9 @@ use self::offline::{Journey, Log, Plan};
 use super::cells::{dates, distinct, index, numbers, table_error, yes_no};
 use super::recommend::{cell, no_column, places};
 use crate::error::Result;
-use crate::learner::{go_on, Cells, How, Learned, Learner, Watch};
+use crate::learner::{go_on, ByCells, Cells, How, Keeps, Learned, Learner, Makes, Watch};
 use crate::module::Module;
+use crate::sheet::Row;
 use crate::tensors::Tensors;
 
 /// The most actions a plan compares.
@@ -184,7 +185,7 @@ impl Columns {
         let mut left: Vec<usize> = (0..c.header.len()).filter(|&j| j != action).collect();
         // The first of those left whose name and cells fit, taken from
         // them.
-        let mut take = |name: &dyn Fn(&str) -> bool, cells: &dyn Fn(&[String]) -> bool| {
+        let mut take = |name: &dyn Fn(&str) -> bool, cells: &dyn Fn(&[&str]) -> bool| {
             let fits = |j: &usize| {
                 let own = go_lower(c.header.get(*j).map_or("", String::as_str));
                 name(&own) && cells(&c.column(*j))
@@ -194,7 +195,7 @@ impl Columns {
         };
         // The reward first, so a "visit" or "result" column isn't taken
         // for something else.
-        let scored = |cells: &[String]| numbers(cells) || yes_no(cells);
+        let scored = |cells: &[&str]| numbers(cells) || yes_no(cells);
         let reward = take(&|n| holds(n, SURE_REWARD_WORDS), &scored)
             .or_else(|| take(&|n| holds(n, REWARD_WORDS), &scored));
         let Some(reward) = reward else {
@@ -202,19 +203,19 @@ impl Columns {
         };
         // Whose journey: by name, or the first other column of repeated
         // names that aren't numbers or dates.
-        let named = |cells: &[String]| !dates(cells) && !numbers(cells);
+        let named = |cells: &[&str]| !dates(cells) && !numbers(cells);
         let who = take(&names_journey, &named).or_else(|| {
             let repeat =
-                |cells: &[String]| named(cells) && !yes_no(cells) && distinct(cells) < cells.len();
+                |cells: &[&str]| named(cells) && !yes_no(cells) && distinct(cells) < cells.len();
             take(&|_| true, &repeat)
         });
         let Some(who) = who else {
             return table_error("no column says whose journey each row is part of; name one customer, account or machine, the same on each of its rows");
         };
-        let when = take(&|n| holds(n, WHEN_WORDS), &dates)
+        let when = take(&|n| holds(n, WHEN_WORDS), &|cells| dates(cells))
             .map(|j| (j, true))
-            .or_else(|| Some((take(&names_step, &numbers)?, false)));
-        let ended = take(&names_end, &yes_no);
+            .or_else(|| Some((take(&names_step, &|cells| numbers(cells))?, false)));
+        let ended = take(&names_end, &|cells| yes_no(cells));
         Ok(Columns {
             action,
             reward,
@@ -227,7 +228,7 @@ impl Columns {
 
     /// What a row says of a step, the i-th of the table; none when it lacks
     /// an action, a reward, whose it is or its order.
-    fn step<'a>(&self, i: usize, r: &'a [String]) -> Option<(&'a str, Step)> {
+    fn step<'a>(&self, i: usize, r: Row<'a>) -> Option<(&'a str, Step)> {
         let who = cell(r, self.who);
         if cell(r, self.action).is_empty() || who.is_empty() {
             return None;
@@ -318,19 +319,69 @@ fn check(c: &Cells, at: &Columns, all: &[Vec<Step>]) -> Result<()> {
     Ok(())
 }
 
+/// The table with only the rows that are steps, journey after journey.
+fn in_order(c: &Cells, journeys: &[Vec<Step>]) -> Cells {
+    let rows: Vec<usize> = journeys.iter().flatten().map(|s| s.row).collect();
+    Cells {
+        header: c.header.clone(),
+        rows: c.rows.only(&rows),
+        kinds: c.kinds.clone(),
+        ..Cells::default()
+    }
+}
+
+/// What [`plan`] makes of a table: each decision's situation and what was
+/// done, beside what every action would have been worth there.
+fn makes(c: &Cells) -> Makes {
+    let Ok(at) = Columns::of(c) else {
+        return Makes::default();
+    };
+    let all = journeys(c, &at);
+    let ordered = in_order(c, &all);
+    let actions = distinct(&ordered.column(at.action));
+    if check(c, &at, &all).is_err() || actions > MOST_ACTIONS {
+        return Makes::default();
+    }
+    Makes {
+        rows: ordered.rows.len(),
+        width: ordered.read(&at.situation).width() + actions,
+        beside: ordered.rows.len() * actions,
+        ..Makes::default()
+    }
+}
+
+/// Whole journeys, those that went on latest; any when their steps are only
+/// numbered, as nothing says then which are the latest.
+fn keeps(c: &Cells) -> Keeps {
+    let Ok(at) = Columns::of(c) else {
+        return Keeps::Any;
+    };
+    if matches!(at.when, Some((_, false))) {
+        return Keeps::Whole(at.who);
+    }
+    let mut all = journeys(c, &at);
+    all.sort_by(|a, b| {
+        let last = |j: &[Step]| j.last().map_or(f64::NEG_INFINITY, |s| s.at);
+        last(a).total_cmp(&last(b))
+    });
+    let mut place = vec![i64::MIN; c.rows.len()];
+    for (k, journey) in (0..).zip(&all) {
+        for step in journey {
+            if let Some(p) = place.get_mut(step.row) {
+                *p = k;
+            }
+        }
+    }
+    Keeps::Latest(place)
+}
+
 /// The journeys as numbers, with the columns of their situations and the
 /// names of the actions.
 fn read(c: &Cells, at: &Columns) -> Result<(Log, Vec<Column>, Vec<String>)> {
     let all = journeys(c, at);
     check(c, at, &all)?;
     let steps = || all.iter().flatten();
-    let rows = steps().filter_map(|s| c.rows.get(s.row).cloned()).collect();
-    let ordered = Cells {
-        header: c.header.clone(),
-        rows,
-        kinds: c.kinds.clone(),
-        ..Cells::default()
-    };
+    let ordered = in_order(c, &all);
     let actions = index(&ordered.column(at.action));
     let target = go_quote(&c.target);
     if actions.len() < 2 {
@@ -418,7 +469,11 @@ fn open(shape: &str, t: &Tensors) -> Result<Arc<dyn Module>> {
 }
 
 pub static PLANNER: Learner = Learner {
-    how: How::Cells(plan),
+    how: How::Cells(ByCells {
+        learn: plan,
+        makes,
+        keeps,
+    }),
     build: open,
     merge: None,
     holds_back: false,
@@ -459,7 +514,7 @@ mod tests {
             header: ["date", "customer", "action", "revenue", "churned"]
                 .map(String::from)
                 .to_vec(),
-            rows: rows.map(|r| r.map(String::from).to_vec()).to_vec(),
+            rows: rows.into_iter().collect(),
             target: "action".into(),
             ..Cells::default()
         };

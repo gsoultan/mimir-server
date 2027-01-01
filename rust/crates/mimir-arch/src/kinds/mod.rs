@@ -16,7 +16,7 @@ pub mod decide;
 pub mod details;
 mod discount;
 pub mod duplicates;
-mod few;
+pub mod few;
 pub mod find;
 pub mod fitted;
 pub mod forecast;

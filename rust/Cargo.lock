@@ -1228,6 +1228,7 @@ dependencies = [
  "looma",
  "mimir-arch",
  "mimir-data",
+ "mimir-os",
  "mimir-runtime",
  "mimir-teach",
  "mimir-trace",

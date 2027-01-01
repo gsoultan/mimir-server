@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use super::cells::{index, numbers, pick, table_error};
 use super::recommend::{cell, no_column, places, TOP, WHO_WORDS};
 use crate::error::{Error, Result};
-use crate::learner::{go_on, Cells, How, Learned, Learner, Watch};
+use crate::learner::{go_on, ByCells, Cells, How, Keeps, Learned, Learner, Makes, Watch};
 use crate::module::{questions, Module};
 use crate::tensors::Tensors;
 
@@ -485,7 +485,7 @@ impl Columns {
         }
         let [customers, products, categories] = names;
         let (uid, pid, cid) = (places(customers), places(products), places(categories));
-        let of = |ids: &HashMap<&str, usize>, r: &[String], j: usize| ids.get(cell(r, j)).copied();
+        let of = |ids: &HashMap<&str, usize>, r, j| ids.get(cell(r, j)).copied();
         let mut seen = vec![Seen::default(); customers.len()];
         for r in &c.rows {
             let Some(s) = of(&uid, r, self.who).and_then(|u| seen.get_mut(u)) else {
@@ -495,7 +495,7 @@ impl Columns {
             if let Some(k) = self.category.and_then(|j| of(&cid, r, j)) {
                 *s.categories.entry(k).or_default() += 1;
             }
-            let number = |j: usize| r.get(j).and_then(|v| parse_number(v));
+            let number = |j: usize| parse_number(cell(r, j));
             if let (Some(y), Some(x)) = (number(self.lat), number(self.lon)) {
                 if y.abs() <= 90.0 && x.abs() <= 180.0 && (y != 0.0 || x != 0.0) {
                     (s.lat, s.lon, s.places) = (s.lat + y, s.lon + x, s.places + 1);
@@ -557,6 +557,25 @@ fn shares(m: &Market) -> Vec<f32> {
         row.iter_mut().for_each(|s| *s /= n.max(1) as f32);
     }
     share
+}
+
+/// What [`nearby`] makes of a table: which products each customer buys, and
+/// one more row for someone it hasn't seen.
+fn makes(c: &Cells) -> Makes {
+    let Ok([customers, products, categories]) = Columns::of(c).and_then(|at| at.names(c)) else {
+        return Makes::default();
+    };
+    Makes {
+        rows: customers.len() + categories.len() + 2,
+        width: products.len(),
+        ..Makes::default()
+    }
+}
+
+/// Everything a customer bought, or nothing of it, as what they buy is
+/// compared with what others do.
+fn keeps(c: &Cells) -> Keeps {
+    Columns::of(c).map_or(Keeps::Any, |at| Keeps::Whole(at.who))
 }
 
 /// Learns what customers of each category buy where.
@@ -640,7 +659,11 @@ fn keep(m: &Market) -> Result<Tensors> {
 }
 
 pub static NEARBY: Learner = Learner {
-    how: How::Cells(nearby),
+    how: How::Cells(ByCells {
+        learn: nearby,
+        makes,
+        keeps,
+    }),
     build: open,
     merge: None,
     holds_back: false,

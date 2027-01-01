@@ -16,10 +16,10 @@ use mimir_data::text::go_quote;
 
 use super::cells::{is_yes, numbers, table_error, yes_no};
 use super::fitted::table;
-use super::rows::{answer, aside, cell, only, Described, Trees};
+use super::rows::{answer, aside, cell, made_from, only, Described, Trees};
 use super::trees::SHALLOW;
 use crate::error::Result;
-use crate::learner::{Cells, How, Learned, Learner, Stage, Task, Watch};
+use crate::learner::{ByCells, Cells, How, Keeps, Learned, Learner, Makes, Stage, Task, Watch};
 
 /// What the column that says which list a row was shown in may be called:
 /// the search, the session, the shortlist.
@@ -147,6 +147,30 @@ impl Lists {
     }
 }
 
+/// The column that says which list each row was in.
+fn list_column(c: &Cells, ans: usize) -> Option<usize> {
+    let all = c.header.iter().enumerate();
+    let mut lists = all.filter(|(j, h)| *j != ans && names_a_list(h));
+    lists.next().map(|(j, _)| j)
+}
+
+/// What [`put_in_order`] makes of a table.
+fn makes(c: &Cells) -> Makes {
+    let at = c.find(&c.target);
+    let Some((ans, list)) = at.and_then(|ans| Some((ans, list_column(c, ans)?))) else {
+        return Makes::default();
+    };
+    made_from(c, &[ans, list], |r| {
+        !cell(r, ans).is_empty() && !cell(r, list).is_empty()
+    })
+}
+
+/// Whole lists, as part of one says little of its order.
+fn keeps(c: &Cells) -> Keeps {
+    let list = c.find(&c.target).and_then(|ans| list_column(c, ans));
+    list.map_or(Keeps::Any, Keeps::Whole)
+}
+
 /// Learns to put the rows of a list in order, best first. The answer
 /// column says how good each row turned out (a number, like clicks or a
 /// grade, or yes and no, like bought), and another column says which list
@@ -160,9 +184,7 @@ fn put_in_order(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     if !chance && !numbers(&cells) {
         return table_error(format!("the {} column says how good each row turned out; it needs a number, like clicks or a grade, or yes and no, like bought", go_quote(&c.target)));
     }
-    let shown = c.header.iter().enumerate();
-    let mut shown = shown.filter(|(j, h)| *j != ans && names_a_list(h));
-    let Some((list, called)) = shown.next() else {
+    let Some(list) = list_column(c, ans) else {
         return table_error("no column says which list each row was in; add one named like search_id, session or shortlist, the same for every row shown together");
     };
     // The rows of each list, with how good each turned out.
@@ -192,7 +214,7 @@ fn put_in_order(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     }
     let lists = Lists::new(lists, &y);
     if lists.of.len() < FEWEST_LISTS {
-        return table_error(format!("{} lists in {} have rows that turned out differently; at least {FEWEST_LISTS} are needed to learn an order", lists.of.len(), go_quote(called)));
+        return table_error(format!("{} lists in {} have rows that turned out differently; at least {FEWEST_LISTS} are needed to learn an order", lists.of.len(), go_quote(c.header.get(list).map_or("", String::as_str))));
     }
     let sub = only(c, &rows);
     let d = Described::by(&sub, &sub.situation(&[ans, list]));
@@ -219,7 +241,11 @@ fn put_in_order(c: &Cells, w: &dyn Watch) -> Result<Learned> {
 }
 
 pub static PUT_IN_ORDER: Learner = Learner {
-    how: How::Cells(put_in_order),
+    how: How::Cells(ByCells {
+        learn: put_in_order,
+        makes,
+        keeps,
+    }),
     build: table,
     merge: None,
     holds_back: false,

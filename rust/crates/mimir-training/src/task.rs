@@ -17,7 +17,7 @@ use mimir_runtime::Map;
 
 use crate::error::{Error, Result};
 use crate::group::Group;
-use crate::load::{load, Loaded, Source};
+use crate::load::{load, load_together, Loaded, Source};
 use crate::report::Report;
 use crate::settings::{DatasetKind, Epoch, Settings};
 use crate::{cells, closely, either, elsewhere, learn, network, study};
@@ -224,10 +224,11 @@ pub fn fit(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
     if a.learned && learner.is_none() {
         return Err(Error::Other(format!("{} can't be taught here yet", a.name)));
     }
-    if let Some(How::Cells(learns)) = learner.map(|l| &l.how) {
-        return cells::learn(t, *learns, follow);
+    if let Some(How::Cells(by)) = learner.map(|l| &l.how) {
+        return cells::learn(t, by, follow);
     }
-    let l = load(t.source, a, &t.settings, SEED, &Ticks::new(follow))?;
+    let ticks = Ticks::new(follow);
+    let l = load_together(t.source, a, &t.settings, SEED, &ticks, t.together())?;
     let (mut out, network) = if either::has_rival(t, &l) {
         either::either(t, &l, follow)?
     } else {
@@ -247,11 +248,14 @@ pub fn fit(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
             r.kept_together.clone_from(&t.settings.keep_together);
         }
     }
+    let piece = l.piece;
     if learns_all(t, &l) {
+        // It reads the table once more: twice is more than it planned with.
+        drop(l);
         out = learn_all(t, network, out, follow)?;
     }
-    if l.piece > 0 && !out.weights.is_empty() {
-        out.weights = closely::noted(&out.weights, l.piece)?;
+    if piece > 0 && !out.weights.is_empty() {
+        out.weights = closely::noted(&out.weights, piece)?;
     }
     Ok(out)
 }
@@ -310,9 +314,10 @@ impl Follow for Quiet<'_> {
 fn learn_all(
     t: &Task<'_>,
     network: Option<usize>,
-    scored: Outcome,
+    mut scored: Outcome,
     follow: &dyn Follow,
 ) -> Result<Outcome> {
+    scored.weights = Vec::new();
     let mut all = Task {
         // The checkpoints are of the model that was scored.
         checkpoints: None,

@@ -21,10 +21,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::cells::{is_yes, numbers, table_error, yes_no, yes_no_labels};
-use super::rows::{answer, aside, cell, named, only, part, Described, Trees};
-use super::trees::{Settings, OURS};
+use super::rows::{answer, aside, cell, named, only, part, shares, with, Described, Trees};
+use super::trees::{Folded, Settings, OURS};
 use crate::error::{Error, Result};
-use crate::learner::{Cells, Data, How, Learned, Learner, Task, Watch};
+use crate::learner::{ByCells, Cells, Data, How, Inputs, Learned, Learner, Makes, Task, Watch};
 use crate::module::{questions, Module};
 use crate::tensors::Tensors;
 
@@ -127,6 +127,32 @@ struct Watched {
 }
 
 impl Watched {
+    /// Those of c, which says how long in column dur and whether it happened
+    /// in column ans: [`MOST_ROWS`] at most, picked by rng.
+    fn read(c: &Cells, ans: usize, dur: usize, rng: &mut Rand) -> Watched {
+        let mut of = Watched {
+            rows: Vec::new(),
+            time: Vec::new(),
+            happened: Vec::new(),
+        };
+        for (i, r) in c.rows.iter().enumerate() {
+            let said = cell(r, ans);
+            let time = parse_number(cell(r, dur)).filter(|t| *t > 0.0);
+            if let (Some(t), false) = (time, said.is_empty()) {
+                of.rows.push(i);
+                of.time.push(t);
+                of.happened.push(is_yes(said));
+            }
+        }
+        if of.rows.len() > MOST_ROWS {
+            let mut some = rng.perm(of.rows.len());
+            some.truncate(MOST_ROWS);
+            some.sort_unstable();
+            of = of.take(&some);
+        }
+        of
+    }
+
     /// How long row i was watched, and whether it happened.
     fn at(&self, i: usize) -> (f64, bool) {
         let time = self.time.get(i).copied().unwrap_or_default();
@@ -170,31 +196,40 @@ impl Watched {
         out
     }
 
+    /// The bins row i was watched in: where each starts, and whether it
+    /// happened in it, which is then the last. A bin it left part way
+    /// through counts when it was watched for at least half of it.
+    fn bins<'a>(&self, i: usize, edges: &'a [f64]) -> impl Iterator<Item = (f64, bool)> + 'a {
+        let (time, happened) = self.at(i);
+        let mut over = false;
+        edges.windows(2).map_while(move |bin| {
+            let &[lo, hi] = bin else { return None };
+            if over || time <= lo {
+                return None;
+            }
+            let now = happened && time <= hi;
+            if !now && time < hi && time - lo < (hi - lo) / 2.0 {
+                return None;
+            }
+            over = now;
+            Some((lo, now))
+        })
+    }
+
     /// One row for each bin a row was watched in: its numbers and the
-    /// bin's start, and 1 if it happened in that bin. A bin it left part
-    /// way through counts when it was watched for at least half of it.
+    /// bin's start, and 1 if it happened in that bin.
     fn by_bin(&self, d: &Described, rows: &[usize], edges: &[f64]) -> Data {
+        let many = rows.iter().map(|&i| self.bins(i, edges).count()).sum();
         let mut out = Data {
+            x: Vec::with_capacity(many * (d.width + 1)),
             features: d.width + 1,
-            ..Data::default()
+            y: Vec::with_capacity(many),
         };
         for &i in rows {
-            let (time, happened) = self.at(i);
-            for bin in edges.windows(2) {
-                let &[lo, hi] = bin else { break };
-                if time <= lo {
-                    break;
-                }
-                let now = happened && time <= hi;
-                if !now && time < hi && time - lo < (hi - lo) / 2.0 {
-                    break;
-                }
+            for (start, now) in self.bins(i, edges) {
                 out.x.extend_from_slice(d.row(i));
-                out.x.push(lo as f32);
+                out.x.push(start as f32);
                 out.y.push(f32::from(u8::from(now)));
-                if now {
-                    break;
-                }
             }
         }
         out
@@ -230,6 +265,38 @@ fn watched_column(c: &Cells, ans: usize) -> Option<usize> {
     })
 }
 
+/// The columns that describe a row, beside whether it happened and how long
+/// it was watched.
+fn others(c: &Cells, ans: usize, dur: usize) -> Vec<usize> {
+    let all = 0..c.header.len();
+    all.filter(|j| *j != ans && *j != dur).collect()
+}
+
+/// What draws the rows learned from, and those kept aside.
+fn draw() -> Rand {
+    Rand::new(Pcg::new(19, 23))
+}
+
+/// What [`time_to_event`] makes of a table: a row for each bin of each.
+fn makes(c: &Cells) -> Makes {
+    let at = answer(c)
+        .ok()
+        .and_then(|ans| Some((ans, watched_column(c, ans)?)));
+    let Some((ans, dur)) = at else {
+        return Makes::default();
+    };
+    let of = Watched::read(c, ans, dur, &mut draw());
+    let edges = of.edges(&of.seen());
+    let rows = (0..of.rows.len()).map(|i| of.bins(i, &edges).count());
+    let read = only(c, &of.rows).read(&others(c, ans, dur));
+    Makes {
+        rows: rows.sum(),
+        width: read.width() + 1,
+        folded: Folded::of(&read.columns),
+        beside: 0,
+    }
+}
+
 /// Learns the time until the yes of a yes-or-no answer column from a
 /// column of how long each row was watched: until it happened when the
 /// answer is yes, or until now when it is no.
@@ -245,27 +312,8 @@ fn time_to_event(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     let Some(dur) = watched_column(c, ans) else {
         return table_error("no column says how long each row was watched; name one like days_watched, in days: until it happened, or until now if it hasn't");
     };
-    let mut of = Watched {
-        rows: Vec::new(),
-        time: Vec::new(),
-        happened: Vec::new(),
-    };
-    for (i, r) in c.rows.iter().enumerate() {
-        let said = cell(r, ans);
-        let time = parse_number(cell(r, dur)).filter(|t| *t > 0.0);
-        if let (Some(t), false) = (time, said.is_empty()) {
-            of.rows.push(i);
-            of.time.push(t);
-            of.happened.push(is_yes(said));
-        }
-    }
-    let mut rng = Rand::new(Pcg::new(19, 23));
-    if of.rows.len() > MOST_ROWS {
-        let mut some = rng.perm(of.rows.len());
-        some.truncate(MOST_ROWS);
-        some.sort_unstable();
-        of = of.take(&some);
-    }
+    let mut rng = draw();
+    let of = Watched::read(c, ans, dur, &mut rng);
     let n = of.rows.len();
     let seen = of.seen();
     if seen.len() < FEWEST || n == seen.len() && seen.len() < 50 {
@@ -279,16 +327,18 @@ fn time_to_event(c: &Cells, w: &dyn Watch) -> Result<Learned> {
         return table_error("every row has the same time, so there is nothing to learn about when");
     }
 
-    let situation: Vec<usize> = (0..c.header.len())
-        .filter(|j| *j != ans && *j != dur)
-        .collect();
-    let d = Described::by(&only(c, &of.rows), &situation);
+    let d = Described::by(&only(c, &of.rows), &others(c, ans, dur));
     let order = rng.perm(n);
     let (held, train) = aside(&order, 5);
     let beside = Some(of.by_bin(&d, held, &edges)).filter(|h| h.rows() > 0);
     let settings = Settings { leaf: 20.0, ..OURS };
     let train = of.by_bin(&d, train, &edges);
-    let trees = Trees::beside(train, beside, Task::Regression, &[], w, settings)?;
+    let read = with(&d.columns, NUMBER, Vec::new());
+    let known = Inputs {
+        columns: &read,
+        ..Inputs::default()
+    };
+    let trees = Trees::beside(train, beside, Task::Regression, &known, w, settings)?;
     let shape = Shape {
         tree: trees.shape()?,
         features: d.width,
@@ -351,7 +401,11 @@ fn open(shape: &str, t: &Tensors) -> Result<Arc<dyn Module>> {
 }
 
 pub static TIME_TO_EVENT: Learner = Learner {
-    how: How::Cells(time_to_event),
+    how: How::Cells(ByCells {
+        learn: time_to_event,
+        makes,
+        keeps: shares,
+    }),
     build: open,
     merge: None,
     holds_back: false,

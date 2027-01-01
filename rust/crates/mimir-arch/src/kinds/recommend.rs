@@ -18,8 +18,9 @@ use serde::{Deserialize, Serialize};
 
 use super::cells::{dates, distinct, index, numbers, pick, table_error};
 use crate::error::{Error, Result};
-use crate::learner::{tended, Cells, How, Learned, Learner, Stage, Watch};
+use crate::learner::{tended, ByCells, Cells, How, Keeps, Learned, Learner, Makes, Stage, Watch};
 use crate::module::{questions, Module};
+use crate::sheet::Row;
 use crate::tensors::Tensors;
 
 /// Words in the name of a column that says who.
@@ -50,8 +51,8 @@ pub(super) fn places(names: &[String]) -> HashMap<&str, usize> {
 }
 
 /// The cell of row r in column j, trimmed.
-pub(super) fn cell(r: &[String], j: usize) -> &str {
-    r.get(j).map_or("", |c| c.trim())
+pub(super) fn cell(r: Row<'_>, j: usize) -> &str {
+    r.cell(j)
 }
 
 /// The first of the columns at idx whose words repeat, as a person's or an
@@ -243,6 +244,13 @@ impl Columns {
     }
 }
 
+/// How many factors speak for a person and an item: fewer than there are
+/// items, so a person's few picks speak for items like them rather than only
+/// for themselves.
+fn factors(items: usize) -> usize {
+    (items / 4).clamp(2, 32)
+}
+
 /// Learns the factors of users people and items items from events.
 fn factorize(
     events: &[Event],
@@ -251,9 +259,7 @@ fn factorize(
     ratings: bool,
     w: &dyn Watch,
 ) -> Result<FittedAls> {
-    // Fewer factors than items, so a person's few picks speak for items
-    // like them rather than only for themselves.
-    let mut m = Als::new((items / 4).clamp(2, 32)).ratings(ratings);
+    let mut m = Als::new(factors(items)).ratings(ratings);
     if !ratings {
         // Picks weigh 1+alpha each; a firmer penalty keeps a person of a
         // few picks from fitting only those.
@@ -279,6 +285,35 @@ fn hit_rate(m: &FittedAls, train: &[Event], held: &[Event]) -> Result<f64> {
         &of(held, |e| e.item),
         TOP,
     )?)
+}
+
+/// What [`recommend`] makes of a table: the factors of everyone and of every
+/// item, beside what each picked.
+fn makes(c: &Cells) -> Makes {
+    let Ok(at) = Columns::of(c) else {
+        return Makes::default();
+    };
+    let (users, items) = (distinct(&c.column(at.who)), distinct(&c.column(at.item)));
+    Makes {
+        rows: users + items,
+        width: factors(items),
+        beside: c.rows.len(),
+        ..Makes::default()
+    }
+}
+
+/// The latest picks, which are what the next ones are most like.
+fn latest(c: &Cells) -> Keeps {
+    let Ok(at) = Columns::of(c) else {
+        return Keeps::Any;
+    };
+    let mut place = vec![0; c.rows.len()];
+    for (k, i) in (0..).zip(c.by_date(&at.rest)) {
+        if let Some(p) = place.get_mut(i) {
+            *p = k;
+        }
+    }
+    Keeps::Latest(place)
 }
 
 /// Learns which items each person will want.
@@ -352,7 +387,11 @@ fn keep(m: &FittedAls) -> Result<Tensors> {
 }
 
 pub static RECOMMENDER: Learner = Learner {
-    how: How::Cells(recommend),
+    how: How::Cells(ByCells {
+        learn: recommend,
+        makes,
+        keeps: latest,
+    }),
     build: open,
     merge: None,
     holds_back: false,
@@ -409,10 +448,7 @@ mod tests {
     fn says_what_a_table_lacks() {
         let table = |header: &[&str], rows: &[&[&str]], target: &str| Cells {
             header: header.iter().map(|h| (*h).to_owned()).collect(),
-            rows: rows
-                .iter()
-                .map(|r| r.iter().map(|c| (*c).to_owned()).collect())
-                .collect(),
+            rows: rows.iter().map(|r| r.iter()).collect(),
             target: target.to_owned(),
             ..Cells::default()
         };

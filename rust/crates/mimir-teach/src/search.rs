@@ -119,10 +119,7 @@ fn examples(cells: &Cells) -> Result<Vec<Example>> {
     let mut out = match q {
         None => {
             let passages = cells.rows.iter().filter_map(|r| r.get(p));
-            let passages: Vec<&str> = passages
-                .filter(|s| !s.trim().is_empty())
-                .map(String::as_str)
-                .collect();
+            let passages: Vec<&str> = passages.filter(|s| !s.trim().is_empty()).collect();
             self_examples(&passages, SEED)
         }
         Some(q) => asked(cells, q, p),

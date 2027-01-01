@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize};
 
 use super::cells::{numbers, table_error};
 use super::recommend::{cell, no_column};
-use super::steps::{row_of, Cadence, Columns, Histories, MOST_STEPS};
+use super::steps::{latest, row_of, Cadence, Columns, Histories, MOST_STEPS};
 use crate::error::{Error, Result};
-use crate::learner::{go_on, Cells, How, Learned, Learner, Watch};
+use crate::learner::{go_on, ByCells, Cells, How, Learned, Learner, Makes, Watch};
 use crate::module::{questions, Module};
 use crate::tensors::Tensors;
 
@@ -387,24 +387,79 @@ impl Table {
     }
 }
 
+/// What a table says over time.
+struct Past {
+    at: Columns,
+    /// The column that says when, and the time it says in each row.
+    when: usize,
+    times: Vec<Option<GoTime>>,
+    cadence: Cadence,
+    history: Histories,
+}
+
+impl Past {
+    fn of(c: &Cells) -> Result<Past> {
+        let Some(value) = c.find(&c.target) else {
+            return no_column(&c.target);
+        };
+        if !numbers(&c.column(value)) {
+            return table_error(format!(
+                "the {} column needs a number in every row, like sign-ups or kWh",
+                go_quote(&c.target)
+            ));
+        }
+        let at = Columns::of(c, value);
+        let Some(when) = at.when else {
+            return table_error("no column holds dates; add one that says when each value was measured, like 2026-03-01");
+        };
+        let times = at.times(c);
+        let cadence = Cadence::of(&times);
+        let history = Histories::read(c, &at, &times, cadence)?;
+        Ok(Past {
+            at,
+            when,
+            times,
+            cadence,
+            history,
+        })
+    }
+
+    /// How many days a question can name, and one more for a day it can't.
+    fn days(&self) -> usize {
+        self.history.longest().min(MOST_DAYS) + self.cadence.horizon() + 1
+    }
+}
+
+/// What [`unusual`] makes of a table: the usual value of every series on each
+/// day a question can name, beside the values of every step, of which the
+/// longest series takes a few times as many while it is worked out.
+fn makes(c: &Cells) -> Makes {
+    let Ok(past) = Past::of(c) else {
+        return Makes::default();
+    };
+    let (series, width) = (past.history.series.len() + 1, past.days());
+    if series.saturating_mul(width) > MOST_STEPS {
+        return Makes::default();
+    }
+    Makes {
+        rows: series,
+        width,
+        beside: past.history.steps() + 8 * past.history.longest(),
+        ..Makes::default()
+    }
+}
+
 /// Learns what is usual, and when.
 fn unusual(c: &Cells, w: &dyn Watch) -> Result<Learned> {
-    let Some(value) = c.find(&c.target) else {
-        return no_column(&c.target);
-    };
-    if !numbers(&c.column(value)) {
-        return table_error(format!(
-            "the {} column needs a number in every row, like sign-ups or kWh",
-            go_quote(&c.target)
-        ));
-    }
-    let at = Columns::of(c, value);
-    let Some(when) = at.when else {
-        return table_error("no column holds dates; add one that says when each value was measured, like 2026-03-01");
-    };
-    let times = at.times(c);
-    let cadence = Cadence::of(&times);
-    let history = Histories::read(c, &at, &times, cadence)?;
+    let past = Past::of(c)?;
+    let days = past.days();
+    let Past {
+        at,
+        when,
+        times,
+        cadence,
+        history,
+    } = past;
     let longest = history.longest();
     if longest < FEWEST {
         return table_error(format!("at least {FEWEST} steps of history are needed to know what is usual; the longest series has {longest}"));
@@ -412,7 +467,6 @@ fn unusual(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     let season = cadence.season();
     let season = if longest < 2 * season { 0 } else { season };
     let kept = longest.min(MOST_DAYS);
-    let days = kept + cadence.horizon() + 1;
     if (history.series.len() + 1).saturating_mul(days) > MOST_STEPS {
         return table_error(format!(
             "{} series of {days} {} are too many to keep; at most {MOST_STEPS} series × {}",
@@ -444,7 +498,7 @@ fn unusual(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     let mut columns = Vec::new();
     columns.extend(at.series.map(|j| column(j, KEY, history.names)));
     columns.push(column(when, KEY, names));
-    columns.push(column(value, NUMBER, Vec::new()));
+    columns.push(column(at.value, NUMBER, Vec::new()));
     let mut model = Tensors::new();
     model.put_floats("Expected", &[table.expected.len(), 1], &table.expected);
     model.put_floats("Spread", &[table.spread.len(), 1], &table.spread);
@@ -463,7 +517,11 @@ fn unusual(c: &Cells, w: &dyn Watch) -> Result<Learned> {
 }
 
 pub static UNUSUAL_DAYS: Learner = Learner {
-    how: How::Cells(unusual),
+    how: How::Cells(ByCells {
+        learn: unusual,
+        makes,
+        keeps: latest,
+    }),
     build: open,
     merge: None,
     holds_back: false,

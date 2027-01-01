@@ -25,15 +25,17 @@ use mimir_cluster::gpu;
 use mimir_cluster::Status;
 use mimir_os::cpus;
 use mimir_store as tables;
+use mimir_training::foresee;
 use mimir_training::group::{share_from, speedup_at, split_share, splittable};
-use mimir_training::memory::{need_memory, rows_for, BUDGET_SHARE};
+use mimir_training::memory::budget_of;
+use mimir_training::narrow::Picked;
+use mimir_training::{DatasetKind, Settings};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::calls::Training;
+use super::foresight::Ahead;
 use super::setting::MAX_GROUP_WORKERS;
 use crate::asking;
-use crate::datasets::archs::TABLE;
-use crate::datasets::sample::memory;
 use crate::datasets::service::learners;
 use crate::datasets::store as datasets;
 use crate::models::ended::Run;
@@ -49,9 +51,6 @@ const PACE_RUNS: usize = 10;
 /// About how long a rented GPU takes to start and join, in seconds, which
 /// is paid for too.
 const CLOUD_START: f64 = 4.0 * 60.0;
-
-/// The fewest rows a run is narrowed to.
-const MIN_ROWS: usize = 10;
 
 /// The time a run takes is scaled by cores to this power: a run on 4 cores
 /// took 34 s where one on 2 took 48 s (number-boost, 300,000 rows), as
@@ -151,10 +150,20 @@ fn median(xs: &[f64]) -> f64 {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Machine {
     cpus: i32,
-    /// What a run there may use, in bytes.
+    /// What all it does may take, in bytes; 0 when that isn't known.
     memory: i64,
     /// Such as "amd64" or "arm64".
     chip: String,
+}
+
+impl Machine {
+    /// What a run there plans with.
+    fn place(&self) -> foresee::Place {
+        foresee::Place {
+            budget: budget_of(self.memory),
+            cpus: usize::try_from(self.cpus).unwrap_or(0),
+        }
+    }
 }
 
 /// A pace for a model type in a place.
@@ -412,28 +421,35 @@ fn splits(
     out
 }
 
-/// How many rows of a table a run of `a` learns from when all of them
-/// would take more than `have` bytes.
-fn narrowed(a: &Architecture, rows: usize, width: usize, have: i64) -> i64 {
-    rows_for(a, width, have).min(rows).max(MIN_ROWS) as i64
+fn count(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
 }
 
-/// The fewest workers, 2 to [`MAX_GROUP_WORKERS`], that learn from all the
-/// rows of a table when a run is split between them and each may use
-/// `have` bytes: each holds its share of the rows. 0 when it can't be
-/// split or that many would not be enough.
-fn split_to_fit(a: &Architecture, rows: usize, width: usize, have: i64) -> i32 {
-    if !splittable(a) || rows == 0 {
-        return 0;
+/// How the rows are picked that a run learns from, as the API says it.
+fn picked(how: Picked) -> &'static str {
+    match how {
+        Picked::Any => "any",
+        Picked::Answers => "answers",
+        Picked::Together => "together",
+        Picked::Latest => "latest",
+        Picked::First => "first",
     }
-    let fits = |k: &usize| need_memory(a, rows.div_ceil(*k), width) <= have;
-    let fewest = (2..=MAX_GROUP_WORKERS).find(fits);
-    fewest.map_or(0, |k| k as i32)
 }
 
-/// What of a machine's memory a run may use.
-fn budget(memory: i64) -> i64 {
-    (memory as f64 * BUDGET_SHARE) as i64
+/// What the run that is asked about is set to, as far as the memory it takes
+/// follows that.
+fn settings(req: &pb::EstimateJobRequest) -> Settings {
+    let usual = Settings::defaults_for(DatasetKind::Table);
+    Settings {
+        balance: req.balance,
+        learn_all: req.learn_all,
+        also: req.also.join("\n"),
+        hold_out: match req.hold_out {
+            share if share > 0.0 => share.min(1.0),
+            _ => usual.hold_out,
+        },
+        ..usual
+    }
 }
 
 /// The processor family in a worker's device, such as "arm64" in
@@ -467,20 +483,12 @@ struct Place<'a> {
 }
 
 impl Training {
-    /// What this server may use to learn with, in bytes.
-    fn memory_here(&self) -> i64 {
-        match self.shared.teacher.memory().limit() {
-            n if n > 0 => n,
-            _ => memory(),
-        }
-    }
-
     /// This server and each connected worker, by the names paces use.
     /// `names` has the workers' names, by id.
     fn machines(&self, names: &HashMap<&str, &str>) -> BTreeMap<String, Machine> {
         let here = Machine {
             cpus: i32::try_from(cpus::count()).unwrap_or(i32::MAX),
-            memory: self.memory_here(),
+            memory: self.shared.teacher.memory().limit(),
             chip: chip_here().to_owned(),
         };
         let away = |st: Status| {
@@ -502,37 +510,38 @@ impl Training {
             .collect()
     }
 
-    /// Says whether a run of `a` on table `d` fits the memory a run here
-    /// may use, how many rows it would learn from if not, and which of the
-    /// table's other model types would learn from them all.
+    /// Says whether a run on table `d` fits the memory a run `here` may use,
+    /// what it leaves out if not, and which of the table's other model types
+    /// would learn from all of its rows.
     async fn memory_plan(
         &self,
         db: &AsyncPgDb,
         d: &tables::Dataset,
-        a: &Architecture,
+        run: &Ahead<'_>,
+        here: &foresee::Place,
     ) -> Result<Option<pb::MemoryPlan>> {
-        let rows = usize::try_from(d.rows).unwrap_or(0);
-        if d.kind != TABLE || rows == 0 {
+        let Some(foreseen) = run.at(here) else {
             return Ok(None);
-        }
-        let (width, have) = (d.features.len(), budget(self.memory_here()));
+        };
         let mut plan = pb::MemoryPlan {
-            need: need_memory(a, rows, width),
-            have,
+            need: foreseen.need,
+            have: here.budget,
+            wanted: count(foreseen.wanted),
+            made: count(foreseen.made),
             ..pb::MemoryPlan::default()
         };
-        if have <= 0 || plan.need <= have {
+        let Some(keep) = foreseen.keep else {
             return Ok(Some(plan));
-        }
-        plan.keep = narrowed(a, rows, width, have);
-        plan.split_workers = split_to_fit(a, rows, width, have);
+        };
+        plan.keep = count(keep);
+        plan.picked = picked(foreseen.picked).to_owned();
+        plan.split_workers = run.split_to_fit(here).map_or(0, |k| k as i32);
         let mut fit = Vec::new();
         for other in learners(d, &datasets::customs(db).await?) {
             let Some(o) = asking::kind(db, &other).await? else {
                 continue;
             };
-            let need = need_memory(&o, rows, width);
-            if o.name != a.name && o.answers == a.answers && need <= have {
+            if let Some(need) = run.instead(&o, here) {
                 fit.push((need, other));
             }
         }
@@ -614,21 +623,25 @@ impl Training {
             rows: d.rows,
             ..pb::EstimateJobResponse::default()
         };
+        let of = |key: &str| machines.get(key).cloned().unwrap_or_default();
+        let here = of("").place();
+        let run = match &a {
+            Some(a) => {
+                let asked: Vec<foresee::Place> =
+                    places.iter().map(|place| of(place.key).place()).collect();
+                self.ahead(&d, a, settings(&req), &asked).await?
+            }
+            None => None,
+        };
         for place in places {
-            let m = machines.get(place.key).cloned().unwrap_or_default();
+            let m = of(place.key);
             let g = t
                 .guess(place.key, &req.architecture)
                 .or_else(|| t.by_hardware(&machines, &m, &req.architecture));
             let Some(g) = g else { continue };
-            let have = budget(m.memory);
-            let all = usize::try_from(d.rows).unwrap_or(0);
-            let table = a
-                .as_ref()
-                .filter(|_| d.kind == TABLE && all > 0 && m.memory > 0);
-            let keep = table
-                .filter(|a| need_memory(a, all, d.features.len()) > have)
-                .map_or(0, |a| narrowed(a, all, d.features.len(), have));
-            let learned = if keep > 0 { keep } else { d.rows };
+            let there = m.place();
+            let keep = run.as_ref().and_then(|run| run.at(&there)?.keep);
+            let learned = keep.map_or(d.rows, count);
             let seconds = g.millis * learned as f64 * epochs as f64 / 1000.0;
             let cost = cloud.as_ref().filter(|_| place.kind == "cloud");
             out.estimates.push(pb::JobEstimate {
@@ -639,9 +652,9 @@ impl Training {
                 runs: g.runs as i32,
                 rough: g.rough,
                 cpus: m.cpus,
-                memory_bytes: have,
+                memory_bytes: there.budget,
                 chip: m.chip,
-                keep,
+                keep: keep.map_or(0, count),
                 by_hardware: g.by_hardware,
             });
         }
@@ -658,7 +671,9 @@ impl Training {
                 let rented = cloud.as_ref().map_or("", |c| c.name.as_str());
                 out.splits = splits(&t, a, work, &able, rented);
             }
-            out.memory = self.memory_plan(&db, &d, a).await?;
+        }
+        if let Some(run) = &run {
+            out.memory = self.memory_plan(&db, &d, run, &here).await?;
         }
         Ok(out)
     }
@@ -834,17 +849,6 @@ mod tests {
             label: String::new(),
         };
         near(cloud.cost(3360.0), 0.8);
-    }
-
-    #[test]
-    fn a_big_table_is_split_until_it_fits() {
-        let a = mimir_arch::lookup("table-boost").unwrap();
-        let (rows, width) = (1_000_000, 10);
-        let all = need_memory(a, rows, width);
-        assert_eq!(split_to_fit(a, rows, width, all - 1), 2);
-        assert_eq!(split_to_fit(a, rows, width, 1), 0);
-        assert!(narrowed(a, rows, width, all / 2) < rows as i64);
-        assert_eq!(narrowed(a, rows, width, 1), MIN_ROWS as i64);
     }
 
     #[test]

@@ -33,6 +33,15 @@ export function RunReport({ report: r, answering, regroup }: { report: Report; a
   );
 }
 
+// leftOut says how many rows a run left out as there was no memory for them.
+export function leftOut(n: bigint) {
+  return n === 1n ? t("It left out 1 row to fit in memory.") : t("It left out {n} rows to fit in memory.", { n: n.toLocaleString() });
+}
+
+// keepsShares says whether each answer keeps its share of the rows when a run
+// leaves some out: where there are answers to pick from.
+const keepsShares = (r: Report) => r.kind === "class" || r.kind === "ranked";
+
 function Scores({ report: r }: { report: Report }) {
   if (r.kind === "map") return <MapScores r={r} />;
   const on = r.onTraining
@@ -53,7 +62,7 @@ function Scores({ report: r }: { report: Report }) {
       {r.sureness > 0 && r.sureness < 0.95 && <Text size="sm" c="dimmed">{t("It was surer of its answers than it was right, so mimir made it say so less strongly. When it says 80% now, expect it to be right about 8 times in 10.")}</Text>}
       {r.sureness > 1.05 && <Text size="sm" c="dimmed">{t("It was right more often than it said, so mimir made it speak up. When it says 80% now, expect it to be right about 8 times in 10.")}</Text>}
       {r.parts > 1 && <Text size="sm" c="dimmed">{t("{n} workers shared this run. Each learned from its own share of the rows, and mimir combined what they learned into this one model.", { n: r.parts })}</Text>}
-      {r.left > 0n && r.taughtRows === 0n && <Text size="sm" c="dimmed">{t("It left out {n} rows so it fit this server's memory. Each answer kept its share of the rows it learned from.", { n: r.left.toLocaleString() })}</Text>}
+      {r.left > 0n && r.taughtRows === 0n && <Text size="sm" c="dimmed">{leftOut(r.left)}{keepsShares(r) && <>{" "}{t("Each answer kept its share of the rows it learned from.")}</>}</Text>}
       {r.made > 0n && <Text size="sm" c="dimmed">{t("It also learned from {n1} made-up rows of the rarer answers. None of them were scored.", { n1: r.made.toLocaleString() })}</Text>}
       <ScoresCard report={r} />
       {r.taughtRows > 0n && <RowsUsed r={r} />}
@@ -296,15 +305,15 @@ function Confusion({ r }: { r: Report }) {
 }
 
 // RowsUsed says which rows the model learned from and which it didn't,
-// and why: the ones a query's sample, an empty answer, a benchmark, the
-// server's memory, scoring or boosting left out.
+// and why: the ones a query's sample, an empty answer, a benchmark, too
+// little memory, scoring or boosting left out.
 function RowsUsed({ r }: { r: Report }) {
   const n = (v: bigint | number) => v.toLocaleString();
   const lines: [string, string][] = [];
   if (r.querySeen > 0n) lines.push([n(r.querySeen - r.queryKept), t("left out of what the query gave, as it gave more than a model learns from at once")]);
   if (r.skipped > 0n) lines.push([n(r.skipped), t("had no answer, so there was nothing to learn")]);
   if (r.benchmark > 0n) lines.push([n(r.benchmark), t("are what a benchmark tests on, so it didn't learn from them")]);
-  if (r.left > 0n) lines.push([n(r.left), t("were left out so it fit this server's memory, each answer keeping its share")]);
+  if (r.left > 0n) lines.push([n(r.left), keepsShares(r) ? t("were left out to fit in memory, each answer keeping its share") : t("were left out to fit in memory")]);
   const aside = r.examples + r.copies;
   if (!r.onTraining && aside > 0n && !r.learnedAll) lines.push([n(aside), r.keptTogether ? t("were kept aside to score it, all rows with the same {column} together", { column: r.keptTogether }) : t("were kept aside to score it")]);
   if (r.heldBack > 0n) lines.push([n(r.heldBack), t("were held back while it learned, to know when to stop and which try to keep")]);
