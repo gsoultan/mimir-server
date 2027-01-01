@@ -20,7 +20,7 @@ use crate::cells::cells_of;
 use crate::error::Result;
 use crate::group::splittable;
 use crate::load::Source;
-use crate::memory::{fit, learns_every_row, wanted, Plan, Shares, Size};
+use crate::memory::{aside, fit, wanted, Plan, Shares, Size};
 use crate::narrow::{Narrow, Picked};
 use crate::room;
 use crate::settings::Settings;
@@ -104,7 +104,7 @@ pub fn made_up_beside(src: &Source, a: &Architecture, s: &Settings) -> Result<us
 pub fn by_record(a: &Architecture, s: &Settings, known: &Known, place: &Place) -> Foreseen {
     let Known { rows, wanted, .. } = *known;
     let size = Size {
-        every: learns_every_row(s),
+        aside: aside(s),
         cpus: place.cpus,
         ..known.size
     };
@@ -140,7 +140,7 @@ pub fn split_to_fit(
     }
     let fits = |&members: &usize| {
         let size = Size {
-            every: learns_every_row(s),
+            aside: aside(s),
             cpus: place.cpus,
             members,
             ..known.size
@@ -180,7 +180,7 @@ pub fn by_reading(
 /// What a run that learns from a table's cells does with them.
 fn of_cells(narrow: &Narrow<'_>, place: &Place, follow: &dyn Follow) -> Result<Foreseen> {
     let kept = narrow.rows(place.budget, place.cpus, || go_on(follow))?;
-    let keep = kept.rows.map(|rows| rows.len());
+    let keep = kept.rows.map(|rows| narrow.answered(&rows));
     Ok(Foreseen {
         need: need(narrow.plan(place.cpus), keep.is_some(), place),
         keep,

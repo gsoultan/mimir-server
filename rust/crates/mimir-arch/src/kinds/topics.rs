@@ -10,13 +10,14 @@
 //! non-negative matrix factorization of the texts' TF-IDF. A new text gets
 //! how much it is about each topic.
 
-use std::collections::{HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 
 use ferrostat::linalg::{Cholesky, Matrix};
 use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::gosort::sort_by;
-use mimir_data::schema::{count_words, encode_row, words, Column, Detector, TEXT};
+use mimir_data::schema::{count_words, encode_row, stands_for, words, Column, Detector, TEXT};
 use mimir_data::text::go_quote;
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +41,8 @@ const TOLD_BY: usize = 5;
 /// The fewest texts a table needs, and the fewest words they must share.
 const FEWEST_TEXTS: usize = 100;
 const FEWEST_WORDS: usize = 10;
+/// The fewest texts that a word is in which says what some are about.
+const SHARED: usize = 3;
 /// How often the factors are improved.
 const ROUNDS: usize = 150;
 
@@ -149,6 +152,80 @@ fn text_column(c: &Cells) -> Option<(usize, Column)> {
     best
 }
 
+/// Whether a word may say what a text is about.
+fn says(w: &str) -> bool {
+    w.chars().count() >= 3 && !STOP_WORDS.contains(w) && !w.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The part of a number that says how many texts have the word that the rest of it
+/// stands for.
+const COUNT: u64 = 0xffff;
+
+/// What stands for a word: 48 bits that hardly any two share, and a count of 0.
+fn number(w: &str) -> u64 {
+    stands_for(w) & !COUNT
+}
+
+/// How many of the texts have each word, lowest number first, of the words in at
+/// least [`SHARED`] of them and at most half.
+///
+/// Long texts have many words that no other has: to hold every one as it is
+/// written would take many times what the texts do.
+fn shared(texts: &[&str]) -> Vec<u64> {
+    /// So many are kept before those of the same words are added up.
+    const FULL: usize = 1 << 20;
+    let add_up = |said: &mut Vec<u64>| {
+        said.sort_unstable();
+        said.dedup_by(|next, all| {
+            let same = *next & !COUNT == *all & !COUNT;
+            *all += if same { *next & COUNT } else { 0 };
+            same
+        });
+    };
+    let mut said = Vec::with_capacity(texts.iter().map(|text| count_words(text)).sum());
+    let mut full = FULL;
+    for text in texts {
+        let words = words(text).into_iter().filter(|w| says(w));
+        let mut own: Vec<u64> = words.map(|w| number(&w) + 1).collect();
+        own.sort_unstable();
+        own.dedup();
+        said.extend(own);
+        if said.len() >= full {
+            add_up(&mut said);
+            full = (2 * said.len()).max(FULL);
+        }
+    }
+    add_up(&mut said);
+    said.retain(|w| (SHARED..=texts.len() / 2).contains(&((w & COUNT) as usize)));
+    said.shrink_to_fit();
+    said
+}
+
+/// The commonest of the words that the texts share, no more than [`MOST_WORDS`],
+/// each with how many texts it is in.
+fn vocabulary(texts: &[&str]) -> Vec<(String, usize)> {
+    let mut shared = shared(texts);
+    let mut commonest = BTreeSet::new();
+    for w in texts.iter().flat_map(|text| words(text)) {
+        let own = number(&w);
+        let at = shared.partition_point(|of| *of < own);
+        let Some(of) = shared.get_mut(at).filter(|of| **of & !COUNT == own) else {
+            continue;
+        };
+        // It is taken where it comes first, and counts for nothing after that.
+        let n = *of & COUNT;
+        *of = own;
+        if n > 0 {
+            commonest.insert((Reverse(n as usize), w));
+        }
+        if commonest.len() > MOST_WORDS {
+            commonest.pop_last();
+        }
+    }
+    let all = commonest.into_iter();
+    all.map(|(Reverse(n), w)| (w, n)).collect()
+}
+
 /// Numbers most of which are 0: those of each row that aren't, with their
 /// columns.
 type Sparse = Vec<Vec<(usize, f64)>>;
@@ -160,60 +237,35 @@ struct Bag {
 }
 
 impl Bag {
-    /// Reads texts over the words in at least 3 of them and at most half,
-    /// the commonest [`MOST_WORDS`].
+    /// Reads texts over the words of their [`vocabulary`].
     fn of(texts: &[&str]) -> Bag {
-        let says = |w: &String| {
-            w.chars().count() >= 3
-                && !STOP_WORDS.contains(w.as_str())
-                && !w.bytes().all(|b| b.is_ascii_digit())
-        };
-        let mut texts_with: HashMap<String, usize> = HashMap::new();
-        // Each text's words, and how often it has them.
-        let counts: Vec<HashMap<String, usize>> = texts
-            .iter()
-            .map(|text| {
-                let mut count: HashMap<String, usize> = HashMap::new();
-                for w in words(text).into_iter().filter(says) {
-                    *count.entry(w).or_default() += 1;
-                }
-                for w in count.keys() {
-                    match texts_with.get_mut(w) {
-                        Some(n) => *n += 1,
-                        None => {
-                            texts_with.insert(w.clone(), 1);
-                        }
-                    }
-                }
-                count
-            })
-            .collect();
-        let mut vocabulary: Vec<(String, usize)> = texts_with
-            .into_iter()
-            .filter(|(_, n)| (3..=texts.len() / 2).contains(n))
-            .collect();
-        vocabulary.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        vocabulary.truncate(MOST_WORDS);
+        let vocabulary = vocabulary(texts);
         let rare = |n: usize| (texts.len() as f64 / n as f64).ln();
         let place: HashMap<&str, (usize, f64)> = vocabulary
             .iter()
             .enumerate()
             .map(|(k, (w, n))| (w.as_str(), (k, rare(*n))))
             .collect();
-        let row = |count: HashMap<String, usize>| {
-            let mut row: Vec<(usize, f64)> = count
-                .iter()
-                .filter_map(|(w, n)| {
-                    let (k, rare) = place.get(w.as_str())?;
-                    Some((*k, (1.0 + (*n as f64).ln()) * rare))
+        // The texts are read once more for this, as all of their words take many
+        // times what those that count do.
+        let row = |text: &&str| {
+            let words = words(text);
+            let known = words.iter().filter_map(|w| place.get(w.as_str()).copied());
+            let mut known: Vec<(usize, f64)> = known.collect();
+            known.sort_unstable_by_key(|(k, _)| *k);
+            let same = known.chunk_by(|a, b| a.0 == b.0);
+            let mut row: Vec<(usize, f64)> = same
+                .filter_map(|same| {
+                    let (k, rare) = *same.first()?;
+                    Some((k, (1.0 + (same.len() as f64).ln()) * rare))
                 })
                 .collect();
-            row.sort_unstable_by_key(|(k, _)| *k);
+            row.shrink_to_fit();
             let length = row.iter().map(|(_, v)| v * v).sum::<f64>().sqrt();
             row.iter_mut().for_each(|(_, v)| *v /= length);
             row
         };
-        let rows = counts.into_iter().map(row).collect();
+        let rows = texts.iter().map(row).collect();
         Bag {
             vocabulary: vocabulary.into_iter().map(|(w, _)| w).collect(),
             rows,
@@ -222,7 +274,13 @@ impl Bag {
 
     /// The same by word: the texts that have each.
     fn by_word(&self) -> Sparse {
-        let mut out = vec![Vec::new(); self.vocabulary.len()];
+        let mut texts = vec![0; self.vocabulary.len()];
+        for (k, _) in self.rows.iter().flatten() {
+            if let Some(n) = texts.get_mut(*k) {
+                *n += 1;
+            }
+        }
+        let mut out: Sparse = texts.into_iter().map(Vec::with_capacity).collect();
         for (i, row) in self.rows.iter().enumerate() {
             for &(k, v) in row {
                 if let Some(word) = out.get_mut(k) {
@@ -591,6 +649,37 @@ mod tests {
         assert!(b.rows[2][0].1 > b.rows[2][1].1);
         let length: f64 = b.rows[2].iter().map(|r| r.1 * r.1).sum();
         assert!((length - 1.0).abs() < 1e-12);
+    }
+
+    /// Words that a few texts share are told from the many more that one has for
+    /// itself.
+    #[test]
+    fn a_bag_has_the_words_that_enough_texts_share() {
+        let mut r = Rand::new(Pcg::new(5, 7));
+        let mut own = 0;
+        let mut said = |_| {
+            let mut said = String::new();
+            for _ in 0..60 {
+                own += 1;
+                said.push_str(&format!("shared{} own{own} ", r.int_n(2000)));
+            }
+            said
+        };
+        let texts: Vec<String> = (0..200).map(&mut said).collect();
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+        let with = |w: &str| {
+            let has = texts.iter().filter(|t| t.split(' ').any(|own| own == w));
+            has.count()
+        };
+        let mut shared: Vec<(usize, String)> = (0..2000)
+            .map(|i| format!("shared{i}"))
+            .map(|w| (with(&w), w))
+            .filter(|(n, _)| *n >= 3)
+            .collect();
+        shared.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let shared: Vec<String> = shared.into_iter().map(|(_, w)| w).collect();
+        assert!((500..2000).contains(&shared.len()), "{}", shared.len());
+        assert_eq!(Bag::of(&texts).vocabulary, shared);
     }
 
     #[test]

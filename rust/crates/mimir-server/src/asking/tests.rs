@@ -207,6 +207,41 @@ fn rows_that_cannot_be_asked_say_why() {
     .unwrap();
 }
 
+/// A question of many parts ends with the first that has no answer: the others
+/// would each take as long as an answer may when a worker is stuck.
+#[test]
+fn a_question_of_many_parts_ends_with_its_first_fault() {
+    use std::cell::Cell;
+
+    kinetio::try_block_on(async {
+        let at = Folder::new("parts");
+        let engine = Engine::new(Options::here(""));
+        let t = taught("number-linear", &at);
+        let size = t.model.spec.size();
+        let taken = Cell::new(0);
+        let parts = |wrong: usize| {
+            taken.set(0);
+            let taken = &taken;
+            (0..1000).map(move |i| {
+                taken.set(taken.get() + 1);
+                // One too many for the model.
+                vec![0.5; size + usize::from(i == wrong)]
+            })
+        };
+        let never = Cancel::new();
+        let whole = engine.answer_parts(&t.model, parts(2000), &never).await;
+        assert_eq!((whole.unwrap().len(), taken.get()), (1000, 1000));
+        let got = engine.answer_parts(&t.model, parts(300), &never).await;
+        assert!(matches!(got, Err(Fault::Model(_))), "{got:?}");
+        assert!((301..600).contains(&taken.get()), "{}", taken.get());
+        let stop = Cancel::new();
+        stop.cancel();
+        let got = engine.answer_parts(&t.model, parts(2000), &stop).await;
+        assert!(matches!(&got, Err(Fault::Model(e)) if e.is_cancelled()));
+    })
+    .unwrap();
+}
+
 #[test]
 fn details_of_rows_fill_a_column_each() {
     let at = Folder::new("details");

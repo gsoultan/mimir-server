@@ -617,8 +617,8 @@ impl<'a> Run<'a> {
         // In the same batches after every epoch, so that only what the
         // network learned tells two epochs apart.
         set.set_epoch(0);
-        // Questions take less than half of what lessons do: what a step made on
-        // the way is let go of at once, and there are no gradients.
+        // Questions mostly take less than half of what lessons do: what a step made
+        // on the way is let go of at once, and there are no gradients.
         let mut some = usize::MAX;
         if let Some(limit) = &self.limit {
             let (part, bytes) = limit.part(set.batch(), self.follow.room());
@@ -627,11 +627,21 @@ impl<'a> Run<'a> {
         }
         let mut pass = set.pass();
         while let Some(b) = pass.batch()? {
-            for from in (0..b.len()).step_by(some) {
+            let mut from = 0;
+            while from < b.len() {
                 go_on(self.follow)?;
-                let part = b.rows(from..b.len().min(from.saturating_add(some)))?;
-                let y = self.net.answer(&mut self.tape, part.x)?;
-                sums.add(self.tape.value(y)?.data(), part.y);
+                let to = b.len().min(from.saturating_add(some));
+                let part = b.rows(from..to)?;
+                match self.net.answer(&mut self.tape, part.x) {
+                    Ok(y) => {
+                        sums.add(self.tape.value(y)?.data(), part.y);
+                        from = to;
+                    }
+                    // Of a wide table most is the rows' own numbers, and as many
+                    // of those are asked about as are learned from.
+                    Err(mimir_arch::Error::Memory) if to - from > 1 => some = (to - from) / 2,
+                    Err(e) => return Err(e.into()),
+                }
             }
         }
         Ok(sums.judged())

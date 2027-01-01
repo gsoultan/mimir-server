@@ -14,7 +14,7 @@ use mimir_arch::{rules, sureness, Data, How, Inputs, Learner, Task as Kind};
 use crate::either::Half;
 use crate::error::{Error, Result};
 use crate::examples::Examples;
-use crate::group::{merge_parts, Sums};
+use crate::group::{least_room, merge_parts, Group, Sums};
 use crate::load::Loaded;
 use crate::network::LEARNS_AGAIN;
 use crate::score::{judge, method_of, score, score_taught, sure};
@@ -134,7 +134,7 @@ pub(crate) fn learn(
             Together::Shared => sums.as_ref().map(|s| s as &dyn ferrostat::ml::Group),
             _ => None,
         },
-        room: room_for_model(t, l, spec.labels.len(), group.map_or(1, |g| g.size())),
+        room: room_for_model(t, l, spec.labels.len(), group)?,
     };
     let start = Instant::now();
     let shown: &dyn Follow = if lead { follow } else { &Nobody };
@@ -254,9 +254,17 @@ pub(crate) fn learn(
 }
 
 /// How many bytes a model of this many answers may take beside the rows. Each
-/// member of a group learns from its share of those.
-fn room_for_model(t: &Task<'_>, l: &Loaded, answers: usize, members: usize) -> usize {
-    l.plan(t.arch, answers, members).room(t.settings.budget)
+/// member of a group learns from its share of those, and has room for the same
+/// model as the others.
+fn room_for_model(
+    t: &Task<'_>,
+    l: &Loaded,
+    answers: usize,
+    group: Option<&dyn Group>,
+) -> Result<usize> {
+    let members = group.map_or(1, |g| g.size());
+    let room = l.plan(t.arch, answers, members).room(t.settings.budget);
+    group.map_or(Ok(room), |g| least_room(g, room))
 }
 
 /// Says how far a fit is to those who are shown it, and stops it for whom

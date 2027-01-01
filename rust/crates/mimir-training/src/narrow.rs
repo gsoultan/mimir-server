@@ -97,6 +97,16 @@ impl<'a> Narrow<'a> {
         }
     }
 
+    /// How many of these rows say what is asked for: a table is said to have as
+    /// many as do.
+    pub fn answered(&self, rows: &Sheet) -> usize {
+        let Some(target) = self.all.find(&self.all.target) else {
+            return rows.len();
+        };
+        let says = |cell: &str| !cell.trim().is_empty();
+        rows.iter().filter(|r| says(r.cell(target))).count()
+    }
+
     /// What it takes to learn from all rows on so many CPUs.
     pub fn plan(&self, cpus: usize) -> Plan {
         Plan::of_cells(self.a, &self.all.rows, &self.makes, cpus)

@@ -252,6 +252,18 @@ pub(crate) fn agreed(group: &dyn Group, fits: Fit) -> Result<Fit> {
     })
 }
 
+/// How many bytes the model of a whole group may take, when this member has room
+/// for so many, 0 for no bound: as many as the one with the least room has. They
+/// make one model together, and would wait for each other forever if one grew
+/// more trees of it than another.
+pub(crate) fn least_room(group: &dyn Group, room: usize) -> Result<usize> {
+    let all = gather(group, &(room as u64).to_le_bytes())?;
+    let rooms = all.iter().filter_map(|b| b.first_chunk());
+    let bounds = rooms.map(|n| u64::from_le_bytes(*n)).filter(|n| *n > 0);
+    let least = bounds.min().unwrap_or(0);
+    Ok(usize::try_from(least).unwrap_or(usize::MAX))
+}
+
 /// How many 16-bit words a blob's length is sent as.
 const WORDS: usize = 3;
 
@@ -335,6 +347,20 @@ mod tests {
             let want: Vec<Vec<u8>> = (0..size).map(blob).collect();
             for got in together(size, |g| gather(g, &blob(g.rank())).unwrap()) {
                 assert!(got == want, "a group of {size}");
+            }
+        }
+    }
+
+    /// Nobody makes a larger model than the one with the least memory can.
+    #[test]
+    fn a_group_has_the_least_room_of_its_members() {
+        for (rooms, least) in [
+            ([5 << 30, 70_001, 0], 70_001),
+            ([0, 0, 0], 0),
+            ([usize::MAX, usize::MAX, 0], usize::MAX),
+        ] {
+            for got in together(3, |g| least_room(g, rooms[g.rank()]).unwrap()) {
+                assert_eq!(got, least, "{rooms:?}");
             }
         }
     }

@@ -17,6 +17,7 @@
 use std::collections::HashMap;
 
 use mimir_arch::kinds::few;
+use mimir_arch::kinds::straight::{alike_take, SVM_ROWS};
 use mimir_arch::kinds::trees::{
     boosted_least, boosted_take, forest_take, grown_less, Folded, MOST_TREES,
 };
@@ -61,6 +62,10 @@ const MB: f64 = (1 << 20) as f64;
 /// when there is more.
 const FOREST: usize = 128 << 20;
 
+/// The same for what a kernel machine keeps of how alike every two of its rows
+/// are: with less it works more of it out again.
+const ALIKE: usize = 16 << 20;
+
 /// What a model may take however little memory there is, and what a table may.
 pub(crate) const LEAST_ROOM: i64 = 32 << 20;
 
@@ -68,23 +73,20 @@ pub(crate) const LEAST_ROOM: i64 = 32 << 20;
 /// [`planned`]).
 pub(crate) const FEW: usize = 2000;
 
-/// Of every ten rows two are kept aside to score on, and trees hold back one in
-/// ten of the others to see when to stop.
+/// Of every hundred rows twenty are usually kept aside to score on, and trees
+/// hold back one in ten of the others to see when to stop.
+const ASIDE: usize = 20;
 const LEARNED: f64 = 0.8;
 const GROWN: f64 = 0.72;
 
-/// The most ferrostat keeps of how alike every two rows are while it teaches a
-/// kernel machine, of the sums that a boosted tree is split by, and of those
-/// that the lines in its leaves are found from.
-const KERNEL: f64 = 200.0 * MB;
+/// The most ferrostat keeps of the sums that a boosted tree is split by, and of
+/// those that the lines in its leaves are found from.
 const SUMS: f64 = 64.0 * MB;
 const LINES: f64 = 24.0 * MB;
 
-/// The most rows that a search of the best kind tries a kernel machine on, and
-/// that one is taught: it samples a larger table. Beside how alike they are it
-/// takes this much for each of their numbers.
-const SEARCHED: usize = 10_000;
-const COMPARED: f64 = 20.0;
+/// What a kernel machine takes for each number of the rows that it compares
+/// every two of.
+const COMPARED: f64 = 25.0;
 
 /// What a worker that shares a run holds of each row that it doesn't learn
 /// from: every number of it, and its answer, its ticket and its places.
@@ -98,6 +100,9 @@ struct Takes {
     /// How many times what boosting takes for as many rows and numbers (see
     /// [`boosting`]).
     boosting: f64,
+    /// How many times what trees take that grow from all of the rows, and from the
+    /// numbers that it holds itself (see [`growing`]).
+    growing: f64,
     /// For each row of the table.
     row: f64,
     /// For each number that the rows become.
@@ -108,7 +113,8 @@ struct Takes {
     answer: f64,
     /// For each of what it holds beside the numbers (see [`Makes::beside`]).
     beside: f64,
-    /// The most rows it compares every two of, as a kernel machine does.
+    /// The most rows it learns from of which it compares every two, as a kernel
+    /// machine does: as many as there are, or [`SVM_ROWS`] of them.
     compares: usize,
     /// It finds straight lines (see [`lines`]).
     lines: bool,
@@ -138,6 +144,7 @@ struct Boosted {
 
 const NOTHING: Takes = Takes {
     boosting: 0.0,
+    growing: 0.0,
     row: 0.0,
     number: 0.0,
     pair: 0.0,
@@ -200,7 +207,7 @@ const MEASURED: &[(&[&str], Takes)] = &[
         Takes {
             boosting: 1.0,
             number: 16.0,
-            compares: SEARCHED,
+            compares: SVM_ROWS,
             model: Model::Forest,
             ..NOTHING
         },
@@ -318,7 +325,8 @@ const MEASURED: &[(&[&str], Takes)] = &[
         &["text-topics"],
         Takes {
             number: 25.0,
-            always: 12.0,
+            beside: 0.5,
+            always: 16.0,
             ..NOTHING
         },
     ),
@@ -332,14 +340,17 @@ const MEASURED: &[(&[&str], Takes)] = &[
     (
         &["forecast"],
         Takes {
-            row: 260.0,
-            always: 36.0,
+            growing: 1.05,
+            row: 100.0,
+            number: 9.0,
+            beside: 4.0,
             ..NOTHING
         },
     ),
     (
         &["unusual-days"],
         Takes {
+            row: 60.0,
             beside: 16.0,
             ..NOTHING
         },
@@ -387,39 +398,62 @@ fn takes(a: &Architecture) -> Takes {
 /// The trees' rows and those held back are taken out of the ones learned from,
 /// which are 4 bytes a number each. ferrostat has them as 8, and as 8 more where
 /// it reads all values of a category as one, and two bytes for what each one
-/// comes down to, four where trees see it. Before they grow it tries which shape
-/// does best: on up to 20,000 of these rows, and the best two on up to 60,000,
-/// each shape on a half of them and as many at once as there are CPUs. And each
-/// tree needs sums over the rows, and a score of each row for every answer when
-/// those are more than two.
+/// comes down to, four where trees see it. The rest is what [`growing`] takes.
 fn boosting(made: &Makes, answers: usize, cpus: usize) -> f64 {
-    let (rows, width) = (made.rows as f64, made.width.max(1) as f64);
-    let whole = if made.folded.numbers > 0 { 8.0 } else { 0.0 };
-    let seen = made.width.saturating_sub(made.folded.numbers).max(1) as f64;
+    let (rows, width, seen) = numbers(made);
+    let whole = whole(made);
+    let of_rows = (LEARNED * (16.0 + whole) + GROWN * 2.0) * width + GROWN * 2.0 * seen;
+    rows * (100.0 + of_rows) + growing(made, GROWN * rows, answers, cpus)
+}
+
+/// How many rows these are, of how many numbers each, and how many of those
+/// trees see as they are.
+fn numbers(made: &Makes) -> (f64, f64, f64) {
+    let seen = made.width.saturating_sub(made.folded.numbers).max(1);
+    (made.rows as f64, made.width.max(1) as f64, seen as f64)
+}
+
+/// How many bytes more a number takes where some are read as one.
+fn whole(made: &Makes) -> f64 {
+    if made.folded.numbers > 0 {
+        8.0
+    } else {
+        0.0
+    }
+}
+
+/// How many bytes boosted trees take beside their rows while they grow from so
+/// many of these.
+///
+/// Before they grow ferrostat tries which shape does best: on up to 20,000 of the
+/// rows, and the best two on up to 60,000, each shape on a half of them and as
+/// many at once as there are CPUs. And each tree needs sums over the rows, and a
+/// score of each row for every answer when those are more than two.
+fn growing(made: &Makes, grown: f64, answers: usize, cpus: usize) -> f64 {
+    let (rows, width, seen) = numbers(made);
     // Trees are split by sums that they hold for as long as they grow, and lines
     // are found from others, which are gone by then. All trees that grow at the
     // same time may find theirs at once; of many numbers about two do.
     let splits = (seen * MB / 16.0).min(SUMS);
     let sums = |rows: f64, at_once: f64| {
-        let parts = (rows / 256.0).clamp(1.0, 64.0);
-        let all = at_once * (6144.0 * width * parts).min(LINES).max(splits);
+        let parts = (rows / 256.0).ceil().clamp(1.0, 64.0);
+        let all = at_once * (8192.0 * width * parts).min(LINES).max(splits);
         let some = at_once.min(2.0);
         all.max(some * (9500.0 * width).max(splits) + (at_once - some) * splits)
     };
     let scores = if answers > 2 { answers as f64 } else { 0.4 } * 25.0;
     let tried = |most: f64, at_once: f64| {
-        let half = (GROWN * rows).min(most) / 2.0;
-        let each = (whole + 2.0) * width + 2.0 * seen + 16.0 + scores;
+        let half = grown.min(most) / 2.0;
+        let each = (whole(made) + 2.0) * width + 2.0 * seen + 16.0 + scores;
         half * (16.0 * width + at_once * each) + sums(half, at_once)
     };
     let at_once = cpus.clamp(1, 8) as f64;
     let tried = tried(20_000.0, at_once).max(tried(60_000.0, at_once.min(2.0)));
-    let mut grown = sums(GROWN * rows, 1.0);
+    let mut all = sums(grown, 1.0);
     if answers > 2 {
-        grown = grown.max((seen * answers as f64 * MB / 8.0).min(SUMS));
+        all = all.max((seen * answers as f64 * MB / 8.0).min(SUMS));
     }
-    let of_rows = (LEARNED * (16.0 + whole) + GROWN * 2.0) * width + GROWN * 2.0 * seen;
-    rows * (100.0 + of_rows) + tried.max(rows * scores + grown)
+    tried.max(rows * scores + all)
 }
 
 /// How many bytes finding the best lines takes beside the rows: ferrostat solves
@@ -458,14 +492,11 @@ impl Takes {
         if self.boosting > 0.0 {
             bytes += self.boosting * boosting(made, answers, cpus);
         }
+        if self.growing > 0.0 {
+            bytes += self.growing * growing(made, made.rows as f64, answers, cpus);
+        }
         if self.lines {
             bytes += lines(made.width, answers);
-        }
-        if made.rows <= self.compares {
-            // Four in five rows are learned from, and four bytes say how alike
-            // two of them are.
-            bytes += (made.rows as f64 * 1.6).powi(2).min(KERNEL);
-            bytes += COMPARED * (made.rows.min(SEARCHED) * made.width) as f64;
         }
         let held = match self.model {
             Model::Boosted(of) => {
@@ -477,30 +508,47 @@ impl Takes {
         (bytes as i64, held.min(bytes) as i64)
     }
 
-    /// What its model takes that learns from so many rows.
-    fn model(&self, rows: usize, answers: usize, folded: Folded) -> Takings {
+    /// How many rows it compares every two of when it learns from so many.
+    fn compared(&self, learned: usize) -> usize {
+        if learned > self.compares {
+            return 0;
+        }
+        learned.min(SVM_ROWS)
+    }
+
+    /// What its model takes that learns from so many rows, and compares every two
+    /// of so many.
+    fn model(&self, rows: usize, compared: usize, answers: usize, folded: Folded) -> Takings {
         let bytes = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
-        match self.model {
-            Model::Boosted(Boosted { rounds, models, .. }) if rows > 0 => Takings {
-                most: bytes(boosted_take(rounds, rows, answers, folded).saturating_mul(models)),
-                enough: bytes(boosted_least(rounds, rows, answers, folded).saturating_mul(models)),
-                less: bytes(grown_less(answers, folded)),
-            },
-            Model::Forest if rows > 0 => {
-                let most = forest_take(rows, answers);
-                Takings {
-                    most: bytes(most),
-                    enough: bytes(most.min(FOREST)),
-                    less: 1,
-                }
+        let alike = alike_take(compared);
+        let forest = match self.model {
+            Model::Boosted(Boosted { rounds, models, .. }) if rows > 0 => {
+                let least = boosted_least(rounds, rows, answers, folded);
+                return Takings {
+                    most: bytes(boosted_take(rounds, rows, answers, folded).saturating_mul(models)),
+                    enough: bytes(least.saturating_mul(models)),
+                    less: bytes(grown_less(answers, folded)),
+                    any: false,
+                };
             }
-            _ => Takings::default(),
+            Model::Forest if rows > 0 => forest_take(rows, answers),
+            _ => 0,
+        };
+        // A search has one of its models at a time.
+        match forest.max(alike) {
+            0 => Takings::default(),
+            most => Takings {
+                most: bytes(most),
+                enough: bytes(forest.min(FOREST).max(alike.min(ALIKE))),
+                less: 1,
+                any: forest == 0,
+            },
         }
     }
 }
 
 /// What a model takes, in bytes, when it is made into a file, which is when it
-/// takes most.
+/// takes most, and what is kept to make it with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Takings {
     /// The most it usually does, however little the rows say.
@@ -509,6 +557,9 @@ struct Takings {
     enough: i64,
     /// How many times less it takes while it grows; 0 when it takes nothing.
     less: i64,
+    /// Whether any room will do, as for a kernel machine: what it can't keep it
+    /// works out again.
+    any: bool,
 }
 
 /// What a run's memory follows besides how many rows it learns from.
@@ -522,8 +573,8 @@ pub struct Size {
     pub answers: usize,
     /// How many CPUs it learns on.
     pub cpus: usize,
-    /// It learns from every row, and keeps none aside to score on.
-    pub every: bool,
+    /// How many of every hundred rows it keeps aside to score on.
+    pub aside: usize,
     /// How many workers share the run: each learns from its share of the rows,
     /// and holds them all. Up to 1 when it isn't shared.
     pub members: usize,
@@ -553,16 +604,13 @@ impl Size {
     /// them: none of those is kept aside, so each counts for a little more than
     /// a real one where some of those are.
     pub(crate) fn counting(&self, rows: usize, made_up: usize) -> usize {
-        rows.saturating_add(made_up.saturating_mul(self.each()) / 4)
+        rows.saturating_add(made_up.saturating_mul(100) / self.learned())
     }
 
-    /// What a made-up row counts for, in quarters of a real one.
-    fn each(&self) -> usize {
-        if self.every {
-            4
-        } else {
-            5
-        }
+    /// How many of every hundred rows it learns from, or as many as it usually
+    /// does when those are more: the ones kept aside take nearly as much.
+    fn learned(&self) -> usize {
+        100 - self.aside.min(ASIDE)
     }
 
     /// The numbers that so many rows become.
@@ -584,7 +632,7 @@ impl From<usize> for Size {
             folded: Folded::default(),
             answers: 0,
             cpus: cpus::count(),
-            every: false,
+            aside: ASIDE,
             members: 1,
         }
     }
@@ -608,10 +656,12 @@ impl Plan {
         let others = (rows - share) as f64 * (SHARED_ROW + SHARED_NUMBER * size.width as f64);
         // What kinds take was measured with one in five rows kept aside, and
         // those take less than the ones learned from.
-        let counted = if size.every { share + share / 4 } else { share };
+        let counted = share.saturating_mul(size.learned()) / (100 - ASIDE);
         let (table, held) = takes.table(counted, &size.made(counted), size.answers, size.cpus);
-        let model = takes.model(counted, size.answers, size.folded);
-        Plan::new(others as i64, (table, held), model)
+        let compared = takes.compared(share * (100 - size.aside.min(100)) / 100);
+        let beside = (COMPARED * compared as f64 * size.width as f64) as i64;
+        let model = takes.model(counted, compared, size.answers, size.folded);
+        Plan::new(others as i64, (table + beside, held + beside), model)
     }
 
     /// Of a run that holds this all the time, this for its table while it
@@ -639,7 +689,8 @@ impl Plan {
         // Only of a kind whose model may grow does this say how many answers
         // there are: it has a score of each for every row.
         let answers = made.beside / made.rows.max(1);
-        Plan::new(cells, table, takes.model(made.rows, answers, made.folded))
+        let model = takes.model(made.rows, 0, answers, made.folded);
+        Plan::new(cells, table, model)
     }
 
     /// What it takes with a model that takes this much.
@@ -659,7 +710,8 @@ impl Plan {
     }
 
     /// How many bytes its model may take in budget bytes: what the rows leave,
-    /// or a little when that is less. 0 when there is no bound.
+    /// or a little when that is less than it can do with. 0 when there is no
+    /// bound.
     pub(crate) fn room(self, budget: i64) -> usize {
         if budget <= 0 {
             return 0;
@@ -667,7 +719,8 @@ impl Plan {
         let left = budget.saturating_sub(self.rows);
         let left = left.saturating_mul(self.model.less.max(1));
         let left = left.min(budget.saturating_sub(self.held));
-        usize::try_from(left.max(LEAST_ROOM)).unwrap_or(usize::MAX)
+        let least = if self.model.any { 1 << 20 } else { LEAST_ROOM };
+        usize::try_from(left.max(least)).unwrap_or(usize::MAX)
     }
 }
 
@@ -692,11 +745,14 @@ pub(crate) fn planned(budget: i64, few: Plan, ten: Plan) -> i64 {
     budget.max(least.least())
 }
 
-/// How many rows a run of kind a learns from at most in budget bytes of memory:
-/// ten or more, up to as many as a table may have.
-fn rows_for(a: &Architecture, size: Size, budget: i64) -> usize {
+/// How many rows a run of kind a learns from in budget bytes of memory, where it
+/// doesn't from `below`: ten or more, and one more would be too many.
+///
+/// That many may take less than fewer do, as a search tries no kernel machine on
+/// many rows: of a table that doesn't fit, none larger is asked about.
+fn rows_for(a: &Architecture, size: Size, budget: i64, below: usize) -> usize {
     // It learns from low rows, and not from high.
-    let (mut low, mut high) = (MIN_ROWS, MAX_ROWS + 1);
+    let (mut low, mut high) = (MIN_ROWS, below.clamp(MIN_ROWS + 1, MAX_ROWS + 1));
     while high - low > 1 {
         let rows = low + (high - low) / 2;
         if Plan::of(a, rows, size).least() <= budget {
@@ -741,18 +797,21 @@ pub fn fit(
     let budget = planned(budget, plan(FEW), plan(MIN_ROWS));
     let all = size.counting(rows, wanted);
     let fits = plan(all).least() <= budget;
-    let most = rows_for(a, size, budget).max(if fits { all } else { 0 });
-    let real = if fits {
-        rows
-    } else {
-        // As large a part of both, or what the made-up ones must leave.
-        let part = most as f64 * (rows as f64 / all.max(1) as f64);
-        let least = most - most / 4;
-        (part as usize).max(least).min(rows)
-    };
+    if fits {
+        let most = rows_for(a, size, budget, MAX_ROWS + 1);
+        let more = most.saturating_sub(rows) * size.learned() / 100;
+        return Fit {
+            rows,
+            made: more.max(wanted),
+        };
+    }
+    let most = rows_for(a, size, budget, all);
+    // As large a part of both, or what the made-up ones must leave.
+    let part = most as f64 * (rows as f64 / all.max(1) as f64);
+    let real = (part as usize).max(most - most / 4).min(rows);
     Fit {
         rows: real,
-        made: most.saturating_sub(real) / size.each() * 4,
+        made: (most - real) * size.learned() / 100,
     }
 }
 
@@ -781,6 +840,14 @@ pub(crate) fn learns_every_row(s: &Settings) -> bool {
     s.learn_all || s.hold_out <= 0.0
 }
 
+/// How many of every hundred rows a run with these settings keeps aside.
+pub(crate) fn aside(s: &Settings) -> usize {
+    if learns_every_row(s) {
+        return 0;
+    }
+    (s.hold_out * 100.0).round() as usize
+}
+
 /// What of t, which has these answers, a run of kind a with settings s learns
 /// from when so many members share it.
 ///
@@ -794,7 +861,7 @@ pub(crate) fn fit_table(
     members: usize,
 ) -> Fit {
     let size = Size {
-        every: learns_every_row(s),
+        aside: aside(s),
         members,
         ..Size::of_table(a, t)
     };
@@ -938,6 +1005,11 @@ mod tests {
         mimir_arch::lookup(name).unwrap()
     }
 
+    /// The most rows of any table that a kind learns from.
+    fn most_rows(a: &Architecture, size: Size, budget: i64) -> usize {
+        rows_for(a, size, budget, MAX_ROWS + 1)
+    }
+
     #[test]
     fn every_kind_that_learns_at_once_was_measured() {
         let measured = |name: &str| MEASURED.iter().filter(|(of, _)| of.contains(&name)).count();
@@ -962,11 +1034,11 @@ mod tests {
         for name in ["table-boost", "table-forest", "table-svm", "table-mlp"] {
             let a = kind(name);
             assert_eq!(need_memory(a, 0, 160), BASE);
-            assert_eq!(rows_for(a, plain, BASE), MIN_ROWS);
-            assert_eq!(rows_for(a, plain, i64::MAX), MAX_ROWS);
+            assert_eq!(most_rows(a, plain, BASE), MIN_ROWS);
+            assert_eq!(most_rows(a, plain, i64::MAX), MAX_ROWS);
             for size in [plain, words(2), words(30)] {
                 for budget in [BASE + (200 << 20), 1300 << 20] {
-                    let rows = rows_for(a, size, budget);
+                    let rows = most_rows(a, size, budget);
                     assert!(
                         (MIN_ROWS..MAX_ROWS).contains(&rows),
                         "{name} {size:?} {rows}"
@@ -1007,8 +1079,8 @@ mod tests {
         let budget = 1300 << 20;
         for name in ["table-boost", "table-auto", "table-xgboost"] {
             let a = kind(name);
-            assert!(rows_for(a, of(2), budget) > 300_000, "{name}");
-            let rows = rows_for(a, of(800), budget);
+            assert!(most_rows(a, of(2), budget) > 300_000, "{name}");
+            let rows = most_rows(a, of(800), budget);
             assert!((10_000..100_000).contains(&rows), "{name}: {rows}");
         }
         // The leaves of a forest hold a share for each answer.
@@ -1025,7 +1097,7 @@ mod tests {
     fn made_up_rows_have_their_part_of_the_memory() {
         let (a, size) = (kind("table-boost"), Size::from(140));
         let budget = 1300 << 20;
-        let most = rows_for(a, size, budget);
+        let most = most_rows(a, size, budget);
         let all = Fit {
             rows: 1000,
             made: MAX_ROWS,
@@ -1050,29 +1122,67 @@ mod tests {
             let taken = Plan::of(a, got.rows + got.made * 5 / 4, size);
             assert!(taken.least() <= budget, "{got:?}");
         }
+        // As many as a table may have beside them, and none is said to be too
+        // many where there is room for all.
+        for (rows, wanted) in [(900_001, 279_999), (500_003, 599_997)] {
+            let got = fit(a, rows, Size::from(4), i64::MAX, wanted);
+            assert_eq!((got.rows, got.made), (rows, wanted));
+        }
+    }
+
+    /// A search tries a kernel machine on up to ten thousand rows, which takes
+    /// more than many more rows do without one.
+    #[test]
+    fn a_search_keeps_to_its_memory_with_a_kernel_machine_and_without() {
+        for (name, width) in [("table-auto", 40), ("number-auto", 400)] {
+            let a = kind(name);
+            let of = |rows, aside| {
+                let size = Size {
+                    aside,
+                    ..Size::from(width)
+                };
+                Plan::of(a, rows, size)
+            };
+            for (most, aside) in [(12_501, 20), (10_000, 0), (20_001, 50)] {
+                let (with, without) = (of(most, aside), of(most + 1, aside));
+                assert!(without.rows < with.rows, "{name} {aside}");
+            }
+            for rows in [6000, 11_000, 12_501, 12_502, 13_000] {
+                let all = of(rows, 20).least();
+                for budget in [all - 1, all] {
+                    let kept = fit(a, rows, width, budget, 0).rows;
+                    assert!(of(kept, 20).least() <= budget, "{name}: {kept} of {rows}");
+                    assert_eq!(kept == rows, budget == all, "{name}: {kept} of {rows}");
+                    assert!(kept > rows / 2, "{name}: {kept} of {rows}");
+                }
+            }
+        }
     }
 
     #[test]
     fn rows_that_are_learned_from_take_more_than_those_kept_aside() {
         let some = Size::from(10);
-        let every = Size {
-            every: true,
-            ..some
-        };
+        let keeping = |aside| Size { aside, ..some };
         for name in ["table-boost", "table-forest", "table-svm"] {
             let a = kind(name);
             let of = |rows, size| Plan::of(a, rows, size);
-            assert_eq!(of(4000, every), of(5000, some), "{name}");
+            assert_eq!(of(4000, keeping(0)), of(5000, some), "{name}");
+            assert_eq!(of(4000, keeping(10)), of(4500, some), "{name}");
+            let (many, usual) = (of(4000, keeping(50)), of(4000, some));
+            assert!(many.least() <= usual.least(), "{name}");
         }
-        for (learn_all, hold_out, every) in
-            [(false, 0.2, false), (true, 0.2, true), (false, 0.0, true)]
-        {
+        for (learn_all, hold_out, kept) in [
+            (false, 0.2, 20),
+            (true, 0.2, 0),
+            (false, 0.0, 0),
+            (false, 0.07, 7),
+        ] {
             let s = Settings {
                 learn_all,
                 hold_out,
                 ..Settings::default()
             };
-            assert_eq!(learns_every_row(&s), every);
+            assert_eq!(aside(&s), kept);
         }
     }
 
@@ -1112,6 +1222,10 @@ mod tests {
         for model in [plan.model.most, plan.model.enough] {
             assert!(plan.room(plan.with(model)) as i64 >= model - plan.model.less);
         }
+        // A kernel machine makes do with what there is.
+        let plan = Plan::of(kind("table-svm"), 100_000, size);
+        assert_eq!(plan.room(plan.rows + (7 << 20)), 7 << 20);
+        assert_eq!(plan.room(1), 1 << 20);
     }
 
     #[test]

@@ -30,7 +30,9 @@ const NEAR: f64 = 1e-5;
 const STEPS: usize = 3000;
 /// The most rows a support vector machine learns from: a larger table is
 /// sampled down to it, as its fit grows with the square of the rows.
-const SVM_ROWS: usize = 10_000;
+pub const SVM_ROWS: usize = 10_000;
+/// The most megabytes that it keeps of how alike every two of its rows are.
+const ALIKE: usize = 200;
 /// The most rows nearest neighbours keep, sampled down from a larger
 /// table, since every answer compares a row with each.
 const KNN_ROWS: usize = 100_000;
@@ -130,14 +132,36 @@ fn merge_straight(parts: &[Tensors], weights: &[f64]) -> Result<Made> {
     ))
 }
 
-fn kernel_machine(d: &Data, task: Task, _: &Inputs<'_>, w: &dyn Watch) -> Result<Made> {
-    vectors(d, task, w, 1.0, 0.0)
+fn kernel_machine(d: &Data, task: Task, of: &Inputs<'_>, w: &dyn Watch) -> Result<Made> {
+    vectors(d, task, of, w, (1.0, 0.0))
+}
+
+/// The most bytes that a support vector machine keeps of how alike every two of
+/// so many rows are, four for each.
+pub fn alike_take(rows: usize) -> usize {
+    rows.saturating_mul(rows).saturating_mul(4).min(ALIKE << 20)
+}
+
+/// How many megabytes of that it may keep in room bytes, 0 for no bound. It
+/// works out again what it doesn't, and comes to the same answers.
+fn alike_in(room: usize) -> usize {
+    match room {
+        0 => ALIKE,
+        room => (room >> 20).clamp(1, ALIKE),
+    }
 }
 
 /// A support vector machine with mistakes costing c, and gamma, 0 for one
 /// over how many columns there are, for how near a row must be to count.
-pub(super) fn vectors(d: &Data, task: Task, w: &dyn Watch, c: f64, gamma: f64) -> Result<Made> {
+pub(super) fn vectors(
+    d: &Data,
+    task: Task,
+    of: &Inputs<'_>,
+    w: &dyn Watch,
+    (c, gamma): (f64, f64),
+) -> Result<Made> {
     go_on(w)?;
+    let alike = alike_in(of.room);
     let kernel = Kernel::Rbf(if gamma > 0.0 {
         Gamma::Value(gamma)
     } else {
@@ -154,13 +178,15 @@ pub(super) fn vectors(d: &Data, task: Task, w: &dyn Watch, c: f64, gamma: f64) -
             let by = y.divisors().first().copied().unwrap_or(1.0);
             let mean = y.mean.first().copied().unwrap_or(0.0);
             let even: Vec<f64> = y.transform(&d.y).iter().map(|&v| f64::from(v)).collect();
-            let mut made = tended(w, || keep(&Svr::new().c(c).kernel(kernel).fit(&x, &even)?))?;
+            let m = Svr::new().c(c).kernel(kernel).cache_size(alike);
+            let mut made = tended(w, || keep(&m.fit(&x, &even)?))?;
             put_answers(&mut made, mean, by)?;
             made
         }
         Task::Classification(k) => {
             let seen = Seen::of(&d, k);
-            let m = Svc::new().c(c).kernel(kernel).probability(true);
+            let m = Svc::new().c(c).kernel(kernel).cache_size(alike);
+            let m = m.probability(true);
             seen.note(tended(w, || keep(&m.fit(&x, &seen.labels)?))?)?
         }
     };

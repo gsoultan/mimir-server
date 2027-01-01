@@ -22,7 +22,7 @@ mod common;
 
 use std::process::Command;
 
-use common::example::{example, Shape};
+use common::example::{example, Every, Shape};
 use common::media::{self, Many};
 use common::{kind, task};
 use mimir_arch::kinds::oddphoto;
@@ -245,6 +245,27 @@ fn kinds_that_compare_rows_keep_to_their_memory() {
     }
 }
 
+/// How much a row is made into depends on more than the table's columns: on how
+/// far apart a forecast's steps are, and on how long a text is and how many of
+/// its words no other has.
+#[test]
+fn steps_and_long_texts_take_more_memory() {
+    for every in [Every::Hour, Every::Week] {
+        let steps = Shape {
+            every,
+            ..Shape::new(20_000, 0, 0)
+        };
+        leaves_some_out(&run("forecast", steps, 0.6));
+    }
+    let texts = Shape {
+        words: 1500,
+        ..Shape::new(2500, 0, 0)
+    };
+    for rare in [false, true] {
+        leaves_some_out(&run("text-topics", Shape { rare, ..texts }, 0.6));
+    }
+}
+
 #[test]
 fn kinds_that_learn_from_numbers_keep_to_their_memory() {
     let of = Shape::new;
@@ -257,6 +278,7 @@ fn kinds_that_learn_from_numbers_keep_to_their_memory() {
         ("number-linear", of(3000, 25, 2), 0.7),
         ("table-knn", of(5000, 2, 2), 0.7),
         ("table-svm", of(4000, 1, 2), 0.7),
+        ("table-svm", of(12_500, 0, 4), 0.7),
         ("table-bayes", of(20_000, 2, 2), 0.7),
         ("table-mlp", of(20_000, 2, 2), 0.7),
     ] {

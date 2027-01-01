@@ -351,8 +351,8 @@ struct Boost {
     loss: Loss,
     /// The least a leaf's rows may weigh together.
     weight: f64,
-    /// There are more than [`ALL_ROWS`].
-    large: bool,
+    /// How many rows there are in all, those of every worker of a group too.
+    rows: usize,
     /// The one tree of each round answers for all categories, rather than
     /// each having a tree of its own.
     together: bool,
@@ -389,7 +389,7 @@ impl Boost {
             settings,
             loss,
             weight,
-            large: settings.leaf > 0.0 && rows > ALL_ROWS,
+            rows,
             together: false,
             plain: false,
             ways: rules::ways(&of.rules, of.columns, train.features, task.classes())?,
@@ -429,16 +429,16 @@ impl Boost {
     /// half, but on a GPU, which grows trees from all of them or not at
     /// all.
     fn share(&self) -> f64 {
+        let large = self.settings.leaf > 0.0 && self.rows > ALL_ROWS;
         match self.device {
-            Device::Cpu if self.large => self.settings.rows.min(0.5),
+            Device::Cpu if large => self.settings.rows.min(0.5),
             _ => self.settings.rows,
         }
     }
 
     /// Grows the trees, as many as there is room for.
     fn grow(&mut self, task: Task, of: &Inputs<'_>, w: &dyn Watch) -> Result<Made> {
-        // The workers of a group grow the same trees, whatever room each has.
-        if of.room > 0 && of.group.is_none() {
+        if of.room > 0 {
             self.fit_into(of.room, task, of, w)?;
         }
         self.fit(self.settings.trees, task, of, w)
@@ -451,6 +451,9 @@ impl Boost {
     ///
     /// A model that stops growing by itself before the rounds that fit stays
     /// what it would have been with more of them.
+    ///
+    /// The workers of a group grow the same trees, so they have to come to the
+    /// same here: it goes by nothing that one of them knows better than another.
     fn fit_into(&mut self, room: usize, task: Task, of: &Inputs<'_>, w: &dyn Watch) -> Result<()> {
         let rounds = self.settings.trees;
         let sure = room / self.largest(task, of);
@@ -482,7 +485,7 @@ impl Boost {
     fn largest(&self, task: Task, of: &Inputs<'_>) -> usize {
         let answers = valued(task.classes());
         let trees = if self.together { 1 } else { answers };
-        let full = full(self.settings.depth).min(2 * self.train.rows().max(1));
+        let full = full(self.settings.depth).min(2 * self.rows.max(1));
         let nodes = trees.saturating_mul(full);
         let node = filed(answers) + Folded::of(of.columns).filed();
         taken(nodes, nodes.saturating_mul(node))
@@ -542,8 +545,10 @@ pub(super) fn boosted_on(
     loss: Loss,
 ) -> Result<Made> {
     let mut rows = d.rows();
-    if of.group.is_some() {
-        rows *= of.parts.max(1); // those of every worker of the group
+    if let Some(group) = of.group {
+        let mut all = [rows as f64];
+        group.sum(&mut all)?;
+        rows = all[0].round() as usize;
     }
     // Some rows are held back to stop once more trees no longer help
     // them. In a group each worker holds back some of its own.
@@ -608,12 +613,20 @@ fn counts(d: &Data, _: Task, of: &Inputs<'_>, w: &dyn Watch) -> Result<Made> {
             "a count or amount can't be below 0, and one row has {y}"
         )));
     }
-    if d.y.iter().all(|y| *y == 0.0) {
+    // The workers of a group go by the rows of them all: what one of them has
+    // may be all 0, or all whole.
+    let count = |is: fn(f32) -> bool| d.y.iter().filter(|y| is(**y)).count() as f64;
+    let mut seen = [count(|y| y != 0.0), count(|y| y != y.trunc())];
+    if let Some(group) = of.group {
+        group.sum(&mut seen)?;
+    }
+    let [some, broken] = seen.map(|n| n.round() as usize);
+    if some == 0 {
         return Err(Error::Other(
             "every row's answer is 0, so there is nothing to learn".into(),
         ));
     }
-    let loss = if d.y.iter().all(|y| *y == y.trunc()) {
+    let loss = if broken == 0 {
         Loss::Poisson
     } else {
         Loss::Tweedie(COUNT_POWER)
@@ -710,9 +723,15 @@ pub(super) fn forested(
 ) -> Result<Made> {
     go_on(w)?;
     // A forest split between workers grows its share of the trees on each,
-    // so together they grow as many as one would.
+    // so together they grow as many as one would. Who makes one forest of them
+    // all holds them twice over.
     let parts = of.parts.max(1);
     let trees = FOREST_TREES.div_ceil(parts);
+    let room = if parts > 1 {
+        of.room / (2 * parts)
+    } else {
+        of.room
+    };
     let forest = Forest {
         d,
         x: d.matrix()?,
@@ -720,7 +739,7 @@ pub(super) fn forested(
         categories: categories(of.columns, d.features),
     };
     if of.room > 0 {
-        leaf = forest.leaf(trees, leaf, of.room / parts, of, w)?;
+        leaf = forest.leaf(trees, leaf, room, of, w)?;
     }
     let made = forest.fit(trees, leaf, w)?;
     go_on(w)?;

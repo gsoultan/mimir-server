@@ -9,10 +9,21 @@
 use std::fmt::Write;
 
 use mimir_data::gorand::{Pcg, Rand};
+use mimir_data::gotime::from_unix;
 use mimir_training::{Settings, Source};
 use serde::{Deserialize, Serialize};
 
 use super::{settings, table};
+
+/// How far apart the steps of a table are that says what was sold when.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub enum Every {
+    Hour,
+    #[default]
+    Day,
+    Week,
+    Month,
+}
 
 /// How large a table is, but for the columns that a kind has to have.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -33,6 +44,11 @@ pub struct Shape {
     /// Whether nearly all rows have the same answer.
     #[serde(default)]
     pub rare: bool,
+    #[serde(default)]
+    pub every: Every,
+    /// How many more words than a few the texts have that a kind learns from.
+    #[serde(default)]
+    pub words: usize,
 }
 
 impl Shape {
@@ -45,6 +61,8 @@ impl Shape {
             answers: 2,
             clean: false,
             rare: false,
+            every: Every::Day,
+            words: 0,
         }
     }
 }
@@ -133,7 +151,7 @@ pub fn example(name: &str, of: Shape) -> (Source, Settings) {
         }
         let answer = match name.split_once('-') {
             Some(("table", _)) => label(&mut r, of, &said),
-            _ => ending(name, (i, of.rows), &said, &words, &mut r),
+            _ => ending(name, (i, of), &said, &words, &mut r),
         };
         writeln!(csv, "{answer}").unwrap();
     }
@@ -160,15 +178,27 @@ fn day(i: usize) -> String {
     format!("{y}-{:02}-{:02}", d / 28 + 1, d % 28 + 1)
 }
 
-/// What row i of so many says in the columns of its kind.
+/// When step i of a table is.
+fn step(i: usize, every: Every) -> String {
+    const START: i64 = 946_684_800; // 2000
+    let at = |hours: usize| from_unix(START + 3600 * (i * hours) as i64, 0);
+    match every {
+        Every::Hour => at(1).date_time(),
+        Every::Day => day(i),
+        Every::Week => at(7 * 24).date_only(),
+        Every::Month => format!("{}-{:02}-01", 1950 + i / 12, i % 12 + 1),
+    }
+}
+
+/// What row i of such a table says in the columns of its kind.
 fn ending(
     name: &str,
-    (i, rows): (usize, usize),
+    (i, of): (usize, Shape),
     said: &Said,
     words: &[String],
     r: &mut Rand,
 ) -> String {
-    let noise = r.int_n(30);
+    let (rows, noise) = (of.rows, r.int_n(30));
     let (sum, most) = (said.sum + noise, said.most + 30);
     let hot = sum > most / 2;
     let yes = |p: bool| if p { "yes" } else { "no" };
@@ -198,11 +228,24 @@ fn ending(
         "best-action" => format!("{},{sum}", ["call", "mail", "visit"][noise % 3]),
         "put-in-order" => format!("s{},{noise}", i / 10),
         "forecast" | "unusual-days" => {
-            let week = i / 20 % 7;
-            format!("{},s{},{}", day(i / 20), i % 20, 100 + 10 * week + noise)
+            let (at, week) = (step(i / 20, of.every), i / 20 % 7);
+            format!("{at},s{},{}", i % 20, 100 + 10 * week + noise)
         }
         "goes-together" => format!("o{},p{}", i / 5, r.int_n(300)),
-        "text-topics" => some(12, noise % 4 * 100, 100),
+        "text-topics" => {
+            let mut said = some(12, noise % 4 * 100, 100);
+            // Of few different ones, or of so many that hardly any comes twice.
+            let (letters, most) = if of.rare { (7, 1 << 32) } else { (4, 70_000) };
+            for _ in 0..of.words {
+                let mut n = r.int_n(most);
+                said.push(' ');
+                for _ in 0..letters {
+                    said.push((b'a' + (n % 26) as u8) as char);
+                    n /= 26;
+                }
+            }
+            said
+        }
         "pull-details" => {
             let said = some(12, 0, 400);
             let n = 10_000 + r.int_n(80_000);

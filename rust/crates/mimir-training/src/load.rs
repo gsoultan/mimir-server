@@ -581,13 +581,13 @@ impl Loaded {
     /// The memory a run of kind a plans with that learns from these, with this
     /// many answers to pick from, when so many members share them.
     pub(crate) fn plan(&self, a: &Architecture, answers: usize, members: usize) -> Plan {
-        let kept = self.test.as_ref().map(Examples::len);
+        let kept = self.test.as_ref().map_or(0, Examples::len);
+        let real = self.train.len() - self.made + kept;
         let size = Size {
-            every: kept.is_none(),
+            aside: kept * 100 / real.max(1),
             members,
             ..Size::of(a, &self.columns, self.features.len(), answers)
         };
-        let real = self.train.len() - self.made + kept.unwrap_or(0);
         Plan::of(a, size.counting(real, self.made), size)
     }
 

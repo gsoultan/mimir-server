@@ -285,8 +285,10 @@ pub struct Inputs<'a> {
     /// The workers to grow one model with.
     pub group: Option<&'a dyn Group>,
     /// How many bytes the model may take while it is made, kept and opened
-    /// again; 0 for no bound. Trees keep to it. The other kinds' models follow
-    /// from their table, which is no larger than its reader let it be.
+    /// again; 0 for no bound, and the same for every member of a group. Trees
+    /// keep to it, and so does what a support vector machine remembers of its
+    /// rows. The other kinds' models follow from their table, which is no larger
+    /// than its reader let it be.
     pub room: usize,
 }
 

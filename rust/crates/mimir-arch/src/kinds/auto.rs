@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::fitted::{table, Seen};
+use super::straight::SVM_ROWS;
 use super::{straight, trees};
 use crate::error::{Error, Result};
 use crate::learner::{go_on, Data, How, Inputs, Learner, Made, Quiet, Task, Watch};
@@ -38,9 +39,8 @@ const HELD_OUT: f64 = 0.2;
 const STACK: usize = 3;
 const PICKS: usize = 20;
 const MARGIN: f64 = 0.005;
-/// The most rows a support vector machine and nearest neighbours are tried
-/// on: their work grows fastest with the rows.
-const SVM_ROWS: usize = 10_000;
+/// The most rows that nearest neighbours are tried on, and a support vector
+/// machine on [`SVM_ROWS`]: their work grows fastest with the rows.
 const KNN_ROWS: usize = 50_000;
 /// What parts the rows and draws the settings.
 const SEED: u64 = 1;
@@ -349,7 +349,10 @@ impl Candidate {
         match self.family {
             FOREST => trees::forested(d, task, &of, w, self.get("MinLeaf", 2.0) as usize),
             LINEAR => straight::straight(d, task, &of, w),
-            SVM => straight::vectors(d, task, w, self.get("C", 1.0), self.get("Gamma", 0.0)),
+            SVM => {
+                let by = (self.get("C", 1.0), self.get("Gamma", 0.0));
+                straight::vectors(d, task, &of, w, by)
+            }
             KNN => {
                 let by = if self.get("Distance", 1.0) == 1.0 {
                     Weights::Distance
