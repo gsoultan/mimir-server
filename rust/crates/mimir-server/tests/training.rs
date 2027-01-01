@@ -574,8 +574,11 @@ fn numbers_words_and_photos_are_taught_and_asked() {
         let run = school.queue(&photos, "photo-cnn", few.clone()).unwrap();
         let j = school.finished(&run);
         let model = j["modelId"].as_str().unwrap().to_owned();
-        let made = tables::MlModel::find(&school.db, model.clone());
-        let made = made.unwrap().unwrap().accuracy;
+        let row = tables::MlModel::find(&school.db, model.clone());
+        let row = row.unwrap().unwrap();
+        // It is shown photos as it was shown these.
+        assert_eq!(row.shown, 1);
+        let made = row.accuracy;
         assert_eq!(j["accuracy"], made, "{j}");
         let row = tables::TrainingJob::find(&school.db, run).unwrap().unwrap();
         assert_eq!(row.accuracy, (each == 30).then_some(made), "{j}");

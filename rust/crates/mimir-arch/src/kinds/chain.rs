@@ -16,9 +16,9 @@ use ferrostat::tensor::{Conv2d, Pool2d, Tape, Tensor, Var};
 use ferrostat::StatError;
 
 use crate::error::{Error, Result};
-use crate::media::{SOUND_RATE, SOUND_SAMPLES};
+use crate::media::{Shown, SOUND_RATE, SOUND_SAMPLES};
 use crate::starting;
-use crate::tensors::Tensors;
+use crate::tensors::{Tensors, SHOWN};
 
 /// One step of a network. Weights are parameters on a tape.
 pub(super) enum Step {
@@ -388,7 +388,8 @@ impl Step {
         Ok(())
     }
 
-    /// Puts its weights in t, by the names and in the shapes Go keeps them.
+    /// Puts its weights in t, by the names and in the shapes Go keeps them, and how
+    /// the photos are shown that it learned from.
     pub fn save(&self, name: &str, tape: &Tape<f32>, t: &mut Tensors) -> Result<()> {
         let of = |what: &str| format!("{name}.{what}");
         let flat = |t: &mut Tensors, p: Var, what: &str| -> Result<()> {
@@ -432,6 +433,10 @@ impl Step {
                 let how = ear.mel.config();
                 let filters: Vec<f32> = filterbank(how)?.iter().map(|&v| v as f32).collect();
                 t.put_floats(name, &[how.bins(), how.mels], &filters);
+            }
+            Step::Photo(_) | Step::Picture(_) => {
+                let shown = Shown::Upright.number().to_string();
+                t.notes.insert(SHOWN.to_owned(), shown);
             }
             _ => {}
         }

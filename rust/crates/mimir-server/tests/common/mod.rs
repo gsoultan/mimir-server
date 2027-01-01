@@ -483,6 +483,7 @@ pub fn model(team: &str, name: &str, job: &str, version: &str) -> tables::MlMode
         review_below: 0,
         retrain_on_alert: false,
         piece: 0,
+        shown: 0,
     }
 }
 

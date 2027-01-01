@@ -24,6 +24,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 fn trained(team: &str, name: &str, job: &str) -> tables::MlModel {
     tables::MlModel {
         piece: 0,
+        shown: 0,
         id: id(),
         name: name.into(),
         description: String::new(),
@@ -188,6 +189,7 @@ fn models_answer() {
     let second = id();
     tables::ModelVersion {
         piece: 0,
+        shown: 0,
         id: second.clone(),
         create_time: at("2026-03-03T00:00:00Z"),
         model_id: m.id.clone(),
@@ -821,6 +823,7 @@ fn versions_are_listed_without_their_columns() {
     let mut m = trained(&team.id, "churn", "");
     let version = |number: i32| tables::ModelVersion {
         piece: 0,
+        shown: 0,
         id: id(),
         create_time: at("2026-03-03T00:00:00Z") + chrono::Duration::days(number.into()),
         model_id: m.id.clone(),

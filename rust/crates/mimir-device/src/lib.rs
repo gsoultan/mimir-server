@@ -16,8 +16,10 @@ use std::sync::Arc;
 
 use mimir_arch::answer::{found, softmax, top, top_with, Cutoff, Found, Guess};
 use mimir_arch::ask::{encode, Files};
+use mimir_arch::media::Shown;
+use mimir_arch::module::build;
 use mimir_arch::registry::{output, target};
-use mimir_arch::{lookup, open, Architecture, Module, Spec};
+use mimir_arch::{lookup, Architecture, Module, Spec, Tensors};
 use mimir_data::schema::Column;
 use serde_json::{json, Map, Value};
 
@@ -222,6 +224,8 @@ pub struct Loaded {
     pub model: Model,
     kind: &'static Architecture,
     spec: Spec,
+    /// How it is shown a photo.
+    shown: Shown,
     module: Arc<dyn Module>,
 }
 
@@ -255,10 +259,14 @@ impl Loaded {
         else {
             return no("device: bad model: its questions are too large.");
         };
+        let mut shown = Shown::default();
         let module = if kind.file {
             Whole::open(&spec, weights).map(|m| Arc::new(m) as Arc<dyn Module>)
         } else {
-            open(kind, &spec, weights)
+            Tensors::read(weights).and_then(|t| {
+                shown = t.shown();
+                build(kind, &spec, &t).map_err(mimir_arch::Error::of_weights)
+            })
         }
         .map_err(|e| Error(e.to_string()))?;
         module
@@ -268,6 +276,7 @@ impl Loaded {
             model: m,
             kind,
             spec,
+            shown,
             module,
         })
     }
@@ -279,6 +288,7 @@ impl Loaded {
             let files = Files {
                 photo: &q.photo,
                 sound: &q.sound,
+                shown: self.shown,
             };
             let m = &self.model;
             encoded = encode(self.kind, &m.columns, &m.features, &q.fields, files)

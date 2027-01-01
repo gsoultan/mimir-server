@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use kakarot::{Code, Error};
+use mimir_arch::media::Shown;
 use mimir_arch::Architecture;
 use mimir_data::schema;
 use mimir_store as tables;
@@ -357,6 +358,7 @@ impl Checks {
             return Examples::default();
         };
         let (columns, labels) = (fixes::columns(&m.columns), m.labels.clone());
+        let shown = Shown::of(m.shown);
         let (photos, photo_table) = (ds.kind == PHOTO_TABLE, self.photo_table);
         // Photos take much longer to look at than their bytes to read.
         let size = if seen.is_some() { usize::MAX } else { b.len() };
@@ -368,7 +370,7 @@ impl Checks {
                     answer: ds.target.clone(),
                     photo: c.name.clone(),
                 });
-                let told = looks::examples(a, &b, &labels, beside.as_ref())?;
+                let told = looks::examples(a, shown, &b, &labels, beside.as_ref())?;
                 base.told.extend(told);
             }
             if table {

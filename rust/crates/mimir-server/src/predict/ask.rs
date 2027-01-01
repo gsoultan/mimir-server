@@ -102,7 +102,7 @@ impl Question {
             Some(media) => {
                 let (media, fields) = (media.clone(), self.fields.clone());
                 let (kind, columns) = (m.kind.clone(), m.columns.clone());
-                let features = m.features.clone();
+                let (features, shown) = (m.features.clone(), m.shown);
                 unpacked(
                     media,
                     |m| &m.photo,
@@ -110,6 +110,7 @@ impl Question {
                         let sent = Files {
                             photo: &media.photo,
                             sound: &media.sound,
+                            shown,
                         };
                         encode(&kind, &columns, &features, &fields, sent)
                     },

@@ -59,6 +59,7 @@ fn clean_up(db: &PgDb, team: &tables::Team) {
 fn model(team: &str, name: &str) -> tables::MlModel {
     tables::MlModel {
         piece: 0,
+        shown: 0,
         id: id(),
         name: name.into(),
         description: String::new(),

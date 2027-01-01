@@ -432,6 +432,10 @@ pub struct ModelVersion {
     /// `mimir_arch::tensors::PIECE`).
     #[storm(default = "0")]
     pub piece: i64,
+    /// How its photos are shown to it: 1 upright, 0 as they were saved, as the
+    /// Go server did (see `mimir_arch::media::Shown`).
+    #[storm(default = "0")]
+    pub shown: i32,
 }
 
 /// The `sessions` table.
@@ -1298,6 +1302,10 @@ pub struct MlModel {
     /// `mimir_arch::tensors::PIECE`).
     #[storm(default = "0")]
     pub piece: i64,
+    /// How its photos are shown to it: 1 upright, 0 as they were saved, as the
+    /// Go server did (see `mimir_arch::media::Shown`).
+    #[storm(default = "0")]
+    pub shown: i32,
 }
 
 /// The `passages` table.

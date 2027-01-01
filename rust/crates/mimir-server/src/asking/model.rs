@@ -9,6 +9,7 @@
 
 use std::path::PathBuf;
 
+use mimir_arch::media::Shown;
 use mimir_arch::registry::output;
 use mimir_arch::{Architecture, Spec};
 use mimir_data::schema::{Column, TEXT, TEXT_DIMS};
@@ -42,6 +43,8 @@ pub struct Ready {
     /// Above 0, the size of the pieces it cuts a photo into, each of which
     /// it answers (see [`mimir_arch::answer::of_pieces`]).
     pub piece: usize,
+    /// How it is shown a photo: as those it learned from were.
+    pub shown: Shown,
 }
 
 fn sizes(shape: &[i64]) -> Vec<usize> {
@@ -133,6 +136,7 @@ impl Ready {
             weights: m.sha256.clone(),
             file,
             piece: usize::try_from(m.piece).unwrap_or(0),
+            shown: Shown::of(m.shown),
             kind: kind.clone(),
             spec,
         }

@@ -1160,6 +1160,7 @@ fn taught_photos(db: &PgDb, name: &str) -> (tables::Team, tables::MlModel) {
     m.architecture = "photo-cnn".into();
     m.features = Vec::new();
     m.columns = serde_json::json!([]);
+    m.shown = mimir_arch::media::Shown::Upright.number();
     j.model_id = m.id.clone();
     j.insert(db).unwrap();
     m.insert(db).unwrap();

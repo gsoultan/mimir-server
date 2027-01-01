@@ -17,6 +17,7 @@ use std::io::Write;
 use mim::{DType, Metadata, Value};
 
 use crate::error::{Error, Result};
+use crate::media::Shown;
 
 /// The note that holds a learned model's shape, as JSON.
 pub const SHAPE: &str = "mimir.shape";
@@ -25,6 +26,9 @@ pub const LAYERS: &str = "mimir.layers";
 /// The note that holds how many of a photo's own dots a side the pieces are
 /// that a photo model looks at closely (see [`crate::media::pieces`]).
 pub const PIECE: &str = "mimir.piece";
+/// The note that holds how a photo model is shown photos, as the number of a
+/// [`Shown`]. The Go server's models have none.
+pub const SHOWN: &str = "mimir.shown";
 /// The note that names a model's outputs.
 pub const LABELS: &str = "mimir.labels";
 
@@ -164,6 +168,12 @@ impl Tensors {
     /// (see [`PIECE`]).
     pub fn piece(&self) -> Option<usize> {
         self.notes.get(PIECE)?.parse().ok().filter(|&n| n > 0)
+    }
+
+    /// How a photo model is shown photos (see [`SHOWN`]).
+    pub fn shown(&self) -> Shown {
+        let noted = self.notes.get(SHOWN).and_then(|n| n.parse().ok());
+        noted.map_or(Shown::default(), Shown::of)
     }
 
     /// The part kept under name: its tensors, with `name.` taken off.

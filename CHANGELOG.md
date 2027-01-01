@@ -209,6 +209,12 @@ There is no Go left.
 - **Trained models keep working** and give the same answers, up to rounding
   in the last digits. Workers of the versions before still link to the
   server, and the new ones to a server of the versions before.
+- **Phone photos the right way up.** A phone saves a photo as its sensor saw
+  it, often on its side, with a note of how it was held. Models taught from
+  now on learn from photos turned by that note and are asked about them so,
+  and every dot of a large photo counts when it is made small. A photo model
+  taught before is shown photos as it learned them: teach it again to have
+  this too.
 - **Faster and smaller.** On the same computer it answers about twice as many
   predictions a second as 0.7.1, trains more than twice as fast and starts in
   half the memory. [capacity.md](docs/capacity.md) has the measurements.

@@ -163,6 +163,12 @@ a backup before you update; going back to a Go version means restoring it.
   rounding in the last digits. For tree and linear models that pick a class,
   the raw `output` can be moved by the same amount for every class; the
   `probabilities` and `guesses` are the same.
+- A model taught from now on is shown phone photos the right way up, by the note
+  the phone saved with them, and shrunk with a filter that every dot counts in.
+  The Go server showed them as they were saved, often on their side, and looked
+  at 64 dots at most for each one it made. Its models learned them so, and are
+  still shown them so; taught again, they get the better photos. Searching by
+  photo turns photos upright for every model.
 - Trees are grown by ferrostat, so a model trained again on the same rows isn't
   the same model. On our test tables the new ones were as good, or at most 5%
   worse in average error for forecasts.

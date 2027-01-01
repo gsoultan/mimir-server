@@ -15,6 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use mimir_arch::media::Shown;
 use mimir_arch::starting::Starting;
 use mimir_arch::Architecture;
 use mimir_data::cleanup::Fix;
@@ -188,6 +189,8 @@ pub struct Model {
     /// Above 0, the size of the pieces it cuts photos into (see
     /// [`crate::closely`]).
     pub piece: usize,
+    /// How it is shown photos.
+    pub shown: Shown,
 }
 
 impl Model {

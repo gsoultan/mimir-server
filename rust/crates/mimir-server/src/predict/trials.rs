@@ -65,6 +65,7 @@ pub(super) fn with_version(m: &tables::MlModel, v: tables::ModelVersion) -> tabl
         accuracy: v.accuracy,
         job_id: v.job_id,
         piece: v.piece,
+        shown: v.shown,
         ..m.clone()
     }
 }

@@ -27,7 +27,7 @@ use ferrostat::vision::{BBox, Detection};
 use mimir_arch::kinds::learner;
 use mimir_arch::kinds::network::{Base, Net};
 use mimir_arch::kinds::scenes::{Boxed, MASK_DOTS};
-use mimir_arch::media::SCENE_PIXELS;
+use mimir_arch::media::{Shown, SCENE_PIXELS};
 use mimir_arch::{lookup, open, starting, How, Spec, Tensors, Unwatched};
 use serde::Deserialize;
 
@@ -184,6 +184,9 @@ fn a_taught_network_keeps_the_weights_the_go_servers_do() {
             }
         };
         assert_eq!(names(&t), told.names, "{kind}");
+        // It notes how it was shown the photos, which theirs don't.
+        let upright = t.shown() == Shown::Upright;
+        assert_eq!(upright, a.reads_photos(), "{kind}");
         // And it opens again from its file.
         open(a, &spec(&kind), &t.write().unwrap()).unwrap();
     }

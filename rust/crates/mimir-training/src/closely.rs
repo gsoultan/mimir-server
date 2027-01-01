@@ -14,7 +14,7 @@
 //! [`NORMAL`]. A photo's pieces are all learned from or all kept aside, so
 //! a model is never scored on a photo it saw part of.
 
-use mimir_arch::media::{pieces, Pieces, MAX_PIECE, MIN_PIECE, PHOTO_PIXELS, PHOTO_SIZE};
+use mimir_arch::media::{pieces, Pieces, Shown, MAX_PIECE, MIN_PIECE, PHOTO_PIXELS, PHOTO_SIZE};
 use mimir_arch::tensors::{Tensors, PIECE};
 use mimir_arch::{Architecture, Spec, Watch};
 use mimir_data::gorand::{Pcg, Rand};
@@ -172,13 +172,13 @@ pub(crate) fn noted(file: &[u8], piece: usize) -> Result<Vec<u8>> {
     Ok(t.write()?)
 }
 
-/// The size of the pieces the model in file looks at; 0 when it looks at
-/// photos whole, or isn't a photo model.
-pub fn piece_of(file: &[u8]) -> usize {
-    Tensors::read(file)
-        .ok()
-        .and_then(|t| t.piece())
-        .unwrap_or(0)
+/// How the photo model in file looks at photos: the size of the pieces it cuts
+/// them into, 0 for none, and how they are shown to it.
+pub fn looks(file: &[u8]) -> (usize, Shown) {
+    match Tensors::read(file) {
+        Ok(t) => (t.piece().unwrap_or(0), t.shown()),
+        Err(_) => (0, Shown::default()),
+    }
 }
 
 /// The piece size asked for, if it is one.

@@ -147,6 +147,12 @@ impl Architecture {
         !self.input_shape.is_empty()
     }
 
+    /// Whether its questions are a photo, or have one beside a row.
+    pub fn reads_photos(&self) -> bool {
+        let photos = [input::IMAGE, input::PHOTO_TABLE, input::SCENE];
+        !self.fixed() && photos.contains(&self.input.as_str())
+    }
+
     /// Whether it can look at a photo closely, piece by piece: a picture
     /// classifier that reads photos as small as the pieces are.
     pub fn looks_closely(&self) -> bool {

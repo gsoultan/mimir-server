@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use mimir_arch::media::Shown;
 use mimir_arch::Spec;
 use mimir_data::schema::Column;
 use mimir_runtime::{Cancel, Cutoff};
@@ -75,6 +76,7 @@ fn taught(name: &str, at: &Folder) -> Taught {
     assert!(!rows.is_empty());
     let model = Rc::new(Ready {
         piece: 0,
+        shown: Shown::default(),
         id: name.to_owned(),
         name: name.to_owned(),
         version_id: "v1".to_owned(),
