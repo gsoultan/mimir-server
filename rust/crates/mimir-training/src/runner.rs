@@ -24,7 +24,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{Builder, Scope};
 use std::time::{Duration, Instant, SystemTime};
 
-use mimir_arch::Architecture;
+use mimir_arch::{starting, Architecture};
 
 use crate::error::{Error, Result};
 use crate::group::{splits, splittable};
@@ -949,6 +949,13 @@ impl Runner {
         if t.source.kind == DatasetKind::Mnist {
             self.at.host.digits(&t.source.digits, follow)?;
         }
+        let ready = starting::of(&t.arch.name)
+            .map(|known| self.at.host.ready_made(known, follow))
+            .transpose()?;
+        let t = &Task {
+            ready: ready.as_deref(),
+            ..t.clone()
+        };
         catch_unwind(AssertUnwindSafe(|| (self.fit)(t, follow))).unwrap_or_else(|p| {
             let what = said(&*p);
             self.log(Level::Error, job, &format!("broke: {what}"));

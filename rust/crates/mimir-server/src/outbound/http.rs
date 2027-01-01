@@ -47,6 +47,9 @@ pub struct Settings {
     /// How many redirects are followed, on the same host only. With none,
     /// a redirect is the answer.
     pub redirects: usize,
+    /// Whether they are followed to other hosts too, for a file anyone may
+    /// have: only with no headers sent, and never from https to http.
+    pub elsewhere: bool,
     /// How many idle connections are kept.
     pub keep: usize,
     /// The proxies requests go through. The address check is then on the
@@ -65,6 +68,7 @@ impl Settings {
             handshake: Duration::from_secs(10),
             total,
             redirects: 0,
+            elsewhere: false,
             keep: 2,
             proxies: Proxies::none(),
             trust: None,
@@ -310,7 +314,9 @@ impl Client {
                 return Err(Error::Redirects);
             }
             // Keys and tokens go only to the server they were given for.
-            if !next.authority.eq_ignore_ascii_case(&to.authority) {
+            let same = next.authority.eq_ignore_ascii_case(&to.authority);
+            let open = settings.elsewhere && req.headers.is_empty() && (next.secure || !to.secure);
+            if !same && !open {
                 return Ok(answer);
             }
             to = next;

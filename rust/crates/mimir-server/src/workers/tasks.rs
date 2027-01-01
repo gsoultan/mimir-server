@@ -220,6 +220,7 @@ mod tests {
                 history: vec![epoch()],
                 checkpoints: None,
                 base: Some(&base),
+                ready: None,
                 group: None,
             };
             let lesson = wire::lesson("job", &task);

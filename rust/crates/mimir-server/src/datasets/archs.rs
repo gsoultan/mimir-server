@@ -201,7 +201,7 @@ fn fits(a: &Architecture, d: &Shape) -> bool {
         // mark.
         BOXES => {
             a.input == input::SCENE && (a.answers == output::OUTLINE) == (d.target == "outline")
-                || a.input == input::IMAGE && !a.fixed() && !a.custom && d.target != "outline"
+                || a.looks_closely() && !a.fixed() && !a.custom && d.target != "outline"
         }
         PHOTO_TABLE => a.input == input::PHOTO_TABLE,
         MNIST => a.input == input::IMAGE && same_shape(a, d.input_shape) && a.name != ODD_PHOTO,

@@ -36,6 +36,7 @@ pub mod taught;
 pub mod wire;
 
 use std::io;
+use std::path::Path;
 use std::sync::{Arc, OnceLock, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -46,6 +47,7 @@ use mimir_training::{Places, Runner};
 
 use crate::app::Shared;
 use crate::memguard::Guard;
+use crate::workers::starting;
 use setting::{Kept, Setting};
 use side::{Side, SOON};
 
@@ -214,6 +216,7 @@ impl Teacher {
                 setting: self.0.setting.clone(),
                 memory: self.0.options.memory.clone(),
                 standalone: self.0.options.standalone,
+                ready_made: starting::folder(Path::new(&shared.data)),
             }),
             workers: Some(Arc::new(crew::Crew {
                 pool: shared.machines.pool().clone(),

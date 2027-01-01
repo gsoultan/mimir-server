@@ -14,6 +14,9 @@ use std::sync::LazyLock;
 
 use serde_json::Value;
 
+use crate::media::{PHOTO_SIZE, PICTURE_SIZE};
+use crate::starting;
+
 /// What a kind reads.
 pub mod input {
     /// A picture, 48 by 48 dots of three colours unless its shape is built
@@ -143,6 +146,20 @@ impl Architecture {
     pub fn fixed(&self) -> bool {
         !self.input_shape.is_empty()
     }
+
+    /// Whether it can look at a photo closely, piece by piece: a picture
+    /// classifier that reads photos as small as the pieces are.
+    pub fn looks_closely(&self) -> bool {
+        self.input == input::IMAGE && self.photo_size() == PHOTO_SIZE
+    }
+
+    /// How many dots wide and high the photos it reads are.
+    pub fn photo_size(&self) -> usize {
+        match starting::of(&self.name) {
+            Some(_) => PICTURE_SIZE,
+            None => PHOTO_SIZE,
+        }
+    }
 }
 
 /// The kinds a table can teach a rival network for.
@@ -237,7 +254,7 @@ mod tests {
 
     #[test]
     fn every_kind_is_read() {
-        assert_eq!(all().len(), 61);
+        assert_eq!(all().len(), 62);
         assert!(all().is_sorted_by(|a, b| a.name < b.name));
         for a in all() {
             assert!(

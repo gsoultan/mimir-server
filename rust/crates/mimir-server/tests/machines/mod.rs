@@ -601,6 +601,7 @@ pub fn queued<'a>(
         history: Vec::new(),
         checkpoints: None,
         base: None,
+        ready: None,
         group: None,
     }
 }

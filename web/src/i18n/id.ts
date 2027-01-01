@@ -6741,4 +6741,11 @@ export const id: Record<string, string> = {
   "A proofreader who knows the page so well that any smudge jumps out.": "Seorang pemeriksa naskah yang begitu hafal halamannya sehingga noda sekecil apa pun langsung terlihat.",
   "A ZIP file, or drop the folder of good photos. Bad ones in their own folders are optional; then name the good folder normal or good.": "Sebuah file ZIP, atau letakkan folder foto yang bagus. Foto yang buruk di foldernya sendiri boleh ditambahkan; kalau begitu, namai folder yang bagus normal atau good.",
   "A ZIP laid out like this": "ZIP yang isinya tersusun seperti ini",
+  "Good with few photos": "Cocok untuk sedikit foto",
+  "It starts from {name}, a network made by {maker}": "Model ini berangkat dari {name}, jaringan buatan {maker}",
+  "It isn't part of mimir. The machine that teaches your model downloads it the first time, {size}, and keeps it. Your photos stay with you.": "Jaringan ini bukan bagian dari mimir. Komputer yang mengajari model Anda mengunduhnya sekali saja, {size}, lalu menyimpannya. Foto Anda tetap di tempat Anda.",
+  "It comes under its own license, {license}, and it learned from {source}, which has terms of its own: its photos are for research that isn't commercial. If you use your model for a business, read both first.": "Jaringan ini punya lisensinya sendiri, {license}, dan belajar dari {source}, yang punya ketentuannya sendiri: foto-fotonya untuk penelitian yang tidak komersial. Kalau model Anda dipakai untuk bisnis, baca keduanya dulu.",
+  "About {name}": "Tentang {name}",
+  "Its license": "Lisensinya",
+  "Terms of {source}": "Ketentuan {source}",
 };

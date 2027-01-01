@@ -15,6 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use mimir_arch::starting::Starting;
 use mimir_arch::Architecture;
 use mimir_data::cleanup::Fix;
 use mimir_data::schema::Column;
@@ -22,7 +23,7 @@ use mimir_runtime::Map;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::exam::{self, Cutoff, Question};
 use crate::load::Source;
 use crate::report::Report;
@@ -394,6 +395,14 @@ pub trait Host: Send + Sync {
     /// stop. Fetching them is up to the server; this crate has no network.
     fn digits(&self, _folder: &Path, _follow: &dyn Follow) -> Result<()> {
         Ok(())
+    }
+    /// Where the file of this ready-made network is, fetched the first time,
+    /// until `follow` says to stop.
+    fn ready_made(&self, known: &Starting, _follow: &dyn Follow) -> Result<PathBuf> {
+        Err(Error::other(format!(
+            "{} can't be fetched here",
+            known.name
+        )))
     }
     /// A job succeeded, failed or was cancelled, for webhooks and alerts.
     fn done(&self, _job: &Job) {}

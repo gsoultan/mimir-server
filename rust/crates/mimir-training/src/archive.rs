@@ -148,9 +148,9 @@ impl<'a> Archive<'a> {
             .find(|n| paths::base(n) == base && is_photo_name(n))
     }
 
-    /// Reads and shrinks one photo.
-    pub fn photo(&self, name: &str) -> Result<Vec<u8>> {
-        media::photo(&self.read(name, MAX_MEDIA)?).map_err(|e| Error::Other(e.0))
+    /// Reads one photo and shrinks it to `side` dots each way.
+    pub fn photo(&self, name: &str, side: usize) -> Result<Vec<u8>> {
+        media::photo_of(&self.read(name, MAX_MEDIA)?, side).map_err(|e| Error::Other(e.0))
     }
 
     /// A sound's samples.

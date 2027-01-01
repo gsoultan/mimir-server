@@ -121,7 +121,7 @@ export const isEither = (arch: string) => arch === "table-either" || arch === "n
 export function idea(arch: string): { idea: string; like: string } | undefined {
   if (isAuto(arch)) return { idea: t("It tries all the kinds of model for tables, each with a few settings, scores each on rows it didn't learn from, and keeps the best, or a mix of the best three when the mix does better."), like: t("Hiring by trial: give six candidates the same task and hire the best, or a small team of the best three.") };
   if (/-mlp$|^photo-table$/.test(arch)) return { idea: t("Layers of small calculators that adjust themselves a little after each example, until their answers match."), like: t("Learning to throw darts: after each throw you adjust your aim a little.") };
-  if (/cnn$|^photo-(resnet|mobilenet)$/.test(arch)) return { idea: t("Looks at a photo in small patches, first finding edges, then shapes, then whole things."), like: t("Recognising a friend's face from the eyes, the nose and the smile together.") };
+  if (/cnn$|^photo-(pretrained|resnet|mobilenet)$/.test(arch)) return { idea: t("Looks at a photo in small patches, first finding edges, then shapes, then whole things."), like: t("Recognising a friend's face from the eyes, the nose and the smile together.") };
   switch (arch) {
     case "table-either":
     case "number-either": return { idea: t("It teaches boosted trees and a neural network on the same rows, and keeps the one that does better on rows neither learned from."), like: t("Asking two experts with different habits, and hiring the one who was right more often.") };

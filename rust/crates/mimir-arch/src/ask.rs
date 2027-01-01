@@ -63,7 +63,7 @@ pub fn encode(
         if files.photo.is_empty() {
             return bad("This model looks at a photo. Send one.");
         }
-        out = match crate::media::photo(files.photo) {
+        out = match crate::media::photo_of(files.photo, a.photo_size()) {
             Ok(px) => crate::media::floats(&px),
             Err(_) => return bad("That photo can't be read. Send a JPG, PNG or GIF."),
         };
