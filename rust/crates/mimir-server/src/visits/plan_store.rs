@@ -18,7 +18,7 @@ use stormbreaker::prelude::*;
 use tables::{VisitPlan as Plan, VisitPlanSalesperson as Person};
 
 use super::service::{js, schedule_of};
-use super::store::{db_err, now, plan_files, remove, JOB_CANCELLED, JOB_FAILED, JOB_QUEUED};
+use super::store::{db_err, now, plan_files, JOB_CANCELLED, JOB_FAILED, JOB_QUEUED};
 use super::store::{JOB_RUNNING, JOB_SUCCEEDED};
 use super::zone::{self, Found, Zone};
 use crate::accounts::store::new_id;
@@ -109,33 +109,38 @@ pub async fn create(
     salespeople: Option<Vec<u8>>,
 ) -> Result<Plan, Error> {
     let paths = plan_files(data, &plan.id);
-    let [customers_path, salespeople_path] = paths.clone();
-    let written = files::aside(move || {
-        super::forecast_store::folder(&customers_path)?;
-        write_file_atomic(&customers_path, &customers)?;
-        match salespeople {
-            Some(b) => write_file_atomic(&salespeople_path, &b),
-            None => Ok(()),
+    let bytes = customers.len() + salespeople.as_ref().map_or(0, Vec::len);
+    let db = db.clone();
+    files::to_its_end(bytes, async move {
+        let [customers_path, salespeople_path] = paths.clone();
+        let written = files::aside(move || {
+            super::forecast_store::folder(&customers_path)?;
+            write_file_atomic(&customers_path, &customers)?;
+            match salespeople {
+                Some(b) => write_file_atomic(&salespeople_path, &b),
+                None => Ok(()),
+            }
+        })
+        .await;
+        if let Err(e) = written {
+            let _ = files::remove(paths).await;
+            return Err(internal("write visit plan rows", e));
         }
+        plan.create_time = now();
+        plan.status = JOB_QUEUED;
+        plan.next_run = next_run(
+            plan.repeat_seconds,
+            &plan.schedule,
+            &js(&plan.settings, "time_zone"),
+            plan.create_time,
+        );
+        if let Err(e) = plan.insert_async(&db).await {
+            let _ = files::remove(paths).await;
+            return Err(internal("insert visit plan", e));
+        }
+        Ok(plan)
     })
-    .await;
-    if let Err(e) = written {
-        let _ = remove(&paths, "remove visit plan files");
-        return Err(internal("write visit plan rows", e));
-    }
-    plan.create_time = now();
-    plan.status = JOB_QUEUED;
-    plan.next_run = next_run(
-        plan.repeat_seconds,
-        &plan.schedule,
-        &js(&plan.settings, "time_zone"),
-        plan.create_time,
-    );
-    if let Err(e) = plan.insert_async(db).await {
-        let _ = remove(&paths, "remove visit plan files");
-        return Err(internal("insert visit plan", e));
-    }
-    Ok(plan)
+    .await
 }
 
 /// Takes the oldest plan in the queue that isn't one of `skip` and marks it

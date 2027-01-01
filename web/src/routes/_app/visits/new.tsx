@@ -14,7 +14,7 @@ import { z } from "zod";
 import { message } from "../../../api/client";
 import { DatasetKind } from "../../../api/gen/mimir/v1/training_pb";
 import { VisitService, type GetVisitPlanExampleResponse, type SalespersonSchema, type SimulateVisitPlanResponse, type VisitPlanSettingsSchema } from "../../../api/gen/mimir/v1/visit_pb";
-import { allVisitQueries, listArchitectures, listDatasets, listModels, listSolutions, listVisitForecasts, whoAmI } from "../../../api/queries";
+import { allVisitQueries, listArchitectures, listDatasets, listModelColumns, listSolutions, listVisitForecasts, whoAmI } from "../../../api/queries";
 import { ConnectionPicker } from "../../../components/Connections";
 import { DaysOffPreview, DaysStrip, LeavePill, localToday, PlanDaysOffNote, readDaysOff, type DayOffRow } from "../../../components/DaysOff";
 import { AnchorLink } from "../../../components/links";
@@ -32,7 +32,7 @@ import { t } from "../../../i18n";
 export const Route = createFileRoute("/_app/visits/new")({
   validateSearch: z.object({ model: z.string().optional(), forecast: z.string().optional() }),
   loader: ({ context }) => Promise.all([
-    context.queryClient.ensureQueryData(listModels),
+    context.queryClient.ensureQueryData(listModelColumns),
     context.queryClient.ensureQueryData(listVisitForecasts),
     context.queryClient.ensureQueryData(listSolutions),
     context.queryClient.ensureQueryData(listArchitectures),
@@ -137,7 +137,7 @@ function NewVisitPlan() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: me } = useSuspenseQuery(whoAmI);
-  const { data: models } = useSuspenseQuery(listModels);
+  const { data: models } = useSuspenseQuery(listModelColumns);
   const { data: archs } = useSuspenseQuery(listArchitectures);
   const { data: datasets } = useSuspenseQuery(listDatasets);
   const { data: forecasts } = useSuspenseQuery(listVisitForecasts);

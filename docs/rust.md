@@ -88,10 +88,18 @@ older server won't start on a newer database.
   worked through on a helper thread (`files.rs`). Deleting files is, too.
 - A model's file of 8 MiB or more is mapped rather than read, except on
   Windows: the system reads the parts that are used and may take them back, so
-  they don't count as the server's own memory. This is the only `unsafe` line in
-  the server's own code (`open_weights` in `mimir-runtime/src/cache.rs`), and it holds
-  because a model's file is never written to again once it has its name. As in
-  Go, a disk that fails while such a file is in use ends the process.
+  they don't count as the server's own memory. The `unsafe` line this takes
+  (`open_weights` in `mimir-runtime/src/cache.rs`) holds because a model's file is
+  never written to again once it has its name. As in Go, a disk that fails while
+  such a file is in use ends the process.
+- Memory that has been freed goes back to the system (`mimir-os/src/heap.rs`).
+  Left alone, glibc keeps up to 64 MB of it for every thread, and all of that
+  counts against the limit of a container. Blocks of 1 MiB and more go back at
+  once, and the rest when the server has grown by 16 MB, every five minutes
+  whatever it holds, and before it says that memory is short. That takes a
+  thousandth of one processor's time at most, and a hundredth while memory is
+  short. These calls and the line above are the only `unsafe` ones in the
+  server's own code.
 - Request messages are read up to a limit for each service (`limits.rs`): 256
   MiB for the ones that take files, 80 MiB for documents, 16 MiB for the rest
   and for every call that carries no file, 64 KiB for those anyone may make.
@@ -101,6 +109,10 @@ older server won't start on a newer database.
   that only files of up to 16 MiB may use, so that a few large files that take
   long never shut out everyone's photos. While memory is critical, large ones
   wait where they are.
+- The other lists a solution looks things up in are read once and shared by all
+  cores (`solutions/shared.rs`), within an eighth of the server's memory. A file
+  is read again when another is in its place, so a list is always replaced as a
+  whole, never written into.
 - Whatever unpacks what was sent (a photo, a recording, a table) takes a turn
   first (`predict/places.rs`), and the turn goes along into the work, so it is
   kept even when the caller has left. What an answer needs until it has been
@@ -128,8 +140,11 @@ a backup before you update; going back to a Go version means restoring it.
   says so when a saved connection names one.
 - Several GPUs for one training run. A run uses one GPU, so rented machines
   with more than one are no longer offered.
-- Compressed requests. A few hundred kilobytes can unpack to gigabytes, so one
-  is refused, and told so, before it is read. Answers are still compressed.
+- Compression of the API. A few hundred kilobytes can unpack to gigabytes, so
+  a compressed request is refused, and told so, before it is read. Answers go
+  out as they are, apart from the web app's own files, which are packed
+  already. The proxy in front can pack them for people far away: the examples
+  in [deploy](../deploy) do.
 - Training networks on a GPU. Boosted trees and fine-tunes of language models
   learn on one; networks for photos, sounds, text and tables learn on the
   processor for now, so no GPU is rented for them.
@@ -154,7 +169,8 @@ a backup before you update; going back to a Go version means restoring it.
   start from the beginning.
 - Scores measured again may differ a little from the ones stored.
 - Go and Rust workers can both link to the server, but can't share one run
-  that is split between workers.
+  that is split between workers. The server splits a run between Rust workers
+  only, and gives it to a single worker when too few of those are free.
 
 **Smaller differences**
 
@@ -165,10 +181,40 @@ a backup before you update; going back to a Go version means restoring it.
   can't follow (`passfile`, certificate revocation lists, `gssencmode=require`, a
   named MySQL TLS setup) is refused by its name. `~/.pgpass`, `PGPASSFILE` and
   `PGSERVICE` aren't read, and text is always UTF-8.
+- A solution's answers may use rows of a connection's query that are up to a
+  minute old. Runs, tries and what is saved ask the query anew.
 - The database size in Settings is PostgreSQL's estimate, which is 75 to 90% of
   the exact size.
 - RSA keys under 2,048 bits are refused for sign-in providers.
 - A photo with marked areas may have at most 255 labels.
+
+**New limits**
+
+The Go server took in most of what it was sent. These keep one call from taking
+the memory or the time of everyone else. Whoever runs into one is told what to
+do instead.
+
+| What | Limit |
+| --- | --- |
+| A request without a file | 16 MB, and 64 KB for calls that anyone may make, such as signing in |
+| Files over 1 MB that arrive at the same time | What `-max-uploads` allows, for every kind of file. Go counted only models, datasets, examples and recordings |
+| How long a request may take to arrive | 2 minutes, and a second more for each MB |
+| The lists in a request, once unpacked | 16 MB of memory, 128 MB for a worker |
+| A scoring or a visit plan whose rows come from a query | A sixteenth of the server's memory: 64 MB at least, 1 GB at most. In Go it was 1,000,000 rows, however wide |
+| A solution's list that comes from a query | 64 MB |
+| The lists one call of a solution reads, once in memory | An eighth of the server's memory, 256 MB at least |
+| Columns in the rows an app sends to a solution, and in what its lookups bring | 1,001 |
+| What one lookup in a solution's results gives | 64 MB |
+| A table once its fixes are made | 128 MB |
+| Taking the text out of one document | 2 minutes, and 160 MB of memory for a PDF |
+| Writing down what is said in one recording | 12 hours |
+| Making 16 passages of a document, or one photo, searchable | 30 minutes |
+| A document whose model can't be loaded for lack of memory | It waits for up to an hour |
+| Going down with the same document twice | The document is left out |
+| Going down with the same training run, scoring, visit plan or run of a solution twice | It fails rather than taking the server down at every start. It can be started again |
+| Losing the worker of the same training run 3 times | The run fails |
+| One batch of MCP messages | 100 messages, and 16 MB of answers |
+| What a web API answers | Objects more than 32 deep stay as JSON text in one column |
 
 **Traces**
 

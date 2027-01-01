@@ -8,6 +8,8 @@
 //! taught to put each photo near its own words and away from the others of its
 //! batch, and written as a CLIP converted from Hugging Face is.
 
+use std::ops::Range;
+
 use ferrostat::map::Map;
 use ferrostat::nn::optim::Optimizer;
 use ferrostat::nn::{LayerNorm, Linear, Module};
@@ -21,6 +23,7 @@ use mimir_data::gorand::{Pcg, Rand};
 
 use super::layers::{rate, unit, Act, Layer, Names, Shape};
 use crate::error::{Error, Result};
+use crate::parts::{Memory, Paired, FIRST, SECOND};
 use crate::pieces::learn_photo_words;
 use crate::weights::{normal, Named};
 
@@ -75,39 +78,58 @@ const NAMES: Names = Names {
 /// words for it.
 pub(super) type Pair<'a> = (&'a [u8], &'a str);
 
-/// Teaches a CLIP from the pairs and returns its file.
+/// Teaches a CLIP from the pairs and returns its file. Each step is taken
+/// in parts that fit the memory the run may use, as [`Memory`] says, and
+/// a photo is prepared for the encoder only when a step sees it.
 pub(super) fn teach(pairs: &[Pair<'_>], o: &Options, watch: &dyn Watch) -> Result<Vec<u8>> {
     let texts: Vec<String> = pairs.iter().map(|(_, t)| (*t).to_owned()).collect();
     let (tokens, merges) = learn_photo_words(&texts, o.vocab);
+    drop(texts);
     let md = metadata(o, &tokens, &merges);
     let mut tape = Tape::new();
     let mut net = Net::new(&mut tape, o, tokens.len())?;
     // A CLIP of the fresh weights prepares the photos and reads the words
     // as the one taught will.
-    let mut fresh = Clip::from_map(Map::keep(net.file(&tape, &md)?))?;
+    let fresh = net.file(&tape, &md)?;
+    let held = fresh.len() + pairs.iter().map(|(px, _)| px.len()).sum::<usize>();
+    let mut fresh = Clip::from_map(Map::keep(fresh))?;
     let mut photos = Vec::with_capacity(pairs.len());
+    let mut prepared = Vec::new();
     for (px, words) in pairs {
         if words.trim().is_empty() {
             continue;
         }
-        let rgb = interleaved(px);
-        let Ok(image) = Image::new(&rgb, IMAGE_SIZE, IMAGE_SIZE) else {
-            continue;
-        };
-        let mut prepared = Vec::new();
-        if fresh.prepare_into(&[image], &mut prepared).is_ok() {
-            photos.push((prepared, fresh.tokens(words)));
+        if prepare(&mut fresh, px, &mut prepared).is_ok() {
+            photos.push((*px, fresh.tokens(words)));
         }
     }
-    drop(fresh);
     if photos.len() < MIN_PAIRS {
         return Err(Error::Other(format!(
             "clip: too few photos with words to teach from: {}, want at least {MIN_PAIRS}",
             photos.len()
         )));
     }
-    learn(&mut tape, &mut net, &photos, o, watch)?;
+    let mut mem = Memory::new(watch, &tape, held)?;
+    let one = vec![0.0; prepared.len()];
+    mem.measure(&mut tape, FIRST, |tape| net.see_unit(tape, &one))?;
+    let longest = vec![0; CONTEXT];
+    mem.measure(&mut tape, SECOND, |tape| net.read_unit(tape, &[&longest]))?;
+    let mut how = Seeing {
+        net: &mut net,
+        fresh: &mut fresh,
+        part: Vec::new(),
+        pixels: Vec::new(),
+        one: prepared,
+    };
+    learn(&mut tape, &mut how, &mut mem, &photos, o, watch)?;
     net.file(&tape, &md)
+}
+
+/// A photo prepared for the encoder, [3, s, s], into out.
+fn prepare(fresh: &mut Clip, px: &[u8], out: &mut Vec<f32>) -> Result<()> {
+    let rgb = interleaved(px);
+    let image = Image::new(&rgb, IMAGE_SIZE, IMAGE_SIZE)?;
+    Ok(fresh.prepare_into(&[image], out)?)
 }
 
 /// The share of the photos, each with the number of its words, whose own
@@ -155,15 +177,16 @@ pub(super) fn interleaved(planes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A prepared photo and the tokens of its words.
-type Prepared = (Vec<f32>, Vec<u32>);
+/// A photo and the tokens of its words.
+type Pictured<'a> = (&'a [u8], Vec<u32>);
 
 /// Teaches the network by CLIP's loss over each batch: AdamW warms up,
 /// then follows half a cosine to 0. Photos are mirrored at random.
-fn learn(
+fn learn<'p>(
     tape: &mut Tape<f32>,
-    net: &mut Net,
-    photos: &[Prepared],
+    how: &mut Seeing<'_, 'p>,
+    mem: &mut Memory,
+    photos: &'p [Pictured<'p>],
     o: &Options,
     watch: &dyn Watch,
 ) -> Result<()> {
@@ -173,7 +196,7 @@ fn learn(
     let mut rng = Rand::new(Pcg::new(o.seed, 0xc11b));
     let total = photos.len().div_ceil(BATCH) * o.epochs;
     let warm = (total / 10).clamp(1, 200);
-    let (mut step, mut pixels, mut rows) = (0, Vec::new(), Vec::new());
+    let mut step = 0;
     for epoch in 0..o.epochs {
         let order = rng.perm(photos.len());
         for part in order.chunks(BATCH) {
@@ -182,33 +205,82 @@ fn learn(
             }
             go_on(watch)?;
             opt.set_lr(rate(LEARNING_RATE, 0.0, step, warm, total));
-            pixels.clear();
-            rows.clear();
+            how.part.clear();
             for (px, ids) in part.iter().filter_map(|&k| photos.get(k)) {
-                if rng.int_n(2) == 0 {
-                    pixels.extend(flipped(px, IMAGE_SIZE));
-                } else {
-                    pixels.extend_from_slice(px);
-                }
-                rows.push(ids.as_slice());
+                let mirrored = rng.int_n(2) == 0;
+                how.part.push((*px, ids.as_slice(), mirrored));
             }
-            let l = net.loss(tape, &pixels, &rows)?;
-            let v = tape.value(l)?.item()?;
+            let v = mem.step_paired(tape, [how.part.len(); 2], how)?;
             if v.is_nan() {
                 return Err(Error::Other(
                     "clip: teach: the loss became NaN; try a smaller learning rate".into(),
                 ));
             }
-            tape.backward(l)?;
             opt.step(tape)?;
             tape.zero_grad();
             tape.reset();
-            net.hold_scale(tape)?;
+            how.net.hold_scale(tape)?;
             step += 1;
         }
         watch.progress(epoch + 1, o.epochs);
     }
     Ok(())
+}
+
+/// What a step sees: the photos of a batch, the tokens of their words and
+/// whether each is mirrored, and the network and what prepares them.
+struct Seeing<'n, 'p> {
+    net: &'n mut Net,
+    fresh: &'n mut Clip,
+    part: Vec<(&'p [u8], &'p [u32], bool)>,
+    /// The prepared pixels of the photos a step sees at once.
+    pixels: Vec<f32>,
+    /// One photo prepared.
+    one: Vec<f32>,
+}
+
+impl<'p> Seeing<'_, 'p> {
+    /// Prepares the photos of the part in a range, mirrored where they are.
+    fn pixels(&mut self, some: Range<usize>) -> Result<()> {
+        self.pixels.clear();
+        for (px, _, mirrored) in self.part.get(some).unwrap_or_default() {
+            prepare(self.fresh, px, &mut self.one)?;
+            if *mirrored {
+                self.pixels.extend(flipped(&self.one, IMAGE_SIZE));
+            } else {
+                self.pixels.extend_from_slice(&self.one);
+            }
+        }
+        Ok(())
+    }
+
+    /// The tokens of the words of the part in a range.
+    fn rows(&self, some: Range<usize>) -> Vec<&'p [u32]> {
+        let some = self.part.get(some).unwrap_or_default();
+        some.iter().map(|(_, ids, _)| *ids).collect()
+    }
+}
+
+impl Paired for Seeing<'_, '_> {
+    fn whole(&mut self, tape: &mut Tape<f32>) -> Result<Var> {
+        let all = 0..self.part.len();
+        self.pixels(all.clone())?;
+        let rows = self.rows(all);
+        self.net.loss(tape, &self.pixels, &rows)
+    }
+
+    fn embed(&mut self, tape: &mut Tape<f32>, side: usize, some: Range<usize>) -> Result<Var> {
+        if side == 0 {
+            self.pixels(some)?;
+            return self.net.see_unit(tape, &self.pixels);
+        }
+        let rows = self.rows(some);
+        self.net.read_unit(tape, &rows)
+    }
+
+    fn loss(&mut self, tape: &mut Tape<f32>, a: Var, b: Var) -> Result<Var> {
+        self.net.pair_loss(tape, a, b, self.part.len())
+    }
 }
 
 /// Prepared pixels, [3, s, s], mirrored left to right.
@@ -340,18 +412,34 @@ impl Net {
         Ok(self.text_to_shared.forward(tape, y)?)
     }
 
+    /// The unit embeddings of prepared photos, [n, projection].
+    fn see_unit(&mut self, tape: &mut Tape<f32>, pixels: &[f32]) -> Result<Var> {
+        let photos = self.see(tape, pixels)?;
+        unit(tape, photos)
+    }
+
+    /// The unit embeddings of texts' tokens, [n, projection].
+    fn read_unit(&mut self, tape: &mut Tape<f32>, rows: &[&[u32]]) -> Result<Var> {
+        let texts = self.read(tape, rows)?;
+        unit(tape, texts)
+    }
+
     /// CLIP's loss: the cross-entropy of each photo's softmax over the
     /// batch's texts, and of each text's over its photos, averaged.
     fn loss(&mut self, tape: &mut Tape<f32>, pixels: &[f32], rows: &[&[u32]]) -> Result<Var> {
-        let photos = self.see(tape, pixels)?;
-        let photos = unit(tape, photos)?;
-        let texts = self.read(tape, rows)?;
-        let texts = unit(tape, texts)?;
+        let photos = self.see_unit(tape, pixels)?;
+        let texts = self.read_unit(tape, rows)?;
+        self.pair_loss(tape, photos, texts, rows.len())
+    }
+
+    /// CLIP's loss over the unit embeddings of n photos and of their
+    /// texts.
+    fn pair_loss(&self, tape: &mut Tape<f32>, photos: Var, texts: Var, n: usize) -> Result<Var> {
         let texts = tape.transpose(texts, 0, 1)?;
         let logits = tape.matmul(photos, texts)?;
         let scale = tape.exp(self.scale)?;
         let logits = tape.mul(logits, scale)?;
-        let each: Vec<usize> = (0..rows.len()).collect();
+        let each: Vec<usize> = (0..n).collect();
         let a = tape.cross_entropy(logits, &each)?;
         let turned = tape.transpose(logits, 0, 1)?;
         let b = tape.cross_entropy(turned, &each)?;
@@ -468,6 +556,8 @@ fn metadata(o: &Options, tokens: &[String], merges: &[(String, String)]) -> Meta
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::parts::parts_of;
+    use crate::parts::tests::{apart, Budget};
     use crate::pieces::PhotoWords;
     use crate::weights::golden::same_as_go;
     use mimir_arch::media::PHOTO_PIXELS;
@@ -520,6 +610,37 @@ mod tests {
         let held: Vec<(&[u8], usize)> = photos.iter().map(|(p, c)| (p.as_slice(), *c)).collect();
         let accuracy = score(&file, &words, &held).unwrap();
         assert!((0.0..=1.0).contains(&accuracy));
+    }
+
+    #[test]
+    fn teaches_the_same_in_parts() {
+        let words = ["red dress", "blue shoe", "green hat and a long scarf"];
+        let photos: Vec<Vec<u8>> = (0..16).map(|i| planes(i % 3, i)).collect();
+        let pairs: Vec<Pair<'_>> = photos
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.as_slice(), words[i % 3]))
+            .collect();
+        let o = Options {
+            tower: Tower {
+                embed: 32,
+                layers: 1,
+                heads: 2,
+                hidden: 64,
+            },
+            projection: 16,
+            vocab: 600,
+            epochs: 3,
+            seed: 42,
+        };
+        let whole = teach(&pairs, &o, &Unwatched).unwrap();
+        let roomy = teach(&pairs, &o, &Budget(1 << 40)).unwrap();
+        assert!(whole == roomy, "not the same with room");
+        parts_of(3);
+        let parts = teach(&pairs, &o, &Unwatched).unwrap();
+        parts_of(usize::MAX);
+        let d = apart(&whole, &parts);
+        assert!(d < 2e-4, "{d} apart");
     }
 
     #[test]

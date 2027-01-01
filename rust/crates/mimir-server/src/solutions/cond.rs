@@ -78,6 +78,12 @@ pub fn eq_fold(a: &str, b: &str) -> bool {
     }
 }
 
+/// `s` in one case: texts that are [`eq_fold`] come out the same, though not
+/// all that come out the same are.
+pub fn one_case(s: &str) -> String {
+    s.chars().map(|c| lower_char(upper_char(c))).collect()
+}
+
 /// Whether known has col, case aside.
 pub fn has_column(known: &[String], col: &str) -> bool {
     known.iter().any(|k| eq_fold(k, col))
@@ -727,6 +733,21 @@ mod tests {
             value: value.into(),
             ..Condition::default()
         }
+    }
+
+    #[test]
+    fn letters_that_are_equal_have_one_case() {
+        let one = |c: char| one_case(&c.to_string());
+        // Equal are those with the same upper case, which it goes by, and
+        // those with the same lower case.
+        for c in '\0'..=char::MAX {
+            assert_eq!(one(c), one(lower_char(c)), "{c:?}");
+        }
+        for (a, b) in [("Köln", "KÖLN"), ("\u{212a}m", "KM"), ("ſum", "Sum")] {
+            assert!(eq_fold(a, b));
+            assert_eq!(one_case(a), one_case(b));
+        }
+        assert_ne!(one_case("Name"), one_case("Name "));
     }
 
     #[test]

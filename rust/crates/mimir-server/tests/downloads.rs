@@ -8,6 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
 mod common;
+use common::leaving::ask;
 use common::*;
 use kinetio_http::Method;
 use serde_json::json as js;
@@ -114,6 +115,9 @@ fn a_scoring_s_results_download_whole_or_in_part() {
     let got = h.ask(Method::Get, &path, &h.admin, &[]);
     assert_eq!(got.status, 200);
     assert!(got.body == text.as_bytes());
+    // A browser shows how much is left.
+    let size = text.len().to_string();
+    assert_eq!(got.header("content-length"), size);
     assert_eq!(got.header("content-type"), "text/csv; charset=utf-8");
     assert_eq!(
         got.header("content-disposition"),
@@ -126,6 +130,7 @@ fn a_scoring_s_results_download_whole_or_in_part() {
 
     let part = h.ask(Method::Get, &path, &h.admin, &[("range", "bytes=4-12")]);
     assert_eq!((part.status, part.text()), (206, "predicted"));
+    assert_eq!(part.header("content-length"), "9");
     assert_eq!(
         part.header("content-range"),
         format!("bytes 4-12/{}", text.len())
@@ -141,6 +146,7 @@ fn a_scoring_s_results_download_whole_or_in_part() {
     assert_eq!((same.status, same.body.len()), (304, 0));
     let head = h.ask(Method::Head, &path, &h.admin, &[]);
     assert_eq!((head.status, head.body.len()), (200, 0));
+    assert_eq!(head.header("content-length"), size);
 
     // Reading results takes the right to change models.
     assert_eq!(h.get(&path).status, 403);
@@ -512,6 +518,25 @@ fn a_plan_s_visits_download_for_everyone_or_one() {
         "{\"code\":\"not_found\",\"message\":\"That salesperson isn't in this plan.\"}\n"
     );
     assert_eq!(h.ask(Method::Get, &path, &h.stranger, &[]).status, 404);
+
+    // Made again while someone downloads it, a plan has other salespeople. The
+    // file then breaks off, rather than look whole without them.
+    let front = app::front(&Core::serving(&shared(url_of_test())));
+    let load = |midway: &dyn Fn()| {
+        let runtime = kinetio::Runtime::new().unwrap();
+        let to = (Method::Get, path.as_str());
+        runtime.block_on(ask(&front, &h.admin, to, b"", midway))
+    };
+    let all = load(&|| ());
+    assert!(all.whole && all.body == got.body);
+    let part = load(&|| {
+        let theirs = tables::VisitPlanSalesperson::PLAN_ID.eq(plan.id.clone());
+        let theirs = tables::VisitPlanSalesperson::query().filter(theirs);
+        assert_eq!(theirs.delete(&h.db).unwrap(), 45);
+    });
+    let came = part.body.len();
+    assert!(!part.whole, "{came} of {} bytes look whole", all.body.len());
+    assert!(came > 0 && all.body.starts_with(&part.body));
 }
 
 #[test]

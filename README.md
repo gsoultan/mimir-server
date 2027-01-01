@@ -226,9 +226,10 @@ Uploads are limited to 256 MB by default, which fits ONNX models and small
 language models. Start the console with `-max-model-mb 2048`, say, to take
 bigger GGUF files, on a machine that has more memory than that. The console
 sends a file straight from disk and the server writes it to disk as it
-arrives, then converts it, one file at a time. That takes about as much
-memory as the file is big, and for a compressed ZIP what its weights unpack
-to as well; a 1.1 GB GGUF takes about 12 seconds.
+arrives, then converts it, one file at a time. It reads the file where it
+lies on the disk, so that takes little memory of its own (on Windows as much
+as the file is big), and for a compressed ZIP what its weights unpack to. A
+1.1 GB GGUF takes about 7 seconds.
 
 From an app or a script, send a large file the same way: post it as the
 body of `/api/uploads`, then name the `upload` it answers with in
@@ -279,9 +280,15 @@ that runs as a non-root user, with the data folder at `/data`:
 
 ```sh
 docker build --build-arg VERSION=$(git describe --tags --always) -t mimir-server .
-docker run -p 8080:8080 -v mimir-data:/data \
+docker run -p 8080:8080 -v mimir-data:/data --stop-timeout 60 \
   -e MIMIR_DATABASE_URL='postgres://mimir:secret@db:5432/mimir' mimir-server
 ```
+
+`--stop-timeout 60` (`stop_grace_period: 60s` in a compose file) gives the
+server the time it needs to stop: up to 15 seconds for the answers it is
+giving, and up to 30 more for training runs, lists and documents to stop
+where they are. Docker ends it after ten seconds otherwise. What was cut off
+carries on at the next start either way.
 
 The image has no `pg_dump`, so download backups with `pg_dump` from
 elsewhere.
@@ -643,7 +650,14 @@ a pass is due the server runs the query again, then teaches the same
 model further from where it left off. The model keeps its id, so apps
 keep working, and it is only replaced when the new pass scores at least as
 well on held-out rows; otherwise the run says it kept the previous
-version, and the pass is kept as a version you can still choose. If the columns or answers changed, the pass learns from scratch.
+version, and the pass is kept as a version you can still choose. In a table
+with a date column the latest rows are held out. In any other one it is
+decided by what each row holds, so nearly every row held out once stays held
+out in later passes, however many are added. Either way both versions are
+scored on rows neither learned from. A version that learned from every row in
+the end, or was taught by mimir 0.7.1 or before, is held to the score it had
+when it was made. If the columns or answers changed, the pass learns from
+scratch.
 The run page shows the schedule, the next pass and what each pass did,
 and the schedule can be changed or turned off there.
 
@@ -773,12 +787,13 @@ passage starts with its heading) and keeps them in PostgreSQL with their
 embeddings and a full-text index.
 
 A question is matched two ways, by meaning (its embedding against the
-passages', held in memory for the four collections asked last; a
-collection holds up to 50,000 passages, and one of 2,000 or more is
-searched through an HNSW graph built in the background, which finds the
-nearest without comparing every passage) and by words (PostgreSQL's
-full-text search, English stems), and the two rankings are merged by
-reciprocal rank fusion. A collection can also have a **search re-ranker**
+passages', held in memory for the collections asked last, in up to an
+eighth of the server's memory; a collection holds up to 50,000 passages,
+and one of 2,000 or more is searched through an HNSW graph built in the
+background, which finds the nearest without comparing every passage) and
+by words (PostgreSQL's full-text search, English stems), and the two
+rankings are merged by reciprocal rank fusion. A collection can also have a
+**search re-ranker**
 (a cross-encoder such as `cross-encoder/ms-marco-MiniLM-L6-v2`, or
 `BAAI/bge-reranker-v2-m3` for Indonesian), which reads the question
 with each of the best 20 passages, puts them in order of how likely each
@@ -868,8 +883,10 @@ examples (a region, a branch, an age band; it need not be one the model
 reads) and see how often the model was right for each group, on the rows
 its run kept aside for scoring, with the range each share likely falls in.
 The server splits the examples again exactly as the run did, so these are
-the same rows the run's score came from, and scores up to 2,000 of them. A
-number column is split into four bands of about as many rows each, and
+the same rows the run's score came from, and scores up to 2,000 of them.
+Rows added since are asked too, as the model never learned from them. A
+model that learned from every row in the end has none left to check it on,
+and says so. A number column is split into four bands of about as many rows each, and
 values past the twelve most common are gathered as others. A group of at
 least 20 rows that gets at least 10 points fewer right than the other
 rows, by more than chance explains, is called out. In the API this is
@@ -1270,9 +1287,9 @@ one run, keeping the ones it would have written itself, so answers are the
 same as without it, only sooner. Upload the small model to the same team
 and the server finds it. On a GPU, where checking four tokens costs about
 as much as writing one, this is on by default. On processors it made a
-1.5B model slower (19.5 tokens a second alone, 15.3 with 0.5B guessing), so
-it is off there; `-helper-models` (`MIMIR_HELPER_MODELS`) is `auto` (the
-default), `on` or `off`.
+1.5B model slower when version 0.7 was measured (15.3 tokens a second with
+0.5B guessing, 19.5 alone), so it is off there; `-helper-models`
+(`MIMIR_HELPER_MODELS`) is `auto` (the default), `on` or `off`.
 
 ### Batching predictions
 

@@ -9,6 +9,8 @@
 use std::fmt;
 use std::time::Duration;
 
+use crate::memguard::format;
+
 /// Why a worker's work has no result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -29,6 +31,12 @@ pub enum Error {
     Failed(String),
     /// The worker named is short of memory; the work can be done later.
     LowMemory(String),
+    /// The server hasn't the memory free that sending it takes, this many
+    /// bytes. It can be done later.
+    NoRoom(u64),
+    /// Sending it takes `need` bytes of the server's memory, more than the
+    /// `most` it could ever spare.
+    OverBudget { need: u64, most: u64 },
     /// Enough workers for the group are connected, but not free yet.
     WaitForWorkers,
     /// The model's weights couldn't be read here.
@@ -61,6 +69,11 @@ fn go_duration(d: Duration) -> String {
     }
 }
 
+/// A number of bytes for people.
+pub(crate) fn size(bytes: u64) -> String {
+    format(i64::try_from(bytes).unwrap_or(i64::MAX))
+}
+
 /// What starts Go's `dbsource.ErrBadQuery`.
 const BAD_QUERY: &str = "dbsource: bad query";
 
@@ -73,6 +86,8 @@ impl fmt::Display for Error {
             Error::OutOfHours(limit) => write!(f, "the rented machine reached its limit of {} hours before the run was done", limit.as_secs() / 3600),
             Error::Failed(why) => write!(f, "cluster: the worker couldn't do it: {why}"),
             Error::LowMemory(name) => write!(f, "memory is running low on {name}"),
+            Error::NoRoom(need) => write!(f, "sending it takes about {} of the server's memory, which isn't free now", size(*need)),
+            Error::OverBudget { need, most } => write!(f, "sending it takes about {} of the server's memory, which can spare {} at most", size(*need), size(*most)),
             Error::WaitForWorkers => f.write_str("waiting for the workers this run is split between to be free"),
             Error::Weights(why) => f.write_str(why),
             Error::Stopped => f.write_str("context canceled"),
@@ -150,6 +165,15 @@ mod tests {
         assert_eq!(
             Error::ReadTooLong(Duration::from_millis(100)).to_string(),
             "dbsource: bad query: the worker took longer than 100ms to read"
+        );
+        assert_eq!(
+            Error::NoRoom(3 << 29).to_string(),
+            "sending it takes about 1.5 GiB of the server's memory, which isn't free now"
+        );
+        let (need, most) = (3 << 29, 1 << 30);
+        assert_eq!(
+            Error::OverBudget { need, most }.to_string(),
+            "sending it takes about 1.5 GiB of the server's memory, which can spare 1.0 GiB at most"
         );
         assert!(Error::NoReader.is_bad_query());
         assert!(Error::MemberLost("w".into()).is_lost());

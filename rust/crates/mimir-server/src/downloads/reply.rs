@@ -8,7 +8,9 @@
 //! while it is sent, and errors in the shapes Go's `uploadError` and
 //! `apiError` give them. A file or a made body goes out a piece at a time,
 //! each read or made on another thread, and the next only once the caller
-//! has taken most of the last.
+//! has taken most of the last. How long a body is, is said beforehand where
+//! that is known, and one that can't be finished is cut off, so that nobody
+//! takes a part for the whole.
 
 use std::future::Future;
 use std::io;
@@ -62,6 +64,17 @@ pub enum Body {
     Pages(Box<dyn Pages>),
 }
 
+impl Body {
+    /// How many bytes it is; `None` for one that shows only as it is made.
+    fn size(&self) -> Option<u64> {
+        match self {
+            Body::Whole(b) => Some(b.len() as u64),
+            Body::File { len, .. } => Some(*len),
+            Body::Made(_) | Body::Pages(_) => None,
+        }
+    }
+}
+
 /// An answer: its status, headers and body.
 pub struct Reply {
     pub status: StatusCode,
@@ -104,9 +117,12 @@ impl Reply {
             // Names from people are cleaned, so every value is valid.
             let _ = headers.insert(name, value);
         }
-        // The server says the length itself, of what is whole when it is sent;
-        // the rest goes out in chunks.
-        to.send_head(self.status, headers);
+        // With its size a browser shows how much is left; without it the body
+        // goes out in chunks.
+        match self.body.size() {
+            Some(size) => to.send_sized_head(self.status, headers, size),
+            None => to.send_head(self.status, headers),
+        }
         if req.method() == Method::Head {
             return to.finish(None);
         }
@@ -120,7 +136,12 @@ impl Reply {
             Ok(()) => to.finish(None),
             // The caller went away.
             Err(None) => {}
-            Err(Some(why)) => crate::log::warn(log, &[("error", why.into())]),
+            Err(Some(why)) => {
+                crate::log::warn(log, &[("error", why.into())]);
+                // Only finishing it, or letting go of it, says that it is
+                // whole.
+                to.abort();
+            }
         }
     }
 }
@@ -376,7 +397,197 @@ pub fn serve_content(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
+    use std::path::PathBuf;
+
+    use kinetio::time::timeout;
+    use kinetio_http::stream::BodyReader;
+    use kinetio_http::{Response, Service};
+
     use super::*;
+    use crate::obs::watched::wire::{ask, serve, Over, BOTH, LONG};
+    use crate::obs::{Watched, Watching};
+
+    const SIZE: usize = 700_000;
+
+    /// Makes so many pieces, and fails after them when it `breaks`.
+    #[derive(Clone, Copy)]
+    struct Pieces {
+        left: usize,
+        breaks: bool,
+    }
+
+    impl Pieces {
+        fn piece(&mut self) -> Result<Option<Vec<u8>>, &'static str> {
+            match (self.left.checked_sub(1), self.breaks) {
+                (Some(left), _) => {
+                    self.left = left;
+                    Ok(Some(vec![b'x'; PIECE]))
+                }
+                (None, true) => Err("the disk is gone"),
+                (None, false) => Ok(None),
+            }
+        }
+    }
+
+    impl Make for Pieces {
+        fn more(&mut self, _: usize, out: &mut Vec<u8>) -> io::Result<bool> {
+            let piece = self.piece().map_err(io::Error::other)?;
+            out.extend(piece.iter().flatten());
+            Ok(piece.is_some())
+        }
+    }
+
+    impl Pages for Pieces {
+        fn next(&mut self) -> Next<'_> {
+            let piece = self.piece();
+            Box::pin(async { piece.map_err(|e| Error::new(Code::INTERNAL, e)) })
+        }
+    }
+
+    /// Bodies of every kind by path, from the files in a folder.
+    struct Bodies(PathBuf);
+
+    impl Bodies {
+        async fn reply(&self, req: &Request<'_>) -> Reply {
+            let pieces = |left, breaks| Box::new(Pieces { left, breaks });
+            let (name, more) = match req.path() {
+                "/whole" => return Reply::json(StatusCode::OK, "{}".into()),
+                "/made" => return csv(Body::Made(pieces(3, false))),
+                "/made/breaks" => return csv(Body::Made(pieces(3, true))),
+                "/pages" => return csv(Body::Pages(pieces(3, false))),
+                "/pages/breaks" => return csv(Body::Pages(pieces(3, true))),
+                // A file that got shorter since it was opened.
+                "/short" => ("file", 1),
+                path => (path.trim_start_matches('/'), 0),
+            };
+            let file = kinetio::fs::File::open(self.0.join(name)).await.unwrap();
+            let about = file.metadata().await.unwrap();
+            let changed = about.modified().ok();
+            let reply = csv(Body::Whole(Vec::new()));
+            serve_content(req, file, about.len() + more, changed, reply)
+        }
+    }
+
+    fn csv(body: Body) -> Reply {
+        Reply::download("text/csv; charset=utf-8", "a.csv", body)
+    }
+
+    impl Service for Bodies {
+        async fn call(&self, _: Request<'_>) -> Response {
+            Response::new(StatusCode::NOT_FOUND)
+        }
+
+        fn is_stream(&self, _: &Request<'_>) -> bool {
+            true
+        }
+
+        async fn call_stream(&self, req: Request<'_>, _: BodyReader, to: ResponseWriter) {
+            self.reply(&req).await.send(&req, to, "a test").await;
+        }
+    }
+
+    /// A folder with a file of [`SIZE`] bytes and an empty one, removed after
+    /// the test.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new() -> Folder {
+            let name = format!("mimir-bodies-{}", uuid::Uuid::new_v4());
+            let dir = std::env::temp_dir().join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("file"), content()).unwrap();
+            std::fs::write(dir.join("empty"), b"").unwrap();
+            Folder(dir)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn content() -> Vec<u8> {
+        (0..SIZE).map(|i| (i % 251) as u8).collect()
+    }
+
+    /// Over either protocol, with what goes around the server's calls and
+    /// without it.
+    #[test]
+    fn a_download_is_whole_or_an_error() {
+        let folder = Folder::new();
+        kinetio::block_on(async {
+            let bodies = || Bodies(folder.0.clone());
+            let watched = serve(Watched::new(bodies(), Watching::Requests));
+            for (at, over) in [watched, serve(bodies())]
+                .into_iter()
+                .flat_map(|at| BOTH.map(|over| (at, over)))
+            {
+                for (path, want) in [
+                    ("/whole", b"{}\n".to_vec()),
+                    ("/file", content()),
+                    ("/empty", Vec::new()),
+                    ("/made", vec![b'x'; 3 * PIECE]),
+                    ("/pages", vec![b'x'; 3 * PIECE]),
+                ] {
+                    let mut got = ask(at, over, ("GET", path), &[]).await;
+                    assert_eq!(got.status, 200, "{over:?} {path}");
+                    let body = timeout(LONG, got.body()).await.unwrap();
+                    assert!(body.unwrap() == want, "{over:?} {path}");
+                }
+                for path in ["/short", "/made/breaks", "/pages/breaks"] {
+                    let mut got = ask(at, over, ("GET", path), &[]).await;
+                    assert_eq!(got.status, 200, "{over:?} {path}");
+                    let body = timeout(LONG, got.body()).await.unwrap();
+                    let body = body.map(|b| b.len());
+                    assert!(body.is_err(), "{over:?} {path} looks whole: {body:?}");
+                }
+            }
+        });
+    }
+
+    /// What a browser goes by to show how much is left. The library says it
+    /// over HTTP/1.1 alone.
+    #[test]
+    fn a_file_says_its_size_first() {
+        let folder = Folder::new();
+        kinetio::block_on(async {
+            let service = Watched::new(Bodies(folder.0.clone()), Watching::Requests);
+            let at = serve(service);
+            let size = SIZE.to_string();
+            let part = [("range", "bytes=10-19")];
+            let past = [("range", "bytes=700000-")];
+            for (asked, headers, status, length, sent) in [
+                (("GET", "/file"), &[][..], 200, size.as_str(), SIZE),
+                (("HEAD", "/file"), &[], 200, &size, 0),
+                (("GET", "/file"), &part, 206, "10", 10),
+                (("HEAD", "/file"), &part, 206, "10", 0),
+                (("GET", "/file"), &past, 416, "0", 0),
+                (("GET", "/empty"), &[], 200, "0", 0),
+                (("GET", "/whole"), &[], 200, "3", 3),
+                (("HEAD", "/whole"), &[], 200, "3", 0),
+            ] {
+                let mut got = ask(at, Over::Http1, asked, headers).await;
+                assert_eq!(got.status, status, "{asked:?}");
+                assert_eq!(got.header("content-length"), Some(length), "{asked:?}");
+                assert_eq!(got.header("transfer-encoding"), None, "{asked:?}");
+                assert_eq!(got.body().await.unwrap().len(), sent, "{asked:?}");
+                // The same over HTTP/2, but for the size.
+                let mut got = ask(at, Over::Http2, asked, headers).await;
+                assert_eq!(got.status, status, "{asked:?}");
+                assert_eq!(got.body().await.unwrap().len(), sent, "{asked:?}");
+            }
+            // One the caller has already.
+            let got = ask(at, Over::Http1, ("GET", "/file"), &[]).await;
+            let since = got.header("last-modified").unwrap().to_owned();
+            let since = [("if-modified-since", since.as_str())];
+            let mut got = ask(at, Over::Http1, ("GET", "/file"), &since).await;
+            assert_eq!((got.status, got.body().await.unwrap().len()), (304, 0));
+            // The size of what is made on the way shows only at its end.
+            let got = ask(at, Over::Http1, ("GET", "/made"), &[]).await;
+            assert_eq!(got.header("content-length"), None);
+        });
+    }
 
     #[test]
     fn numbers_and_names_read() {

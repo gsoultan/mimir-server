@@ -19,13 +19,20 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{json, Value};
 
+use super::machine::{machine_name, old_name};
 use super::{
-    Clouds, Config, Console, Extras, Fleet, Machine, Options, Rents, Slot, State, Status,
+    Clouds, Config, Console, Extras, Fleet, Found, Machine, Options, Rents, Slot, State, Status,
     DEFAULT_CONNECT_TIMEOUT, GONE_GRACE, PROVIDERS,
 };
 use crate::{Stop, Why};
 
 const WORKER: &str = "0b9e6c3a-1111-4222-8333-944445555666";
+/// Two that one save of the settings made, in the same second: such ids
+/// start with the time.
+const TOGETHER: [&str; 2] = [
+    "019b2f3e-7c10-7a41-9d0e-5b6c7d8e9f01",
+    "019b2f3e-7c1a-7f02-8c3b-a1b2c3d4e5f6",
+];
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(3600);
 
@@ -76,8 +83,8 @@ impl Rents for RefCell<Fake> {
         Ok(())
     }
 
-    async fn find(&self, _: &Config, _: &str) -> Result<Option<String>, String> {
-        Ok(self.borrow().found.map(str::to_owned))
+    async fn find(&self, _: &Config, _: &str) -> Result<Vec<Found>, String> {
+        Ok(self.borrow().found.map(Found::sure).into_iter().collect())
     }
 }
 
@@ -87,6 +94,8 @@ struct Queue {
     /// How many machines are wanted.
     wants: usize,
     online: bool,
+    /// The one worker that is online while the others aren't.
+    only: Option<&'static str>,
     /// The workers that were let go, and after how many hours.
     left: Vec<(String, Option<Duration>)>,
 }
@@ -96,8 +105,8 @@ impl Console for RefCell<Queue> {
         Ok(slot < self.borrow().wants)
     }
 
-    fn online(&self, _: &str) -> bool {
-        self.borrow().online
+    fn online(&self, worker: &str) -> bool {
+        self.borrow().online || self.borrow().only == Some(worker)
     }
 
     fn leaving(&self, worker_id: &str, hours: Option<Duration>) {
@@ -117,6 +126,15 @@ fn serving() -> Extras {
     Extras {
         serves_program: true,
         ..Extras::default()
+    }
+}
+
+/// The worker of one more machine.
+fn slot(id: &str) -> Slot {
+    Slot {
+        worker_id: id.to_owned(),
+        token: "mimirw_more".to_owned(),
+        key: "k".to_owned(),
     }
 }
 
@@ -310,11 +328,6 @@ async fn a_machine_that_stays_is_removed() {
 /// person allowed.
 #[kinetio::test]
 async fn several_machines_join_as_workers_of_their_own() {
-    let slot = |id: &str| Slot {
-        worker_id: id.to_owned(),
-        token: "mimirw_more".to_owned(),
-        key: "k".to_owned(),
-    };
     let b = Bench::new();
     let three = Config {
         machines: 3,
@@ -343,6 +356,46 @@ async fn several_machines_join_as_workers_of_their_own() {
     assert_eq!((b.step().await.machines, b.starts()), (1, 4));
 }
 
+/// No two launchers look after one machine, whatever a provider says of whose
+/// it is.
+#[kinetio::test]
+async fn a_machine_has_one_launcher() {
+    let b = Bench::new();
+    let three = Config {
+        machines: 3,
+        more: TOGETHER.map(slot).to_vec(),
+        ..config()
+    };
+    b.cloud.borrow_mut().found = Some("sb-old");
+    b.fleet.configure(three.clone());
+    let status = b.step().await;
+    assert_eq!((status.machines, status.machine.as_str()), (1, "sb-old"));
+    // Nor does one that is turned off remove it.
+    b.fleet.configure(Config {
+        machines: 1,
+        ..three
+    });
+    assert_eq!((b.step().await.machines, b.stops()), (1, 0));
+    // It is found again once it is gone and made anew.
+    b.fleet.stop(&b.cloud).await.unwrap();
+    assert_eq!(b.stops(), 1);
+    assert_eq!(b.step().await.machine, "sb-old");
+}
+
+/// Every provider takes the names, and no two workers' machines have the
+/// same one.
+#[test]
+fn machines_are_named_apart() {
+    let [one, two] = TOGETHER.map(machine_name);
+    assert_eq!(one, "mimir-worker-019b2f3e-7c10-7a41-9d0e-5b6c7d8e9f01");
+    assert_ne!(one, two);
+    assert_eq!(old_name(TOGETHER[0]), old_name(TOGETHER[1]));
+    // Google Cloud's rule is the strictest.
+    let fits = |c: char| c == '-' || c.is_ascii_lowercase() || c.is_ascii_digit();
+    let upper = machine_name(&TOGETHER[1].to_uppercase());
+    assert!(two.len() <= 63 && two.chars().all(fits) && upper == two);
+}
+
 /// The loop starts a machine when it is kicked, and ends when told to.
 #[kinetio::test]
 async fn the_loop_wakes_and_stops() {
@@ -358,8 +411,8 @@ async fn the_loop_wakes_and_stops() {
         async fn stop(&self, _: &Config, _: &str) -> Result<(), String> {
             Ok(())
         }
-        async fn find(&self, _: &Config, _: &str) -> Result<Option<String>, String> {
-            Ok(None)
+        async fn find(&self, _: &Config, _: &str) -> Result<Vec<Found>, String> {
+            Ok(Vec::new())
         }
     }
     let fleet = Fleet::new(Options {
@@ -453,6 +506,7 @@ fn configs_are_read() {
             Err(why) => assert_eq!(expected["error"], *why, "{stored}"),
             Ok(m) => {
                 assert_eq!(expected["machine"], shown(m), "{stored}");
+                assert_eq!(m.name, machine_name(&m.worker_id));
                 // Go's gave up at the first failure, for the provider to
                 // start it again, ran the worker for as long as it liked,
                 // and then only waited.
@@ -486,9 +540,10 @@ fn configs_are_read() {
     }
 }
 
+/// A machine as Go's test wrote it down, under the name it had there.
 fn shown(m: &Machine) -> Value {
     json!({
-        "worker_id": m.worker_id, "name": m.name, "gpu": m.gpu, "gpus": m.gpus,
+        "worker_id": m.worker_id, "name": old_name(&m.worker_id), "gpu": m.gpu, "gpus": m.gpus,
         "region": m.region, "cpu": m.cpu, "memory": m.memory_mib,
         "timeout": m.timeout.as_secs(), "env": m.env, "secrets": m.secrets,
     })

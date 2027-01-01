@@ -30,7 +30,7 @@ use super::{forecast, plan_store, store};
 use crate::app::{Core, Shared};
 use crate::background::insist::end;
 use crate::background::runs::BROKE;
-use crate::background::{caught, Every, Queue, Stop};
+use crate::background::{caught, tries, Every, Queue, Stop};
 use crate::connections::fetch::{self, Most, NoCsv};
 use crate::files;
 use crate::models::event::{emit_in, Json};
@@ -145,8 +145,14 @@ impl Visits {
         let what = format!("visit plan {}", plan.id);
         // Listed until its end is kept, so that it isn't made again before.
         let going = queue.list(&plan.id);
-        let work = going.unless_cut(caught(&what, self.make_claimed(&plan)));
-        let mut made = match stop.or(work).await.flatten() {
+        let tries = store::plan_tries(&self.data, &plan.id);
+        let work = going.unless_cut(caught(&what, async {
+            tries::another(&tries).await?;
+            self.make_claimed(&plan).await
+        }));
+        let made = stop.or(work).await.flatten();
+        tries::end(tries).await;
+        let mut made = match made {
             // Cancelled, or the server is stopping: queued again at the
             // next start.
             None | Some(Some(Err(Halt::Stopped))) => return,

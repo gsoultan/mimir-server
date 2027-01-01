@@ -13,9 +13,10 @@ use kinetio_http::Method;
 use serde_json::{json, Value};
 
 use super::config::Config;
-use super::machine::{machine_name, Machine, CONTAINER_IMAGE};
+use super::machine::{names, Machine, CONTAINER_IMAGE};
 use super::providers::gpu_name;
 use super::rest::{escape, gone_is_fine, list, text, Refused, Rest, Web};
+use super::Found;
 
 /// Deletes the instance from inside, with the key Vast.ai gave it, which is
 /// for this instance only. Stopping it would leave its disk to pay for.
@@ -134,14 +135,18 @@ impl Vast {
         gone_is_fine(self.0.call(Method::Delete, &path, token, None).await)
     }
 
-    pub async fn find(&self, config: &Config, worker_id: &str) -> Result<Option<String>, String> {
-        let name = machine_name(worker_id);
+    pub async fn find(&self, config: &Config, worker_id: &str) -> Result<Vec<Found>, String> {
         let all = self
             .0
             .call(Method::Get, "/instances/", &config.token_secret, None)
             .await?;
-        let mut all = list(&all, "instances").iter();
-        Ok(all.find(|i| text(i, "label") == name).and_then(id_of))
+        let mut found = Vec::new();
+        for (name, shared) in names(worker_id) {
+            let ours = list(&all, "instances").iter();
+            let ours = ours.filter(|i| text(i, "label") == name).filter_map(id_of);
+            found.extend(ours.map(|id| Found { id, shared }));
+        }
+        Ok(found)
     }
 }
 

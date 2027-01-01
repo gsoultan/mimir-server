@@ -42,6 +42,8 @@ pub struct Start {
     pub gpus: i32,
     /// Allows a server without encryption on another machine: `-insecure`.
     pub insecure: bool,
+    /// Links with a WebSocket from the start.
+    pub websocket: bool,
     /// `-exit-when-idle`.
     pub exit_when_idle: Option<Duration>,
     /// Whether this machine was rented for its GPU.
@@ -68,6 +70,7 @@ impl Start {
             capacity: usize::try_from(w.capacity).unwrap_or(0),
             gpus: 1,
             insecure: w.insecure,
+            websocket: false,
             exit_when_idle: Some(w.exit_when_idle).filter(|d| !d.is_zero()),
             rented: false,
             data: PathBuf::from(&flags.data),
@@ -108,6 +111,7 @@ impl Start {
             data: self.data,
             key,
             insecure: self.insecure,
+            websocket: self.websocket,
             cache_bytes: u64::try_from(self.cache_mb).unwrap_or(0) << 20,
             memory: self.memory,
             exit_when_idle: self.exit_when_idle,

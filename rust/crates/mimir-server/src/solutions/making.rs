@@ -16,13 +16,15 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::cond::go_lower;
 use super::input::{self, Object};
-use super::lists::union_rows;
+use super::lists::{union_rows, Lists};
 use super::plan::{list_key, Plan, Source, Steps};
 use super::schedule::{minute_of, months_in};
 use super::service::Solutions;
 use super::shape::Shape;
-use super::sources::AllSent;
+use super::shared::{most_beside, Call};
+use super::sources::{busy, AllSent};
 use super::steps;
+use super::store::Solution;
 use crate::auth::{internal, Principal};
 use crate::datasets::store as datasets;
 use crate::files;
@@ -51,6 +53,14 @@ pub struct Checked {
     pub rows: Held,
     pub plan: Plan,
     pub shape: Shape,
+}
+
+impl Checked {
+    /// Lets go of what may be large, away from the core, when all there was to
+    /// know is that it is right.
+    pub fn let_go(self) {
+        files::let_go((self.rows, self.shape));
+    }
 }
 
 /// Whether steps ask nothing and work nothing out.
@@ -337,14 +347,41 @@ impl Solutions {
         sent: &AllSent,
         me: &str,
     ) -> Result<Checked> {
-        self.ready(rows, steps, sent, me, p.team(), false)
+        let mut src = Source::new(p.team());
+        src.call = Call::check();
+        self.checked(rows, steps, sent, me, src).await
+    }
+
+    /// The same for rows that an app sends for a run of `sol`.
+    pub(super) async fn check_rows(
+        &self,
+        p: &Principal,
+        rows: Vec<u8>,
+        sol: &Solution,
+    ) -> Result<Checked> {
+        let (none, src) = (AllSent::new(), Source::new(p.team()));
+        self.checked(rows, sol.steps(), &none, &sol.row.id, src)
             .await
-            .map_err(invalid)
+    }
+
+    async fn checked(
+        &self,
+        rows: Vec<u8>,
+        steps: &Value,
+        sent: &AllSent,
+        me: &str,
+        mut src: Source,
+    ) -> Result<Checked> {
+        let checked = self.worked_out(rows, steps, sent, me, &mut src).await;
+        checked.map_err(|why| match src.call.busy {
+            true => busy(),
+            false => invalid(why),
+        })
     }
 
     /// Rows and what steps do with them, ready to answer, or why they
-    /// can't, for people. `look_up` picks the column every question asks
-    /// about by as the id results are looked up by when none is picked.
+    /// can't, for people. `look_up` is for a run, whose results are looked up
+    /// by id.
     pub(super) async fn ready(
         &self,
         rows: Vec<u8>,
@@ -354,30 +391,92 @@ impl Solutions {
         team: &str,
         look_up: bool,
     ) -> std::result::Result<Checked, String> {
+        let mut src = match look_up {
+            true => Source::of_run(team),
+            false => Source::new(team),
+        };
+        self.worked_out(rows, kept, sent, me, &mut src).await
+    }
+
+    /// The same, reading what the steps need into `src`.
+    async fn worked_out(
+        &self,
+        rows: Vec<u8>,
+        kept: &Value,
+        sent: &AllSent,
+        me: &str,
+        src: &mut Source,
+    ) -> std::result::Result<Checked, String> {
         let steps = Steps::of(kept);
-        let mut lists = self.load_lists(&steps.lists, sent, me, team).await?;
+        // Whoever keeps lists hears when one can't be read, also of those no
+        // step uses yet.
+        let others = match src.call.is_check() {
+            true => steps.lists.iter().map(|l| list_key(&l.name)).collect(),
+            false => read_whole(kept),
+        };
+        let lists = self.load_lists(&mut src.call, &steps, &others, sent, me, &src.team);
+        let mut lists = lists.await?;
         self.add_company_days_off(&kept["result"], &mut lists).await;
         let lists = Arc::new(lists);
+        // About as much work as reading them all again.
+        let size = lists.values().map(|l| l.table().bytes()).sum::<usize>();
         let (given, all) = (kept.clone(), lists.clone());
-        let rows = files::work(rows.len(), move || union_rows(rows, &given, &all)).await;
-        let (header, rows) =
-            Held::open(rows.map_err(|why| why + ".")?).ok_or(super::check::NO_HEADER)?;
-        let mut src = Source::new(team);
+        let opened = files::work(size + rows.len(), move || {
+            let rows = union_rows(rows, &given, &all, most_beside()).map_err(|why| why + ".")?;
+            Held::open(rows).ok_or_else(|| super::check::NO_HEADER.to_owned())
+        });
+        let (header, rows) = opened.await?;
         src.lists.insert(me.to_owned(), Ok(lists.clone()));
+        let planned = self.planned_with(&header, kept, &steps, lists, me, src);
+        match planned.await {
+            Ok((plan, shape)) => Ok(Checked { rows, plan, shape }),
+            Err(why) => {
+                files::let_go(rows);
+                Err(why)
+            }
+        }
+    }
+
+    /// The plan of the steps `kept`, read as `steps`, for rows with `header`,
+    /// and the result they make with `lists`.
+    async fn planned_with(
+        &self,
+        header: &[String],
+        kept: &Value,
+        steps: &Steps,
+        lists: Arc<Lists>,
+        me: &str,
+        src: &mut Source,
+    ) -> std::result::Result<(Plan, Shape), String> {
         let db = self.db().await.map_err(|e| e.message)?;
-        let plan = self.planned(&db, &mut src, &header, &steps, me).await?;
+        let plan = self.planned(&db, src, header, steps, me).await?;
         drop(db);
         let mut result = kept["result"].clone();
         let id = plan.asked_ids().first().and_then(|i| header.get(*i));
-        if let Some(id) = id.filter(|_| look_up && steps::s(&result, "key").trim().is_empty()) {
+        let picked = !steps::s(&result, "key").trim().is_empty();
+        if let Some(id) = id.filter(|_| src.call.is_run() && !picked) {
             // With no id column picked, the one every question asks about by
             // is the id, so an app can still look rows up by it; of several
             // together, the first, such as the customer of each product.
             result["key"] = id.as_str().into();
         }
-        let shape = Shape::new(&result, &plan.columns, plan.header, &plan.main, lists)
-            .map_err(|why| why + ".")?;
+        let size = lists.values().map(|l| l.table().bytes()).sum();
+        let (columns, own, main) = (plan.columns.clone(), plan.header, plan.main.clone());
+        let shape = files::work(size, move || {
+            Shape::new(&result, &columns, own, &main, lists)
+        });
+        let shape = shape.await.map_err(|why| why + ".")?;
         plan.prepare().await;
-        Ok(Checked { rows, plan, shape })
+        Ok((plan, shape))
     }
+}
+
+/// The lists that steps read whole, by [`list_key`]: those whose rows they
+/// add, and those the result reads. Lookups in others are read with them.
+fn read_whole(steps: &Value) -> Vec<String> {
+    let adds = steps::arr(steps, "adds");
+    let adds = adds.iter().map(|add| steps::s(add, "list"));
+    let result = ["people_list", "days_off_list", "from_list"];
+    let result = result.map(|list| steps::s(&steps["result"], list));
+    adds.chain(result).map(|name| list_key(&name)).collect()
 }

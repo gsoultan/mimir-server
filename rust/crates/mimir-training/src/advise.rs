@@ -260,7 +260,7 @@ impl Tried {
             x: Vec::new(),
             width: t.features.len(),
         };
-        let l = from_table(&mut t, a, &once, 1, none)?;
+        let l = from_table(&mut t, a, &once, 1, none, &[])?;
         let labels = l.spec.labels;
         let order = l.train.next_order();
         let answers: Vec<f32> = order.iter().map(|&i| l.train.number(i)).collect();

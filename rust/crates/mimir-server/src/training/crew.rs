@@ -24,6 +24,7 @@ use super::side::{Side, SOON};
 use super::{wire, Teacher};
 use crate::asking::kind;
 use crate::log;
+use crate::memguard::format_bytes;
 
 /// How often a run on a worker looks whether it should stop.
 const LOOK: Duration = Duration::from_millis(100);
@@ -54,13 +55,17 @@ fn wait(
     follow: &dyn Follow,
     stop: &Stop,
     run: impl Future<Output = Result<Option<Trained>, Failed>>,
-) -> Ran {
-    let done = kinetio::block_on(async {
+) -> Result<Option<Trained>, Failed> {
+    kinetio::block_on(async {
         match select(std::pin::pin!(run), std::pin::pin!(watch(follow, stop))).await {
             Either::Left(done) => done,
             Either::Right(never) => match never {},
         }
-    });
+    })
+}
+
+/// What came of it, in the queue's words.
+fn ran(done: Result<Option<Trained>, Failed>) -> Ran {
     match done {
         Ok(None) => None,
         Ok(Some(t)) => Some((t.worker, Ok(wire::outcome(t.result)))),
@@ -80,10 +85,23 @@ fn failed(f: &Failed) -> Error {
         Why::LetGo => Error::LetGo,
         Why::OutOfHours(limit) => Error::OutOfHours(limit.as_secs() / 3600),
         Why::WaitForWorkers => Error::WaitForWorkers,
+        Why::NoRoom(need) => Error::NoRoom(size(*need)),
+        Why::OverBudget { need, most } => Error::other(format!("sending this run to a worker takes about {} of the server's memory, which can spare {} at most. Raise -memory-limit or give the server more memory, or use fewer rows or a smaller model.", size(*need), size(*most))),
         Why::Stopped => Error::Stopped,
         Why::TimedOut => Error::TimedOut,
         why => Error::other(why.to_string()),
     }
+}
+
+/// So many bytes, for people.
+fn size(bytes: u64) -> String {
+    format_bytes(i64::try_from(bytes).unwrap_or(i64::MAX))
+}
+
+/// Whether this server can't spare the memory that sending a run takes, not
+/// even with nothing else in it.
+fn over_budget(f: &Failed) -> bool {
+    matches!(f.error, mimir_cluster::Error::OverBudget { .. })
 }
 
 /// Passes on how far a worker says it is.
@@ -101,20 +119,23 @@ impl Workers for Crew {
     }
 
     fn train(&self, job: &str, worker: &str, t: &Task<'_>, follow: &dyn Follow) -> Ran {
+        // One that is too large to send is taught here or nowhere. Waiting
+        // for another worker, it would be read again and again for ever.
+        let here = worker.is_empty() && !t.arch.custom && self.teacher.trains_here();
         if wire::weight(t) > MAX_TASK_BYTES {
-            // It is taught here or nowhere. Waiting for another worker, it
-            // would be read again and again for ever.
-            let here = worker.is_empty() && !t.arch.custom && self.teacher.trains_here();
             return (!here).then(|| (String::new(), Err(Error::other(TOO_LARGE))));
         }
-        // The task holds a copy of the examples: make none for nobody.
-        if !self.can_train(&t.arch.name, worker) {
-            return None;
-        }
         let stop = Stop::new();
-        let task = wire::task(job, t);
-        let run = self.pool.train(worker, task, &stop, follower(follow));
-        wait(follow, &stop, run)
+        let lesson = wire::lesson(job, t);
+        let run = self.pool.train(worker, lesson, &stop, follower(follow));
+        match wait(follow, &stop, run) {
+            Err(f) if here && over_budget(&f) => None,
+            done => ran(done),
+        }
+    }
+
+    fn settled(&self, job: &str, stored: bool) {
+        self.pool.settle(job, stored);
     }
 
     fn slots(&self) -> usize {
@@ -135,9 +156,15 @@ impl Workers for Crew {
         }
         let stop = Stop::new();
         let split = Split { most, least };
-        let task = wire::task(job, t);
-        let run = self.pool.train_group(split, task, &stop, follower(follow));
-        wait(follow, &stop, run)
+        let lesson = wire::lesson(job, t);
+        let run = self
+            .pool
+            .train_group(split, lesson, &stop, follower(follow));
+        match wait(follow, &stop, run) {
+            // As for one worker, where it is said what becomes of it.
+            Err(f) if over_budget(&f) => None,
+            done => ran(done),
+        }
     }
 
     fn custom(&self, architecture: &str) -> Option<Architecture> {
@@ -168,6 +195,21 @@ mod tests {
     use super::*;
     use crate::app::Shared;
     use crate::training::Options;
+
+    #[test]
+    fn what_memory_is_missing_is_said() {
+        use mimir_cluster::Error as Why;
+        let of = |error| {
+            let worker = String::new();
+            failed(&Failed { worker, error })
+        };
+        // It may be there later, so the queue says it when it gives up.
+        assert_eq!(of(Why::NoRoom(3 << 29)), Error::NoRoom("1.5 GiB".into()));
+        let (need, most) = (3 << 29, 1 << 30);
+        let never = of(Why::OverBudget { need, most });
+        let says = "sending this run to a worker takes about 1.5 GiB of the server's memory, which can spare 1.0 GiB at most. Raise -memory-limit or give the server more memory, or use fewer rows or a smaller model.";
+        assert_eq!(never, Error::other(says));
+    }
 
     /// A run whose file alone is over what a worker takes. Its bytes are
     /// never touched, so the system gives them no memory.

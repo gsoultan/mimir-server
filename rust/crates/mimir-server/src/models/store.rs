@@ -25,6 +25,7 @@ use super::weights::{self, link_or_copy};
 use crate::accounts::store::new_id;
 use crate::auth::internal;
 use crate::files::{self, aside};
+use crate::light::light;
 
 pub const JOB_QUEUED: i32 = 1;
 pub const JOB_RUNNING: i32 = 2;
@@ -86,13 +87,111 @@ pub async fn model(db: &AsyncPgDb, id: &str) -> Result<Option<tables::MlModel>, 
         .map_err(db_err("get model"))
 }
 
+/// The most models listed of a team, the newest.
+const MOST_MODELS: u64 = 1000;
+
 /// A team's models, newest first.
 pub async fn models(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::MlModel>, Error> {
     tables::MlModel::query()
         .filter(tables::MlModel::TEAM_ID.eq(Some(team.to_owned())))
         .order_by(tables::MlModel::CREATE_TIME.desc())
         .order_by(tables::MlModel::ID.desc())
-        .limit(1000)
+        .limit(MOST_MODELS)
+        .all_async(db)
+        .await
+        .map_err(db_err("list models"))
+}
+
+/// What it takes to find a model by its name, or to say what it is called.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[storm(table = "models")]
+pub struct Named {
+    #[storm(primary_key)]
+    pub id: String,
+    pub name: String,
+    pub architecture: String,
+    pub create_time: DateTime<Utc>,
+    pub team_id: Option<String>,
+}
+
+/// The names of the models of [`models`], in the same order.
+pub async fn named(db: &AsyncPgDb, team: &str) -> Result<Vec<Named>, Error> {
+    Named::query()
+        .filter(Named::TEAM_ID.eq(Some(team.to_owned())))
+        .order_by(Named::CREATE_TIME.desc())
+        .order_by(Named::ID.desc())
+        .limit(MOST_MODELS)
+        .all_async(db)
+        .await
+        .map_err(db_err("list the names of models"))
+}
+
+light! {
+    /// A model as a list of them reads it. The values its columns may have
+    /// can take hundreds of kilobytes, and a page that lists models shows
+    /// neither them nor its features.
+    struct Brief of MlModel in "models" {
+        name: String,
+        description: String,
+        architecture: String,
+        size_bytes: i64,
+        sha256: String,
+        create_time: DateTime<Utc>,
+        update_time: DateTime<Utc>,
+        input_shape: Vec<i64>,
+        labels: Vec<String>,
+        job_id: String,
+        accuracy: f64,
+        team_id: Option<String>,
+        worker_id: String,
+        instructions: String,
+        temperature: f64,
+        max_tokens: i32,
+        on_device: bool,
+        version_id: String,
+        base_model_id: String,
+        trial_version_id: String,
+        trial_share: i32,
+        trial_shadow: bool,
+        trial_start: Option<DateTime<Utc>>,
+        new_version_share: i32,
+        renew_every_seconds: i64,
+        renew_use: i32,
+        renew_warned_for: Option<DateTime<Utc>>,
+        cutoff_label: String,
+        cutoff_percent: i32,
+        review_below: i32,
+        retrain_on_alert: bool,
+    } without {
+        columns: Value::Null,
+        features: Vec::new(),
+    }
+}
+
+/// The models of [`models`] without their columns and features: to be shown,
+/// never to be asked or remembered.
+pub(super) async fn models_in_brief(
+    db: &AsyncPgDb,
+    team: &str,
+) -> Result<Vec<tables::MlModel>, Error> {
+    let all = Brief::query()
+        .filter(Brief::TEAM_ID.eq(Some(team.to_owned())))
+        .order_by(Brief::CREATE_TIME.desc())
+        .order_by(Brief::ID.desc())
+        .limit(MOST_MODELS)
+        .all_async(db)
+        .await
+        .map_err(db_err("list models"))?;
+    Ok(all.into_iter().map(Into::into).collect())
+}
+
+/// The models with these ids, in no order.
+pub(super) async fn models_by_id(
+    db: &AsyncPgDb,
+    ids: &[String],
+) -> Result<Vec<tables::MlModel>, Error> {
+    tables::MlModel::query()
+        .filter(tables::MlModel::ID.is_in(ids.iter().cloned()))
         .all_async(db)
         .await
         .map_err(db_err("list models"))
@@ -126,15 +225,38 @@ pub async fn set_model(
     model(db, id).await
 }
 
-/// A model's versions, newest first.
+light! {
+    /// A version as a list of a model's reads it. Each has the values that
+    /// the model's columns may have, as the model has, and no list shows
+    /// them.
+    struct ListedVersion of ModelVersion in "model_versions" {
+        create_time: DateTime<Utc>,
+        model_id: String,
+        number: i32,
+        source: i32,
+        size_bytes: i64,
+        sha256: String,
+        input_shape: Vec<i64>,
+        labels: Vec<String>,
+        job_id: String,
+        accuracy: f64,
+        note: String,
+    } without {
+        columns: Value::Null,
+        features: Vec::new(),
+    }
+}
+
+/// A model's versions, newest first, without their columns and features.
 pub async fn versions(db: &AsyncPgDb, model_id: &str) -> Result<Vec<tables::ModelVersion>, Error> {
-    tables::ModelVersion::query()
-        .filter(tables::ModelVersion::MODEL_ID.eq(model_id.to_owned()))
-        .order_by(tables::ModelVersion::NUMBER.desc())
+    let all = ListedVersion::query()
+        .filter(ListedVersion::MODEL_ID.eq(model_id.to_owned()))
+        .order_by(ListedVersion::NUMBER.desc())
         .limit(KEPT_VERSIONS * 2)
         .all_async(db)
         .await
-        .map_err(db_err("list versions"))
+        .map_err(db_err("list versions"))?;
+    Ok(all.into_iter().map(Into::into).collect())
 }
 
 /// One of a model's versions.
@@ -683,80 +805,68 @@ pub async fn job(db: &AsyncPgDb, id: &str) -> Result<Option<tables::TrainingJob>
         .map_err(db_err("get job"))
 }
 
-/// The columns of a run that lists read, each named once: all but `report`.
-macro_rules! listed {
-    ($($column:ident: $kind:ty,)*) => {
-        /// A run as a list of them reads it. Its report can take hundreds
-        /// of kilobytes once read, and only the run's own page shows it, so
-        /// it stays in the database.
-        #[derive(Model, Debug, Clone)]
-        #[storm(table = "training_jobs")]
-        struct Listed {
-            #[storm(primary_key)]
-            id: String,
-            $($column: $kind,)*
-        }
-
-        impl From<Listed> for tables::TrainingJob {
-            fn from(j: Listed) -> tables::TrainingJob {
-                tables::TrainingJob {
-                    id: j.id,
-                    report: Value::Null,
-                    $($column: j.$column,)*
-                }
-            }
-        }
-    };
+light! {
+    /// A run as a list of them reads it. Its history and its report can
+    /// take hundreds of kilobytes once read, and only the run's own page
+    /// shows them.
+    struct Listed of TrainingJob in "training_jobs" {
+        name: String,
+        description: String,
+        architecture: String,
+        dataset_id: String,
+        epochs: i64,
+        batch_size: i64,
+        learning_rate: f64,
+        hold_out: f64,
+        status: i32,
+        error: String,
+        epoch: i64,
+        step: i64,
+        steps_per_epoch: i64,
+        model_id: String,
+        worker: String,
+        created_by: String,
+        create_time: DateTime<Utc>,
+        start_time: Option<DateTime<Utc>>,
+        end_time: Option<DateTime<Utc>>,
+        repeat_seconds: i64,
+        next_run: Option<DateTime<Utc>>,
+        parent_id: String,
+        base_model_id: String,
+        note: String,
+        team_id: Option<String>,
+        run_on: String,
+        layers: String,
+        min_new_rows: i64,
+        trained_rows: i64,
+        check_time: Option<DateTime<Utc>>,
+        check_note: String,
+        start_from: String,
+        balance: bool,
+        rules: String,
+        groups: i64,
+        study_of: String,
+        also: String,
+        days_off: Value,
+        workers: i64,
+        fresh: bool,
+        forecast_id: String,
+        learn_all: bool,
+    } without {
+        history: Value::Null,
+        report: Value::Null,
+    }
 }
 
-listed! {
-    name: String,
-    description: String,
-    architecture: String,
-    dataset_id: String,
-    epochs: i64,
-    batch_size: i64,
-    learning_rate: f64,
-    hold_out: f64,
-    status: i32,
-    error: String,
-    epoch: i64,
-    step: i64,
-    steps_per_epoch: i64,
-    history: Value,
-    model_id: String,
-    worker: String,
-    created_by: String,
-    create_time: DateTime<Utc>,
-    start_time: Option<DateTime<Utc>>,
-    end_time: Option<DateTime<Utc>>,
-    repeat_seconds: i64,
-    next_run: Option<DateTime<Utc>>,
-    parent_id: String,
-    base_model_id: String,
-    note: String,
-    team_id: Option<String>,
-    run_on: String,
-    layers: String,
-    min_new_rows: i64,
-    trained_rows: i64,
-    check_time: Option<DateTime<Utc>>,
-    check_note: String,
-    start_from: String,
-    balance: bool,
-    rules: String,
-    groups: i64,
-    study_of: String,
-    also: String,
-    days_off: Value,
-    workers: i64,
-    fresh: bool,
-    forecast_id: String,
-    learn_all: bool,
-}
+/// How many runs' histories are read at a time: of a hundred passes, each
+/// takes some ten kilobytes.
+const HISTORIES_AT_ONCE: usize = 20;
+
+/// The most runs listed of a team, the newest.
+const MOST_RUNS: u64 = 1000;
 
 /// The newest `most` of the runs `which` picks, newest first, without their
-/// reports.
+/// histories and reports.
 async fn newest(
     db: &AsyncPgDb,
     which: Pred<Listed>,
@@ -772,11 +882,81 @@ async fn newest(
     Ok(runs.into_iter().map(Into::into).collect())
 }
 
-/// A team's runs that aren't studies, newest first, without their reports.
-pub async fn jobs(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::TrainingJob>, Error> {
+/// The histories of the runs with these ids, in no order.
+pub async fn histories(
+    db: &AsyncPgDb,
+    ids: impl IntoIterator<Item = String>,
+) -> stormbreaker::Result<Vec<(String, Value)>> {
+    type J = tables::TrainingJob;
+    J::query()
+        .filter(J::ID.is_in(ids))
+        .project_async(db, (J::ID, J::HISTORY))
+        .await
+}
+
+/// These runs with their histories, which are read a few at a time.
+async fn with_histories(
+    db: &AsyncPgDb,
+    mut runs: Vec<tables::TrainingJob>,
+) -> stormbreaker::Result<Vec<tables::TrainingJob>> {
+    for some in runs.chunks_mut(HISTORIES_AT_ONCE) {
+        let read = histories(db, some.iter().map(|j| j.id.clone())).await?;
+        let mut read: HashMap<String, Value> = read.into_iter().collect();
+        for j in some {
+            j.history = read.remove(&j.id).unwrap_or_default();
+        }
+    }
+    Ok(runs)
+}
+
+/// A team's runs that aren't studies, newest first, without their histories
+/// and reports.
+pub(super) async fn jobs_in_brief(
+    db: &AsyncPgDb,
+    team: &str,
+) -> Result<Vec<tables::TrainingJob>, Error> {
     let theirs = Listed::TEAM_ID.eq(Some(team.to_owned()));
     let which = theirs.and(Listed::STUDY_OF.eq(String::new()));
-    newest(db, which, 1000).await.map_err(db_err("list jobs"))
+    newest(db, which, MOST_RUNS)
+        .await
+        .map_err(db_err("list jobs"))
+}
+
+/// A team's runs that aren't studies, newest first, without their reports.
+pub async fn jobs(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::TrainingJob>, Error> {
+    let runs = jobs_in_brief(db, team).await?;
+    with_histories(db, runs).await.map_err(db_err("list jobs"))
+}
+
+/// A run as the guess of how long another takes reads it.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[storm(table = "training_jobs")]
+pub struct Timed {
+    #[storm(primary_key)]
+    pub id: String,
+    pub architecture: String,
+    pub dataset_id: String,
+    pub status: i32,
+    pub worker: String,
+    pub create_time: DateTime<Utc>,
+    pub start_time: Option<DateTime<Utc>>,
+    pub end_time: Option<DateTime<Utc>>,
+    pub team_id: Option<String>,
+    pub trained_rows: i64,
+    pub study_of: String,
+}
+
+/// The runs of [`jobs`] as such a guess reads them, in the same order.
+pub async fn timed(db: &AsyncPgDb, team: &str) -> Result<Vec<Timed>, Error> {
+    Timed::query()
+        .filter(Timed::TEAM_ID.eq(Some(team.to_owned())))
+        .filter(Timed::STUDY_OF.eq(String::new()))
+        .order_by(Timed::CREATE_TIME.desc())
+        .order_by(Timed::ID.desc())
+        .limit(MOST_RUNS)
+        .all_async(db)
+        .await
+        .map_err(db_err("list the times of jobs"))
 }
 
 /// The newest study of a run.
@@ -790,12 +970,28 @@ pub async fn latest_study(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Tra
         .map_err(db_err("latest study"))
 }
 
+/// The dataset that the newest pass that continued a model learned from.
+pub(super) async fn latest_examples(
+    db: &AsyncPgDb,
+    model_id: &str,
+) -> Result<Option<String>, Error> {
+    type J = tables::TrainingJob;
+    let newest = J::query()
+        .filter(J::BASE_MODEL_ID.eq(model_id.to_owned()))
+        .order_by(J::CREATE_TIME.desc())
+        .order_by(J::ID.desc())
+        .limit(1)
+        .pluck_async(db, J::DATASET_ID)
+        .await
+        .map_err(db_err("latest pass of model"))?;
+    Ok(newest.into_iter().next())
+}
+
 /// The passes that continued a model, newest first, without their reports.
 pub async fn passes_of(db: &AsyncPgDb, model_id: &str) -> Result<Vec<tables::TrainingJob>, Error> {
     let which = Listed::BASE_MODEL_ID.eq(model_id.to_owned());
-    newest(db, which, 100)
-        .await
-        .map_err(db_err("passes of model"))
+    let passes = async { with_histories(db, newest(db, which, 100).await?).await };
+    passes.await.map_err(db_err("passes of model"))
 }
 
 /// A run learns again every `seconds`, once `min_new_rows` are in; 0 stops it.
@@ -912,15 +1108,17 @@ pub async fn example_file_of(
         .map_err(db_err("example file of"))
 }
 
-/// The models that expect newer files, in every team.
+/// The models that expect newer files, in every team, without their columns
+/// and features.
 pub async fn renewing(db: &AsyncPgDb) -> Result<Vec<tables::MlModel>, Error> {
-    tables::MlModel::query()
-        .filter(tables::MlModel::RENEW_EVERY_SECONDS.gt(0))
-        .order_by(tables::MlModel::ID.asc())
+    let all = Brief::query()
+        .filter(Brief::RENEW_EVERY_SECONDS.gt(0))
+        .order_by(Brief::ID.asc())
         .limit(10_000)
         .all_async(db)
         .await
-        .map_err(db_err("renewing models"))
+        .map_err(db_err("renewing models"))?;
+    Ok(all.into_iter().map(Into::into).collect())
 }
 
 /// Records that a model's file due at `due` is late; false when that was

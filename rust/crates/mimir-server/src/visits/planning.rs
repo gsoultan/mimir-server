@@ -211,20 +211,17 @@ impl Visits {
             return Err(invalid(format!("{} isn't about visiting customers, so it can't rank them for a visit plan. Pick a model made from the Who to visit next, Days until the next order or Chance they order within N days template, or plan without a model from the priority column.", m.name)));
         }
         let team = m.team_id.as_deref().unwrap_or("");
-        for f in store::forecasts(db, team).await? {
-            if m.id != f.chance_model_id && m.id != f.amount_model_id {
-                continue;
-            }
-            return Err(invalid(if f.question.is_empty() {
-                format!(
-                    "{} was taught by the sales forecast {}; pick that forecast instead.",
-                    m.name, f.name
-                )
-            } else {
-                format!("{} learns from orders and is asked by customer_id; ask it in a solution, and rank the plan by the solution.", m.name)
-            }));
-        }
-        Ok(())
+        let Some((forecast, question)) = store::forecast_using(db, team, &m.id).await? else {
+            return Ok(());
+        };
+        Err(invalid(if question.is_empty() {
+            format!(
+                "{} was taught by the sales forecast {forecast}; pick that forecast instead.",
+                m.name
+            )
+        } else {
+            format!("{} learns from orders and is asked by customer_id; ask it in a solution, and rank the plan by the solution.", m.name)
+        }))
     }
 
     /// What ranks a plan's customers, as a request asks: a forecast, a

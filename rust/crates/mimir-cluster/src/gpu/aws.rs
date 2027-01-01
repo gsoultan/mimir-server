@@ -21,6 +21,7 @@ use super::config::Config;
 use super::machine::{Machine, TAG};
 use super::rest::{form, Web};
 use super::xml::{self, Element};
+use super::Found;
 
 /// AWS's Deep Learning Base AMI, which carries NVIDIA's driver and CUDA;
 /// the newest is used.
@@ -312,14 +313,16 @@ impl Aws {
         }
     }
 
-    pub async fn find(&self, config: &Config, worker_id: &str) -> Result<Option<String>, String> {
+    pub async fn find(&self, config: &Config, worker_id: &str) -> Result<Vec<Found>, String> {
         let params = filters(&[
             (&format!("tag:{TAG}"), &[worker_id]),
             ("instance-state-name", &["pending", "running"]),
         ]);
         let answer = self.call(config, "DescribeInstances", params).await?;
-        let first = instances(&answer).next();
-        Ok(first.map(|i| i.text_at(&["instanceId"]).to_owned()))
+        let found = instances(&answer);
+        Ok(found
+            .map(|i| Found::sure(i.text_at(&["instanceId"])))
+            .collect())
     }
 }
 

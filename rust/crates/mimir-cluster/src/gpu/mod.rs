@@ -20,6 +20,7 @@
 
 mod aws;
 mod aws_auth;
+mod claims;
 mod config;
 mod fleet;
 mod gcp;
@@ -52,6 +53,25 @@ pub use providers::{provider, Gpu, Provider, PROVIDERS};
 /// GPU runs the console's version.
 pub const PROGRAM_PATH: &str = "/api/workers/program";
 
+/// A machine that a provider has running for a worker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub id: String,
+    /// It was found by a name that the machines of other workers may have
+    /// too, so it may be one of theirs.
+    pub shared: bool,
+}
+
+impl Found {
+    /// One that is surely the worker's.
+    pub fn sure(id: impl Into<String>) -> Found {
+        Found {
+            id: id.into(),
+            shared: false,
+        }
+    }
+}
+
 /// Starts and stops machines at the provider each config names. Errors
 /// are in words for the person who set it up.
 #[allow(async_fn_in_trait)]
@@ -65,8 +85,9 @@ pub trait Rents {
     /// Stops a machine and removes it, so that it costs nothing more. One
     /// that is gone already is as good as removed.
     async fn stop(&self, config: &Config, id: &str) -> Result<(), String>;
-    /// A machine started for this worker, if one is there.
-    async fn find(&self, config: &Config, worker_id: &str) -> Result<Option<String>, String>;
+    /// The machines that are there for this worker, those that are surely
+    /// its own first.
+    async fn find(&self, config: &Config, worker_id: &str) -> Result<Vec<Found>, String>;
 }
 
 /// What a fleet asks of the console it rents for.
@@ -170,7 +191,7 @@ impl Rents for Clouds {
         at_provider!(self, config, stop(id))
     }
 
-    async fn find(&self, config: &Config, worker_id: &str) -> Result<Option<String>, String> {
+    async fn find(&self, config: &Config, worker_id: &str) -> Result<Vec<Found>, String> {
         at_provider!(self, config, find(worker_id))
     }
 }

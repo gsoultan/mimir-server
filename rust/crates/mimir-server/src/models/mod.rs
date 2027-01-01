@@ -16,10 +16,12 @@
 pub mod architectures;
 pub mod archs;
 pub mod create;
+pub(crate) mod ended;
 pub mod event;
 pub mod groups;
 pub mod jobs;
 pub mod keep;
+pub(crate) mod passes;
 pub mod proto;
 pub mod reminders;
 pub mod renew;

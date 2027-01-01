@@ -46,12 +46,9 @@ fn same(a: &Value, b: &Value) -> bool {
 
 fn result_of(case: &Value) -> Result<Made, String> {
     let list = |l: &Value| {
-        let l = List {
-            name: l["name"].as_str().unwrap().to_owned(),
-            header: strings(&l["header"]),
-            rows: table(&l["rows"]),
-        };
-        (list_key(&l.name), Arc::new(l))
+        let name = l["name"].as_str().unwrap();
+        let l = List::made(name, strings(&l["header"]), &table(&l["rows"]));
+        (list_key(name), Arc::new(l))
     };
     let lists = case["lists"].as_array().into_iter().flatten();
     let own = case["own"].as_u64().unwrap();

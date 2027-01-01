@@ -24,6 +24,22 @@ pub enum Error {
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// What a run is told when what it learns from needs more memory than it
+/// may use, even a step at a time.
+pub(crate) const TOO_BIG: &str = "there isn't enough memory on this server to teach this model \
+     from what was uploaded; use fewer or shorter examples, or teach it on a worker with more \
+     memory";
+
+/// The error of a run that needs more memory than it may use.
+pub(crate) fn too_big() -> Error {
+    Error::Table(TOO_BIG.into())
+}
+
+/// Whether e says that the memory a run may use ran out.
+pub(crate) fn over(e: &Error) -> bool {
+    matches!(e, Error::Table(m) if m == TOO_BIG)
+}
+
 /// Fails with [`Error::Table`], saying this.
 pub(crate) fn bad_table<T>(message: impl Into<String>) -> Result<T> {
     Err(Error::Table(message.into()))
@@ -55,7 +71,10 @@ impl From<mimir_arch::Error> for Error {
 
 impl From<ferrostat::StatError> for Error {
     fn from(e: ferrostat::StatError) -> Error {
-        Error::Other(e.to_string())
+        match e {
+            ferrostat::StatError::MemoryBudget => too_big(),
+            e => Error::Other(e.to_string()),
+        }
     }
 }
 

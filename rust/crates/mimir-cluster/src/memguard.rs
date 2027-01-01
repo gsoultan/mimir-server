@@ -13,9 +13,9 @@ use mimir_log as log;
 use std::fmt;
 use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use mimir_os::{cpus, memory};
+use mimir_os::{cpus, heap, memory};
 
 use crate::event::{Bell, Stop};
 
@@ -143,11 +143,20 @@ impl Guard {
             .map_or(0, |w| w.used.load(Ordering::Relaxed))
     }
 
-    /// Measures memory until told to stop.
+    /// Measures memory until told to stop. What has been freed and kept is
+    /// given back first when it is time, so that memory in use is what a
+    /// level is for.
     pub async fn run(&self, stop: &Stop) {
         let Some(watched) = &self.0 else { return };
+        let short = share_of(watched.limit, HIGH_AT);
+        let mut held = heap::Held::default();
         while stop.asked().is_none() {
-            if let Some(used) = cpus::aside(in_use).await {
+            let mut used = cpus::aside(in_use).await;
+            if used.is_some_and(|used| held.calls_for_it(used, short, Instant::now())) {
+                held.gave_back(cpus::aside(heap::give_back).await);
+                used = cpus::aside(in_use).await;
+            }
+            if let Some(used) = used {
                 watched.measured(used);
             }
             let _ = kinetio::time::timeout(EVERY, stop.wait()).await;

@@ -12,22 +12,21 @@ use std::sync::Arc;
 use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
-use mimir_arch::Architecture;
 use mimir_store as tables;
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
+use super::heads;
 use super::lookup;
+use super::names::Names;
 use super::sources::Origin;
 use super::steps;
 use super::store::{self, Deleted, Pin, Pinned, Solution};
 use crate::accounts::service::{timestamp, valid_id, Recorder};
 use crate::asking::Shelf;
 use crate::auth::{self, internal, Guard, Principal};
-use crate::connections::store as connections;
 use crate::datasets::service::Datasets;
-use crate::datasets::store as datasets;
 use crate::db::Database;
 use crate::scorings::files::{self, Opts};
 use crate::scorings::models::{self, caller, endpoint, invalid, job_status};
@@ -41,9 +40,6 @@ kakarot::grpc_service!(pub SolutionService = "mimir.v1.SolutionService");
 const SAMPLE: usize = 100;
 
 const MAX_LOOKUP_KEYS: usize = 1000;
-
-/// A kept list with more rows says nothing of itself.
-const MAX_LIST_ROWS: usize = 1_000_000;
 
 /// What the solution calls read from.
 #[derive(Clone)]
@@ -167,8 +163,8 @@ impl Solutions {
         latest: Option<&tables::SolutionRun>,
         result: Option<&tables::SolutionRun>,
     ) -> pb::Solution {
-        let mut names = Names::new(db).await;
-        self.proto(db, &mut names, sol, latest, result).await
+        let names = Names::of(db, self.secrets.as_ref(), [sol]).await;
+        self.proto(&names, sol, latest, result, true).await
     }
 
     /// Sets where `row`'s rows are read from, the connection's secret sealed
@@ -224,12 +220,14 @@ impl Solutions {
         let sols = store::list(&db, self.secrets.as_ref(), p.team()).await?;
         let ids: Vec<String> = sols.iter().map(|s| s.row.id.clone()).collect();
         let latest = store::latest_runs(&db, &ids).await?;
-        let mut names = Names::new(&db).await;
+        let names = Names::of(&db, self.secrets.as_ref(), &sols).await;
         let mut res = pb::ListSolutionsResponse::default();
         for sol in &sols {
-            let l = latest.get(&sol.row.id);
-            res.solutions
-                .push(self.proto(&db, &mut names, sol, l, None).await);
+            let latest = latest.get(&sol.row.id);
+            // This is asked every few seconds while a run goes on, so no list
+            // is read for it.
+            let sol = self.proto(&names, sol, latest, None, false).await;
+            res.solutions.push(sol);
         }
         Ok(res)
     }
@@ -242,12 +240,9 @@ impl Solutions {
         // The newest run before the newest result.
         let latest = store::latest_run(&db, &sol.row.id).await?;
         let result = store::latest_result(&db, &sol.row.id).await?;
-        let mut names = Names::new(&db).await;
+        let sol = self.reply(&db, &sol, latest.as_ref(), result.as_ref());
         let mut res = pb::GetSolutionResponse {
-            solution: Some(
-                self.proto(&db, &mut names, &sol, latest.as_ref(), result.as_ref())
-                    .await,
-            ),
+            solution: Some(sol.await),
             ..pb::GetSolutionResponse::default()
         };
         if let Some(r) = &result {
@@ -532,14 +527,15 @@ impl Solutions {
     }
 
     /// A solution with its newest run and result, where its rows and lists
-    /// come from in words, and what answers each question by name.
+    /// come from in words, and what answers each question by name. The rows of
+    /// its long lists are only counted to be told when `count` says so.
     async fn proto(
         &self,
-        db: &AsyncPgDb,
-        names: &mut Names,
+        names: &Names,
         sol: &Solution,
         latest: Option<&tables::SolutionRun>,
         result: Option<&tables::SolutionRun>,
+        count: bool,
     ) -> pb::Solution {
         let r = &sol.row;
         let mut out = pb::Solution {
@@ -558,45 +554,31 @@ impl Solutions {
             out.source_detail = r.driver.clone();
             out.connection_id = r.connection_id.clone();
             out.query = r.source_query.clone();
-            if let Some(n) = self.connection_name(db, &r.connection_id).await {
-                out.source_detail = n;
+            if let Some(name) = names.connection(&r.connection_id) {
+                out.source_detail = name.to_owned();
             }
         } else if r.dataset_id.is_empty() {
             out.source = "upload".to_owned();
             out.source_detail = "an uploaded file".to_owned();
         } else {
             out.source = "dataset".to_owned();
-            out.source_detail = match datasets::get(db, &r.dataset_id).await {
-                Ok(Some(d)) => d.name,
-                _ => "a deleted dataset".to_owned(),
-            };
+            let name = names.dataset(&r.dataset_id);
+            out.source_detail = name.unwrap_or("a deleted dataset").to_owned();
         }
         let st = sol.steps();
         let mut questions = Vec::new();
         for q in steps::arr(st, "questions") {
             let mut pq = steps::question(q);
-            if !pq.solution_id.is_empty() {
-                pq.answers = "solution".to_owned();
-                if let Ok(Some(sub)) = store::get(db, self.secrets.as_ref(), &pq.solution_id).await
-                {
-                    if sub.team() == sol.team() {
-                        pq.model_name = sub.row.name;
-                    }
-                }
+            let (name, answers) = if !pq.solution_id.is_empty() {
+                (names.solution(&pq.solution_id, sol.team()), "solution")
             } else if !pq.forecast_id.is_empty() {
-                pq.answers = "forecast".to_owned();
-                if let Some(n) = self.forecast_name(db, &pq.forecast_id, sol.team()).await {
-                    pq.model_name = n;
-                }
-            } else if let Ok(Some(m)) = models::get(db, &pq.model_id).await {
-                if team_of(&m.team_id) == sol.team() {
-                    pq.model_name = m.name.clone();
-                    if let Ok(t) = models::scorable(models::lookup(&m.architecture, &names.customs))
-                    {
-                        pq.answers = models::answers_of(t).to_owned();
-                    }
-                }
-            }
+                (names.forecast(&pq.forecast_id, sol.team()), "forecast")
+            } else {
+                let (name, answers) = names.model(&pq.model_id, sol.team()).unzip();
+                (name, answers.unwrap_or_default())
+            };
+            pq.model_name = name.unwrap_or_default().to_owned();
+            pq.answers = answers.to_owned();
             questions.push(pq);
         }
         out.steps = Some(pb::SolutionSteps {
@@ -604,7 +586,7 @@ impl Solutions {
             combines: steps::combines(st),
             joins: steps::joins(st),
             result: Some(steps::result(st)),
-            lists: self.lists(db, sol).await,
+            lists: self.lists(names, sol, count).await,
             schedule: steps::schedule(st),
             main_kind: steps::s(st, "main_kind"),
             adds: steps::adds(st),
@@ -612,37 +594,9 @@ impl Solutions {
         out
     }
 
-    /// Go's `GetConnection` for a name, whichever team it is in.
-    async fn connection_name(&self, db: &AsyncPgDb, id: &str) -> Option<String> {
-        if id.is_empty() {
-            return None;
-        }
-        let b = self.secrets.as_ref()?;
-        match connections::get(db, b, id).await {
-            Ok(Some(c)) => Some(c.name),
-            _ => None,
-        }
-    }
-
-    /// A forecast's name when it is in `team` and reads.
-    async fn forecast_name(&self, db: &AsyncPgDb, id: &str, team: &str) -> Option<String> {
-        let fc = tables::VisitForecast::query()
-            .filter(tables::VisitForecast::ID.eq(id.to_owned()))
-            .first_async(db)
-            .await
-            .ok()??;
-        store::open(
-            self.secrets.as_ref(),
-            &fc.dsn,
-            &format!("visit_forecasts.dsn:{}", fc.id),
-        )
-        .ok()?;
-        (team_of(&fc.team_id) == team).then_some(fc.name)
-    }
-
     /// Each list with where it comes from in words, and a kept upload's
     /// columns and rows.
-    async fn lists(&self, db: &AsyncPgDb, sol: &Solution) -> Vec<pb::SolutionList> {
+    async fn lists(&self, names: &Names, sol: &Solution, mut count: bool) -> Vec<pb::SolutionList> {
         let mut out = Vec::new();
         for l in steps::arr(sol.steps(), "lists") {
             let name = steps::s(l, "name");
@@ -659,16 +613,12 @@ impl Solutions {
             let mut rows = pb::SolutionRows::default();
             if !dataset.is_empty() {
                 pl.source = "dataset".to_owned();
-                pl.source_detail = match datasets::get(db, &dataset).await {
-                    Ok(Some(d)) => d.name,
-                    _ => "a deleted table".to_owned(),
-                };
+                let name = names.dataset(&dataset);
+                pl.source_detail = name.unwrap_or("a deleted table").to_owned();
                 rows.dataset_id = dataset;
             } else if !conn.is_empty() {
                 pl.source = "query".to_owned();
-                if let Some(n) = self.connection_name(db, &conn).await {
-                    pl.source_detail = n;
-                }
+                pl.source_detail = names.connection(&conn).unwrap_or_default().to_owned();
                 rows.connection = Some(pb::Connection {
                     connection_id: conn,
                     ..pb::Connection::default()
@@ -676,45 +626,24 @@ impl Solutions {
                 rows.query = query;
             } else if !sub.is_empty() {
                 pl.source = "solution".to_owned();
-                pl.source_detail = "a deleted solution".to_owned();
-                if let Ok(Some(s)) = store::get(db, self.secrets.as_ref(), &sub).await {
-                    if s.team() == sol.team() {
-                        pl.source_detail = s.row.name;
-                    }
-                }
+                let name = names.solution(&sub, sol.team());
+                pl.source_detail = name.unwrap_or("a deleted solution").to_owned();
                 rows.solution_id = sub;
             } else {
                 pl.source = "upload".to_owned();
                 pl.source_detail = "an uploaded file".to_owned();
-                // A kept file is small and here, so say what is in it.
-                if let Ok(b) =
-                    crate::files::read(store::list_path(&self.data, &sol.row.id, &name)).await
-                {
-                    let kept = crate::files::work(b.len(), move || read_list(&b)).await;
-                    if let Some((header, n)) = kept {
-                        pl.columns = header;
-                        pl.rows_count = i64::try_from(n).unwrap_or(i64::MAX);
-                    }
+                // The file is here, so say what is in it.
+                let path = store::list_path(&self.data, &sol.row.id, &name);
+                if let Some(head) = heads::of(path, &mut count).await {
+                    pl.columns = head.columns;
+                    let rows = head.rows.unwrap_or_default();
+                    pl.rows_count = i64::try_from(rows).unwrap_or(i64::MAX);
                 }
             }
             pl.rows = Some(rows);
             out.push(pl);
         }
         out
-    }
-}
-
-/// What a solution's proto reads once a call: the model types people
-/// described.
-struct Names {
-    customs: Vec<Architecture>,
-}
-
-impl Names {
-    async fn new(db: &AsyncPgDb) -> Names {
-        Names {
-            customs: datasets::customs(db).await.unwrap_or_default(),
-        }
     }
 }
 
@@ -735,38 +664,6 @@ async fn collection(db: &AsyncPgDb, p: &Principal, id: &str) -> Result<()> {
         return Err(no_collection());
     }
     Ok(())
-}
-
-/// For what a kept list holds: its header, trimmed, and how many rows; none
-/// when it has no header or too many rows.
-fn read_list(b: &[u8]) -> Option<(Vec<String>, usize)> {
-    let mut r = crate::csv::Reader::new(b);
-    r.lazy_quotes = true;
-    let mut header = match r.read() {
-        crate::csv::Read::Record(h) => h,
-        _ => return None,
-    };
-    if let Some(first) = header.first_mut() {
-        if let Some(rest) = first.strip_prefix('\u{feff}') {
-            *first = rest.to_owned();
-        }
-    }
-    for h in &mut header {
-        *h = h.trim().to_owned();
-    }
-    let mut n = 0usize;
-    loop {
-        match r.read() {
-            crate::csv::Read::End => return Some((header, n)),
-            crate::csv::Read::Broken(_) => continue,
-            crate::csv::Read::Record(_) => {
-                if n >= MAX_LIST_ROWS {
-                    return None;
-                }
-                n += 1;
-            }
-        }
-    }
 }
 
 /// Notes are the jsonb as PostgreSQL gives it, none when empty.
@@ -829,18 +726,4 @@ pub fn paths(svc: &grpcx::Service<SolutionService>) -> Vec<String> {
         .into_iter()
         .map(|m| format!("/{}/{m}", SolutionService::NAME))
         .collect()
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::panic)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_kept_lists() {
-        let (h, n) = read_list("\u{feff} code , name\n1,a\n\n2,\"b\nc\"\n".as_bytes()).unwrap();
-        assert_eq!(h, ["code", "name"]);
-        assert_eq!(n, 2);
-        assert!(read_list(b"").is_none());
-    }
 }

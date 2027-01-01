@@ -281,10 +281,11 @@ async fn breathe<T>(went: &Result<T, Failed>) {
     }
 }
 
+/// Looks at the lists as the web app does.
 async fn browse(session: &Caller, http: &Client) -> Result<(), Failed> {
-    let q = api::ListModelsRequest::default();
+    let q = api::ListModelsRequest { brief: true };
     let _: api::ListModelsResponse = session.call(http, "ModelService/ListModels", &q).await?;
-    let q = api::ListJobsRequest::default();
+    let q = api::ListJobsRequest { brief: true };
     let _: api::ListJobsResponse = session.call(http, "TrainingService/ListJobs", &q).await?;
     Ok(())
 }

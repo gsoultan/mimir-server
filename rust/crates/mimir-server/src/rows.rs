@@ -36,6 +36,9 @@ pub struct Rows {
     at: usize,
     /// Whether the file has been read to its end.
     whole: bool,
+    /// Whether its header is still to be read, which may have a mark before
+    /// it.
+    begins: bool,
 }
 
 impl Rows {
@@ -49,6 +52,7 @@ impl Rows {
             piece: Vec::new(),
             at: 0,
             whole: false,
+            begins: true,
         };
         let mut header = Record::default();
         match rows.step(&mut header)? {
@@ -83,18 +87,23 @@ impl Rows {
         self.piece.clear();
         self.at = 0;
         self.whole = false;
+        self.begins = true;
         self.step(&mut Record::default()).map(|_| ())
     }
 
     fn step(&mut self, row: &mut Record) -> io::Result<Step> {
         loop {
             let left = self.piece.get(self.at..).unwrap_or(&[]);
-            let mut reader = Reader::new(left);
+            let mut reader = match self.begins {
+                true => Reader::new(left),
+                false => Reader::within(left),
+            };
             reader.lazy_quotes = true;
             let step = reader.read_into(row);
             // A record that ends where the piece does may go on in the next.
             if self.whole || (reader.remaining() > 0 && !matches!(step, Step::End)) {
                 self.at = self.piece.len() - reader.remaining();
+                self.begins = false;
                 return Ok(step);
             }
             self.fill()?;
@@ -158,7 +167,7 @@ impl Held {
         let (csv, at) = (self.csv.clone(), self.at);
         let left = csv.len().saturating_sub(at);
         let (rows, at) = files::work(left, move || {
-            let mut reader = Reader::new(csv.get(at..).unwrap_or(&[]));
+            let mut reader = Reader::within(csv.get(at..).unwrap_or(&[]));
             reader.lazy_quotes = true;
             let mut rows = Vec::new();
             while rows.len() < n {
@@ -180,7 +189,7 @@ impl Held {
     pub fn each(self) -> impl Iterator<Item = Vec<String>> + Send + 'static {
         let mut at = self.at;
         std::iter::from_fn(move || {
-            let mut reader = Reader::new(self.csv.get(at..).unwrap_or(&[]));
+            let mut reader = Reader::within(self.csv.get(at..).unwrap_or(&[]));
             reader.lazy_quotes = true;
             loop {
                 let read = reader.read();
@@ -198,7 +207,7 @@ impl Held {
     pub async fn count(&self) -> i64 {
         let (csv, first) = (self.csv.clone(), self.first);
         files::work(csv.len(), move || {
-            let mut reader = Reader::new(csv.get(first..).unwrap_or(&[]));
+            let mut reader = Reader::within(csv.get(first..).unwrap_or(&[]));
             reader.lazy_quotes = true;
             let mut row = Record::default();
             let mut n = 0;
@@ -329,6 +338,29 @@ mod tests {
             Rows::open(&path).err().unwrap().kind(),
             io::ErrorKind::NotFound
         );
+    }
+
+    /// Excel and many exports begin a file with a mark, and some write it
+    /// within the quotes of the first name.
+    #[test]
+    fn the_mark_a_file_begins_with_is_no_part_of_it() {
+        let path = std::env::temp_dir().join(format!("mimir-mark-{}.csv", std::process::id()));
+        for start in ["\u{feff}\"", "\"\u{feff}", "\""] {
+            let text = format!("{start}Item, code\",Id\nA,1\nB,2\n");
+            std::fs::write(&path, text).unwrap();
+            let (header, mut rows) = Rows::open(&path).unwrap();
+            assert_eq!(header, ["Item, code", "Id"]);
+            for _ in 0..2 {
+                let mut row = Record::default();
+                for want in [["A", "1"], ["B", "2"]] {
+                    assert!(rows.next(&mut row).unwrap());
+                    assert_eq!(row.fields(), want);
+                }
+                assert!(!rows.next(&mut row).unwrap());
+                rows.rewind().unwrap();
+            }
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

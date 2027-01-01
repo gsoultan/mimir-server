@@ -11,8 +11,9 @@ use kinetio_http::Method;
 use serde_json::{json, Value};
 
 use super::config::Config;
-use super::machine::{machine_name, Machine, TAG};
+use super::machine::{names, Machine, TAG};
 use super::rest::{escape, gone_is_fine, list, text, Refused, Rest, Web};
+use super::Found;
 
 #[derive(Debug)]
 pub(super) struct Lambda(Rest);
@@ -68,17 +69,24 @@ impl Lambda {
         gone_is_fine(self.0.call(Method::Post, path, token, Some(&body)).await)
     }
 
-    pub async fn find(&self, config: &Config, worker_id: &str) -> Result<Option<String>, String> {
-        let name = machine_name(worker_id);
+    pub async fn find(&self, config: &Config, worker_id: &str) -> Result<Vec<Found>, String> {
         let all = self
             .0
             .call(Method::Get, "/instances", &config.token_secret, None)
             .await?;
-        let ours = |i: &&Value| {
-            text(i, "name") == name && !matches!(text(i, "status"), "terminated" | "terminating")
-        };
-        let found = list(&all, "data").iter().find(ours);
-        Ok(found.map(|i| text(i, "id").to_owned()))
+        let mut found = Vec::new();
+        for (name, shared) in names(worker_id) {
+            let ours = |i: &&Value| {
+                text(i, "name") == name
+                    && !matches!(text(i, "status"), "terminated" | "terminating")
+            };
+            let ours = list(&all, "data").iter().filter(ours);
+            found.extend(ours.map(|i| Found {
+                id: text(i, "id").to_owned(),
+                shared,
+            }));
+        }
+        Ok(found)
     }
 }
 

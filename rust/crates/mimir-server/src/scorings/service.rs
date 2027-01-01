@@ -279,7 +279,7 @@ fn no_scoring() -> Error {
 
 /// The models the caller may see, by id.
 async fn model_names(db: &AsyncPgDb, p: &Principal) -> Result<HashMap<String, String>> {
-    Ok(models::list(db, p.team())
+    Ok(crate::models::store::named(db, p.team())
         .await?
         .into_iter()
         .filter(|m| p.access.allows(&m.id))

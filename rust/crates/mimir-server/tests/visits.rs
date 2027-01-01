@@ -11,6 +11,7 @@
 
 mod common;
 
+use common::line::Line;
 use common::*;
 
 use serde_json::{json, Value};
@@ -1098,4 +1099,373 @@ fn cancelling_a_repeating_plan_ends_only_that_run() {
         .filter(tables::VisitPlan::TEAM_ID.eq(Some(h.team.id.clone())))
         .delete(&h.db)
         .unwrap();
+}
+
+/// What a call of VisitService answers.
+fn ask(addr: SocketAddr, method: &str, body: &Value, who: &str) -> (StatusCode, Value) {
+    let method = format!("VisitService/{method}");
+    let (status, body) = call(addr, &method, &body.to_string(), &as_(who));
+    (status, get(&body))
+}
+
+/// The list of a plan's salespeople has a line on each. Every word about their
+/// visits, which can take a megabyte for each, is for their own page.
+#[test]
+fn salespeople_are_listed_without_their_visits() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let h = home(&[]);
+    let mut made = plan(&h.team.id, "Wide", "2026-03-01T00:00:05Z");
+    made.insert(&h.db).unwrap();
+    for (sid, name, covered) in [("S-2", "Budi", 0.75), ("S-1", "Andi", 0.25)] {
+        let mut sp = person(&made.id, sid, name, "North", covered);
+        sp.problem = "It rained.".into();
+        sp.days_off = json!([{"date": "2026-03-03", "name": "Holiday"}]);
+        sp.detail = unreadable();
+        sp.insert(&h.db).unwrap();
+    }
+    let rust = server(url);
+    let of_plan = json!({"planId": made.id});
+    let (status, b) = ask(rust.addr, "ListPlanSalespeople", &of_plan, &h.owner);
+    assert_eq!(status, StatusCode::OK, "{b}");
+    assert_eq!(b["total"], 2);
+    let line = |id: &str, name: &str, covered: f64| {
+        json!({"id": id, "name": name, "area": "North", "customers": 2, "visits": 1, "km": 6.25,
+            "covered": covered, "likelyLeft": 1, "problem": "It rained.", "workDays": 2,
+            "daysOff": [{"date": "2026-03-03", "name": "Holiday"}]})
+    };
+    let lines = [line("S-1", "Andi", 0.25), line("S-2", "Budi", 0.75)];
+    assert_eq!(b["salespeople"], json!(lines));
+    let one = json!({"planId": made.id, "salespersonId": "S-1"});
+    let (status, b) = ask(rust.addr, "GetSalespersonPlan", &one, &h.owner);
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{b}");
+    tables::VisitPlanSalesperson::query()
+        .filter(tables::VisitPlanSalesperson::PLAN_ID.eq(made.id.clone()))
+        .delete(&h.db)
+        .unwrap();
+}
+
+/// The page of the forecasts asks every few seconds while one is taught.
+/// However many there are, that takes a few questions, and what the models of
+/// the runs that are over proved is read once.
+#[test]
+fn many_forecasts_are_listed_with_a_few_questions() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let team = Passing::new(&db, "Many forecasts");
+    let owner = user(&db, &team.id, &format!("mf-{}@example.com", id()), 4, "");
+    let (_, owner) = session(&db, &owner);
+    let mut orders = dataset(&team.id, "orders", 1, "2026-02-01T00:00:00Z");
+    orders.insert(&db).unwrap();
+    let mut shop = tables::Connection {
+        id: id(),
+        create_time: at("2026-01-02T00:00:00Z"),
+        name: "Shop".into(),
+        team_id: Some(team.id.clone()),
+        kind: "postgres".into(),
+        settings: unreadable(),
+        secret: String::new(),
+        check_time: None,
+        check_ok: false,
+        check_message: String::new(),
+        created_by: String::new(),
+    };
+    shop.insert(&db).unwrap();
+    // The first dozen have fifty kilobytes in what is told of them.
+    let long = |n: i32| "9".repeat(if n <= 12 { 50 << 10 } else { 1 });
+    // A run that is over.
+    let report = |kind: &str, n: i32| {
+        json!({"kind": kind, "accuracy": 0.5 + f64::from(n) / 100.0, "baseline": 0.5,
+            "mae": n, "base_mae": 2 * n, "guesses": long(n)})
+    };
+    let run = |kind: &str, n: i32| {
+        let mut r = run_on(&team.id, &orders.id, 3);
+        (r.model_id, r.end_time) = (id(), Some(at("2026-03-02T10:00:00Z")));
+        (r.history, r.report) = (unreadable(), report(kind, n));
+        r.insert(&db).unwrap();
+        r
+    };
+    // They have more runs than one statement asks for.
+    let mut all = Vec::new();
+    for n in 1..=60 {
+        let (chance, amount) = (run("binary", n), run("regression", n));
+        let mut fc = forecast(&team.id, &format!("Forecast {n}"));
+        fc.create_time -= chrono::Duration::minutes(n.into());
+        fc.chance_job_id = chance.id.clone();
+        fc.amount_job_id = amount.id.clone();
+        fc.proof = json!({"problem": "kept", "months": long(n)});
+        if n % 2 == 0 {
+            // From the shop's database, or one whose connection is gone.
+            fc.driver = "postgres".into();
+            fc.connection_id = if n % 4 == 0 { shop.id.clone() } else { id() };
+        }
+        fc.insert(&db).unwrap();
+        all.push((fc, chance));
+    }
+
+    let line = Line::to(&url);
+    let rust = server(line.url());
+    let list = || {
+        let (status, b) = ask(rust.addr, "ListVisitForecasts", &json!({}), &owner);
+        assert_eq!(status, StatusCode::OK, "{b}");
+        b["forecasts"].as_array().unwrap().clone()
+    };
+    let told = list();
+    // The reports were read a few at a time.
+    let came = line.came();
+    assert!(came.most < 700 << 10, "{came:?}");
+    let names: Vec<_> = told.iter().map(|f| f["name"].as_str().unwrap()).collect();
+    let want: Vec<_> = all.iter().map(|(fc, _)| fc.name.as_str()).collect();
+    assert_eq!(names, want, "newest first");
+    for (n, f) in (1..).zip(&told) {
+        assert_eq!(f["status"], "JOB_STATUS_SUCCEEDED", "{f}");
+        assert_eq!(f["chanceScore"], 0.5 + f64::from(n) / 100.0);
+        assert_eq!(f["chanceBaseline"], 0.5);
+        assert_eq!(
+            (&f["amountMae"], &f["amountBaselineMae"]),
+            (&n.into(), &(2 * n).into())
+        );
+        let from = match n % 4 {
+            0 => "Shop",
+            2 => "postgres",
+            _ => "uploaded files",
+        };
+        assert_eq!(f["sourceDetail"], from, "{f}");
+    }
+    // Their models are in use now, which each one's proof tells of beside
+    // what it told before.
+    let kept = |fc: &tables::VisitForecast| {
+        let row = tables::VisitForecast::find(&db, fc.id.clone());
+        row.unwrap().unwrap()
+    };
+    for (fc, chance) in &all {
+        let row = kept(fc);
+        assert_eq!(row.chance_model_id, chance.model_id);
+        assert_eq!(row.proof["problem"], "kept");
+        assert_eq!(row.proof["months"], fc.proof["months"]);
+        let taught = row.proof["teachings"].as_array().unwrap();
+        assert_eq!(taught.len(), 1, "{taught:?}");
+        assert_eq!(taught[0]["model_id"], chance.model_id.as_str());
+    }
+
+    line.came();
+    assert_eq!(list(), told);
+    let came = line.came();
+    assert!(came.asked < 12, "{came:?}");
+    assert!(came.bytes < 100 << 10, "{came:?}");
+    // Asked for on its own, each says the same.
+    for f in &told {
+        let (status, b) = ask(
+            rust.addr,
+            "GetVisitForecast",
+            &json!({"id": f["id"]}),
+            &owner,
+        );
+        assert_eq!(status, StatusCode::OK, "{b}");
+        assert_eq!(&b["forecast"], f);
+    }
+
+    // One is taught again: how it goes shows at once, and then how it went.
+    let mut again = run_on(&team.id, &orders.id, 2);
+    again.insert(&db).unwrap();
+    let mut fc = kept(&all[0].0);
+    fc.chance_job_id = again.id.clone();
+    fc.update(&db).unwrap();
+    assert_eq!(list()[0]["status"], "JOB_STATUS_RUNNING");
+    (again.status, again.model_id) = (3, id());
+    (again.report, again.end_time) = (report("binary", 40), Some(at("2026-03-03T10:00:00Z")));
+    again.update(&db).unwrap();
+    let f = &list()[0];
+    assert_eq!(
+        (&f["status"], &f["chanceScore"]),
+        (&"JOB_STATUS_SUCCEEDED".into(), &0.9.into())
+    );
+    assert_eq!(f["chanceModelId"], again.model_id.as_str());
+    // Taken up again, it ends with another report.
+    (again.report, again.end_time) = (report("binary", 45), Some(at("2026-03-03T11:00:00Z")));
+    again.update(&db).unwrap();
+    assert_eq!(list()[0]["chanceScore"], 0.95);
+}
+
+/// A plan is shown with the names of what ranks it, and reads nothing else of
+/// them.
+#[test]
+fn a_plan_reads_only_the_names_of_what_ranks_it() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let team = Passing::new(&db, "Names");
+    let owner = user(&db, &team.id, &format!("na-{}@example.com", id()), 4, "");
+    let (_, owner) = session(&db, &owner);
+    let mut m = model(&team.id, "Who to visit");
+    m.columns = unreadable();
+    m.insert(&db).unwrap();
+    let mut fc = forecast(&team.id, "North");
+    (fc.findings, fc.proof, fc.spec) = (unreadable(), unreadable(), unreadable());
+    let mut solution = tables::Solution {
+        id: id(),
+        create_time: at("2026-03-01T00:00:00Z"),
+        name: "Reorder".into(),
+        team_id: Some(team.id.clone()),
+        about: String::new(),
+        dataset_id: String::new(),
+        steps: unreadable(),
+        created_by: String::new(),
+        driver: String::new(),
+        dsn: String::new(),
+        connection_id: String::new(),
+        source_query: String::new(),
+    };
+    // Each has a connection string, which has to be one of its own.
+    let seal = |what: &str, id: &str| {
+        let secrets = SecretBox::new(&KEY);
+        secrets.seal("postgres://u:p@db/shop", &format!("{what}.dsn:{id}"))
+    };
+    fc.dsn = seal("visit_forecasts", &fc.id).unwrap();
+    solution.dsn = seal("solutions", &solution.id).unwrap();
+    fc.insert(&db).unwrap();
+    solution.insert(&db).unwrap();
+    let mut made = plan(&team.id, "Ranked", "2026-03-01T00:00:05Z");
+    made.model_id = m.id.clone();
+    made.settings = json!({"days": 2, "forecast_id": fc.id, "solution_id": solution.id});
+    made.insert(&db).unwrap();
+
+    let rust = server(url);
+    let show = || {
+        let (status, b) = ask(rust.addr, "GetVisitPlan", &json!({"id": made.id}), &owner);
+        assert_eq!(status, StatusCode::OK, "{b}");
+        let p = &b["plan"];
+        let names = ["modelName", "forecastName", "solutionName"];
+        names.map(|name| p[name].as_str().unwrap_or("").to_owned())
+    };
+    assert_eq!(show(), ["Who to visit", "North", "Reorder"]);
+    let (status, b) = ask(rust.addr, "ListVisitPlans", &json!({}), &owner);
+    assert_eq!(status, StatusCode::OK, "{b}");
+    assert_eq!(b["plans"][0]["modelName"], "Who to visit");
+    // One that was put there by hand, from another row, doesn't open.
+    let set = |dsn: String| {
+        let row = tables::Solution::query().filter(tables::Solution::ID.eq(solution.id.clone()));
+        row.update(&db, vec![tables::Solution::DSN.set(dsn)])
+            .unwrap();
+    };
+    set(seal("solutions", &fc.id).unwrap());
+    assert_eq!(show(), ["Who to visit", "North", "a deleted solution"]);
+}
+
+/// The latest plan that has a salesperson is asked of the database, however
+/// many were made since.
+#[test]
+fn a_salesperson_is_found_in_an_old_plan_with_a_few_questions() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let h = home(&[]);
+    let made = at("2026-03-01T00:00:05Z");
+    for n in 0..120 {
+        let mut p = plan(&h.team.id, &format!("Plan {n}"), "2026-03-01T00:00:05Z");
+        p.end_time = Some(made + chrono::Duration::minutes(n));
+        p.insert(&h.db).unwrap();
+        // Only the first three have her.
+        let who = if n < 3 { "S-1" } else { "S-2" };
+        person(&p.id, who, "Ana", "North", 0.4)
+            .insert(&h.db)
+            .unwrap();
+    }
+    let line = Line::to(&url);
+    let rust = server(line.url());
+    let find = |who: &str| {
+        let body = json!({"salespersonId": who});
+        ask(rust.addr, "GetSalespersonPlan", &body, &h.owner)
+    };
+    let (status, b) = find("S-2");
+    assert_eq!(status, StatusCode::OK, "{b}");
+    assert_eq!(b["plan"]["name"], "Plan 119");
+    line.came();
+    let (status, b) = find("S-1");
+    let came = line.came();
+    assert_eq!(status, StatusCode::OK, "{b}");
+    assert_eq!(b["plan"]["name"], "Plan 2");
+    assert!(came.asked < 15, "{came:?}");
+}
+
+/// A model that a forecast has in use is picked through the forecast. Which
+/// one has it is asked of the database: what forecasts found stays there.
+#[test]
+fn a_forecasts_own_model_ranks_no_plan() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let team = Passing::new(&db, "Picked");
+    let owner = user(&db, &team.id, &format!("pi-{}@example.com", id()), 4, "");
+    let (_, owner) = session(&db, &owner);
+    let about = |name: &str, column: &str| {
+        let mut m = model(&team.id, name);
+        m.labels = vec!["no".into(), "yes".into()];
+        m.columns = json!([{"name": column, "kind": "number"}]);
+        m.insert(&db).unwrap();
+        m
+    };
+    let visits = "days_since_last_visit";
+    let (chance, amount) = (about("Chance", visits), about("Amount", visits));
+    let (asked, free, age) = (
+        about("Asked", visits),
+        about("Free", visits),
+        about("Age", "age"),
+    );
+    let using = |name: &str, minutes: i64, change: &dyn Fn(&mut tables::VisitForecast)| {
+        let mut fc = forecast(&team.id, name);
+        fc.create_time += chrono::Duration::minutes(minutes);
+        (fc.findings, fc.proof) = (unreadable(), unreadable());
+        change(&mut fc);
+        fc.insert(&db).unwrap();
+    };
+    using("Older", 0, &|fc| fc.chance_model_id = chance.id.clone());
+    using("North", 1, &|fc| {
+        fc.chance_model_id = chance.id.clone();
+        fc.amount_model_id = amount.id.clone();
+    });
+    using("Orders", 2, &|fc| {
+        fc.chance_model_id = asked.id.clone();
+        fc.question = "chance".into();
+    });
+
+    let rust = server(url);
+    let why = |m: &tables::MlModel| {
+        let body = json!({"modelId": m.id});
+        let (_, b) = ask(rust.addr, "GetVisitPlanExample", &body, &owner);
+        b["message"].as_str().unwrap_or("").to_owned()
+    };
+    for m in [&chance, &amount] {
+        let want = format!(
+            "{} was taught by the sales forecast North; pick that forecast instead.",
+            m.name
+        );
+        assert_eq!(why(m), want);
+    }
+    assert_eq!(
+        why(&asked),
+        "Asked learns from orders and is asked by customer_id; ask it in a solution, and rank the plan by the solution."
+    );
+    assert_eq!(why(&free), "");
+    assert!(why(&age).starts_with("Age isn't about visiting customers"));
 }

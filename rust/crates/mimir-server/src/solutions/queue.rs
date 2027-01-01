@@ -137,13 +137,15 @@ where
         .map_err(broke("count solution runs"))
 }
 
-/// Changes a solution's name, what each row is and its steps, and, with
-/// `new_rows`, where its rows come from; an upload's rows are in `upload`. It
-/// queues a run with them. While one runs it can't change.
+/// Changes a solution's name, what each row is and its steps, with the `lists`
+/// sent for them, and, with `new_rows`, where its rows come from; an upload's
+/// rows are in `upload`. It queues a run with them. While one runs it can't
+/// change, nor can the files that run reads.
 pub async fn update(
     db: &AsyncPgDb,
     data: &str,
     sol: &Kept,
+    lists: Files,
     new_rows: bool,
     upload: Option<Vec<u8>>,
     by: &str,
@@ -157,8 +159,10 @@ pub async fn update(
         if count(&tx, &sol.id, JOB_RUNNING, false).await? > 0 {
             return Err(Refused::Running);
         }
-        if let Some(b) = upload.filter(|_| new_rows) {
-            write(data, &sol.id, vec![(rows.clone(), b)]).await?;
+        let mut files = lists;
+        files.extend(upload.filter(|_| new_rows).map(|b| (rows.clone(), b)));
+        if !files.is_empty() {
+            write(data, &sol.id, files).await?;
         }
         let mut set = vec![
             Kept::NAME.set(sol.name.clone()),

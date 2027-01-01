@@ -680,3 +680,83 @@ fn a_run_is_stopped_while_it_waits() {
     assert_eq!(why, "It's running. Stop it first, or wait until it's done.");
     clear(&h.db);
 }
+
+/// The server went down twice while it did this run, and would again.
+#[test]
+fn a_run_the_server_keeps_going_down_with_fails() {
+    let _one = serial();
+    let Some(mut h) = house("Down", false) else {
+        return;
+    };
+    let steps = j!({"combines": [{"name": "Twice", "math": "sales * 2"}]});
+    let rows = j!({"csv": b64("shop,sales\nA,1\n")});
+    let new = j!({"name": "Heavy", "rows": rows, "steps": steps});
+    let text = |v: &Value| v.as_str().unwrap().to_owned();
+    let id = text(&h.ok("CreateSolution", &new)["solution"]["id"]);
+    let latest = |h: &House| h.wait(&id)["solution"]["latest"].clone();
+    let runs = h.ok("ListSolutionRuns", &j!({"id": id}));
+    let run = text(&runs["runs"][0]["id"]);
+    let data = test_data().display().to_string();
+    let tries = store::dir(&data, &id).join(format!("{run}.tries"));
+    std::fs::create_dir_all(store::dir(&data, &id)).unwrap();
+    std::fs::write(&tries, "2").unwrap();
+    let started = shared(url_of_test());
+    let loops = h.loops.as_mut().unwrap();
+    loops.own("solutions", &started, runner::serve).unwrap();
+    let last = latest(&h);
+    assert_eq!(last["status"], "JOB_STATUS_FAILED", "{last}");
+    let why = last["error"].as_str().unwrap();
+    let says = "The server stopped twice during this, so it wasn't tried again.";
+    assert!(why.starts_with(says), "{why}");
+    assert!(!tries.exists());
+    // A run of its own is tried as often as any.
+    h.ok("RunSolution", &j!({"id": id}));
+    assert_eq!(latest(&h)["status"], "JOB_STATUS_SUCCEEDED");
+}
+
+/// What a run reads stays as it is until it is done: a change that is refused
+/// meanwhile puts neither its rows nor its lists in their place.
+#[test]
+fn a_change_refused_while_it_runs_changes_no_file() {
+    let _one = serial();
+    let Some(h) = house("Priced", false) else {
+        return;
+    };
+    let worth = |sold: &str, price: &str| {
+        let csv = |header: &str, row: &str| j!({"csv": b64(&format!("{header}\n{row}\n"))});
+        j!({
+            "name": "Worth",
+            "rows": csv("shop,sales", sold),
+            "steps": {
+                "lists": [{"name": "Prices", "rows": csv("shop,price", price)}],
+                "joins": [{"list": "Prices", "column": "shop", "bring": ["price"]}],
+                "combines": [{"name": "Worth", "math": "sales * price"}],
+            },
+        })
+    };
+    let made = h.ok("CreateSolution", &worth("A,1", "A,3"));
+    let id = made["solution"]["id"].as_str().unwrap();
+    let data = test_data().display().to_string();
+    let files = || {
+        let all = [
+            store::rows_path(&data, id),
+            store::list_path(&data, id, "Prices"),
+        ];
+        all.map(|at| std::fs::read_to_string(at).unwrap())
+    };
+    let had = files();
+    kinetio::Runtime::new().unwrap().block_on(async {
+        let pg = Database::new(Some(url_of_test())).get().await.unwrap();
+        let run = queue::claim(&pg).await.unwrap().unwrap();
+        assert_eq!(run.solution_id, id);
+    });
+    let mut change = worth("B,2", "B,4");
+    change["id"] = j!(id);
+    let (_, why) = h.no("UpdateSolution", &change);
+    assert_eq!(why, "It's running. Stop it first, or wait until it's done.");
+    assert_eq!(files(), had);
+    clear(&h.db);
+    h.ok("UpdateSolution", &change);
+    assert_eq!(files(), ["shop,sales\nB,2\n", "shop,price\nB,4\n"]);
+    clear(&h.db);
+}

@@ -121,6 +121,7 @@ pub fn made(made: Outcome) -> pb::TrainResult {
 mod tests {
     use super::*;
     use mimir_arch::Spec;
+    use mimir_cluster::{File, Lesson};
     use mimir_data::schema::Column;
     use mimir_training::{Epoch, Task};
 
@@ -150,6 +151,23 @@ mod tests {
         }
     }
 
+    /// The task a worker gets, with each file in its place.
+    fn arrived(lesson: Lesson<'_>) -> pb::TrainTask {
+        let mut task = lesson.task;
+        for (file, bytes) in lesson.files {
+            let place = match file {
+                File::Csv => &mut task.csv,
+                File::Text => &mut task.text,
+                File::Archive => &mut task.archive,
+                File::BaseWeights => &mut task.base_weights,
+                File::BaseAdapter => &mut task.base_adapter,
+            };
+            assert!(place.is_empty(), "{file:?} twice");
+            *place = bytes.to_vec();
+        }
+        task
+    }
+
     #[test]
     fn a_run_arrives_as_it_was_sent() {
         let settings = Settings {
@@ -175,7 +193,7 @@ mod tests {
             weights: Map::from_bytes(&[1, 2]).unwrap(),
             labels: vec!["yes".into()],
             features: vec!["age".into()],
-            adapter: Vec::new(),
+            adapter: vec![3],
         };
         for kind in [
             DatasetKind::Table,
@@ -192,21 +210,27 @@ mod tests {
                 columns: vec![column()],
                 digits: "digits".into(),
             };
-            let mut sent = wire::task(
-                "job",
-                &Task {
-                    arch: mimir_arch::lookup("table-mlp").unwrap(),
-                    source: &source,
-                    settings: settings.clone(),
-                    history: vec![epoch()],
-                    checkpoints: None,
-                    base: Some(&base),
-                    group: None,
-                },
-            );
+            let task = Task {
+                arch: mimir_arch::lookup("table-mlp").unwrap(),
+                source: &source,
+                settings: settings.clone(),
+                history: vec![epoch()],
+                checkpoints: None,
+                base: Some(&base),
+                group: None,
+            };
+            let lesson = wire::lesson("job", &task);
+            // They are the run's own, not copies.
+            let mut from = lesson.files.iter().map(|(_, bytes)| bytes.as_ptr());
+            assert_eq!(from.next(), Some(source.file.as_ptr()));
+            assert_eq!(from.next(), Some(base.weights.bytes().as_ptr()));
+            let mut sent = arrived(lesson);
             assert_eq!(super::source(&mut sent, Path::new("digits")), source);
             let got = super::base(&mut sent).unwrap().unwrap();
             assert_eq!(got.weights.bytes(), [1, 2]);
+            // Only a language model has an adapter to go on from.
+            let adapter = if kind == DatasetKind::Text { 1 } else { 0 };
+            assert_eq!(got.adapter.len(), adapter, "{kind:?}");
             assert_eq!(
                 (got.labels, got.features),
                 (base.labels.clone(), base.features.clone())

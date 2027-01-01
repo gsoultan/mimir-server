@@ -35,6 +35,7 @@ pub mod gourl;
 pub mod gpu;
 pub mod health;
 pub mod keeping;
+mod light;
 pub mod limiter;
 pub mod limits;
 pub use mimir_log as log;

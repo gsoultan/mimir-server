@@ -17,23 +17,18 @@ use mimir_api::mimir::v1 as pb;
 
 use super::places::Places;
 use crate::auth::internal;
+use crate::models::keep::live_weights;
 use crate::models::proto::model_proto;
 use crate::models::service::{
     caller, device_refusal, endpoint, precondition, ModelService, Models,
 };
-use crate::models::store::{self, weights_path};
-use crate::{files, keeping, memguard};
+use crate::models::store;
+use crate::{files, keeping};
 
 /// How many megabytes of models may be on their way to devices at once: a
 /// quarter of the server's memory. A model stays in memory until the device
 /// has taken it.
-static SENDING: LazyLock<Places> = LazyLock::new(|| {
-    let mb = usize::try_from(memguard::budget() >> 20).unwrap_or(0);
-    Places::new(match mb {
-        0 => usize::MAX >> 1,
-        mb => (mb / 4).max(1),
-    })
-});
+static SENDING: LazyLock<Places> = LazyLock::new(files::quarter_of_memory);
 
 /// How long a device waits for the others to take theirs.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -77,7 +72,7 @@ async fn get_device_model(
     let room = SENDING.take_many(room_for(m.size_bytes));
     let room = timeout(PATIENCE, room).await.map_err(|_| busy())?;
     keeping::keep(room);
-    let weights = files::read(weights_path(models.data(), &m.id)).await;
+    let weights = files::read(live_weights(models.data(), &m).await).await;
     Ok(pb::GetDeviceModelResponse {
         model: Some(model_proto(&m, &reg)),
         weights: weights.map_err(|e| internal("read a model for a device", e))?,

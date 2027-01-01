@@ -154,13 +154,15 @@ impl Shares {
     }
 }
 
+/// Narrows what there is one of for each row to the given rows, in order.
+pub(crate) fn narrow<T: Clone>(v: &mut Vec<T>, rows: &[usize]) {
+    if !v.is_empty() {
+        *v = rows.iter().filter_map(|&i| v.get(i).cloned()).collect();
+    }
+}
+
 /// Narrows the table to the given rows, in order.
 pub(crate) fn keep(t: &mut Table, rows: &[usize]) {
-    fn some<T: Clone>(v: &mut Vec<T>, rows: &[usize]) {
-        if !v.is_empty() {
-            *v = rows.iter().filter_map(|&i| v.get(i).cloned()).collect();
-        }
-    }
     if !t.x.is_empty() {
         let width = t.features.len();
         let mut x = Vec::with_capacity(rows.len() * width);
@@ -169,10 +171,10 @@ pub(crate) fn keep(t: &mut Table, rows: &[usize]) {
         }
         t.x = x;
     }
-    some(&mut t.y, rows);
-    some(&mut t.v, rows);
-    some(&mut t.photos, rows);
-    some(&mut t.when, rows);
+    narrow(&mut t.y, rows);
+    narrow(&mut t.v, rows);
+    narrow(&mut t.photos, rows);
+    narrow(&mut t.when, rows);
     t.rows = rows.len();
 }
 

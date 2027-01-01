@@ -17,9 +17,9 @@
 use std::fmt;
 use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use mimir_os::memory;
+use mimir_os::{cpus, heap, memory};
 
 use crate::log;
 
@@ -187,25 +187,38 @@ impl Guard {
     }
 
     /// Measures memory every [`EVERY`] for as long as the future is
-    /// polled. Reading takes microseconds, so it stays on its core.
+    /// polled. Reading takes microseconds, so it stays on its core. What
+    /// has been freed and kept is given back first when it is time, so
+    /// that memory in use is what a level is for.
     pub async fn run(&self) {
-        if self.0.is_none() {
-            return;
-        }
+        let Some(state) = &self.0 else { return };
+        let short = share_of(state.limit, HIGH_AT);
+        let mut held = heap::Held::default();
         let mut every = kinetio::time::interval(EVERY);
         loop {
             every.tick().await;
-            self.measure();
+            let mut used = (state.read)();
+            if held.calls_for_it(used, short, Instant::now()) {
+                held.gave_back(cpus::aside(heap::give_back).await);
+                used = (state.read)();
+            }
+            self.measured(used);
         }
     }
 
     /// Reads memory now, updates the level and tells the watchers when it
     /// changed.
     pub fn measure(&self) -> Level {
+        match &self.0 {
+            Some(state) => self.measured((state.read)()),
+            None => Level::Ok,
+        }
+    }
+
+    fn measured(&self, used: i64) -> Level {
         let Some(state) = &self.0 else {
             return Level::Ok;
         };
-        let used = (state.read)();
         state.used.store(used, Ordering::Relaxed);
         state.peak.fetch_max(used, Ordering::Relaxed);
         let old = state.level.load(Ordering::SeqCst);
@@ -389,7 +402,7 @@ fn level_for(used: i64, limit: i64, old: Level) -> Level {
 
 /// `share` of `n` bytes.
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-fn share_of(n: i64, share: f64) -> i64 {
+pub(crate) fn share_of(n: i64, share: f64) -> i64 {
     // `as` saturates, so no size overflows.
     (n as f64 * share) as i64
 }

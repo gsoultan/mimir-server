@@ -1,4 +1,5 @@
 import type { Benchmark, BenchmarkScore } from "../api/gen/mimir/v1/benchmark_pb";
+import type { RunReport } from "../api/gen/mimir/v1/training_pb";
 
 import { number } from "./report";
 import { t } from "../i18n";
@@ -25,6 +26,22 @@ export function metricHint(b: Benchmark): string {
 export function metricTitle(b: Benchmark): string {
   const m = b.metric;
   return m === "" ? t("Score") : m.charAt(0).toUpperCase() + m.slice(1);
+}
+
+// sameRows says what the scores it stands beside have in common. A model
+// that learned from some of the rows knew answers the others had to work
+// out, so it has no place among them until it is taught again.
+export function sameRows(scores: BenchmarkScore[]): string {
+  if (scores.length === 0) return t("Every model answers the same rows.");
+  if (scores.some((s) => s.learned)) return t("Every model answers the same rows. One that saw some of them while learning is listed below the others, without a place. Teach it again for a fair score.");
+  return t("Every model answers the same rows, none of which it learned from.");
+}
+
+// howItDid is a score's report. For a model that learned from some of the
+// rows it says so wherever it is shown, as for a run that kept nothing
+// aside, instead of calling them rows it never saw.
+export function howItDid(s: BenchmarkScore): RunReport | undefined {
+  return s.report && s.learned ? { ...s.report, onTraining: true } : s.report;
 }
 
 // medal marks the first three places, so the top of a leaderboard reads

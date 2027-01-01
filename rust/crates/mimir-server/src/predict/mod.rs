@@ -60,6 +60,7 @@ use crate::models::Models;
 use crate::quality::answers::Answers;
 use crate::usage::Meter;
 
+pub(crate) use ask::TOO_BIG;
 pub use trials::forget;
 
 use known::Known;
@@ -114,8 +115,8 @@ pub struct Asks {
     known: Remembered<Vec<Known>>,
     /// The versions on trial of the models asked lately.
     tried: Remembered<Option<Rc<Ready>>>,
-    /// The models of the teams that asked by name lately.
-    teams: Remembered<Vec<tables::MlModel>>,
+    /// What the models of the teams that asked by name lately are called.
+    teams: Remembered<Vec<crate::models::store::Named>>,
     /// The helpers of the language models asked lately.
     helpers: Remembered<Option<Files>>,
 }

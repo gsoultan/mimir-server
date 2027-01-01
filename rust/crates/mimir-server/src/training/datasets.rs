@@ -23,7 +23,7 @@ use crate::benchmarks;
 use crate::datasets::fixes::columns;
 use crate::datasets::reads::ReadFailed;
 use crate::datasets::schema::Column;
-use crate::datasets::{blank, cleanup, store};
+use crate::datasets::{blank, cleanup, keep, store};
 use crate::storage;
 use crate::text::go_quote;
 
@@ -160,7 +160,11 @@ impl Datasets for StoredDatasets {
                 let name = go_quote(&b.name);
                 e.during(&format!("couldn't read the benchmark {name}"))
             })?;
-            Ok(Benchmark { name: b.name, rows })
+            Ok(Benchmark {
+                id: b.id,
+                name: b.name,
+                rows,
+            })
         };
         kept.into_iter().map(read).collect()
     }
@@ -182,7 +186,7 @@ impl Datasets for StoredDatasets {
         let (id, fixes, raw) = (d.id.clone(), d.fixes.clone(), raw.to_vec());
         self.side.ask(STORE, async move |desk| {
             let kept = desk.datasets.keep_raw(&id, &fixes, raw).await;
-            kept.map_err(|e| Error::other(format!("store: keep rows before fixes: {e}")))
+            kept.map_err(from_api)
         })
     }
 
@@ -192,7 +196,7 @@ impl Datasets for StoredDatasets {
             let mut kept = row(&desk, &d.id).await?;
             describe(&mut kept, d);
             let db = desk.db().await?;
-            let stored = desk.datasets.store_refreshed(&db, &mut kept, rows).await;
+            let stored = keep::refresh(&db, desk.data(), &mut kept, rows).await;
             stored.map_err(from_api)?;
             Ok(dataset_of(kept))
         })

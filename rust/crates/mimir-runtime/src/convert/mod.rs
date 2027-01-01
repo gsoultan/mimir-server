@@ -78,8 +78,9 @@ impl fmt::Display for Format {
 
 /// The longest conversation, in tokens, a converted language model holds. A
 /// model trained for less keeps its own length; one trained for more is cut
-/// to this, so its key-value cache stays a reasonable size (about 100 MB
-/// for a 1B model).
+/// to this, so its key-value cache stays a reasonable size: from about 50 MB
+/// (Qwen 2.5 0.5B) and 130 MB (Llama 3.2 1B) to 470 MB (Qwen 3 0.6B) for each
+/// chat written at once.
 pub const CONTEXT: usize = 4096;
 
 /// How many conversations a converted language model's key-value cache holds

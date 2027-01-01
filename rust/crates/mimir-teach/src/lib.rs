@@ -58,6 +58,7 @@ pub mod language;
 pub mod lora;
 pub mod masks;
 pub mod media;
+mod parts;
 mod pieces;
 pub mod report;
 pub mod search;

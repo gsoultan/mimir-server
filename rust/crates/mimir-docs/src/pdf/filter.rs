@@ -9,7 +9,7 @@
 
 use flate2::{Decompress, FlushDecompress, Status};
 
-use super::object::{is_space, Dict, Obj};
+use super::object::{Dict, Obj};
 
 /// Unpacks b by the filter called name, to at most most bytes. None for a
 /// filter whose output is a picture, or that isn't known.
@@ -21,9 +21,9 @@ pub fn unpack(name: &[u8], b: &[u8], parms: Option<&Dict>, most: usize) -> Optio
             predicted(lzw(b, early, most), parms)
         }
         b"ASCII85Decode" | b"A85" => ascii85(b, most),
-        b"ASCIIHexDecode" | b"AHx" => ascii_hex(b),
+        b"ASCIIHexDecode" | b"AHx" => ascii_hex(b, most),
         b"RunLengthDecode" | b"RL" => run_length(b, most),
-        b"Crypt" => b.to_vec(),
+        b"Crypt" => b.get(..most).unwrap_or(b).to_vec(),
         _ => return None,
     };
     Some(out)
@@ -157,18 +157,15 @@ fn ascii85(b: &[u8], most: usize) -> Vec<u8> {
     out
 }
 
-fn ascii_hex(b: &[u8]) -> Vec<u8> {
-    let end = b.iter().position(|&c| c == b'>').unwrap_or(b.len());
-    let digits: Vec<u8> = b
-        .iter()
-        .take(end)
-        .filter(|&&c| !is_space(c))
-        .filter_map(|&c| u8::try_from(char::from(c).to_digit(16)?).ok())
-        .collect();
-    digits
-        .chunks(2)
-        .map(|p| p.first().map_or(0, |h| h << 4) | p.get(1).copied().unwrap_or(0))
-        .collect()
+fn ascii_hex(b: &[u8], most: usize) -> Vec<u8> {
+    let digits = b.iter().take_while(|&&c| c != b'>');
+    let mut digits = digits.filter_map(|&c| u8::try_from(char::from(c).to_digit(16)?).ok());
+    let mut out = Vec::new();
+    while out.len() < most {
+        let Some(high) = digits.next() else { break };
+        out.push(high << 4 | digits.next().unwrap_or(0));
+    }
+    out
 }
 
 fn run_length(b: &[u8], most: usize) -> Vec<u8> {
@@ -193,8 +190,10 @@ fn run_length(b: &[u8], most: usize) -> Vec<u8> {
     out
 }
 
-/// Undoes the prediction from the neighbours that a packer did first.
-fn predicted(b: Vec<u8>, parms: Option<&Dict>) -> Vec<u8> {
+/// Undoes the prediction from the neighbours that a packer did first, in
+/// place: a picture or a table may be as large as anything unpacked, and
+/// isn't held twice.
+fn predicted(mut b: Vec<u8>, parms: Option<&Dict>) -> Vec<u8> {
     let Some(p) = parms else { return b };
     let or = |k: &str, d: usize| p.get(k).size().filter(|&n| n > 0).unwrap_or(d);
     let kind = or("Predictor", 1);
@@ -210,37 +209,46 @@ fn predicted(b: Vec<u8>, parms: Option<&Dict>) -> Vec<u8> {
     if kind == 2 {
         return left_added(b, row, step, or("BitsPerComponent", 8));
     }
-    // PNG's: each row starts with how it was predicted.
-    let mut out: Vec<u8> = Vec::with_capacity(b.len());
-    for line in b.chunks(row + 1) {
-        let Some((&how, line)) = line.split_first() else {
-            break;
+    // PNG's: each row starts with how it was predicted. Without that byte it
+    // moves up to where the last one ends.
+    let (mut from, mut start) = (0, 0);
+    while let Some(&how) = b.get(from) {
+        let line = from + 1..b.len().min(from + 1 + row);
+        let len = line.len();
+        b.copy_within(line, start);
+        let (done, line) = b.split_at_mut(start);
+        let above = start.checked_sub(row).and_then(|at| done.get(at..));
+        row_added(line.get_mut(..len).unwrap_or_default(), above, step, how);
+        from += 1 + len;
+        start += len;
+    }
+    b.truncate(start);
+    b
+}
+
+/// Adds to each byte of a row what was guessed for it from the one a step to
+/// its left, the one above it and the one above that.
+fn row_added(line: &mut [u8], above: Option<&[u8]>, step: usize, how: u8) {
+    let above = above.unwrap_or_default();
+    for i in 0..line.len() {
+        let up = above.get(i).copied().unwrap_or(0);
+        let (left, corner) = match i.checked_sub(step) {
+            Some(i) => (line.get(i), above.get(i)),
+            None => (None, None),
         };
-        let start = out.len();
-        for (i, &x) in line.iter().enumerate() {
-            let at = |back: usize| start.checked_sub(back).and_then(|s| out.get(s + i));
-            let up = at(row).copied().unwrap_or(0);
-            let (left, corner) = if i >= step {
-                let left = out.get(start + i - step).copied().unwrap_or(0);
-                (left, at(row + step).copied().unwrap_or(0))
-            } else {
-                (0, 0)
-            };
-            let guess = match how {
-                1 => left,
-                2 => up,
-                3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
-                4 => paeth(left, up, corner),
-                _ => 0,
-            };
-            out.push(x.wrapping_add(guess));
-        }
-        // A short last row, so that the next would still line up.
-        if line.len() < row {
-            break;
+        let (left, corner) = (left.copied(), corner.copied());
+        let (left, corner) = (left.unwrap_or(0), corner.unwrap_or(0));
+        let guess = match how {
+            1 => left,
+            2 => up,
+            3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
+            4 => paeth(left, up, corner),
+            _ => 0,
+        };
+        if let Some(x) = line.get_mut(i) {
+            *x = x.wrapping_add(guess);
         }
     }
-    out
 }
 
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
@@ -305,7 +313,7 @@ mod tests {
     fn the_older_packings_are_read() {
         assert_eq!(ascii85(b"87cURD]i,\"Ebo80~>", 100), b"Hello World!");
         assert_eq!(ascii85(b"z!!~>", 100), [0; 5]);
-        assert_eq!(ascii_hex(b"48 65 6C6c 6F7>"), b"Hellop");
+        assert_eq!(ascii_hex(b"48 65 6C6c 6F7>", 100), b"Hellop");
         assert_eq!(
             run_length(&[2, 1, 2, 3, 254, 9, 128, 7], 100),
             [1, 2, 3, 9, 9, 9]
@@ -322,7 +330,9 @@ mod tests {
             ("FlateDecode", zlib(&[7; 1000])),
             ("LZWDecode", codes.to_vec()),
             ("ASCII85Decode", vec![b'z'; 1000]),
+            ("ASCIIHexDecode", vec![b'7'; 1000]),
             ("RunLengthDecode", vec![129; 1000]),
+            ("Crypt", vec![7; 1000]),
         ] {
             let out = unpack(name.as_bytes(), &b, None, 6).unwrap();
             assert_eq!(out.len(), 6, "{name}");
@@ -341,6 +351,9 @@ mod tests {
             predicted(rows, Some(&png)),
             [1, 2, 3, 2, 3, 4, 5, 6, 7, 6, 7, 8, 5, 8, 10]
         );
+        // The second row is guessed from the first as any other is.
+        let second = vec![0, 100, 100, 10, 4, 156, 50, 251, 1, 7];
+        assert_eq!(predicted(second, Some(&png)), [100, 100, 10, 0, 50, 5, 7]);
         let tiff = parms("<< /Predictor 2 /Columns 3 >>");
         assert_eq!(
             predicted(vec![1, 1, 1, 5, 1, 1], Some(&tiff)),

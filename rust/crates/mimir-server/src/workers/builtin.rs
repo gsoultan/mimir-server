@@ -7,9 +7,10 @@
 //! What this program does as a worker: it answers with the kinds of model the
 //! server knows and teaches them, on this machine.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use mimir_api::mimir::v1 as pb;
 use mimir_arch::gpu::learns_on_gpu;
@@ -26,6 +27,10 @@ use mimir_training::{DatasetKind, Epoch, Error, Follow, Task};
 use super::{digits, tasks};
 use crate::training::wire;
 
+/// How long the checkpoints of a run that was left half done are kept, for
+/// when it comes again.
+const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
 /// The models loaded on this worker, and what its runs keep on its disk.
 ///
 /// The worker hands each model's weights over once and bounds how many
@@ -38,8 +43,26 @@ pub struct Builtin {
     cache: Cache,
     /// Which version of each model is loaded, by the model's id.
     held: Mutex<HashMap<String, String>>,
+    /// The jobs taught now.
+    taught: Mutex<HashSet<String>>,
     /// Whether it teaches only what learns on a GPU.
     only_on_gpu: bool,
+}
+
+/// A job that is taught now, until this is dropped.
+struct Teaching<'a> {
+    builtin: &'a Builtin,
+    job: &'a str,
+}
+
+impl Drop for Teaching<'_> {
+    fn drop(&mut self) {
+        lock(&self.builtin.taught).remove(self.job);
+    }
+}
+
+fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Builtin {
@@ -51,6 +74,7 @@ impl Builtin {
             memory,
             cache: Cache::new(0),
             held: Mutex::default(),
+            taught: Mutex::default(),
             only_on_gpu: false,
         }
     }
@@ -65,7 +89,38 @@ impl Builtin {
     }
 
     fn held(&self) -> MutexGuard<'_, HashMap<String, String>> {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.held)
+    }
+
+    /// Notes that a job is taught, whose checkpoints are in use then.
+    fn teaching<'a>(&'a self, job: &'a str) -> Teaching<'a> {
+        lock(&self.taught).insert(job.to_owned());
+        Teaching { builtin: self, job }
+    }
+
+    /// Removes the checkpoints of runs that didn't come again for [`KEPT`].
+    /// The server tells of a run whose result it has stored; nobody does of
+    /// one that was deleted, or went on elsewhere.
+    fn tidy(&self) {
+        let now = SystemTime::now();
+        let Ok(folders) = std::fs::read_dir(self.data.join("training")) else {
+            return; // nothing was ever taught here
+        };
+        for folder in folders.flatten() {
+            let used = folder.metadata().and_then(|m| m.modified());
+            let old = used.is_ok_and(|at| now.duration_since(at).is_ok_and(|past| past > KEPT));
+            if !old {
+                continue;
+            }
+            let job = folder.file_name();
+            // Held until the folder is gone, so that its job can't begin
+            // in the meantime.
+            let taught = lock(&self.taught);
+            if !job.to_str().is_some_and(|job| taught.contains(job)) {
+                // One that can't be removed is only space.
+                let _ = std::fs::remove_dir_all(folder.path());
+            }
+        }
     }
 
     /// The memory in bytes a run plans to fit, 0 for no plan. Each member
@@ -190,6 +245,9 @@ impl Teaches for Builtin {
     }
 
     fn teach(&self, mut task: pb::TrainTask, run: &Run) -> Result<pb::TrainResult, String> {
+        let job = std::mem::take(&mut task.job_id);
+        let _taught = self.teaching(&job);
+        self.tidy();
         let arch = kind(&task.architecture)?;
         let digits = self.data.join("datasets").join("mnist");
         let source = tasks::source(&mut task, &digits);
@@ -200,7 +258,7 @@ impl Teaches for Builtin {
         let group = run.group().map(|group| Together { group, run });
         let mut settings = tasks::settings(task.settings.take().unwrap_or_default());
         settings.budget = self.budget(group.as_ref().map_or(1, |g| g.group.size));
-        let checkpoints = self.checkpoints(&task.job_id);
+        let checkpoints = self.checkpoints(&job);
         let taught = mimir_training::fit(
             &Task {
                 arch,
@@ -404,6 +462,36 @@ mod tests {
         let anew = teach(told).history;
         assert_eq!(anew.len(), 3);
         assert!(anew.iter().all(|pass| pass.loss < 99.0));
+        let _ = std::fs::remove_dir_all(&b.data);
+    }
+
+    /// The server only tells of a run whose model it has stored.
+    #[cfg(unix)]
+    #[test]
+    fn checkpoints_nobody_came_back_for_are_removed() {
+        let b = builtin("tidy");
+        let ours = task("table-mlp", 2);
+        let left = |job: &str, days: u64| {
+            let folder = b.data.join("training").join(job);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("kept"), "").unwrap();
+            let at = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+            let opened = std::fs::File::open(&folder).unwrap();
+            opened.set_modified(at).unwrap();
+            folder
+        };
+        let (old, newer) = (left("old", 31), left("newer", 29));
+        // One that comes again at last, and one that is taught beside it.
+        let (again, beside) = (left(&ours.job_id, 31), left("beside", 31));
+        let _taught = b.teaching("beside");
+        b.teach(ours, &Run::new(Stop::new(), |_| {})).unwrap();
+        assert!(!old.exists());
+        for folder in [newer, beside, again.clone()] {
+            assert!(folder.join("kept").exists(), "{folder:?}");
+        }
+        // Each pass that is kept makes the folder new.
+        let used = again.metadata().and_then(|m| m.modified()).unwrap();
+        assert!(used.elapsed().unwrap() < Duration::from_secs(60 * 60));
         let _ = std::fs::remove_dir_all(&b.data);
     }
 

@@ -15,8 +15,9 @@
 //!
 //! None of it panics, whatever the bytes are. How much work a file can ask
 //! for is bounded, to a gigabyte looked at or unpacked, and so is each thing
-//! kept of it, by the limits at the top of these files: together a few
-//! hundred megabytes, for a file made to take all it can.
+//! read of it, by the limits at the top of these files. Together they never
+//! take more than 160 MB at once ([`MOST_HELD`](crate::held::MOST_HELD)),
+//! beside the text itself: a file that needs more isn't readable.
 
 mod crypt;
 mod file;
@@ -30,7 +31,7 @@ pub(crate) use file::MOST;
 
 use crate::work::Work;
 use file::File;
-use object::{Dict, Obj};
+use object::Obj;
 use page::Reader;
 
 /// How deep the tree of pages may be, and the most pages it may have.
@@ -47,22 +48,21 @@ pub fn pages(b: &[u8], most: usize) -> Result<Vec<String>, Broken> {
 /// that was given up.
 pub(crate) fn pages_within(b: &[u8], most: usize, work: &Work<'_>) -> Result<Vec<String>, Broken> {
     let f = File::open(b, work)?;
-    let root = f.root();
-    let Some(root) = root.dict() else {
-        return Err(Broken::Unreadable);
-    };
+    let tree = f.root().dict().map(|root| root.get("Pages").clone());
+    let tree = tree.filter(|v| f.follow(v).dict().is_some());
+    let tree = tree.ok_or(Broken::Unreadable)?;
     let mut all = Pages {
         reader: Reader::new(&f),
         file: &f,
         out: Vec::new(),
         left: most,
         seen: 0,
+        within: Vec::new(),
     };
-    let tree = f.get(root, "Pages");
-    let Some(tree) = tree.dict() else {
+    all.walk(&tree, &Obj::Null);
+    if work.held().is_full() {
         return Err(Broken::Unreadable);
-    };
-    all.walk(tree, &Obj::Null, 0);
+    }
     Ok(all.out)
 }
 
@@ -75,16 +75,30 @@ struct Pages<'a> {
     out: Vec<String>,
     left: usize,
     seen: usize,
+    /// The nodes gone into just now, from the first on; None for one that is
+    /// written where it is named.
+    within: Vec<Option<u32>>,
 }
 
 impl Pages<'_> {
-    /// Reads the pages below d, which take the resources of those above
+    /// Reads the pages below a node, which take the resources of those above
     /// when they have none; false when there are to be no more.
-    fn walk(&mut self, d: &Dict, above: &Obj, depth: usize) -> bool {
+    fn walk(&mut self, node: &Obj, above: &Obj) -> bool {
+        let id = match node {
+            Obj::Ref(id, _) => Some(*id),
+            _ => None,
+        };
+        if id.is_some() && self.within.contains(&id) {
+            // It is said to lie in itself, where it can't have any others.
+            return true;
+        }
+        let node = self.file.follow(node);
+        let Some(d) = node.dict() else { return true };
         self.seen += 1;
         if self.seen > PAGES || self.left == 0 {
             return false;
         }
+        // Read once for all pages below, however long it is.
         let own = match self.file.get(d, "Resources") {
             Obj::Null => above.clone(),
             r => r,
@@ -96,16 +110,15 @@ impl Pages<'_> {
             self.out.push(text);
             return true;
         }
-        if depth == DEPTH {
+        // Of the node itself no more is needed for what lies below.
+        drop(node);
+        if self.within.len() == DEPTH {
             return true;
         }
-        for k in kids.array() {
-            let k = self.file.follow(k);
-            let more = k.dict().is_none_or(|k| self.walk(k, &own, depth + 1));
-            if !more || !self.file.work.spend(1) {
-                return false;
-            }
-        }
-        true
+        self.within.push(id);
+        let more = |kid: &Obj| self.walk(kid, &own) && self.file.work.spend(1);
+        let all = kids.array().iter().all(more);
+        self.within.pop();
+        all
     }
 }

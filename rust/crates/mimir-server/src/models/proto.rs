@@ -457,7 +457,11 @@ pub fn history(v: &Value) -> Vec<pb::EpochResult> {
 
 /// The last epoch's.
 pub fn accuracy(j: &tables::TrainingJob) -> f64 {
-    j.history
+    last_accuracy(&j.history)
+}
+
+pub fn last_accuracy(history: &Value) -> f64 {
+    history
         .as_array()
         .and_then(|a| a.last())
         .map(|e| f64_of(e, "accuracy"))

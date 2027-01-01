@@ -22,8 +22,9 @@ use crate::balance::balance;
 use crate::digits;
 use crate::error::{Error, Result};
 use crate::examples::{split, Answers, Examples, Inputs, Parting, Pool};
-use crate::memory::{keep, rows_that_fit};
+use crate::memory::{keep, narrow, rows_that_fit};
 use crate::settings::{DatasetKind, Settings};
+use crate::tickets;
 
 /// Where a job's examples come from: a table, a ZIP, or writing held in
 /// memory, or the built-in handwritten digits in a folder.
@@ -124,17 +125,19 @@ pub fn load(
 
 fn load_table(src: &Source, a: &Architecture, s: &Settings, seed: u64) -> Result<Loaded> {
     let mut t = src.table_of_numbers()?;
+    let mut tickets = tickets::of_table(&t, &src.file, s, seed)?;
     let all = t.rows;
     let x = match rows_that_fit(&t, a, s.budget) {
         Some(rows) => {
             keep(&mut t, &rows);
+            narrow(&mut tickets, &rows);
             t.numbers(&src.file, rows.into_iter())
         }
         None => t.numbers(&src.file, 0..all),
     };
     let left = all - t.rows;
     let width = t.features.len();
-    let mut l = from_table(&mut t, a, s, seed, Inputs::Rows { x, width })?;
+    let mut l = from_table(&mut t, a, s, seed, Inputs::Rows { x, width }, &tickets)?;
     l.left = left;
     if s.balance && a.answers != output::NUMBER {
         if let Some(more) = balance(&l.train, &l.columns, &l.spec.std, seed) {
@@ -188,18 +191,21 @@ fn load_photo_table(
         x,
         width: t.features.len(),
     };
-    from_table(&mut t, a, s, seed, inputs)
+    let tickets = tickets::of_photo_table(&t, &csv, &kept, &inputs, s, seed)?;
+    from_table(&mut t, a, s, seed, inputs, &tickets)
 }
 
 /// Splits a table for a model of kind a, taking its answers; inputs are its
-/// rows. Rows without numbers are examples to pick from by their answers,
-/// before any numbers are made.
+/// rows, and tickets what they drew (see [`crate::tickets`]). Rows without
+/// numbers are examples to pick from by their answers, before any numbers are
+/// made.
 pub(crate) fn from_table(
     t: &mut Table,
     a: &Architecture,
     s: &Settings,
     seed: u64,
     inputs: Inputs,
+    tickets: &[u64],
 ) -> Result<Loaded> {
     let shape = vec![inputs.width()];
     let rows = match &inputs {
@@ -237,7 +243,7 @@ pub(crate) fn from_table(
     };
     let how = Parting {
         when: &t.when,
-        ..parting(s, seed)
+        ..parting(s, seed, tickets)
     };
     let (train, test) = split(Pool { inputs, answers }, shape, &how)?;
     let held_out_by = if test.is_some() {
@@ -258,9 +264,10 @@ pub(crate) fn from_table(
     })
 }
 
-fn parting(s: &Settings, seed: u64) -> Parting<'static> {
+fn parting<'a>(s: &Settings, seed: u64, tickets: &'a [u64]) -> Parting<'a> {
     Parting {
         when: &[],
+        tickets,
         aside: s.hold_out,
         seed,
         batch: s.batch_size,
@@ -358,11 +365,12 @@ fn from_folders(
     seed: u64,
     skipped: usize,
 ) -> Result<Loaded> {
+    let tickets = tickets::of_files(&inputs, s, seed);
     let pool = Pool {
         inputs,
         answers: Answers::Labels(classes),
     };
-    let (train, test) = split(pool, shape.clone(), &parting(s, seed))?;
+    let (train, test) = split(pool, shape.clone(), &parting(s, seed, &tickets))?;
     Ok(Loaded {
         skipped,
         ..Loaded::plain(train, test, shape, labels)
@@ -395,6 +403,11 @@ fn load_digits(src: &Source, s: &Settings, seed: u64) -> Result<Loaded> {
 }
 
 impl Loaded {
+    /// See [`Examples::last_ticket`]; 0 when none are kept aside.
+    pub fn last_ticket(&self) -> u64 {
+        self.test.as_ref().map_or(0, Examples::last_ticket)
+    }
+
     /// Examples that aren't from a table.
     fn plain(
         train: Examples,
@@ -536,6 +549,45 @@ mod tests {
             say("x,y\n1,2\n".into(), "table-mlp"),
             "training: bad table: at least 10 rows with an answer are needed to learn anything"
         );
+    }
+
+    /// A photo or sound kept aside once stays aside when others come, also
+    /// when it is put in another folder.
+    #[test]
+    fn photos_and_sounds_stay_on_their_side() {
+        type Read = fn(&[i16]) -> Inputs;
+        let photos: Read = |of| Inputs::Photos {
+            pixels: of.iter().flat_map(|&v| [v as u8, 7, 9]).collect(),
+            size: 3,
+            x: Vec::new(),
+            width: 0,
+        };
+        let sounds: Read = |of| Inputs::Sounds {
+            samples: of.iter().flat_map(|&v| [v, -v]).collect(),
+            size: 2,
+        };
+        let s = Settings {
+            hold_out: 0.2,
+            batch_size: 8,
+            ..Settings::default()
+        };
+        for read in [photos, sounds] {
+            // Which of these are learned from and which kept aside.
+            let part = |of: &[i16], folder: fn(i16) -> usize| {
+                let classes = of.iter().map(|&v| folder(v)).collect();
+                let labels = vec!["cat".into(), "dog".into()];
+                let l = from_folders(read(of), classes, labels, vec![1], &s, 42, 0).unwrap();
+                let named = |e: &Examples| e.rows().iter().map(|&i| of[i]).collect();
+                (named(&l.train), named(&l.test.unwrap()))
+            };
+            let first: Vec<i16> = (0..200).collect();
+            let more: Vec<i16> = (0..250).rev().collect();
+            let (learned, aside): (Vec<i16>, Vec<i16>) = part(&first, |v| usize::from(v % 2 == 0));
+            let (_, later): (Vec<i16>, Vec<i16>) = part(&more, |v| usize::from(v % 3 == 0));
+            assert_eq!((learned.len(), aside.len(), later.len()), (160, 40, 50));
+            let known = later.iter().filter(|v| learned.contains(v)).count();
+            assert!(known <= 2, "{known} of {} were learned from", later.len());
+        }
     }
 
     #[test]

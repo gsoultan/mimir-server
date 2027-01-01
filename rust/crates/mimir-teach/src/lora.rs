@@ -20,7 +20,7 @@ use mimir_arch::Watch;
 use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::table::MIN_ROWS;
 
-use crate::error::{Error, Result};
+use crate::error::{too_big, Error, Result};
 use crate::report::{Epoch, TextReport, Written};
 use crate::writing::{Example, Message, Writing};
 
@@ -127,6 +127,11 @@ pub fn fine_tune(
             ..LoraConfig::default()
         })?,
     }
+    let tokens: usize = lessons.iter().map(|(ids, _)| ids.len()).sum();
+    let longest = lessons.iter().map(|(ids, _)| ids.len()).max().unwrap_or(0);
+    // Each token of the examples is held as its id and whether it is learned.
+    let room = watch.budget().map(|b| b.saturating_sub(tokens * 5));
+    fit(&mut run.model, longest, room)?;
     let batch = settings.batch.max(1);
     let steps = train.len().div_ceil(batch);
     told(history.len(), 0, steps, &history);
@@ -183,6 +188,35 @@ pub fn fine_tune(
     })
 }
 
+/// Has the model keep less of a step when one example of so many tokens
+/// would need more than room bytes, by working each block out again on
+/// the way back; fails with [`TOO_BIG`](crate::error::TOO_BIG) when even
+/// that needs more. What a step needs is reckoned from the model's shape:
+/// each block keeps about ten numbers of its width, three of its hidden
+/// width and one for each head and token of each token, and the logits
+/// and their gradients two of the vocabulary's.
+fn fit(model: &mut Pretrained, tokens: usize, room: Option<usize>) -> Result<()> {
+    let Some(room) = room else {
+        return Ok(());
+    };
+    let c = model.config();
+    let n = tokens as f64;
+    let width = (c.embed as f64).max((c.heads * c.head_dim) as f64);
+    let block = 4.0 * n * (10.0 * width + 3.0 * c.hidden as f64 + c.heads as f64 * n);
+    let logits = 8.0 * n * c.vocab as f64;
+    let room = room as f64;
+    if c.layers as f64 * block + logits <= room {
+        return Ok(());
+    }
+    // Only the input of each block is kept.
+    let kept = c.layers as f64 * 4.0 * n * c.embed as f64;
+    if kept + block + logits > room {
+        return Err(too_big());
+    }
+    model.set_recompute(true);
+    Ok(())
+}
+
 /// The tokens of each example as the model reads them, cut to what it
 /// learns from, with which it learns. An example with nothing to learn
 /// within the cut is left out.
@@ -197,6 +231,9 @@ fn lessons(words: &dyn Words, writing: &Writing) -> Result<Vec<Lesson>> {
         };
         ids.truncate(limit);
         learn.truncate(limit);
+        // A long text is cut to its first tokens: only those are held.
+        ids.shrink_to_fit();
+        learn.shrink_to_fit();
         if ids.len() >= 2 && learn.len() == ids.len() && learn.iter().skip(1).any(|&l| l) {
             out.push((ids, learn));
         }
@@ -490,6 +527,24 @@ mod tests {
         assert!(dir.join("lora-epoch-2.mim").exists());
         assert!(!dir.join("lora-epoch-1.mim").exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_fine_tune_too_big_for_its_memory_says_so() {
+        let model = tiny(&lines()).unwrap();
+        let mut model = open(&Map::from_bytes(&model).unwrap()).unwrap();
+        // The small model: 128 wide, 2 layers of 344 hidden, 4 heads, a
+        // vocabulary of 2,000. Whole, a step of 512 tokens needs about
+        // 25 MB; working its blocks out again, about 17 MB.
+        assert!(fit(&mut model, 512, None).is_ok());
+        assert!(fit(&mut model, 512, Some(64 << 20)).is_ok());
+        assert!(fit(&mut model, 512, Some(20 << 20)).is_ok());
+        let e = fit(&mut model, 512, Some(8 << 20)).unwrap_err();
+        assert_eq!(e, crate::error::too_big());
+        assert!(
+            e.to_string().contains("use fewer or shorter examples"),
+            "{e}"
+        );
     }
 
     #[test]

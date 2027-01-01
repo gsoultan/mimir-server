@@ -18,12 +18,11 @@ use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
 use serde_json::{json, Map, Value};
 use stormbreaker::driver::postgres::AsyncPgDb;
-use stormbreaker::prelude::*;
 
 use super::archs;
 use super::cleanup::{self, fixes_of};
-use super::fixes::{columns, describe, hints, write_file_atomic};
-use super::keep::{blank, now};
+use super::fixes::{columns, describe, hints};
+use super::keep::{self, blank, Rows};
 use super::profile::{self, Options};
 use super::sample::{memory, By, Decide, Plan, Report, Sampler};
 use super::schema::Column;
@@ -303,9 +302,8 @@ pub fn bad_bucket(why: &str) -> Error {
 
 /// What storage's rows, or a query's, came to once cleaned.
 struct Read {
-    /// As they came, in plain form, before fixes.
-    raw: Vec<u8>,
-    rows: Vec<u8>,
+    /// In plain form.
+    rows: Rows,
     fixes: Vec<cleanup::Fix>,
     described: super::table::Described,
 }
@@ -485,12 +483,11 @@ impl Datasets {
         let target = d.target.clone();
         let read = files::work(b.len(), move || {
             let (raw, known) = tidied(b, &was, !from_storage);
-            let (rows, fixes) = cleanup::apply(&raw, &fixes)?;
-            let t = read_table(&rows, &target, &hints(&was), &known)?;
+            let (file, fixes) = cleanup::apply(&raw, &fixes)?;
+            let t = read_table(&file, &target, &hints(&was), &known)?;
             Ok(Read {
                 described: t.describe(),
-                raw,
-                rows,
+                rows: Rows::fixed(file, raw, &fixes),
                 fixes,
             })
         })
@@ -516,10 +513,7 @@ impl Datasets {
         describe(&mut nd, &read.described);
         nd.fixes = cleanup::fixes_json(&read.fixes);
         nd.sample = picked;
-        self.keep_raw(&nd.id, &read.fixes, read.raw)
-            .await
-            .map_err(|e| internal("keep rows before fixes", e))?;
-        self.store_refreshed(db, &mut nd, read.rows).await?;
+        keep::refresh(db, &self.data, &mut nd, read.rows).await?;
         *d = nd;
         Ok(())
     }
@@ -536,7 +530,7 @@ impl Datasets {
         let dsn = self.open_dsn(like)?;
         d.driver.clone_from(&like.driver);
         d.connection_id.clone_from(&like.connection_id);
-        self.insert(db, d, &dsn, Some(file)).await
+        self.insert(db, d, &dsn, Some(file.into())).await
     }
 
     /// `training.Requery`: reads the rows of `d` from another query, or
@@ -563,9 +557,6 @@ impl Datasets {
         nd.fixes = cleanup::fixes_json(&read.fixes);
         describe(&mut nd, &read.described);
         self.insert(db, &mut nd, &dsn, Some(read.rows)).await?;
-        self.keep_raw(&nd.id, &read.fixes, read.raw)
-            .await
-            .map_err(|e| internal("keep rows before fixes", e))?;
         Ok(nd)
     }
 
@@ -590,45 +581,6 @@ impl Datasets {
                 .map_err(|e| internal("dataset connection", e)),
             None => Err(internal("dataset connection", "no secret key")),
         }
-    }
-
-    /// Go's `store.RefreshDataset`: a query dataset's rows replaced with a
-    /// fresh read.
-    pub async fn store_refreshed(
-        &self,
-        db: &AsyncPgDb,
-        d: &mut tables::Dataset,
-        file: Vec<u8>,
-    ) -> Result<()> {
-        d.size_bytes = i64::try_from(file.len()).unwrap_or(i64::MAX);
-        d.refresh_time = Some(now());
-        let path = self.table_path(&d.id);
-        files::aside(move || write_file_atomic(&path, &file))
-            .await
-            .map_err(|e| internal("write dataset", e))?;
-        // One deleted meanwhile is let go, as in Go.
-        tables::Dataset::query()
-            .filter(tables::Dataset::ID.eq(d.id.clone()))
-            .update_async(
-                db,
-                vec![
-                    tables::Dataset::TARGET.set(d.target.clone()),
-                    tables::Dataset::ROWS.set(d.rows),
-                    tables::Dataset::FEATURES.set(d.features.clone()),
-                    tables::Dataset::LABELS.set(d.labels.clone()),
-                    tables::Dataset::INPUT_SHAPE.set(d.input_shape.clone()),
-                    tables::Dataset::SIZE_BYTES.set(d.size_bytes),
-                    tables::Dataset::REFRESH_TIME.set(d.refresh_time),
-                    tables::Dataset::COLUMNS.set(d.columns.clone()),
-                    tables::Dataset::NUMBER_TARGET.set(d.number_target),
-                    tables::Dataset::SKIPPED.set(d.skipped),
-                    tables::Dataset::SAMPLE.set(d.sample.clone()),
-                    tables::Dataset::FIXES.set(d.fixes.clone()),
-                ],
-            )
-            .await
-            .map_err(|e| internal("refresh dataset", e))?;
-        Ok(())
     }
 }
 

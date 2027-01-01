@@ -7,7 +7,7 @@
 #
 # and run with the database URL and a volume for the data folder:
 #
-#   docker run -p 8080:8080 -v mimir-data:/data \
+#   docker run -p 8080:8080 -v mimir-data:/data --stop-timeout 60 \
 #     -e MIMIR_DATABASE_URL=postgres://... mimir-server
 #
 # The image doesn't have pg_dump, so Settings > Database > Download a

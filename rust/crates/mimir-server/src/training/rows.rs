@@ -81,6 +81,7 @@ pub fn job_of(r: Row) -> Job {
             workers: size(r.workers),
             days_off: read(r.days_off),
             study: !r.study_of.is_empty(),
+            by_count: false,
         },
         status: status_of(r.status),
         history: read(r.history),
@@ -379,23 +380,31 @@ pub async fn hand_over(db: &AsyncPgDb, from: &str, mut next: Row) -> Result<Opti
     }
 }
 
-/// Puts a stopped or failed run back in the queue; false for any other.
-pub async fn requeue(db: &AsyncPgDb, id: &str) -> Result<bool> {
-    let over = vec![JobStatus::Failed as i32, JobStatus::Cancelled as i32];
+/// Moves a run from one of these states to another, with nothing to say, and
+/// tells whether it was in one of them: since it was read, the queue or a
+/// person may have moved it on.
+pub async fn move_on(db: &AsyncPgDb, id: &str, from: &[JobStatus], to: JobStatus) -> Result<bool> {
+    let from: Vec<i32> = from.iter().map(|&status| status as i32).collect();
     let n = Row::query()
         .filter(Row::ID.eq(id.to_owned()))
-        .filter(Row::STATUS.is_in(over))
+        .filter(Row::STATUS.is_in(from))
         .update_async(
             db,
             vec![
-                Row::STATUS.set(JobStatus::Queued as i32),
+                Row::STATUS.set(to as i32),
                 Row::ERROR.set(String::new()),
-                Row::END_TIME.set(None),
+                Row::END_TIME.set(is_over(to).then(now)),
             ],
         )
         .await
-        .map_err(failed("requeue job"))?;
+        .map_err(failed("set job status"))?;
     Ok(n > 0)
+}
+
+/// Puts a stopped or failed run back in the queue; false for any other.
+pub async fn requeue(db: &AsyncPgDb, id: &str) -> Result<bool> {
+    let over = [JobStatus::Failed, JobStatus::Cancelled];
+    move_on(db, id, &over, JobStatus::Queued).await
 }
 
 /// Puts the runs marked running back in the queue, but not `but`, which do

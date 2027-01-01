@@ -202,7 +202,7 @@ fn a_question_that_doesnt_fit_says_why() {
     }
 
     // Weights that are no model, and none at all.
-    taught::put(&row.id, b"weights");
+    taught::put(&row, b"weights");
     b.refused(ask, json!({"modelId": row.id}));
     let mut lost = tables::MlModel {
         architecture: table.row.architecture.clone(),

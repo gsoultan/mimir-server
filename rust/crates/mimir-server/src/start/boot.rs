@@ -82,7 +82,8 @@ pub fn console(mut cfg: Config) -> Result<Option<Ready>, String> {
 
 /// How long the calls under way have to finish once the server is told to
 /// stop: a chat that is being answered, a file being sent. What the server
-/// does beside the calls then has [`FINISH`](crate::background::start::FINISH).
+/// does beside the calls is told at the same time, and has
+/// [`FINISH`](crate::background::start::FINISH) after that.
 const LAST_ANSWERS: Duration = Duration::from_secs(15);
 
 impl Ready {

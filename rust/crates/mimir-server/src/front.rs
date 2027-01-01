@@ -18,7 +18,6 @@ use kinetio_http::{HeaderList, Method, Request, Response, Service, StatusCode};
 use crate::arrival::Arrivals;
 use crate::auth::Guard;
 use crate::downloads::upload::passed_over;
-use crate::keeping;
 use crate::pages::Pages;
 use crate::proxies::Proxies;
 use crate::refusal;
@@ -273,13 +272,14 @@ impl<L: Service> Service for Front<L> {
     fn is_stream(&self, req: &Request<'_>) -> bool {
         // What reads no body doesn't wait for one either: that of a gRPC
         // stream only ends once its caller has been answered.
-        let sends = !matches!(req.method(), Method::Get | Method::Head);
+        let sends = !reads(req);
         if self.too_early(req.path()).is_some() {
             return sends;
         }
         match self.route(req) {
             Route::Local => self.local.is_stream(req),
-            Route::Ui | Route::Nothing => sends,
+            Route::Ui => sends || self.ui.is_stream(),
+            Route::Nothing => sends,
             Route::Page => true,
         }
     }
@@ -290,6 +290,9 @@ impl<L: Service> Service for Front<L> {
             // Boxed, as is all that is rare and large here: a call makes room
             // for the largest of what it may do, and is moved whole.
             Route::Page if !early => Box::pin(self.page(&req, response)).await,
+            Route::Ui if reads(&req) && self.ui.is_stream() => {
+                Box::pin(self.file(&req, response)).await;
+            }
             Route::Local if !early => self.local_stream(req, body, response).await,
             _ => Box::pin(self.unread(req, body, response)).await,
         }
@@ -310,7 +313,7 @@ impl<L: Service> Front<L> {
                 // Not before all of it is here: callers aren't remembered
                 // while who may do what may be changing.
                 let _change = self.changes.begin(req.path());
-                keeping::until_sent(self.local.call_stream(req, body, response)).await;
+                self.local.call_stream(req, body, response).await;
             }
             Err(answer) => Box::pin(refusal::send(*answer, response)).await,
         }
@@ -332,6 +335,13 @@ impl<L: Service> Front<L> {
         let _change = self.changes.begin(req.path());
         if let Some(response) = self.admit(req, response).await {
             self.pages.serve(req, response).await;
+        }
+    }
+
+    /// A file of the web app that goes out as it is read.
+    async fn file(&self, req: &Request<'_>, response: ResponseWriter) {
+        if let Some(response) = self.admit(req, response).await {
+            self.ui.send(req, response).await;
         }
     }
 
@@ -358,6 +368,11 @@ impl<L: Service> Front<L> {
         response.add_headers(headers);
         Some(response)
     }
+}
+
+/// Whether `req` only asks for something, and sends nothing.
+fn reads(req: &Request<'_>) -> bool {
+    matches!(req.method(), Method::Get | Method::Head)
 }
 
 /// Whether a server without its database can't answer `path`.

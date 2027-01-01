@@ -20,7 +20,7 @@ use super::index::Index;
 use super::library::Library;
 use super::photos;
 use super::service::{caller, invalid, seen_collection, MATCHES};
-use super::store::{self, PHOTOS};
+use super::store::{self, Stored, PHOTOS};
 use super::words::Scored;
 use crate::asking::Shelved;
 use crate::auth::{failed_precondition, Principal};
@@ -42,6 +42,8 @@ const RERANKED: usize = 20;
 const LEAST_CHANCE: f64 = 0.1;
 /// The most labels photos are sorted into.
 const MAX_LABELS: usize = 64;
+/// About how many bytes looking up a document goes through.
+const LOOKED_UP: usize = 100;
 
 /// A count a request asks for, or `otherwise` when it leaves it out;
 /// `None` when it is out of bounds.
@@ -84,8 +86,32 @@ impl Library {
 
     /// The collection's passages in memory, read when they aren't.
     async fn index(&self, c: &tables::Collection) -> Result<Arc<Index>> {
-        let read = || async { store::load_index(&self.docs.db().await?, &c.id).await };
-        self.together.indexes.get(&c.id, read).await
+        let stored = Stored::new(self.docs.db().await?, &c.id);
+        self.together.indexes.get(&c.id, &stored).await
+    }
+
+    /// What was found without what is of a document deleted meanwhile, so
+    /// that nobody reads from one once whoever deleted it was told that it is
+    /// gone. A model may have taken its time in between.
+    async fn still_there<T: Send + 'static>(
+        &self,
+        c: &tables::Collection,
+        mut found: Vec<T>,
+        document: fn(&T) -> &str,
+    ) -> Result<Vec<T>> {
+        if let Some(now) = self.together.indexes.held(&c.id) {
+            let size = found.len() * LOOKED_UP;
+            let there = move || {
+                found.retain(|f| now.holds(document(f)));
+                found
+            };
+            return Ok(work(size, there).await);
+        }
+        // Others were searched since, and it had to make room for them.
+        let ids: Vec<String> = found.iter().map(|f| document(f).to_owned()).collect();
+        let there = store::read_of(&self.docs.db().await?, &ids).await?;
+        found.retain(|f| there.contains(document(f)));
+        Ok(found)
     }
 
     /// Up to `n` of a collection's passages that best answer the question,
@@ -114,10 +140,12 @@ impl Library {
             shown(&index, &index.search(&words, &vector, keep))
         })
         .await;
-        if !rerank || found.is_empty() {
-            return Ok(found);
-        }
-        self.rerank(ctx, p, c, question, found, n).await
+        let found = if rerank && !found.is_empty() {
+            self.rerank(ctx, p, c, question, found, n).await?
+        } else {
+            found
+        };
+        self.still_there(c, found, |p| &p.document_id).await
     }
 
     /// Has the collection's re-ranker score the passages found against the
@@ -200,7 +228,7 @@ impl Library {
             }
             shown(&index, &found)
         });
-        Ok(found.await)
+        self.still_there(c, found.await, |p| &p.document_id).await
     }
 
     /// Gives each photo of a photo collection the label that fits it best.
@@ -225,6 +253,7 @@ impl Library {
         let (photos, index) = aside(move || (index.unit_vectors(), index)).await;
         let chances = photos::sort(&self.asks, &model, photos, labels).await?;
         let photos = aside(move || sorted(&index, &chances)).await;
+        let photos = self.still_there(&c, photos, |p| &p.document_id).await?;
         Ok(pb::SortPhotosResponse {
             photos,
             duration_micros: duration_micros(began.elapsed()),

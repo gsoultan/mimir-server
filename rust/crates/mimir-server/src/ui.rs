@@ -9,24 +9,89 @@
 //! extension fall back to index.html so the app's own routes survive a
 //! reload, fingerprinted files are cached for good, and the Brotli or gzip
 //! copy the build stored goes out when the browser takes it.
+//!
+//! Anyone may ask for these files, signed in or not, as often as they like
+//! and without reading the answers. So no answer has a copy of its own: all
+//! share the bytes built into the server, and a file of a folder is read a
+//! piece at a time as it goes out.
 
-use std::io::Read as _;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{LazyLock, OnceLock};
 
+use kinetio_http::stream::ResponseWriter;
 use kinetio_http::{Body, Method, Request, Response, StatusCode};
 
-use crate::files;
+use crate::downloads::reply::{self, Reply};
+use crate::predict::places::Places;
+use crate::{files, refusal};
 
-/// A set of files by name, sorted.
-type Built = &'static [(&'static str, &'static [u8])];
+/// A file of the app as it was built in.
+#[derive(Debug)]
+struct File {
+    name: &'static str,
+    bytes: &'static [u8],
+    /// What is packed in it, once somebody has asked for that.
+    unpacked: OnceLock<&'static [u8]>,
+}
 
-/// The web app this server was built with.
-static BUILT: Built = include!(concat!(env!("OUT_DIR"), "/web.rs"));
+/// A set of files, sorted by name.
+type Built = &'static [File];
+
+// `FILES`, the web app this server was built with; build.rs writes it.
+include!(concat!(env!("OUT_DIR"), "/web.rs"));
 
 /// The largest file unpacked for a browser that takes no copy: far more
 /// than any the app has.
 const MAX_FILE: u64 = 64 << 20;
+
+/// Whose turn it is to unpack a file. Whoever asks for the same one meanwhile
+/// waits here, without a thread, and finds it done.
+static UNPACKING: LazyLock<Places> = LazyLock::new(|| Places::new(1));
+
+impl File {
+    /// What this gzip file has packed in it. It is unpacked the first time
+    /// and then stays in memory for as long as the server runs, for every
+    /// answer to share. What bounds that is the app itself: about 20 MB when
+    /// each of its files was asked for this way.
+    async fn unpacked(&'static self) -> io::Result<&'static [u8]> {
+        if let Some(bytes) = self.unpacked.get() {
+            return Ok(bytes);
+        }
+        let turn = UNPACKING.take().await;
+        if let Some(bytes) = self.unpacked.get() {
+            return Ok(bytes);
+        }
+        let work = files::aside(move || {
+            // Kept until it is done, also when whoever asked has left.
+            let _turn = turn;
+            let mut out = Vec::new();
+            let mut from = flate2::read::GzDecoder::new(self.bytes).take(MAX_FILE);
+            from.read_to_end(&mut out)?;
+            Ok(*self
+                .unpacked
+                .get_or_init(|| Box::leak(out.into_boxed_slice())))
+        });
+        work.await
+    }
+}
+
+fn find(built: Built, name: &str) -> Option<&'static File> {
+    let at = built.binary_search_by(|f| f.name.cmp(name)).ok()?;
+    built.get(at)
+}
+
+/// The bytes of the file `name`; those of one kept only packed, unpacked.
+async fn read(built: Built, name: &str) -> io::Result<&'static [u8]> {
+    if let Some(file) = find(built, name) {
+        return Ok(file.bytes);
+    }
+    match find(built, &format!("{name}.gz")) {
+        Some(packed) => packed.unpacked().await,
+        None => Err(io::ErrorKind::NotFound.into()),
+    }
+}
 
 /// The built web app.
 #[derive(Clone, Debug)]
@@ -44,53 +109,118 @@ enum Source {
 /// The copies the build stores, smallest first.
 const ENCODINGS: [(&str, &str); 2] = [("br", ".br"), ("gzip", ".gz")];
 
+/// The file that answers a request, and the headers it goes out with.
+struct Found {
+    file: String,
+    headers: Vec<(&'static str, &'static str)>,
+}
+
 impl Ui {
     /// The app in the folder `root`, or the one built into the server when
     /// that names none.
     pub fn new(root: impl Into<PathBuf>) -> Ui {
         let root = root.into();
         let from = if root.as_os_str().is_empty() {
-            Source::Server(BUILT)
+            Source::Server(&FILES)
         } else {
             Source::Folder(Rc::from(root))
         };
         Ui { from }
     }
 
-    /// Answers a request for the app.
+    /// Whether the app's files go out with [`Ui::send`], as those of a folder
+    /// do, and not with [`Ui::serve`].
+    pub fn is_stream(&self) -> bool {
+        matches!(self.from, Source::Folder(_))
+    }
+
+    /// Answers a request for the app built into the server.
     pub async fn serve(&self, req: &Request<'_>) -> Response {
-        if !matches!(req.method(), Method::Get | Method::Head) {
-            return text(StatusCode::METHOD_NOT_ALLOWED, "method not allowed\n");
-        }
-        let Some(mut name) = clean(req.path()) else {
-            return text(StatusCode::NOT_FOUND, "404 page not found\n");
+        let Found { file, headers } = match self.look_up(req).await {
+            Ok(found) => found,
+            Err(why) => return why,
         };
+        let bytes = match &self.from {
+            Source::Server(built) => read(built, &file).await,
+            // Those are sent.
+            Source::Folder(_) => Err(io::ErrorKind::Unsupported.into()),
+        };
+        match bytes {
+            Ok(bytes) => headers
+                .into_iter()
+                .fold(Response::new(StatusCode::OK), |answer, (name, value)| {
+                    answer.header(name, value)
+                })
+                .body(Body::Static(bytes)),
+            Err(e) => unreadable(file, &e),
+        }
+    }
+
+    /// Answers a request for the app in a folder. A file takes no more
+    /// memory than a piece of it, however large it is and however slowly the
+    /// caller reads.
+    pub async fn send(&self, req: &Request<'_>, to: ResponseWriter) {
+        match self.open(req).await {
+            Ok(reply) => reply.send(req, to, "web app").await,
+            Err(why) => refusal::send(why, to).await,
+        }
+    }
+
+    async fn open(&self, req: &Request<'_>) -> Result<Reply, Response> {
+        let Source::Folder(root) = &self.from else {
+            return Err(self.serve(req).await);
+        };
+        let Found { file, headers } = self.look_up(req).await?;
+        let opened = async {
+            let file = kinetio::fs::File::open(root.join(&file)).await?;
+            let len = file.metadata().await?.len();
+            Ok(reply::Body::File { file, from: 0, len })
+        };
+        let body = opened.await.map_err(|e| unreadable(file, &e))?;
+        let headers = headers.into_iter().map(|(name, v)| (name, v.to_owned()));
+        Ok(Reply {
+            status: StatusCode::OK,
+            headers: headers.collect(),
+            body,
+        })
+    }
+
+    /// The file `req` asks for, or why there is none to send.
+    async fn look_up(&self, req: &Request<'_>) -> Result<Found, Response> {
+        let missing = || text(StatusCode::NOT_FOUND, "404 page not found\n");
+        if !matches!(req.method(), Method::Get | Method::Head) {
+            let why = "method not allowed\n";
+            return Err(text(StatusCode::METHOD_NOT_ALLOWED, why));
+        }
+        let mut name = clean(req.path()).ok_or_else(missing)?;
         if name.is_empty() {
             name = "index.html".to_owned();
         }
         if !self.has(&name).await {
             if extension(&name).is_some() {
-                return text(StatusCode::NOT_FOUND, "404 page not found\n");
+                return Err(missing());
             }
             name = "index.html".to_owned();
         }
         if !self.is_file("index.html").await {
-            return text(
+            return Err(text(
                 StatusCode::NOT_FOUND,
                 "The web UI isn't built. Run `make web`, or use the API directly.\n",
-            );
+            ));
         }
         let immutable = name.starts_with("assets/")
             || (name.starts_with("wasm/") && name != "wasm/runtime.json");
-        let mut response = Response::new(StatusCode::OK).header(
-            "cache-control",
-            if immutable {
-                "public, max-age=31536000, immutable"
-            } else {
-                "no-cache"
-            },
-        );
-        response = response.header("content-type", content_type(&name));
+        let mut headers = vec![
+            (
+                "cache-control",
+                if immutable {
+                    "public, max-age=31536000, immutable"
+                } else {
+                    "no-cache"
+                },
+            ),
+            ("content-type", content_type(&name)),
+        ];
         let mut file = name.clone();
         if name != "index.html" {
             let accepted = req.header("accept-encoding").unwrap_or("");
@@ -102,7 +232,7 @@ impl Ui {
                 }
                 stored = true;
                 if accepts(accepted, token) {
-                    response = response.header("content-encoding", token);
+                    headers.push(("content-encoding", token));
                     file = copy;
                     break;
                 }
@@ -110,22 +240,10 @@ impl Ui {
             // With a stored copy, the answer depends on Accept-Encoding even
             // when the plain file goes out.
             if stored {
-                response = response.header("vary", "Accept-Encoding");
+                headers.push(("vary", "Accept-Encoding"));
             }
         }
-        match self.read(&file).await {
-            Ok(bytes) => response.body(bytes),
-            Err(err) => {
-                crate::log::error(
-                    "web app: read a file",
-                    &[("file", file.into()), ("error", err.to_string().into())],
-                );
-                text(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "500 Internal Server Error\n",
-                )
-            }
-        }
+        Ok(Found { file, headers })
     }
 
     /// Whether the app has the file `name`, even if only packed.
@@ -146,31 +264,18 @@ impl Ui {
                 .is_ok_and(|m| m.is_file()),
         }
     }
-
-    /// A file's bytes; those of one kept only packed, unpacked.
-    async fn read(&self, name: &str) -> std::io::Result<Body> {
-        let built = match &self.from {
-            Source::Folder(root) => return Ok(kinetio::fs::read(root.join(name)).await?.into()),
-            Source::Server(built) => built,
-        };
-        if let Some(bytes) = find(built, name) {
-            return Ok(Body::Static(bytes));
-        }
-        let Some(packed) = find(built, &format!("{name}.gz")) else {
-            return Err(std::io::ErrorKind::NotFound.into());
-        };
-        let unpacked = files::aside(move || {
-            let mut out = Vec::new();
-            let mut from = flate2::read::GzDecoder::new(packed).take(MAX_FILE);
-            from.read_to_end(&mut out).map(|_| out)
-        });
-        Ok(unpacked.await?.into())
-    }
 }
 
-fn find(built: Built, name: &str) -> Option<&'static [u8]> {
-    let at = built.binary_search_by(|(n, _)| (*n).cmp(name)).ok()?;
-    built.get(at).map(|(_, bytes)| *bytes)
+/// The answer when a file that is there can't be read.
+fn unreadable(file: String, why: &io::Error) -> Response {
+    crate::log::error(
+        "web app: read a file",
+        &[("file", file.into()), ("error", why.to_string().into())],
+    );
+    text(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "500 Internal Server Error\n",
+    )
 }
 
 fn text(status: StatusCode, body: &'static str) -> Response {
@@ -268,8 +373,12 @@ fn accepts(header: &str, token: &str) -> bool {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
+    use kinetio::future::join;
+    use kinetio_http::{Headers, Version};
+    use kinetio_http_service::stream::exchange;
+
     use super::*;
 
     #[test]
@@ -286,34 +395,110 @@ mod tests {
         assert_eq!(clean("/cut%2"), None);
     }
 
-    #[test]
-    fn files_kept_packed_go_out_packed_or_not() {
+    /// `text` as a file built in packed.
+    fn packed(text: &[u8]) -> &'static [u8] {
         use std::io::Write as _;
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-        gz.write_all(b"let a = 1;").unwrap();
-        let gz: &'static [u8] = gz.finish().unwrap().leak();
-        let files: Vec<(&'static str, &'static [u8])> =
-            vec![("assets/a.js.gz", gz), ("index.html", b"<p>")];
-        let ui = Ui {
-            from: Source::Server(files.leak()),
+        gz.write_all(text).unwrap();
+        gz.finish().unwrap().leak()
+    }
+
+    /// An app with one script that is kept only packed.
+    fn app(gz: &'static [u8]) -> (Ui, Built) {
+        let file = |name, bytes| File {
+            name,
+            bytes,
+            unpacked: OnceLock::new(),
         };
+        let files = vec![file("assets/a.js.gz", gz), file("index.html", b"<p>")];
+        let files: Built = files.leak();
+        let from = Source::Server(files);
+        (Ui { from }, files)
+    }
+
+    fn get(path: &str) -> Request<'_> {
+        Request::new(Method::Get, path, Version::Http2, Headers::empty(), b"")
+    }
+
+    #[test]
+    fn files_kept_packed_go_out_packed_or_not() {
+        let gz = packed(b"let a = 1;");
+        let (ui, files) = app(gz);
         kinetio::Runtime::new().unwrap().block_on(async move {
             for (name, want) in [
                 ("assets/a.js.gz", gz),
                 ("assets/a.js", &b"let a = 1;"[..]),
                 ("index.html", b"<p>"),
             ] {
-                let got = ui.read(name).await.unwrap();
-                assert_eq!(got.as_bytes(), want, "{name}");
+                assert_eq!(read(files, name).await.unwrap(), want, "{name}");
             }
-            assert!(ui.read("assets/b.js").await.is_err());
+            assert!(read(files, "assets/b.js").await.is_err());
             assert!(ui.has("assets/a.js").await && !ui.is_file("assets/a.js").await);
         });
     }
 
+    /// Anyone may ask for a large file a hundred times and read none of the
+    /// answers: that takes no more memory, and no more work, than once.
+    #[test]
+    fn a_file_is_unpacked_once_for_everyone() {
+        let text = vec![b'a'; 1 << 20];
+        let (ui, _) = app(packed(&text));
+        kinetio::Runtime::new().unwrap().block_on(async {
+            let request = get("/assets/a.js");
+            let ask = || ui.serve(&request);
+            let ((one, two), three) = join(join(ask(), ask()), ask()).await;
+            let mut places = Vec::new();
+            for answer in [one, two, three, ask().await] {
+                let Body::Static(bytes) = answer.body_ref() else {
+                    panic!("an answer with a copy of its own");
+                };
+                assert!(*bytes == text);
+                places.push(bytes.as_ptr());
+            }
+            places.dedup();
+            assert_eq!(places.len(), 1, "unpacked more than once");
+        });
+    }
+
+    /// The same for the app in a folder: an answer nobody reads has a piece
+    /// of the file in memory, not all of it.
+    #[test]
+    fn a_file_of_a_folder_goes_out_as_it_is_read() {
+        const LARGE: usize = 3 << 20;
+        let dir = std::env::temp_dir().join(format!("mimir-ui-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("wasm")).unwrap();
+        std::fs::write(dir.join("index.html"), "<p>").unwrap();
+        std::fs::write(dir.join("wasm/a.wasm"), vec![7; LARGE]).unwrap();
+        let ui = Ui::new(&dir);
+        assert!(ui.is_stream() && !Ui::new("").is_stream());
+        kinetio::Runtime::new().unwrap().block_on(async {
+            let (_body, writer, transport) = exchange();
+            let request = get("/wasm/a.wasm");
+            let reading = async {
+                let (mut all, mut most) = (0, 0);
+                while all < LARGE && !transport.is_aborted() {
+                    transport.outbound(|b| {
+                        most = most.max(b.len());
+                        all += b.len();
+                        b.clear();
+                    });
+                    kinetio::yield_now().await;
+                }
+                (all, most)
+            };
+            let both = join(ui.send(&request, writer), reading);
+            let long = std::time::Duration::from_secs(20);
+            let ((), (all, most)) = kinetio::time::timeout(long, both).await.unwrap();
+            assert_eq!(transport.announced_length(), Some(LARGE as u64));
+            assert_eq!(all, LARGE);
+            assert!(most <= 256 << 10, "{most} bytes at once");
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn the_files_built_in_are_sorted() {
-        assert!(BUILT.is_sorted_by_key(|(name, _)| *name));
+        assert!(FILES.is_sorted_by_key(|f| f.name));
     }
 
     #[test]

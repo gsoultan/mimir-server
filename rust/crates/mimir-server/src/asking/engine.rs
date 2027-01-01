@@ -22,6 +22,7 @@ use mimir_runtime::{Answer, Cache, Cancel, Reply};
 use super::model::Ready;
 use super::pullers::Pullers;
 use crate::files;
+use crate::workers::warm::weights;
 
 /// How many bytes of models stay loaded.
 pub const DEFAULT_CACHE_BYTES: u64 = 4 << 30;
@@ -254,7 +255,7 @@ impl Engine {
             labels: &m.spec.labels,
             input,
         };
-        let weights = async || files::read(&m.file).await.map_err(|e| e.to_string());
+        let weights = async || weights(m.file.clone()).await;
         match pool.predict(&q, until, weights).await {
             Ok(a) => Ok(a.map(|a| Answer {
                 output: a.output,

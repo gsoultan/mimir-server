@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use kinetio::future::{select, Either};
 use std::pin::pin;
 
+use super::claims::Claims;
 use super::config::Config;
 use super::launcher::{Launcher, State, Status};
 use super::{Console, Options, Rents};
@@ -32,6 +33,8 @@ struct Inner {
     options: Arc<Options>,
     /// Bounded by the most machines a config may ask for.
     set: Mutex<Set>,
+    /// Which launcher looks after which machine.
+    claims: Arc<Claims>,
     wake: Bell,
 }
 
@@ -58,6 +61,7 @@ impl Fleet {
                 config: Config::default().with_defaults(),
                 launchers: Vec::new(),
             }),
+            claims: Arc::default(),
             wake: Bell::default(),
         }))
     }
@@ -75,14 +79,17 @@ impl Fleet {
             let mut set = lock(&self.0.set);
             while set.launchers.len() < wanted {
                 let slot = set.launchers.len();
-                let launcher = Launcher::new(self.0.options.clone(), slot);
+                let (options, claims) = (self.0.options.clone(), self.0.claims.clone());
+                let launcher = Launcher::new(options, slot, claims);
                 set.launchers.push(Arc::new(launcher));
             }
             set.config = config.clone();
             set.launchers.clone()
         };
-        for (i, launcher) in launchers.iter().enumerate() {
-            launcher.configure(config.slot(i));
+        let slots: Vec<Config> = (0..launchers.len()).map(|i| config.slot(i)).collect();
+        self.0.claims.configure(slots.clone());
+        for (launcher, config) in launchers.iter().zip(slots) {
+            launcher.configure(config);
         }
         self.0.wake.ring();
     }

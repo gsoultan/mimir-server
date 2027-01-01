@@ -6,9 +6,13 @@
 
 //! What reading one file may cost. A small file can ask for hours of work,
 //! so all that looks at bytes or makes some counts them here, and ends when
-//! there was too much of it or whoever asked has waited long enough.
+//! there was too much of it or whoever asked has waited long enough. It ends
+//! too when what was read takes more memory than it may ([`Held`]).
 
 use std::cell::Cell;
+use std::rc::Rc;
+
+use crate::held::Held;
 
 /// How much is done between two looks at whether to stop: a fraction of a
 /// millisecond, beside which looking at a clock takes no time.
@@ -22,6 +26,8 @@ pub struct Work<'a> {
     until: Cell<usize>,
     stop: &'a dyn Fn() -> bool,
     stopped: Cell<bool>,
+    /// What was read of the file and is still there.
+    held: Rc<Held>,
 }
 
 impl<'a> Work<'a> {
@@ -32,7 +38,13 @@ impl<'a> Work<'a> {
             until: Cell::new(0),
             stop,
             stopped: Cell::new(false),
+            held: Rc::default(),
         }
+    }
+
+    /// What was read of the file and is still there.
+    pub fn held(&self) -> &Rc<Held> {
+        &self.held
     }
 
     /// Counts n bytes that were looked at or made; false when there were too
@@ -43,7 +55,7 @@ impl<'a> Work<'a> {
     }
 
     /// Counts what takes about as long as looking at n bytes and is bounded
-    /// some other way; false when it was given up.
+    /// some other way; false when it was given up or takes too much memory.
     pub fn pass(&self, n: usize) -> bool {
         match self.until.get().checked_sub(n) {
             Some(until) => self.until.set(until),
@@ -53,16 +65,21 @@ impl<'a> Work<'a> {
                 self.stopped.set((self.stop)());
             }
         }
-        !self.stopped()
+        !self.over()
     }
 
-    /// How many bytes of work are left; none once it was given up.
+    /// How many bytes of work are left; none once it was given up or takes
+    /// too much memory.
     pub fn left(&self) -> usize {
-        if self.stopped() {
+        if self.over() {
             0
         } else {
             self.left.get()
         }
+    }
+
+    fn over(&self) -> bool {
+        self.stopped() || self.held.is_full()
     }
 
     /// Whether it was given up because `stop` said so.
@@ -98,5 +115,14 @@ mod tests {
         // What was given up stays so, without asking again.
         assert!(!work.pass(LOOK) && !work.spend(1) && work.stopped());
         assert_eq!((asked.get(), work.left()), (3, 0));
+    }
+
+    #[test]
+    fn work_ends_when_it_takes_too_much_memory() {
+        let work = Work::new(100, &|| false);
+        assert!(work.pass(1) && work.left() == 100);
+        work.held().give_up();
+        assert!(!work.pass(1) && !work.spend(1) && work.left() == 0);
+        assert!(!work.stopped());
     }
 }

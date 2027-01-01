@@ -15,6 +15,7 @@ use mimir_api::mimir::v1 as pb;
 use super::cond::{parse_date, parse_number, truth};
 use super::plan::{self, Source, Stop, Want};
 use super::service::Solutions;
+use super::shared::Call;
 use crate::auth::internal;
 use crate::datasets::store as datasets;
 use crate::files;
@@ -136,9 +137,12 @@ impl Solutions {
         let given = self
             .request_rows(p, req.rows.unwrap_or_default(), &req.solution_id)
             .await?;
-        let (header, mut rows) = Held::open(given.rows).ok_or_else(|| invalid(NO_HEADER))?;
+        let size = given.rows.len();
+        let opened = files::work(size, move || Held::open(given.rows)).await;
+        let (header, mut rows) = opened.ok_or_else(|| invalid(NO_HEADER))?;
         let count = rows.count().await;
         let sample = rows.page(COLUMN_SAMPLE).await;
+        files::let_go(rows);
         let first = |n: usize| {
             let row = |r: &Vec<String>| pb::Row { values: r.clone() };
             sample.iter().take(n).map(row).collect()
@@ -169,6 +173,7 @@ impl Solutions {
             }
         }
         let mut src = Source::new(p.team());
+        src.call = Call::columns();
         for id in &req.solution_ids {
             let Some(sol) = self.sub(&db, &mut src, id).await? else {
                 continue;

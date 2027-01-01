@@ -8,8 +8,14 @@
 //! A file goes first and its row second, so that a row never points at a file
 //! that isn't there. A stop between the two, or a row that may have been stored
 //! with the answer lost on its way here, leaves a file nobody names, which harms
-//! nothing.
+//! nothing. A caller who leaves part way doesn't stop such a change
+//! ([`to_its_end`]).
+//!
+//! Each version has a file of its own, and a model answers with the one its row
+//! names ([`live_weights`]). The file under the model's own name is a second
+//! name of the same bytes, for older servers on the same folder.
 
+use std::io;
 use std::path::PathBuf;
 
 use kakarot::Error;
@@ -19,13 +25,14 @@ use stormbreaker::aio::{AsyncCrud, AsyncDatabase, AsyncTransaction};
 use stormbreaker::driver::postgres::{AsyncPgDb, AsyncPgTx};
 use stormbreaker::prelude::*;
 
+use super::service::version_not_found;
 use super::store::{
     db_err, lock_model, model, now, version_path, weights_path, VERSION_TRAINED, VERSION_UPLOADED,
 };
 use super::weights::{self, link_or_copy, Weights};
 use crate::accounts::store::new_id;
 use crate::auth::internal;
-use crate::files::aside;
+use crate::files::{aside, to_its_end};
 use crate::webhooks::store::DEFAULT_TEAM;
 use crate::{documents, scorings};
 
@@ -123,6 +130,23 @@ impl NewModel {
     }
 }
 
+/// The file with the weights that model `m` answers with: that of the version
+/// its row names. So the row alone decides, also after a change of version that
+/// was broken off, and in a backup whose files are newer than its database. A
+/// model from before versions were kept has only the file under its own name, and
+/// so may one whose folder was put back by hand.
+pub async fn live_weights(data: &str, m: &tables::MlModel) -> PathBuf {
+    if !m.version_id.is_empty() {
+        let version = version_path(data, &m.version_id);
+        let found = kinetio::fs::metadata(&version).await;
+        // Whatever else is wrong with it is told when it is read.
+        if !found.is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+            return version;
+        }
+    }
+    weights_path(data, &m.id)
+}
+
 /// The first version of a new model.
 fn first_version(m: &tables::MlModel) -> tables::ModelVersion {
     tables::ModelVersion {
@@ -155,7 +179,11 @@ pub async fn create(
     new: NewModel,
     weights: Weights,
 ) -> Result<tables::MlModel, Error> {
-    create_as(new_ids(), db, data, new, weights).await
+    let (db, data) = (db.clone(), data.to_owned());
+    to_its_end(0, async move {
+        create_as(new_ids(), &db, &data, new, weights).await
+    })
+    .await
 }
 
 /// New ids for a model and its first version.
@@ -163,7 +191,9 @@ pub fn new_ids() -> (String, String) {
     (new_id(), new_id())
 }
 
-/// [`create`] with these ids, so that who tries again writes the same files.
+/// [`create`] with these ids, so that who tries again writes the same files. It
+/// ends with its caller: a try left behind would come in the way of the next
+/// one.
 pub async fn create_as(
     ids: (String, String),
     db: &AsyncPgDb,
@@ -216,31 +246,52 @@ pub async fn use_version(
     data: &str,
     v: &tables::ModelVersion,
 ) -> Result<Option<tables::MlModel>, Error> {
-    let tx = db.begin().await.map_err(db_err("begin"))?;
-    let done = async {
-        if lock_model(&tx, &v.model_id).await?.is_none() {
-            return Ok(false);
+    let (db, data, v) = (db.clone(), data.to_owned(), v.clone());
+    to_its_end(0, async move {
+        let tx = db.begin().await.map_err(db_err("begin"))?;
+        match switch(&tx, &data, &v).await {
+            Ok(true) => tx.commit().await.map_err(db_err("commit"))?,
+            Ok(false) => {
+                let _ = tx.rollback().await;
+                return Ok(None);
+            }
+            Err(e) => {
+                let _ = tx.rollback().await;
+                return Err(e);
+            }
         }
-        put_live(&tx, data, v).await?;
-        Ok::<bool, Error>(true)
-    }
-    .await;
-    match done {
-        Ok(true) => tx.commit().await.map_err(db_err("commit"))?,
-        Ok(false) => {
-            let _ = tx.rollback().await;
-            return Ok(None);
-        }
-        Err(e) => {
-            let _ = tx.rollback().await;
-            return Err(e);
-        }
-    }
-    model(db, &v.model_id).await
+        model(&db, &v.model_id).await
+    })
+    .await
 }
 
-/// Makes `v`'s weights the model's, file first, and its row say so, in the
-/// transaction that has the model's row locked.
+/// Puts `v` live with its model's row locked; false when the model is gone. A
+/// version deleted since it was looked up isn't put live: its file goes with
+/// it.
+async fn switch<E>(tx: &E, data: &str, v: &tables::ModelVersion) -> Result<bool, Error>
+where
+    E: stormbreaker::aio::AsyncExecutor
+        + stormbreaker::shard::Reaches<stormbreaker::shard::Unsharded>
+        + ?Sized,
+{
+    if lock_model(tx, &v.model_id).await?.is_none() {
+        return Ok(false);
+    }
+    let there = tables::ModelVersion::query()
+        .filter(tables::ModelVersion::ID.eq(v.id.clone()))
+        .exists_async(tx)
+        .await
+        .map_err(db_err("get version"))?;
+    if !there {
+        return Err(version_not_found(&v.id));
+    }
+    put_live(tx, data, v).await?;
+    Ok(true)
+}
+
+/// Makes the model answer with `v`, in the transaction that has the model's row
+/// locked. The file under the model's own name goes first; when the row then
+/// doesn't change, nothing reads it.
 pub async fn put_live<E>(tx: &E, data: &str, v: &tables::ModelVersion) -> Result<(), Error>
 where
     E: stormbreaker::aio::AsyncExecutor
@@ -341,20 +392,24 @@ async fn files_of(db: &AsyncPgDb, data: &str, id: &str) -> Result<Files, Error> 
 /// when it is gone already.
 pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool, Error> {
     let of = files_of(db, data, id).await?;
-    let n = tables::MlModel::query()
-        .filter(tables::MlModel::ID.eq(id.to_owned()))
-        .delete_async(db)
-        .await
-        .map_err(db_err("delete model"))?;
-    if n == 0 {
-        return Ok(false);
-    }
-    aside(move || {
-        weights::remove(&of.files);
-        for folder in of.folders {
-            let _ = std::fs::remove_dir_all(folder);
+    let (db, id) = (db.clone(), id.to_owned());
+    to_its_end(0, async move {
+        let n = tables::MlModel::query()
+            .filter(tables::MlModel::ID.eq(id))
+            .delete_async(&db)
+            .await
+            .map_err(db_err("delete model"))?;
+        if n == 0 {
+            return Ok(false);
         }
+        aside(move || {
+            weights::remove(&of.files);
+            for folder in of.folders {
+                let _ = std::fs::remove_dir_all(folder);
+            }
+        })
+        .await;
+        Ok(true)
     })
-    .await;
-    Ok(true)
+    .await
 }

@@ -126,6 +126,44 @@ fn colours_are_read() {
     }
 }
 
+/// The lists in a ZIP are read however a spreadsheet saves them: with a byte
+/// order mark in front, and with semicolons where the comma is for decimals.
+#[test]
+fn lists_a_spreadsheet_saved_are_read() {
+    let boxes = "photo,what,left,top,right,bottom\ncat.jpg,cat,1,2,30,40\n";
+    let colours = "colour,what\n#ff0000,cat\n#00ff00,dog\n";
+    let saved = |list: &str| {
+        let semicolons = list.replace(',', ";");
+        [
+            format!("\u{feff}{list}"),
+            semicolons.clone(),
+            format!("\u{feff}{semicolons}"),
+            format!("\u{feff}sep=;\n{semicolons}"),
+        ]
+    };
+    let boxes_of = |list: &str| {
+        let mut files = Upload::new(vec![("cat.jpg".to_owned(), Vec::new())]);
+        files.0.insert("boxes.csv".to_owned(), list.into());
+        let t = boxes::read_boxes(&files).map_err(|e| format!("{list:?}: {e}"));
+        let t = t.unwrap();
+        (t.photos, t.labels, t.boxes)
+    };
+    let want = boxes_of(boxes);
+    assert_eq!((want.0.len(), want.2[0].len()), (1, 1));
+    for list in saved(boxes) {
+        assert_eq!(boxes_of(&list), want, "{list:?}");
+    }
+    let colours_of = |list: &str| {
+        let read = masks::read_colours("labels.csv", list.as_bytes());
+        read.map_err(|e| format!("{list:?}: {e}")).unwrap()
+    };
+    let want = colours_of(colours);
+    assert_eq!(want.0, ["cat", "dog"]);
+    for list in saved(colours) {
+        assert_eq!(colours_of(&list), want, "{list:?}");
+    }
+}
+
 /// A list of colours is no longer read once there are too many of them: the
 /// broken line after them isn't reached.
 #[test]

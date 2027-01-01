@@ -28,7 +28,6 @@ use mimir_store as tables;
 use serde_json::{json, Value};
 
 use super::service::{invalid, precondition, Models};
-use super::store::weights_path;
 use crate::asking::{self, Ready};
 use crate::auth::{internal, Principal};
 use crate::downloads::reply::{Body, Reply};
@@ -331,10 +330,11 @@ fn example(c: &Column) -> String {
         "number" => {
             let v = format_g(c.fill, 4).to_lowercase();
             // A column written 1.234,5 reads 1.250 as over a thousand.
-            let mark = number_mark(&v, false).filter(|_| c.reads == "comma");
-            Some(match mark {
-                Some((_, Mark::EitherDot)) => v + "0",
-                _ => v,
+            let either = number_mark(&v, false).is_some_and(|(_, m)| m == Mark::EitherDot);
+            Some(if either && c.reads == "comma" {
+                v + "0"
+            } else {
+                v
             })
         }
         _ => None,
@@ -376,14 +376,15 @@ pub async fn download(
     let Some(kind) = kind else {
         return Err(precondition("This model can't run on its own."));
     };
-    let weights = weights_path(&models.data, &m.id);
+    let ready = Ready::live(&models.data, &m, &kind).await;
+    let weights = ready.file.clone();
     let (weights, program) = aside(move || open(&weights, &target))
         .await
         .map_err(|e| internal("pack a model to run on its own", e))?;
     let pack = Pack {
         name: &m.name,
         description: &m.description,
-        model: told(&m, Ready::live(&models.data, &m, &kind)),
+        model: told(&m, ready),
         target,
         program: program.is_some(),
         version: crate::VERSION,

@@ -14,7 +14,7 @@ use mimir_store as tables;
 use stormbreaker::aio::{AsyncCrud, AsyncDatabase, AsyncTransaction};
 use stormbreaker::driver::postgres::{AsyncPgDb, AsyncPgTx};
 use stormbreaker::prelude::*;
-use stormbreaker::OnConflict;
+use stormbreaker::{OnConflict, Select};
 
 use super::answers::{kept_label, right, Answer};
 use crate::auth::internal;
@@ -376,16 +376,21 @@ pub async fn review_queue(
     Ok((rows, n))
 }
 
-/// Up to `limit` of a model's answers that have feedback, newest first,
-/// leaving out those kept without their question: rows it can learn from.
-pub async fn checked(db: &AsyncPgDb, model: &str, limit: usize) -> Result<Vec<A>, Error> {
-    let rows = A::query()
+/// The newest `limit` of a model's answers that have feedback, newest first.
+fn with_feedback(model: &str, limit: usize) -> Select<A> {
+    A::query()
         .filter(A::MODEL_ID.eq(model.to_owned()))
         .filter(A::SHADOW_OF.eq(String::new()))
         .filter(A::FEEDBACK_TIME.is_not_null())
         .order_by(A::CREATE_TIME.desc())
         .order_by(A::ID.desc())
         .limit(limit as u64)
+}
+
+/// Up to `limit` of a model's answers that have feedback, newest first,
+/// leaving out those kept without their question: rows it can learn from.
+pub async fn checked(db: &AsyncPgDb, model: &str, limit: usize) -> Result<Vec<A>, Error> {
+    let rows = with_feedback(model, limit)
         .all_async(db)
         .await
         .map_err(failed("checked answers"))?;
@@ -393,6 +398,31 @@ pub async fn checked(db: &AsyncPgDb, model: &str, limit: usize) -> Result<Vec<A>
         .into_iter()
         .filter(|a| fields(&a.fields).is_some())
         .collect())
+}
+
+/// How many answers one statement looks at by their ids. Each number of them
+/// is a statement of its own, whose text the process keeps.
+const IDS_AT_ONCE: usize = 100;
+
+/// How many answers [`checked`] gives, reading no more of them than their
+/// ids. The database goes through a month of the model's answers to find
+/// those with feedback, so it is asked for that once, and then counts among
+/// those. One kept without its question has no fields.
+pub async fn count_checked(db: &AsyncPgDb, model: &str, limit: usize) -> Result<i64, Error> {
+    let ids = with_feedback(model, limit)
+        .pluck_async(db, A::ID)
+        .await
+        .map_err(failed("checked answers"))?;
+    let mut counted = 0;
+    for some in ids.chunks(IDS_AT_ONCE) {
+        counted += A::query()
+            .filter(A::ID.is_in(some.iter().cloned()))
+            .filter(A::FIELDS.ne(serde_json::json!({})))
+            .count_async(db)
+            .await
+            .map_err(failed("count checked answers"))?;
+    }
+    Ok(counted)
 }
 
 /// A kept question's cells by column, or none when it was kept without.

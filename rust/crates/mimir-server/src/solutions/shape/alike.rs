@@ -21,6 +21,7 @@ use super::place::{Circle, Place, Places};
 use super::similar::{Item, Similar, MAX_KM};
 use super::MAX_ROWS;
 use crate::solutions::cond::{norm_word, parse_number};
+use crate::solutions::table::Row;
 
 /// What is known of one id: where it is, and what it shares.
 #[derive(Clone, Copy, Default)]
@@ -157,7 +158,7 @@ impl<'s> Alike<'s> {
             reordered: HashSet::new(),
         };
         let mut held: HashMap<(usize, usize), usize> = HashMap::new();
-        for row in &s.list.rows {
+        for row in s.list.rows() {
             ticks.tick(1)?;
             a.line(row, &mut held)?;
         }
@@ -185,7 +186,7 @@ impl<'s> Alike<'s> {
     /// what it has.
     fn line(
         &mut self,
-        row: &[String],
+        row: Row<'_>,
         held: &mut HashMap<(usize, usize), usize>,
     ) -> Result<(), String> {
         let s = self.s;

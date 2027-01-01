@@ -301,7 +301,7 @@ function RowsUsed({ r }: { r: Report }) {
   const lines: [string, string][] = [];
   if (r.querySeen > 0n) lines.push([n(r.querySeen - r.queryKept), t("left out of what the query gave, as it gave more than a model learns from at once")]);
   if (r.skipped > 0n) lines.push([n(r.skipped), t("had no answer, so there was nothing to learn")]);
-  if (r.benchmark > 0n) lines.push([n(r.benchmark), t("are what a benchmark of these examples tests on, which no model learns from")]);
+  if (r.benchmark > 0n) lines.push([n(r.benchmark), t("are what a benchmark tests on, so it didn't learn from them")]);
   if (r.left > 0n) lines.push([n(r.left), t("were left out so it fit this server's memory, each answer keeping its share")]);
   const aside = r.examples + r.copies;
   if (!r.onTraining && aside > 0n && !r.learnedAll) lines.push([n(aside), t("were kept aside to score it")]);

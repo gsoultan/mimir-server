@@ -302,6 +302,30 @@ fn other_files_are_no_language_models() {
     }
 }
 
+/// A file says how many answers it writes at once, for each of which some
+/// memory is taken when it is opened, so there is a most.
+#[test]
+fn a_file_with_countless_slots_is_refused() {
+    let b = common::test_file("tiny-llama.gguf");
+    let mut source = mim::import::parse_gguf(&b).unwrap();
+    let options = mim::import::LlamaOptions {
+        slots: 1024,
+        ..Default::default()
+    };
+    mim::import::build_llama(&mut source, &options).unwrap();
+    // Its cache splits into any power of two up to 1024 times 64.
+    let mut open = |slots| {
+        source.metadata.insert("mim.slots", mim::Value::Int(slots));
+        LanguageModel::open(map(&source.to_vec(true).unwrap()))
+    };
+    let most = open(1024).unwrap();
+    assert_eq!((most.slots(), most.context()), (1024, 64));
+    for more in [2048, 65_536] {
+        let e = open(more).err().unwrap();
+        assert!(matches!(e, Error::BadWeights(_)), "{more}: {e:?}");
+    }
+}
+
 #[test]
 fn prompts_that_do_not_fit_are_refused() {
     let lm = open(&converted("tiny-llama.gguf"));

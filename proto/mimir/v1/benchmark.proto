@@ -9,8 +9,9 @@ option go_package = "github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1";
 
 // BenchmarkService keeps fixed tests that models are scored on the same
 // way, so they can be ranked fairly. A benchmark's rows are frozen from a
-// table dataset; training on that dataset leaves them out, so no model
-// learns the answers to its own test.
+// table dataset; from then on, training on that dataset or on a copy of it
+// leaves them out. A model taught before that learned from some of them, so
+// its score is marked and has no rank until the model is taught again.
 service BenchmarkService {
   rpc ListBenchmarks(ListBenchmarksRequest) returns (ListBenchmarksResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -45,7 +46,8 @@ message Benchmark {
   // number model's average miss.
   string metric = 11;
   bool lower_is_better = 12;
-  // scored counts the models with a score; leader is the best of them.
+  // scored counts the models with a score; leader is the best of those that
+  // didn't learn from the rows, and empty while there is none.
   int32 scored = 13;
   string leader_name = 14;
   double leader_headline = 15;
@@ -60,10 +62,15 @@ message BenchmarkScore {
   RunReport report = 6;
   double headline = 7;
   google.protobuf.Timestamp scored_time = 8;
-  // rank is 1 for the best finished score, 0 until one is finished.
+  // rank is 1 for the best finished score. It is 0 until one is finished,
+  // and for a model that learned from some of the rows.
   int32 rank = 9;
   // stale says the model has learned since it was scored.
   bool stale = 10;
+  // learned says the weights that were scored learned from some of the
+  // benchmark's rows, as they are from before it was made. Teaching the
+  // model again makes its score fair.
+  bool learned = 11;
 }
 
 // Candidate is a model that can be scored on a benchmark: it answers the
@@ -72,6 +79,9 @@ message Candidate {
   string model_id = 1;
   string model_name = 2;
   string architecture = 3;
+  // learned says the model learned from some of the benchmark's rows: it can
+  // be scored, but not ranked.
+  bool learned = 4;
 }
 
 message ListBenchmarksRequest {
@@ -89,7 +99,8 @@ message GetBenchmarkRequest {
 
 message GetBenchmarkResponse {
   Benchmark benchmark = 1;
-  // scores is the leaderboard, best first, then the unfinished.
+  // scores is the leaderboard: best first, then the models that learned
+  // from some of the rows, then the unfinished.
   repeated BenchmarkScore scores = 2;
   // candidates are the models not scored yet that can be.
   repeated Candidate candidates = 3;

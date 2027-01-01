@@ -117,9 +117,9 @@ pub fn taught(db: &PgDb, team: &str, name: &str) -> Option<Taught> {
             _ => json!([]),
         },
         accuracy: 0.0,
-        ..model(team, name, "", "")
+        ..model(team, name, "", &id())
     };
-    put(&row.id, &weights);
+    put(&row, &weights);
     row.insert(db).unwrap();
     let asked = about["asked"].as_array().cloned().unwrap_or_default();
     let kind = mimir_arch::lookup(arch).unwrap();
@@ -154,11 +154,25 @@ pub fn sum(b: &[u8]) -> String {
     sum.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Writes a model's live weights.
-pub fn put(id: &str, weights: &[u8]) {
-    let dir = test_data().join("models");
-    std::fs::create_dir_all(dir.join("versions")).unwrap();
-    std::fs::write(dir.join(format!("{id}.mim")), weights).unwrap();
+/// Where the weights are that a model answers with: the file of the version its
+/// row names, else the one under its own name.
+fn live(m: &tables::MlModel) -> PathBuf {
+    let models = test_data().join("models");
+    match m.version_id.as_str() {
+        "" => models.join(format!("{}.mim", m.id)),
+        v => models.join("versions").join(format!("{v}.mim")),
+    }
+}
+
+/// Writes a model's live weights. Where its row names a version, what is under
+/// the model's own name is no weights at all, so that whoever reads that one
+/// can't answer.
+pub fn put(m: &tables::MlModel, weights: &[u8]) {
+    let models = test_data().join("models");
+    std::fs::create_dir_all(models.join("versions")).unwrap();
+    let own = models.join(format!("{}.mim", m.id));
+    std::fs::write(own, b"another version's").unwrap();
+    std::fs::write(live(m), weights).unwrap();
 }
 
 /// Keeps `from`, a taught model, as version `number` of model `of`.
@@ -180,9 +194,8 @@ pub fn version(db: &PgDb, of: &str, number: i32, from: &Taught) -> tables::Model
         note: String::new(),
     };
     v.insert(db).unwrap();
-    let models = test_data().join("models");
-    let live = models.join(format!("{}.mim", from.row.id));
-    std::fs::copy(live, models.join("versions").join(format!("{}.mim", v.id))).unwrap();
+    let versions = test_data().join("models").join("versions");
+    std::fs::copy(live(&from.row), versions.join(format!("{}.mim", v.id))).unwrap();
     v
 }
 

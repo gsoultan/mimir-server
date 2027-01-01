@@ -18,13 +18,10 @@ use stormbreaker::prelude::*;
 use tables::VisitForecast as Forecast;
 
 use super::service::from_history;
-use super::store::{db_err, forecast_file, forecast_files, forecast_update, now, remove};
+use super::store::{db_err, forecast_file, forecast_files, forecast_update, now};
 use crate::auth::internal;
 use crate::datasets::fixes::write_file_atomic;
-use crate::documents::store::document_dir;
 use crate::files;
-use crate::models::store as models;
-use crate::scorings::store as scorings;
 
 /// Makes the folder a file goes in, for this server alone to read.
 pub(super) fn folder(file: &Path) -> std::io::Result<()> {
@@ -102,20 +99,25 @@ pub async fn create(
     fc.create_time = now();
     fc.next_run =
         (fc.repeat_seconds > 0).then(|| fc.create_time + Duration::seconds(fc.repeat_seconds));
-    let kept = keep(data, &fc.id, uploads).await;
-    let made = match kept {
-        Ok(()) => fc
-            .insert_async(db)
-            .await
-            .map(|_| ())
-            .map_err(db_err("insert visit forecast")),
-        Err(e) => Err(e),
-    };
-    if let Err(e) = made {
-        let _ = remove(&forecast_files(data, &fc.id), "remove visit forecast files");
-        return Err(e);
-    }
-    Ok(fc)
+    let bytes = uploads.iter().map(|(_, b)| b.len()).sum();
+    let (db, data) = (db.clone(), data.to_owned());
+    files::to_its_end(bytes, async move {
+        let kept = keep(&data, &fc.id, uploads).await;
+        let made = match kept {
+            Ok(()) => fc
+                .insert_async(&db)
+                .await
+                .map(|_| ())
+                .map_err(db_err("insert visit forecast")),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = made {
+            let _ = files::remove(forecast_files(&data, &fc.id)).await;
+            return Err(e);
+        }
+        Ok(fc)
+    })
+    .await
 }
 
 /// Every team's models from a history, the oldest first.
@@ -239,52 +241,4 @@ pub async fn due(db: &AsyncPgDb, at: DateTime<Utc>) -> Result<Vec<Forecast>, Err
         }
     }
     Ok(out)
-}
-
-/// Deletes a model with everything it alone keeps: its versions, scorings,
-/// document collections and files. False when it was gone.
-pub async fn delete_model(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool, Error> {
-    let scorings = tables::Scoring::query()
-        .filter(tables::Scoring::MODEL_ID.eq(id.to_owned()))
-        .limit(100_000)
-        .all_async(db)
-        .await
-        .map_err(db_err("model scorings"))?;
-    let collections = tables::Collection::query()
-        .filter(tables::Collection::EMBEDDING_MODEL_ID.eq(id.to_owned()))
-        .limit(100_000)
-        .all_async(db)
-        .await
-        .map_err(db_err("model collections"))?;
-    let versions = models::versions(db, id).await?;
-    // What hangs off the model goes with it, by the foreign keys.
-    let n = tables::MlModel::query()
-        .filter(tables::MlModel::ID.eq(id.to_owned()))
-        .delete_async(db)
-        .await
-        .map_err(db_err("delete model"))?;
-    if n == 0 {
-        return Ok(false);
-    }
-    let mut files = vec![models::weights_path(data, id)];
-    files.extend(versions.iter().map(|v| models::version_path(data, &v.id)));
-    for s in &scorings {
-        files.extend([
-            scorings::input_path(data, &s.id),
-            scorings::result_path(data, &s.id),
-            scorings::temp_path(data, &s.id),
-        ]);
-    }
-    let folders: Vec<_> = collections
-        .iter()
-        .map(|c| document_dir(data, &c.id))
-        .collect();
-    files::aside(move || {
-        for folder in folders {
-            let _ = std::fs::remove_dir_all(folder);
-        }
-        remove(&files, "remove model files")
-    })
-    .await?;
-    Ok(true)
 }

@@ -64,7 +64,7 @@ export function groupsIntro(x: CheckGroupsResponse): string {
   const what = x.number ? t("close to the real answer (within 10%)") : t("right");
   return x.heldOutBy
     ? t("On the {rows} latest rows, by {date}, which it never learned from: how often each group's answer was {what}.", { rows: x.rows.toLocaleString(locale), date: x.heldOutBy, what })
-    : t("On {rows} rows kept aside when it was taught, which it never learned from: how often each group's answer was {what}.", { rows: x.rows.toLocaleString(locale), what });
+    : t("On {rows} rows it never learned from: how often each group's answer was {what}.", { rows: x.rows.toLocaleString(locale), what });
 }
 
 // FairAcrossGroups checks on request whether a model does as well for

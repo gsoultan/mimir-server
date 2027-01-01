@@ -7,6 +7,7 @@
 //! No machine is lost, or paid for beside another, at a provider that fails
 //! halfway, keeps what it was asked to remove or can't be reached.
 
+use super::super::machine::names;
 use super::*;
 
 /// One machine at the provider.
@@ -14,6 +15,7 @@ struct Machine {
     id: String,
     provider: String,
     worker: String,
+    name: String,
 }
 
 /// A provider whose machines run until they are removed.
@@ -21,6 +23,10 @@ struct Machine {
 struct Yard {
     runs: Vec<Machine>,
     made: usize,
+    /// It knows machines by their names alone.
+    by_name: bool,
+    /// The next question for this worker's machine fails.
+    misses: Option<&'static str>,
     /// A machine is made, but the call for it fails with this.
     fails: Option<&'static str>,
     /// It removes nothing, and says this.
@@ -49,6 +55,7 @@ impl Rents for RefCell<Yard> {
             id: id.clone(),
             provider: config.provider.clone(),
             worker: m.worker_id.clone(),
+            name: m.name.clone(),
         });
         yard.fails.map_or(Ok(id), |why| Err(why.to_owned()))
     }
@@ -73,14 +80,29 @@ impl Rents for RefCell<Yard> {
         Ok(())
     }
 
-    async fn find(&self, config: &Config, worker: &str) -> Result<Option<String>, String> {
+    async fn find(&self, config: &Config, worker: &str) -> Result<Vec<Found>, String> {
         let mut yard = self.borrow_mut();
         yard.finds += 1;
+        if yard.misses.take_if(|missed| *missed == worker).is_some() {
+            return Err("ask again".to_owned());
+        }
         if let Some(why) = yard.silent {
             return Err(why.to_owned());
         }
-        let ours = |m: &&Machine| m.provider == config.provider && m.worker == worker;
-        Ok(yard.runs.iter().find(ours).map(|m| m.id.clone()))
+        let here = yard.runs.iter().filter(|m| m.provider == config.provider);
+        if !yard.by_name {
+            let ours = here.filter(|m| m.worker == worker);
+            return Ok(ours.map(|m| Found::sure(&*m.id)).collect());
+        }
+        let here: Vec<&Machine> = here.collect();
+        let named = names(worker).into_iter().flat_map(|(name, shared)| {
+            let ours = here.iter().filter(move |m| m.name == name);
+            ours.map(move |m| Found {
+                id: m.id.clone(),
+                shared,
+            })
+        });
+        Ok(named.collect())
     }
 }
 
@@ -102,6 +124,7 @@ impl Site {
             id: (*id).to_owned(),
             provider: "modal".to_owned(),
             worker: (*worker).to_owned(),
+            name: machine_name(worker),
         });
         let yard = Yard {
             runs: runs.collect(),
@@ -127,8 +150,14 @@ impl Site {
     }
 
     fn set(&self, wants: usize, online: bool) {
-        self.queue.borrow_mut().wants = wants;
-        self.queue.borrow_mut().online = online;
+        let mut queue = self.queue.borrow_mut();
+        (queue.wants, queue.online, queue.only) = (wants, online, None);
+    }
+
+    /// Has only this worker online.
+    fn only(&self, wants: usize, worker: &'static str) {
+        self.set(wants, false);
+        self.queue.borrow_mut().only = Some(worker);
     }
 
     /// The machines that are paid for.
@@ -168,7 +197,7 @@ async fn a_start_that_seemed_to_fail_is_looked_for() {
     let status = s.step(HOUR).await;
     assert_eq!(
         status.stuck,
-        "mimir-worker-0b9e6c3a on Modal, if it started: couldn't reach Modal: it is down"
+        "mimir-worker-0b9e6c3a-1111-4222-8333-944445555666 on Modal, if it started: couldn't reach Modal: it is down"
     );
     assert_eq!(s.yard.borrow().made, 1, "another was started beside it");
     // Nobody is told that it is stopped.
@@ -246,17 +275,12 @@ async fn a_machine_that_cant_be_removed_is_tried_again() {
 /// Without its worker nobody would know a machine again.
 #[kinetio::test]
 async fn a_machine_goes_when_its_worker_does() {
-    let second = Slot {
-        worker_id: "second-worker".to_owned(),
-        token: "mimirw_more".to_owned(),
-        key: "k".to_owned(),
-    };
     let two = |more| Config {
         machines: 2,
         more: vec![more],
         ..config()
     };
-    let s = Site::with(two(second), &[]);
+    let s = Site::with(two(slot("second-worker")), &[]);
     s.set(2, false);
     s.step(NOW).await;
     assert_eq!(s.runs(), ["m1", "m2"]);
@@ -338,4 +362,132 @@ async fn a_machine_is_stopped_while_it_starts() {
     assert_eq!(s.step(NOW).await.state, State::Asleep);
     s.step(NOW).await;
     assert_eq!((s.runs().len(), s.yard.borrow().made), (0, 1));
+}
+
+/// Two machines for workers that were made in the same second, at a provider
+/// that knows them by name.
+fn twins(machines: i64, before: &[(&str, &str)]) -> Site {
+    let config = Config {
+        machines,
+        worker_id: TOGETHER[0].to_owned(),
+        more: vec![slot(TOGETHER[1])],
+        ..config()
+    };
+    let s = Site::with(config, before);
+    s.yard.borrow_mut().by_name = true;
+    s
+}
+
+/// The runs of one worker end first: its machine goes, and the other's, with
+/// a name as good as the same, is left alone.
+#[kinetio::test]
+async fn machines_made_at_the_same_time_are_told_apart() {
+    let s = twins(2, &[]);
+    s.set(2, false);
+    s.step(NOW).await;
+    assert_eq!(s.runs(), ["m1", "m2"]);
+    // The second stopped by itself, and its launcher looks whether another
+    // runs there.
+    s.set(0, true);
+    s.step(MINUTE).await;
+    s.yard.borrow_mut().runs.truncate(1);
+    for _ in 0..3 {
+        assert_eq!(s.step(MINUTE).await.machines, 1);
+    }
+    assert_eq!(
+        (s.runs(), s.yard.borrow().stops),
+        (vec!["m1".to_owned()], 0)
+    );
+    // Nor is it taken for one that a start which failed made after all.
+    s.only(2, TOGETHER[0]);
+    s.yard.borrow_mut().fails = Some("no answer");
+    s.step(MINUTE).await;
+    s.yard.borrow_mut().runs.truncate(1);
+    s.yard.borrow_mut().fails = None;
+    s.only(0, TOGETHER[0]);
+    for _ in 0..3 {
+        assert_eq!(s.step(MINUTE).await.machines, 1);
+    }
+    assert_eq!(
+        (s.runs(), s.yard.borrow().stops),
+        (vec!["m1".to_owned()], 0)
+    );
+}
+
+/// After a restart each is found again, and one machine less removes the
+/// one of the worker that is turned off.
+#[kinetio::test]
+async fn machines_made_at_the_same_time_are_found_again() {
+    let before = [("b", TOGETHER[1]), ("a", TOGETHER[0])];
+    let s = twins(2, &before);
+    s.set(2, true);
+    assert_eq!(s.step(NOW).await.machines, 2);
+    assert_eq!((s.runs().len(), s.yard.borrow().made), (2, 0));
+    let s = twins(1, &before);
+    s.set(2, true);
+    assert_eq!(s.step(NOW).await.machine, "a");
+    assert_eq!(s.runs(), ["a"]);
+}
+
+/// Machines that an earlier version rented have names that several workers
+/// share, so nobody knows which is whose.
+fn renamed(mut s: Site) -> Site {
+    for machine in &mut s.yard.get_mut().runs {
+        machine.name = old_name(&machine.worker);
+    }
+    s
+}
+
+/// Each launcher goes on with one of them, and none is lost while the worker
+/// on it learns.
+#[kinetio::test]
+async fn machines_with_the_old_name_are_followed() {
+    let before = [("b", TOGETHER[1]), ("a", TOGETHER[0])];
+    let s = renamed(twins(2, &before));
+    // Only the second worker is there, on the machine that the first
+    // launcher took.
+    s.only(2, TOGETHER[1]);
+    let status = s.step(NOW).await;
+    assert_eq!((status.machines, status.machine.as_str()), (2, "b"));
+    s.step(DEFAULT_CONNECT_TIMEOUT + MINUTE).await;
+    assert_eq!((s.runs().len(), s.yard.borrow().made), (2, 0));
+    // Once no worker is left on them they go, both.
+    s.set(0, false);
+    s.step(NOW).await;
+    s.step(GONE_GRACE + MINUTE).await;
+    assert_eq!(s.runs(), [""; 0]);
+    // From then on each is known by its own name.
+    s.set(2, false);
+    for _ in 0..3 {
+        s.step(MINUTE).await;
+    }
+    assert_eq!((s.runs().len(), s.yard.borrow().made), (2, 2));
+}
+
+/// One that is turned off removes none that the other goes on with, whichever
+/// looks first, and leaves none behind.
+#[kinetio::test]
+async fn machines_with_the_old_name_go_when_nobody_wants_them() {
+    let before = [("a", TOGETHER[0]), ("b", TOGETHER[1])];
+    for misses in [None, Some(TOGETHER[0])] {
+        for (before, stops) in [(&before[..1], 0), (&before[..], 1)] {
+            let s = renamed(twins(1, before));
+            s.set(1, true);
+            s.yard.borrow_mut().misses = misses;
+            for _ in 0..4 {
+                s.step(MINUTE).await;
+            }
+            assert_eq!((s.runs().len(), s.yard.borrow().stops), (1, stops));
+            assert_eq!((s.fleet.status().machines, s.yard.borrow().made), (1, 0));
+        }
+    }
+    // With renting turned off all go.
+    let s = renamed(twins(2, &before));
+    s.fleet.configure(Config {
+        enabled: false,
+        ..s.fleet.config()
+    });
+    s.step(NOW).await;
+    s.step(MINUTE).await;
+    assert_eq!(s.runs(), [""; 0]);
 }

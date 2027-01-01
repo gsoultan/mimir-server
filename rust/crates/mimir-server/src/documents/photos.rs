@@ -12,7 +12,6 @@ use mimir_runtime::{open_weights, Cancel, Photo, Photos};
 
 use crate::asking::Shelved;
 use crate::auth::internal;
-use crate::models::store::weights_path;
 use crate::predict::media::shrink_to;
 use crate::predict::search::unfinished;
 use crate::predict::Asks;
@@ -29,7 +28,7 @@ async fn with<T: Send + 'static>(
     m: &Shelved,
     work: impl FnOnce(&Photos, &Cancel) -> mimir_runtime::Result<T> + Send + 'static,
 ) -> Result<T> {
-    let file = weights_path(asks.engine().data(), &m.row.id);
+    let file = m.weights.clone();
     let (id, version) = (m.row.id.clone(), m.row.sha256.clone());
     let done = asks.blocking(move |cache, cancel| {
         let load = || open_weights(&file);

@@ -9,18 +9,24 @@
 //!
 //! The files are read and split on threads that may block. What limits
 //! memory is that one document is read at a time: at most 64 MB of file,
-//! 32 MB of text, 50,000 passages and, for a photo, 50 million dots. Each
-//! step has a limit in time too, so that the others get their turn. One that
-//! brings the server down all the same is read once more at the next start
-//! and then left out ([`super::tries`]).
+//! 32 MB of text, 50,000 passages and, for a photo, 50 million dots. None is
+//! begun while memory is critical. Each step has a limit in time too, so that
+//! the others get their turn. One that brings the server down all the same is
+//! read once more at the next start and then left out ([`super::tries`]).
+//!
+//! A document that can't be read now for a reason of the server's own, as its
+//! model can't be loaded for want of memory, goes back in the queue and is
+//! tried again at the next look. Only what is about the document ends it.
 
 use std::future::Future;
+use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use kakarot::Code;
 use mimir_docs::{split, split_said, Kind, Said};
 use mimir_runtime::Purpose;
 use mimir_store as tables;
@@ -33,12 +39,14 @@ use super::{photos, tries, Together};
 use crate::accounts::service::Recorder;
 use crate::app::{Core, Shared};
 use crate::asking::{Shelf, Shelved};
+use crate::auth::rate_limited;
 use crate::background::{caught, Every, Stop};
 use crate::db::Database;
 use crate::files::aside;
 use crate::log;
+use crate::memguard::{Guard, Level};
 use crate::predict::media::read_photo;
-use crate::predict::{Asker, Asks};
+use crate::predict::{Asker, Asks, TOO_BIG};
 
 /// How many passages are embedded at a time.
 const BATCH: usize = 16;
@@ -54,9 +62,15 @@ const LONGEST: Duration = Duration::from_secs(30 * 60);
 /// The same for a whole recording, which may be hours of speech.
 const LONGEST_RECORDING: Duration = Duration::from_secs(12 * 60 * 60);
 
-/// How often the queue is looked at though nobody woke the reader: once
-/// the database is back, or for what another server's reader left.
+/// How often the queue is looked at though nobody woke the reader: for once
+/// the database answers or memory is free again, and for what another
+/// server's reader left.
 const LOOK: Duration = Duration::from_secs(30);
+/// How many looks in a row a document waits for the server to have what
+/// reading it takes, which comes to an hour. As none is begun while memory is
+/// critical, one it is short for each time takes the memory itself, and would
+/// keep the others waiting for good.
+const MOST_WAITS: u32 = 120;
 
 /// Said when the server itself failed.
 const BROKE: &str = "Something went wrong on the server; add it again.";
@@ -72,6 +86,7 @@ pub struct Reading {
     shelf: Shelf,
     asks: Rc<Asks>,
     together: Together,
+    memory: Guard,
 }
 
 impl Reading {
@@ -83,6 +98,7 @@ impl Reading {
             shelf: c.shelf.clone(),
             asks: Asks::new(c),
             together: c.shared.documents.clone(),
+            memory: c.shared.memory.clone(),
         }
     }
 }
@@ -100,9 +116,17 @@ pub async fn run(reading: Reading, stop: Stop, every: Duration) {
     let mut reader = Reader {
         with: reading,
         half_read: HalfRead::All,
+        waits: Waits::default(),
+        short: false,
     };
     while reader.work_off(&stop).await {
-        if !every.beat_or(&stop, &reader.with.together.added).await {
+        let on = if reader.short {
+            // It is no less short for a document that is added.
+            every.beat(&stop).await
+        } else {
+            every.beat_or(&stop, &reader.with.together.added).await
+        };
+        if !on {
             return;
         }
     }
@@ -113,13 +137,49 @@ pub async fn run(reading: Reading, stop: Stop, every: Duration) {
 enum HalfRead {
     /// All there are: those a process before this one left.
     All,
-    /// Those whose end couldn't be written down.
+    /// Those that couldn't be put back in the queue.
     These(Vec<String>),
 }
 
 struct Reader {
     with: Reading,
     half_read: HalfRead,
+    waits: Waits,
+    /// Whether the last look ended as the server was short of something.
+    short: bool,
+}
+
+/// The last document that had to wait, and how many looks in a row it did.
+#[derive(Default)]
+struct Waits {
+    document: String,
+    looks: u32,
+}
+
+impl Waits {
+    /// Counts one more for a document, and says whether it may wait once
+    /// more.
+    fn more(&mut self, document: &str) -> bool {
+        if self.document != document {
+            *self = Waits {
+                document: document.to_owned(),
+                looks: 0,
+            };
+        }
+        self.looks = self.looks.saturating_add(1);
+        self.looks <= MOST_WAITS
+    }
+}
+
+/// What became of a document that was claimed.
+#[derive(Clone, Copy, PartialEq)]
+enum Outcome {
+    /// It has its passages, or why there are none.
+    Ended,
+    /// It was read, but how it ended couldn't be written down.
+    Unwritten,
+    /// It couldn't be read now, for a reason of the server's own.
+    NotNow,
 }
 
 impl Reader {
@@ -138,7 +198,9 @@ impl Reader {
         };
         let db = db?;
         self.half_read = HalfRead::These(Vec::new());
-        loop {
+        self.short = false;
+        // Reading one takes memory, and so does loading its model.
+        while self.with.memory.level() < Level::Critical {
             let Some(next) = stop.or(store::claim_document(&db)).await else {
                 return Ok(false);
             };
@@ -146,17 +208,32 @@ impl Reader {
             // Neither is cut short when it is time to stop, so that only a
             // server that went down leaves a try behind.
             let tries = self.tries_of(&d);
-            tries::begin(tries.clone()).await;
+            let before = tries::begin(tries.clone()).await;
             let read = stop.or(self.read(&db, &d)).await;
-            tries::end(tries).await;
+            if read == Some(Outcome::NotNow) {
+                tries::take_back(tries, before).await;
+            } else {
+                tries::end(tries).await;
+            }
             match read {
                 None => return Ok(false),
-                Some(true) => {}
-                Some(false) => {
-                    self.half_read = HalfRead::These(vec![d.id]);
+                Some(Outcome::Ended) => {}
+                Some(Outcome::Unwritten | Outcome::NotNow) => {
+                    self.put_back(&db, d.id, stop).await;
                     return Ok(true);
                 }
             }
+        }
+        Ok(true)
+    }
+
+    /// Queues a document again that reads as being read: now or, should the
+    /// database not answer, at the next look.
+    async fn put_back(&mut self, db: &AsyncPgDb, id: String, stop: &Stop) {
+        let id = vec![id];
+        let queued = stop.or(store::reset_running_documents(db, Some(&id))).await;
+        if !matches!(queued, Some(Ok(_))) {
+            self.half_read = HalfRead::These(id);
         }
     }
 
@@ -187,9 +264,8 @@ impl Reader {
         Ok(db)
     }
 
-    /// Reads one claimed document and records how it went; false when it
-    /// is to be read again, as the database failed.
-    async fn read(&self, db: &AsyncPgDb, d: &tables::Document) -> bool {
+    /// Reads one claimed document and records how it went.
+    async fn read(&mut self, db: &AsyncPgDb, d: &tables::Document) -> Outcome {
         let began = Instant::now();
         let one = One {
             with: &self.with,
@@ -203,14 +279,22 @@ impl Reader {
             Some(Err(Unread::Because(why))) => Err(why),
             Some(Err(Unread::NotNow(e))) => {
                 log::error("documents: read", &[id(), ("error", e.message.into())]);
-                return false;
+                return Outcome::NotNow;
             }
+            Some(Err(Unread::Short(why))) if self.waits.more(&d.id) => {
+                if self.waits.looks == 1 {
+                    log::warn("document waits", &[id(), ("error", why.into())]);
+                }
+                self.short = true;
+                return Outcome::NotNow;
+            }
+            Some(Err(Unread::Short(why))) => Err(why),
             None => Err(BROKE.to_owned()),
         };
         let count = done.as_ref().ok().map(Vec::len);
         if let Err(e) = self.ended(db, d, done).await {
             log::error("documents: finish", &[id(), ("error", e.message.into())]);
-            return false;
+            return Outcome::Unwritten;
         }
         if let Some(count) = count {
             let took = format!(
@@ -222,7 +306,7 @@ impl Reader {
                 &[id(), ("passages", count.into()), ("took", took.into())],
             );
         }
-        true
+        Outcome::Ended
     }
 
     /// Records a document's passages, or why it has none.
@@ -234,16 +318,17 @@ impl Reader {
     ) -> Result<(), kakarot::Error> {
         let failure = done.as_ref().err().cloned();
         store::finish_document(db, &d.id, done).await?;
-        self.with.together.indexes.forget(&d.collection_id);
-        if let Some(why) = failure {
-            let id = ("document_id", (&d.id).into());
-            log::warn("document not read", &[id, ("error", why.as_str().into())]);
-            let team = d.team_id.as_deref().unwrap_or("");
-            let record = &self.with.record;
-            record
-                .audit_in(team, "server", "document.failed", &d.name, &why)
-                .await;
-        }
+        let Some(why) = failure else {
+            self.with.together.indexes.ended(&d.collection_id);
+            return Ok(());
+        };
+        let id = ("document_id", (&d.id).into());
+        log::warn("document not read", &[id, ("error", why.as_str().into())]);
+        let team = d.team_id.as_deref().unwrap_or("");
+        let record = &self.with.record;
+        record
+            .audit_in(team, "server", "document.failed", &d.name, &why)
+            .await;
         Ok(())
     }
 }
@@ -254,6 +339,9 @@ enum Unread {
     Because(String),
     /// The database failed, which says nothing about the document.
     NotNow(kakarot::Error),
+    /// The server is short of something for now, such as memory for its
+    /// model. The words are for whoever added it, should that not pass.
+    Short(String),
 }
 
 impl From<String> for Unread {
@@ -320,7 +408,7 @@ impl One<'_> {
             .map_err(|e| e.message)?;
         let listening = asks.listen(Asker::Server, &m, recording, "", false);
         let done = in_time(LONGEST_RECORDING, listening).await;
-        let done = done.map_err(|why| format!("It couldn't be written down: {why}"))?;
+        let done = done.map_err(|e| self.unmade("It couldn't be written down", &e))?;
         let said = done.heard.segments.into_iter().map(|s| Said {
             start: s.start,
             end: s.end,
@@ -356,7 +444,7 @@ impl One<'_> {
             let asks = &self.with.asks;
             let embedding = asks.embed(Asker::Server, model, texts, Purpose::Document);
             let made = in_time(LONGEST, embedding).await;
-            let made = made.map_err(|why| format!("Its passages couldn't be embedded: {why}"))?;
+            let made = made.map_err(|e| self.unmade("Its passages couldn't be embedded", &e))?;
             out.extend(batch.into_iter().zip(made.vectors).map(|(s, v)| Read {
                 text: s.text,
                 vector: pack(&v),
@@ -391,7 +479,7 @@ impl One<'_> {
         }
         let looking = photos::embed_photo(asks, model, photo);
         let vector = in_time(LONGEST, looking).await;
-        let vector = vector.map_err(|why| format!("It couldn't be looked at: {why}"))?;
+        let vector = vector.map_err(|e| self.unmade("It couldn't be looked at", &e))?;
         let at = store::thumbnail_path(&self.with.data, collection, &self.d.id);
         if let Err(e) = store::save_thumbnail(at, thumbnail).await {
             let id = ("document_id", (&self.d.id).into());
@@ -406,25 +494,56 @@ impl One<'_> {
             ..Read::default()
         }])
     }
+
+    /// Why a model made nothing of the document: `what` couldn't be done,
+    /// and what the model said.
+    fn unmade(&self, what: &str, e: &kakarot::Error) -> Unread {
+        let why = format!("{what}: {}", e.message);
+        if is_short(e, self.with.memory.level()) {
+            Unread::Short(why)
+        } else {
+            Unread::Because(why)
+        }
+    }
+}
+
+/// Whether a model wasn't asked because the server is short of memory or
+/// has too much to do, which passes. A model that needs more memory than the
+/// server ever gives one doesn't get it later either, unless memory is
+/// critical, when it gives less.
+fn is_short(e: &kakarot::Error, memory: Level) -> bool {
+    let too_big = e.message.starts_with(TOO_BIG) && memory < Level::Critical;
+    e.code == Code::UNAVAILABLE || e.code == rate_limited() && !too_big
 }
 
 /// What a model comes to within `limit`, or why it doesn't.
 async fn in_time<T>(
     limit: Duration,
     work: impl Future<Output = kakarot::Result<T>>,
-) -> Result<T, String> {
-    match kinetio::time::timeout(limit, work).await {
-        Ok(done) => done.map_err(|e| e.message),
-        Err(_) => Err("The request ended before the model finished.".to_owned()),
-    }
+) -> kakarot::Result<T> {
+    let late = |_| {
+        Err(kakarot::Error::new(
+            Code::TIMEOUT,
+            "The request ended before the model finished.",
+        ))
+    };
+    let done = kinetio::time::timeout(limit, work).await;
+    done.unwrap_or_else(late)
 }
 
 const NO_FILE: &str = "Its file is gone.";
 
-async fn file(path: PathBuf) -> Result<Vec<u8>, String> {
-    crate::files::read(path)
-        .await
-        .map_err(|_| NO_FILE.to_owned())
+async fn file(path: PathBuf) -> Result<Vec<u8>, Unread> {
+    crate::files::read(path).await.map_err(no_file)
+}
+
+/// Why there is nothing to read: the file is gone, or the server can't open
+/// it now, as when it has too many others open.
+fn no_file(e: io::Error) -> Unread {
+    if e.kind() == ErrorKind::NotFound {
+        return NO_FILE.into();
+    }
+    Unread::Short(format!("The server can't read its file right now ({e}). Ask whoever looks after the server to check its disk, then add it again."))
 }
 
 /// Has a thread end what it reads once nobody waits for it.
@@ -439,7 +558,7 @@ impl Drop for Gone {
 /// The passages of a written document's file. Nothing can stop the thread
 /// that reads it from outside, so it looks now and then whether to end:
 /// when it has taken too long or this is dropped.
-async fn text_of(kind: Kind, path: PathBuf) -> Result<Vec<Said>, String> {
+async fn text_of(kind: Kind, path: PathBuf) -> Result<Vec<Said>, Unread> {
     let gone = Gone(Arc::default());
     let told = gone.0.clone();
     aside(move || {
@@ -451,8 +570,8 @@ async fn text_of(kind: Kind, path: PathBuf) -> Result<Vec<Said>, String> {
 }
 
 /// The same until `stop` says so. Blocks.
-fn read_text(kind: Kind, path: PathBuf, stop: &dyn Fn() -> bool) -> Result<Vec<Said>, String> {
-    let data = std::fs::read(path).map_err(|_| NO_FILE)?;
+fn read_text(kind: Kind, path: PathBuf, stop: &dyn Fn() -> bool) -> Result<Vec<Said>, Unread> {
+    let data = std::fs::read(path).map_err(no_file)?;
     let text = mimir_docs::read(kind, &data, stop);
     let text = text.map_err(|e| format!("It couldn't be read: {e}."))?;
     drop(data);
@@ -475,12 +594,22 @@ fn too_many() -> String {
 mod tests {
     use super::*;
 
+    /// What is said of a document that couldn't be read, and whether it
+    /// waits.
+    fn told(why: Unread) -> (String, bool) {
+        match why {
+            Unread::Because(why) => (why, false),
+            Unread::Short(why) => (why, true),
+            Unread::NotNow(e) => (e.message, true),
+        }
+    }
+
     #[test]
     fn a_file_ends_when_told_and_with_too_many_passages() {
         let at = std::env::temp_dir().join(format!("mimir-read-text-{}", std::process::id()));
         let read = |text: &str, stop: bool| {
             std::fs::write(&at, text).unwrap();
-            read_text(Kind::Markdown, at.clone(), &|| stop)
+            read_text(Kind::Markdown, at.clone(), &|| stop).map_err(|e| told(e).0)
         };
         let said = read("# Hours\n\nFrom nine to six.", false).unwrap();
         assert_eq!(said.len(), 1);
@@ -496,9 +625,56 @@ mod tests {
             "It has more than 50000 passages, the most a collection holds; split it into smaller files and add those to more than one collection."
         );
         std::fs::remove_file(&at).unwrap();
-        assert_eq!(
-            read_text(Kind::Text, at, &|| false).unwrap_err(),
-            "Its file is gone."
-        );
+        let gone = ("Its file is gone.".to_owned(), false);
+        let read = |at: &PathBuf| read_text(Kind::Text, at.clone(), &|| false).map_err(told);
+        assert_eq!(read(&at).unwrap_err(), gone);
+        let read_whole = |at: &PathBuf| kinetio::block_on(file(at.clone())).map_err(told);
+        assert_eq!(read_whole(&at).unwrap_err(), gone);
+        // One that is there but can't be read now isn't gone.
+        std::fs::create_dir(&at).unwrap();
+        for (why, waits) in [read(&at).unwrap_err(), read_whole(&at).unwrap_err()] {
+            assert!(waits);
+            assert!(why.starts_with("The server can't read its file right now ("));
+        }
+        std::fs::remove_dir(&at).unwrap();
+    }
+
+    #[test]
+    fn a_document_waits_for_what_passes_alone() {
+        let short = |code, why: &str, memory| is_short(&kakarot::Error::new(code, why), memory);
+        let low = "The server is low on memory right now.";
+        for memory in [Level::Ok, Level::High, Level::Critical] {
+            assert!(short(Code::UNAVAILABLE, low, memory));
+            assert!(short(rate_limited(), "Too many questions wait.", memory));
+            for code in [
+                Code::INVALID,
+                Code::INTERNAL,
+                Code::NOT_FOUND,
+                Code::TIMEOUT,
+                Code::CANCELED,
+            ] {
+                assert!(!short(code, low, memory), "{code:?}");
+            }
+        }
+        // A model that is too large is so tomorrow, unless it was given less
+        // than usual.
+        let large = format!("{TOO_BIG}: it takes 9 GB");
+        assert!(!short(rate_limited(), &large, Level::Ok));
+        assert!(!short(rate_limited(), &large, Level::High));
+        assert!(short(rate_limited(), &large, Level::Critical));
+    }
+
+    #[test]
+    fn a_document_waits_so_often_in_a_row() {
+        let mut waits = Waits::default();
+        for _ in 0..MOST_WAITS {
+            assert!(waits.more("a"));
+        }
+        assert!(!waits.more("a"));
+        // The next one has as long.
+        for _ in 0..MOST_WAITS {
+            assert!(waits.more("b"));
+        }
+        assert!(!waits.more("b"));
     }
 }

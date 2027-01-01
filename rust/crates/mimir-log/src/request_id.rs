@@ -28,7 +28,10 @@ thread_local! {
 pub fn of(given: Option<&str>) -> Rc<str> {
     match given {
         Some(id) if is_valid(id) => Rc::from(id),
-        _ => Rc::from(uuid::Uuid::new_v4().to_string()),
+        _ => {
+            let mut room = uuid::Uuid::encode_buffer();
+            Rc::from(&*uuid::Uuid::new_v4().hyphenated().encode_lower(&mut room))
+        }
     }
 }
 

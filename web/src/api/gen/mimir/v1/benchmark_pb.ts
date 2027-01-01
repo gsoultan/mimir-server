@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file mimir/v1/benchmark.proto.
  */
 export const file_mimir_v1_benchmark: GenFile = /*@__PURE__*/
-  fileDesc("ChhtaW1pci92MS9iZW5jaG1hcmsucHJvdG8SCG1pbWlyLnYxIrwCCglCZW5jaG1hcmsSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRITCgtkZXNjcmlwdGlvbhgDIAEoCRISCgpkYXRhc2V0X2lkGAQgASgJEhQKDGRhdGFzZXRfbmFtZRgFIAEoCRIOCgZ0YXJnZXQYBiABKAkSDAoEa2luZBgHIAEoCRIMCgRyb3dzGAggASgDEhIKCmNyZWF0ZWRfYnkYCSABKAkSLwoLY3JlYXRlX3RpbWUYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBm1ldHJpYxgLIAEoCRIXCg9sb3dlcl9pc19iZXR0ZXIYDCABKAgSDgoGc2NvcmVkGA0gASgFEhMKC2xlYWRlcl9uYW1lGA4gASgJEhcKD2xlYWRlcl9oZWFkbGluZRgPIAEoASKFAgoOQmVuY2htYXJrU2NvcmUSEAoIbW9kZWxfaWQYASABKAkSEgoKbW9kZWxfbmFtZRgCIAEoCRIUCgxhcmNoaXRlY3R1cmUYAyABKAkSIwoGc3RhdHVzGAQgASgOMhMubWltaXIudjEuSm9iU3RhdHVzEg0KBWVycm9yGAUgASgJEiMKBnJlcG9ydBgGIAEoCzITLm1pbWlyLnYxLlJ1blJlcG9ydBIQCghoZWFkbGluZRgHIAEoARIvCgtzY29yZWRfdGltZRgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDAoEcmFuaxgJIAEoBRINCgVzdGFsZRgKIAEoCCJHCglDYW5kaWRhdGUSEAoIbW9kZWxfaWQYASABKAkSEgoKbW9kZWxfbmFtZRgCIAEoCRIUCgxhcmNoaXRlY3R1cmUYAyABKAkiKwoVTGlzdEJlbmNobWFya3NSZXF1ZXN0EhIKCmRhdGFzZXRfaWQYASABKAkiQQoWTGlzdEJlbmNobWFya3NSZXNwb25zZRInCgpiZW5jaG1hcmtzGAEgAygLMhMubWltaXIudjEuQmVuY2htYXJrIiEKE0dldEJlbmNobWFya1JlcXVlc3QSCgoCaWQYASABKAkikQEKFEdldEJlbmNobWFya1Jlc3BvbnNlEiYKCWJlbmNobWFyaxgBIAEoCzITLm1pbWlyLnYxLkJlbmNobWFyaxIoCgZzY29yZXMYAiADKAsyGC5taW1pci52MS5CZW5jaG1hcmtTY29yZRInCgpjYW5kaWRhdGVzGAMgAygLMhMubWltaXIudjEuQ2FuZGlkYXRlImsKFkNyZWF0ZUJlbmNobWFya1JlcXVlc3QSDAoEbmFtZRgBIAEoCRITCgtkZXNjcmlwdGlvbhgCIAEoCRISCgpkYXRhc2V0X2lkGAMgASgJEg0KBXNoYXJlGAQgASgBEgsKA2NzdhgFIAEoDCJBChdDcmVhdGVCZW5jaG1hcmtSZXNwb25zZRImCgliZW5jaG1hcmsYASABKAsyEy5taW1pci52MS5CZW5jaG1hcmsiJAoWRGVsZXRlQmVuY2htYXJrUmVxdWVzdBIKCgJpZBgBIAEoCSIZChdEZWxldGVCZW5jaG1hcmtSZXNwb25zZSI9ChJTY29yZU1vZGVsc1JlcXVlc3QSFAoMYmVuY2htYXJrX2lkGAEgASgJEhEKCW1vZGVsX2lkcxgCIAMoCSI/ChNTY29yZU1vZGVsc1Jlc3BvbnNlEigKBnNjb3JlcxgBIAMoCzIYLm1pbWlyLnYxLkJlbmNobWFya1Njb3JlMrwDChBCZW5jaG1hcmtTZXJ2aWNlElgKDkxpc3RCZW5jaG1hcmtzEh8ubWltaXIudjEuTGlzdEJlbmNobWFya3NSZXF1ZXN0GiAubWltaXIudjEuTGlzdEJlbmNobWFya3NSZXNwb25zZSIDkAIBElIKDEdldEJlbmNobWFyaxIdLm1pbWlyLnYxLkdldEJlbmNobWFya1JlcXVlc3QaHi5taW1pci52MS5HZXRCZW5jaG1hcmtSZXNwb25zZSIDkAIBElYKD0NyZWF0ZUJlbmNobWFyaxIgLm1pbWlyLnYxLkNyZWF0ZUJlbmNobWFya1JlcXVlc3QaIS5taW1pci52MS5DcmVhdGVCZW5jaG1hcmtSZXNwb25zZRJWCg9EZWxldGVCZW5jaG1hcmsSIC5taW1pci52MS5EZWxldGVCZW5jaG1hcmtSZXF1ZXN0GiEubWltaXIudjEuRGVsZXRlQmVuY2htYXJrUmVzcG9uc2USSgoLU2NvcmVNb2RlbHMSHC5taW1pci52MS5TY29yZU1vZGVsc1JlcXVlc3QaHS5taW1pci52MS5TY29yZU1vZGVsc1Jlc3BvbnNlQjdaNWdpdGh1Yi5jb20vZ3NvdWx0YW4vbWltaXItc2VydmVyL2dlbi9taW1pci92MTttaW1pcnYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_mimir_v1_training]);
+  fileDesc("ChhtaW1pci92MS9iZW5jaG1hcmsucHJvdG8SCG1pbWlyLnYxIrwCCglCZW5jaG1hcmsSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRITCgtkZXNjcmlwdGlvbhgDIAEoCRISCgpkYXRhc2V0X2lkGAQgASgJEhQKDGRhdGFzZXRfbmFtZRgFIAEoCRIOCgZ0YXJnZXQYBiABKAkSDAoEa2luZBgHIAEoCRIMCgRyb3dzGAggASgDEhIKCmNyZWF0ZWRfYnkYCSABKAkSLwoLY3JlYXRlX3RpbWUYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBm1ldHJpYxgLIAEoCRIXCg9sb3dlcl9pc19iZXR0ZXIYDCABKAgSDgoGc2NvcmVkGA0gASgFEhMKC2xlYWRlcl9uYW1lGA4gASgJEhcKD2xlYWRlcl9oZWFkbGluZRgPIAEoASKWAgoOQmVuY2htYXJrU2NvcmUSEAoIbW9kZWxfaWQYASABKAkSEgoKbW9kZWxfbmFtZRgCIAEoCRIUCgxhcmNoaXRlY3R1cmUYAyABKAkSIwoGc3RhdHVzGAQgASgOMhMubWltaXIudjEuSm9iU3RhdHVzEg0KBWVycm9yGAUgASgJEiMKBnJlcG9ydBgGIAEoCzITLm1pbWlyLnYxLlJ1blJlcG9ydBIQCghoZWFkbGluZRgHIAEoARIvCgtzY29yZWRfdGltZRgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDAoEcmFuaxgJIAEoBRINCgVzdGFsZRgKIAEoCBIPCgdsZWFybmVkGAsgASgIIlgKCUNhbmRpZGF0ZRIQCghtb2RlbF9pZBgBIAEoCRISCgptb2RlbF9uYW1lGAIgASgJEhQKDGFyY2hpdGVjdHVyZRgDIAEoCRIPCgdsZWFybmVkGAQgASgIIisKFUxpc3RCZW5jaG1hcmtzUmVxdWVzdBISCgpkYXRhc2V0X2lkGAEgASgJIkEKFkxpc3RCZW5jaG1hcmtzUmVzcG9uc2USJwoKYmVuY2htYXJrcxgBIAMoCzITLm1pbWlyLnYxLkJlbmNobWFyayIhChNHZXRCZW5jaG1hcmtSZXF1ZXN0EgoKAmlkGAEgASgJIpEBChRHZXRCZW5jaG1hcmtSZXNwb25zZRImCgliZW5jaG1hcmsYASABKAsyEy5taW1pci52MS5CZW5jaG1hcmsSKAoGc2NvcmVzGAIgAygLMhgubWltaXIudjEuQmVuY2htYXJrU2NvcmUSJwoKY2FuZGlkYXRlcxgDIAMoCzITLm1pbWlyLnYxLkNhbmRpZGF0ZSJrChZDcmVhdGVCZW5jaG1hcmtSZXF1ZXN0EgwKBG5hbWUYASABKAkSEwoLZGVzY3JpcHRpb24YAiABKAkSEgoKZGF0YXNldF9pZBgDIAEoCRINCgVzaGFyZRgEIAEoARILCgNjc3YYBSABKAwiQQoXQ3JlYXRlQmVuY2htYXJrUmVzcG9uc2USJgoJYmVuY2htYXJrGAEgASgLMhMubWltaXIudjEuQmVuY2htYXJrIiQKFkRlbGV0ZUJlbmNobWFya1JlcXVlc3QSCgoCaWQYASABKAkiGQoXRGVsZXRlQmVuY2htYXJrUmVzcG9uc2UiPQoSU2NvcmVNb2RlbHNSZXF1ZXN0EhQKDGJlbmNobWFya19pZBgBIAEoCRIRCgltb2RlbF9pZHMYAiADKAkiPwoTU2NvcmVNb2RlbHNSZXNwb25zZRIoCgZzY29yZXMYASADKAsyGC5taW1pci52MS5CZW5jaG1hcmtTY29yZTK8AwoQQmVuY2htYXJrU2VydmljZRJYCg5MaXN0QmVuY2htYXJrcxIfLm1pbWlyLnYxLkxpc3RCZW5jaG1hcmtzUmVxdWVzdBogLm1pbWlyLnYxLkxpc3RCZW5jaG1hcmtzUmVzcG9uc2UiA5ACARJSCgxHZXRCZW5jaG1hcmsSHS5taW1pci52MS5HZXRCZW5jaG1hcmtSZXF1ZXN0Gh4ubWltaXIudjEuR2V0QmVuY2htYXJrUmVzcG9uc2UiA5ACARJWCg9DcmVhdGVCZW5jaG1hcmsSIC5taW1pci52MS5DcmVhdGVCZW5jaG1hcmtSZXF1ZXN0GiEubWltaXIudjEuQ3JlYXRlQmVuY2htYXJrUmVzcG9uc2USVgoPRGVsZXRlQmVuY2htYXJrEiAubWltaXIudjEuRGVsZXRlQmVuY2htYXJrUmVxdWVzdBohLm1pbWlyLnYxLkRlbGV0ZUJlbmNobWFya1Jlc3BvbnNlEkoKC1Njb3JlTW9kZWxzEhwubWltaXIudjEuU2NvcmVNb2RlbHNSZXF1ZXN0Gh0ubWltaXIudjEuU2NvcmVNb2RlbHNSZXNwb25zZUI3WjVnaXRodWIuY29tL2dzb3VsdGFuL21pbWlyLXNlcnZlci9nZW4vbWltaXIvdjE7bWltaXJ2MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_mimir_v1_training]);
 
 /**
  * @generated from message mimir.v1.Benchmark
@@ -90,7 +90,8 @@ export type Benchmark = Message<"mimir.v1.Benchmark"> & {
   lowerIsBetter: boolean;
 
   /**
-   * scored counts the models with a score; leader is the best of them.
+   * scored counts the models with a score; leader is the best of those that
+   * didn't learn from the rows, and empty while there is none.
    *
    * @generated from field: int32 scored = 13;
    */
@@ -159,7 +160,8 @@ export type BenchmarkScore = Message<"mimir.v1.BenchmarkScore"> & {
   scoredTime?: Timestamp | undefined;
 
   /**
-   * rank is 1 for the best finished score, 0 until one is finished.
+   * rank is 1 for the best finished score. It is 0 until one is finished,
+   * and for a model that learned from some of the rows.
    *
    * @generated from field: int32 rank = 9;
    */
@@ -171,6 +173,15 @@ export type BenchmarkScore = Message<"mimir.v1.BenchmarkScore"> & {
    * @generated from field: bool stale = 10;
    */
   stale: boolean;
+
+  /**
+   * learned says the weights that were scored learned from some of the
+   * benchmark's rows, as they are from before it was made. Teaching the
+   * model again makes its score fair.
+   *
+   * @generated from field: bool learned = 11;
+   */
+  learned: boolean;
 };
 
 /**
@@ -201,6 +212,14 @@ export type Candidate = Message<"mimir.v1.Candidate"> & {
    * @generated from field: string architecture = 3;
    */
   architecture: string;
+
+  /**
+   * learned says the model learned from some of the benchmark's rows: it can
+   * be scored, but not ranked.
+   *
+   * @generated from field: bool learned = 4;
+   */
+  learned: boolean;
 };
 
 /**
@@ -273,7 +292,8 @@ export type GetBenchmarkResponse = Message<"mimir.v1.GetBenchmarkResponse"> & {
   benchmark?: Benchmark | undefined;
 
   /**
-   * scores is the leaderboard, best first, then the unfinished.
+   * scores is the leaderboard: best first, then the models that learned
+   * from some of the rows, then the unfinished.
    *
    * @generated from field: repeated mimir.v1.BenchmarkScore scores = 2;
    */
@@ -428,8 +448,9 @@ export const ScoreModelsResponseSchema: GenMessage<ScoreModelsResponse> = /*@__P
 /**
  * BenchmarkService keeps fixed tests that models are scored on the same
  * way, so they can be ranked fairly. A benchmark's rows are frozen from a
- * table dataset; training on that dataset leaves them out, so no model
- * learns the answers to its own test.
+ * table dataset; from then on, training on that dataset or on a copy of it
+ * leaves them out. A model taught before that learned from some of them, so
+ * its score is marked and has no rank until the model is taught again.
  *
  * @generated from service mimir.v1.BenchmarkService
  */

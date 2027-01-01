@@ -19,6 +19,17 @@ mimir.example.com {
 	@metrics path /metrics
 	respond @metrics 404
 
+	# Lists, reports and tables take far less packed. The console sends the
+	# web app's files packed and leaves the rest to this. Chat answers and
+	# gRPC aren't in the list, so that nothing holds a word back.
+	encode zstd gzip {
+		match {
+			header Content-Type application/json*
+			header Content-Type application/proto*
+			header Content-Type text/csv*
+		}
+	}
+
 	# Workers, and apps that call the API over gRPC, need HTTP/2 all the
 	# way to the console, which serves it without TLS. A worker's link stays
 	# open and may go quiet for long stretches, so reading has no time limit.

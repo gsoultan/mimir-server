@@ -352,7 +352,7 @@ impl Visits {
         let name = &sol.row.name;
         let db = self.db().await?;
         let (header, steps) = (&start.table().header, Steps::of(sol.steps()));
-        let mut src = Source::new(sol.team());
+        let mut src = Source::of_run(sol.team());
         let plan = partners
             .solutions
             .planned(&db, &mut src, header, &steps, &sol.row.id)

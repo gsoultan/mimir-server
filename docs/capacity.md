@@ -116,8 +116,8 @@ container's memory limit, else 85% of the machine's memory.
 | memory in use | what happens |
 | --- | --- |
 | under 80% of the budget | everything runs |
-| 80% (high) | half of the loaded models are let go; no new training run starts here, and a worker this high is given none |
-| 92% (critical) | all loaded models but the last used are let go; training keeps going, with less memory for each step: a batch that no longer fits runs in smaller pieces that add up to the same step; no new model is loaded and no upload is read into memory (both answer "try again in a minute"), while loaded models keep answering |
+| 80% (high) | half of the loaded models are let go, and the passages of every collection of documents but the one asked last; no new training run starts here, and a worker this high is given none |
+| 92% (critical) | all loaded models but the last used are let go, and the passages of all collections, which the next question reads again; added documents wait to be read; training keeps going, with less memory for each step: a batch that no longer fits runs in smaller pieces that add up to the same step; no new model is loaded and no upload is read into memory (both answer "try again in a minute"), while loaded models keep answering |
 
 Levels ease off 5 points under where they start. Training runs within
 three quarters of the budget, and a quarter of that while memory is
@@ -127,6 +127,15 @@ stays critical for a full minute even so is a run stopped: it goes back in
 the queue and resumes from its checkpoint, after a minute's wait, and it
 fails with an explanation after three such stops rather than starting over
 for ever.
+
+Whatever the console sends to a worker, such as a run with its rows or a
+model, is in the console's memory once until it has left, and counts
+against the budget. A run or a new model is sent only while it fits under
+80%, and a model that someone is asking under 92%; workers that share a run
+get it one after another where there isn't room for all at once. A run there
+is no room for waits in the queue. It fails with an explanation if it could
+never fit, or if there was no room for half an hour in which nothing else
+trained.
 
 You can watch it in `/metrics` (`mimir_memory_used_bytes`,
 `mimir_memory_limit_bytes`, `mimir_memory_pressure`), in `/readyz`, which

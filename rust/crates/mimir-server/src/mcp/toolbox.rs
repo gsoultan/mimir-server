@@ -415,7 +415,7 @@ impl Toolbox {
         if valid_id(asked) {
             return Ok(asked.to_owned());
         }
-        let mut all = models::models(&self.models.db().await?, p.team()).await?;
+        let mut all = models::named(&self.models.db().await?, p.team()).await?;
         all.retain(|m| p.access.allows(&m.id) && called(&m.name, asked));
         match (all.pop(), all.is_empty()) {
             (Some(m), true) => Ok(m.id),

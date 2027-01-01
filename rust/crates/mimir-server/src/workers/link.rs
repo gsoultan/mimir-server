@@ -17,8 +17,10 @@ use kakarot::{Code, Error};
 use kinetio::future::select;
 use kinetio::time::{sleep, timeout};
 use kinetio_http::grpc::{Call, GrpcService, Status};
-use kinetio_http::Request;
+use kinetio_http::stream::{BodyReader, ResponseWriter};
+use kinetio_http::{ws, HeaderList, Request, StatusCode};
 use mimir_api::mimir::v1 as pb;
+use mimir_cluster::socket::{close_for, SocketIn, SocketOut, PATH, PROTOCOL};
 use mimir_cluster::{Hooks, Join, Sample};
 use mimir_store as tables;
 
@@ -32,6 +34,24 @@ const SEEN_EVERY: Duration = Duration::from_secs(60);
 
 /// How long keeping one minute's stats may take.
 const KEEP_LIMIT: Duration = Duration::from_secs(5);
+
+/// How often a link over a WebSocket is pinged, so that a proxy doesn't
+/// take it for idle: Cloudflare gives up on an origin that has said
+/// nothing for 100 seconds.
+const PING_EVERY: Duration = Duration::from_secs(20);
+
+/// The most a worker's message over a WebSocket may hold: what the gRPC
+/// link reads.
+const MAX_SOCKET_MESSAGE: usize = crate::limits::LARGE;
+
+/// Whether `req` asks for the link as a WebSocket.
+pub(super) fn is_link_socket(req: &Request<'_>) -> bool {
+    req.path() == PATH
+        && req.method() == kinetio_http::Method::Get
+        && req
+            .header("upgrade")
+            .is_some_and(|u| u.trim().eq_ignore_ascii_case("websocket"))
+}
 
 /// The worker calls: Link, and those people make.
 #[derive(Clone)]
@@ -82,6 +102,50 @@ impl Workers {
             store::touch(&db, &id).await;
         }
         ended
+    }
+
+    /// Serves one worker's link that came as a WebSocket, for a way to the
+    /// console that doesn't pass HTTP/2, until it ends.
+    pub(super) async fn link_socket(
+        &self,
+        req: Request<'_>,
+        body: BodyReader,
+        response: ResponseWriter,
+    ) {
+        let (visit, join) = match self.admit(req).await {
+            Ok(admitted) => admitted,
+            Err(e) => return refuse_socket(response, &grpcx::status(&e)).await,
+        };
+        let Some(socket) = ws::accept_with_protocols(&req, body, response, &[PROTOCOL]) else {
+            return;
+        };
+        let socket = Rc::new(socket.into_shared());
+        socket.set_max_message(MAX_SOCKET_MESSAGE);
+        let id = join.worker.id.clone();
+        let serving = self.pool().serve(
+            SocketIn::new(socket.clone()),
+            SocketOut::new(socket.clone()),
+            join,
+            &visit,
+        );
+        let pinging = async {
+            loop {
+                sleep(PING_EVERY).await;
+                if socket.ping(b"").await.is_err() {
+                    // The link notices on its own.
+                    std::future::pending::<()>().await;
+                }
+            }
+        };
+        let ended = match select(Box::pin(serving), select(self.keep_seen(&id), pinging)).await {
+            kinetio::future::Either::Left(ended) => ended,
+            kinetio::future::Either::Right(_) => Ok(()),
+        };
+        let (code, reason) = close_for(&ended);
+        socket.close(code, &reason).await;
+        if let Ok(db) = self.db().await {
+            store::touch(&db, &id).await;
+        }
     }
 
     /// Checks a link's token and how it is protected.
@@ -156,6 +220,39 @@ impl Workers {
             );
         }
     }
+}
+
+/// Turns down a link asked for as a WebSocket, saying why in the headers
+/// a gRPC call would carry, and in the body for whoever looks.
+async fn refuse_socket(mut response: ResponseWriter, why: &Status) {
+    let status = match why.code() {
+        kinetio_http::grpc::Code::Unauthenticated => StatusCode::UNAUTHORIZED,
+        kinetio_http::grpc::Code::PermissionDenied => StatusCode::FORBIDDEN,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    };
+    let mut headers = HeaderList::new();
+    let _ = headers.insert("content-type", "text/plain; charset=utf-8");
+    let _ = headers.insert("grpc-status", (why.code() as u8).to_string());
+    let _ = headers.insert("grpc-message", percent_encode(why.message()));
+    response.send_head(status, headers);
+    let _ = response
+        .write(format!("{}\n", why.message()).as_bytes())
+        .await;
+    response.finish(None);
+}
+
+/// A message as grpc-message carries it: percent-encoded past printable
+/// ASCII.
+fn percent_encode(message: &str) -> String {
+    let mut out = String::with_capacity(message.len());
+    for byte in message.bytes() {
+        if (0x20..0x7f).contains(&byte) && byte != b'%' {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 /// One link's worker, for what the server does about it while it lasts.
