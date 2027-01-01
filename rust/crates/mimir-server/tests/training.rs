@@ -1152,10 +1152,12 @@ fn a_taught_model_is_scored_and_checked_across_groups() {
     };
     let mut csv = String::from("region,spend,churned\n");
     for i in 0..200 {
-        // In the east the answer says nothing of what was spent.
+        // In the east the answer says nothing of what was spent. Each row comes
+        // twice, with the same answer: with another one, the score would hang on
+        // how many of those picked for the test are from there.
         let east = i % 4 == 0;
         let spend = i * 37 % 100;
-        let yes = if east { i % 8 == 0 } else { spend < 50 };
+        let yes = if east { i % 100 % 8 == 0 } else { spend < 50 };
         let (region, churned) = (["west", "east"][usize::from(east)], ["no", "yes"]);
         let _ = writeln!(csv, "{region},{spend},{}", churned[usize::from(yes)]);
     }
