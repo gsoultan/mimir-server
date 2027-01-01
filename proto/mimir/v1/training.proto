@@ -57,6 +57,19 @@ service DatasetService {
   // are made again each time the rows are read anew, and the rows as they
   // came are kept, so leaving a fix out of the list takes it back.
   rpc FixDataset(FixDatasetRequest) returns (FixDatasetResponse);
+  // ListMedia shows the photos or sounds of a dataset that has a folder of
+  // them for each answer: the folders, and a page of one.
+  rpc ListMedia(ListMediaRequest) returns (ListMediaResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // MoveMedia moves photos or sounds of such a dataset to the answer they
+  // belong to, leaves them out, or puts them back where they came.
+  rpc MoveMedia(MoveMediaRequest) returns (MoveMediaResponse);
+  // FindAlike finds the photos of such a dataset that look almost the same as
+  // another: saved twice, made smaller or brighter, or taken a moment later.
+  rpc FindAlike(FindAlikeRequest) returns (FindAlikeResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // TestBucket reads a file or folder from S3-compatible storage and says
   // what is there, so the answer column can be picked before anything is
   // saved.
@@ -530,6 +543,129 @@ message FixDatasetRequest {
 
 message FixDatasetResponse {
   Dataset dataset = 1;
+}
+
+// MediaView is which of a dataset's photos or sounds to show.
+enum MediaView {
+  // UNSPECIFIED is FOLDER.
+  MEDIA_VIEW_UNSPECIFIED = 0;
+  // FOLDER is those of one answer.
+  MEDIA_VIEW_FOLDER = 1;
+  // MOVED is those under another answer than they came with.
+  MEDIA_VIEW_MOVED = 2;
+  // LEFT_OUT is those no model learns from, as people said.
+  MEDIA_VIEW_LEFT_OUT = 3;
+  // LOOSE is those in no folder, which no model learns from either.
+  MEDIA_VIEW_LOOSE = 4;
+}
+
+message ListMediaRequest {
+  // id is the dataset.
+  string id = 1;
+  MediaView view = 2;
+  // folder is the answer whose photos or sounds to show, for
+  // MEDIA_VIEW_FOLDER; empty for the first.
+  string folder = 3;
+  int32 offset = 4;
+  // limit is at most 60; 0 is 24.
+  int32 limit = 5;
+}
+
+message ListMediaResponse {
+  // folders are the answers, in order, with how many each has now.
+  repeated MediaFolder folders = 1;
+  int64 moved = 2;
+  int64 left_out = 3;
+  int64 loose = 4;
+  // media is the page asked for, and total how many there are in all its
+  // pages.
+  repeated Media media = 5;
+  int64 total = 6;
+  // folder is the one shown.
+  string folder = 7;
+}
+
+message MediaFolder {
+  string name = 1;
+  int64 count = 2;
+}
+
+// Media is a photo or a sound of a dataset.
+message Media {
+  // name is its path, which changes when it is moved.
+  string name = 1;
+  // folder is the answer it teaches, or empty when it teaches none.
+  string folder = 2;
+  // came_from is the folder it came in, when it was moved or left out
+  // since; empty when it came in none.
+  string came_from = 3;
+  bool moved = 4;
+  // preview is a small JPG of a photo, or the part of a sound that models
+  // hear as a WAV. Empty when mimir can't read it.
+  bytes preview = 5;
+}
+
+message MoveMediaRequest {
+  // id is the dataset.
+  string id = 1;
+  // names are the photos or sounds, as ListMedia names them.
+  repeated string names = 2;
+  // from adds every one of this answer.
+  string from = 3;
+  // copies adds every photo that looks almost the same as a better one under
+  // the same answer, as FindAlike tells them.
+  bool copies = 7;
+  oneof to {
+    // folder is the answer they belong to, which may be a new one.
+    string folder = 4;
+    // leave_out keeps models from learning from them.
+    bool leave_out = 5;
+    // put_back puts them where they came; without names and from,
+    // everything that was moved or left out.
+    bool put_back = 6;
+  }
+}
+
+message MoveMediaResponse {
+  Dataset dataset = 1;
+  // names are the names they have now, in the order asked, then those of
+  // from and of copies, so they can be moved back again.
+  repeated string names = 2;
+  // folders are the answers they were under before, in the same order; empty
+  // for one that was under none.
+  repeated string folders = 3;
+}
+
+message FindAlikeRequest {
+  // id is a dataset of photos with a folder for each answer.
+  string id = 1;
+  int32 offset = 2;
+  // limit is how many groups to give, at most 30; 0 is 12.
+  int32 limit = 3;
+}
+
+message FindAlikeResponse {
+  // groups is the page asked for, those with photos under more than one
+  // answer first, and total how many there are in all its pages.
+  repeated AlikeMedia groups = 1;
+  int64 total = 2;
+  // apart is how many groups have photos under more than one answer.
+  int64 apart = 3;
+  // copies is how many photos look almost the same as a better one under the
+  // same answer.
+  int64 copies = 4;
+  // photos is how many were looked at.
+  int64 photos = 5;
+}
+
+// AlikeMedia is photos that look almost the same.
+message AlikeMedia {
+  // media are the photos, the largest file first, which is mostly the best
+  // one; at most 12 of them.
+  repeated Media media = 1;
+  int64 count = 2;
+  // apart says they are under more than one answer.
+  bool apart = 3;
 }
 
 // DatasetUse is something that reads a dataset.

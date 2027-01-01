@@ -6,6 +6,7 @@
 
 //! Datasets: the examples models learn from.
 
+mod alike;
 pub mod archives;
 pub mod archs;
 pub mod check;
@@ -14,6 +15,7 @@ pub mod fixes;
 mod framing;
 pub mod keep;
 mod makerows;
+mod media;
 pub mod pictures;
 pub mod profile;
 mod profiles;

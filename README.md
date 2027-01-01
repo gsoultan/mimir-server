@@ -594,6 +594,25 @@ yes/no, a text box, a photo picker). Apps send the row by column name in
 the same way it did while teaching. Table models standardize their
 columns inside the model, so apps send the raw values.
 
+### A photo or sound in the wrong folder
+
+Open a saved dataset of photos or sounds under **Datasets** to see what is
+in each folder. Tap the ones that don't belong and move them to another
+folder or a new one, or leave them out. Undo takes back the last step, and
+every photo keeps a note of where it came from, so it can be put back later.
+Models taught before stay as they are; teach again to use the change. When a
+newer ZIP is uploaded, the photos already moved stay where they were put.
+
+The same page says when photos look almost the same as another, which makes
+a model seem better than it is: one button keeps the best of each
+(`DatasetService.FindAlike`). One that is in two folders is shown with both
+names, to tap the right one.
+
+The moves are kept in the dataset's own ZIP: a moved file gets its new name
+and a comment with the old one, and one left out goes under `.left-out/`,
+which nothing reads while teaching (`DatasetService.ListMedia` and
+`MoveMedia`).
+
 ### Too few rows, or a rare answer
 
 When a table has too few rows, the second step of teaching offers **Too

@@ -77,6 +77,8 @@ fn size(v: u64) -> Option<usize> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub name: String,
+    /// What the list says about it besides its name.
+    pub comment: String,
     /// It is a folder, not a file.
     pub folder: bool,
     method: u16,
@@ -89,6 +91,18 @@ pub struct Entry {
     at: usize,
     /// Its line in the list.
     line: std::ops::Range<usize>,
+}
+
+impl Entry {
+    /// Its size and its checksum.
+    pub fn stamp(&self) -> (u64, u32) {
+        (self.size, self.crc)
+    }
+
+    /// Whether both hold the same, as far as their sizes and checksums say.
+    pub fn is_like(&self, other: &Entry) -> bool {
+        self.stamp() == other.stamp()
+    }
 }
 
 /// Where the list of files is, and how many there are.
@@ -177,7 +191,7 @@ fn line(b: &[u8], at: usize) -> Option<Entry> {
     let mut packed = u64::from(u32_at(b, at + 20)?);
     let mut offset = u64::from(u32_at(b, at + 42)?);
     let extra = b.get(extra_at..extra_at + extra_len)?;
-    b.get(at..end)?;
+    let comment = String::from_utf8_lossy(b.get(extra_at + extra_len..end)?).into_owned();
     widen(extra, [&mut full, &mut packed, &mut offset]);
     let attributes = u32_at(b, at + 38)?;
     // Who made the entry says how its attributes tell a folder.
@@ -189,6 +203,7 @@ fn line(b: &[u8], at: usize) -> Option<Entry> {
     Some(Entry {
         folder: folder || name.ends_with('/'),
         name,
+        comment,
         flags: u16_at(b, at + 8)?,
         method: u16_at(b, at + 10)?,
         crc: u32_at(b, at + 16)?,
@@ -318,32 +333,70 @@ fn crc32(b: &[u8]) -> u32 {
     })
 }
 
+/// What is new about an entry of a ZIP; None for what stays.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Change<'a> {
+    pub name: Option<&'a str>,
+    pub comment: Option<&'a str>,
+    pub body: Option<&'a [u8]>,
+}
+
+/// The names and comments of an entry are in UTF-8.
+const UTF8: u16 = 1 << 11;
+
 /// The ZIP b with what one entry holds replaced, and every other entry
 /// copied as it is packed.
 pub fn replace(b: &[u8], name: &str, with: &[u8]) -> Told<Vec<u8>> {
+    rewrite(b, |e| Change {
+        body: (e.name == name).then_some(with),
+        ..Change::default()
+    })
+}
+
+/// The ZIP b with every entry changed as `change` says. What an entry holds
+/// is copied as it is packed, unless that is new too.
+pub fn rewrite<'a>(b: &[u8], change: impl Fn(&Entry) -> Change<'a>) -> Told<Vec<u8>> {
     let list = entries(b, usize::MAX)?;
     let too_long = |_| Bad::TooBig;
-    let mut out = Vec::with_capacity(b.len() + with.len());
+    let mut out = Vec::with_capacity(b.len());
     let mut lines = Vec::new();
     for e in &list {
-        let new = e.name == name;
-        let body = if new { with } else { packed(b, e)? };
-        let head = b.get(e.line.clone()).ok_or(Bad::NotZip)?;
-        let (method, crc, full) = if new {
-            (0, crc32(with), with.len() as u64)
-        } else {
-            (e.method, e.crc, e.size)
+        let new = change(e);
+        let body = match new.body {
+            Some(body) => body,
+            None => packed(b, e)?,
+        };
+        let line = b.get(e.line.clone()).ok_or(Bad::NotZip)?;
+        // The sizes are written before the file, not after it.
+        let mut flags = e.flags & !8;
+        let (method, crc, full) = match new.body {
+            Some(body) => {
+                flags &= !1;
+                (0, crc32(body), body.len() as u64)
+            }
+            None => (e.method, e.crc, e.size),
+        };
+        // The bytes of a name and a comment are in the letters of whoever
+        // made the ZIP, so those that stay are copied as they are, and both
+        // are written anew when one of them is new.
+        let (title, comment) = match (new.name, new.comment) {
+            (None, None) => as_written(line).ok_or(Bad::NotZip)?,
+            (name, comment) => {
+                flags |= UTF8;
+                (
+                    name.unwrap_or(&e.name).as_bytes(),
+                    comment.unwrap_or(&e.comment).as_bytes(),
+                )
+            }
         };
         let at = u32::try_from(out.len()).map_err(too_long)?;
         let sizes = [
             u32::try_from(body.len()).map_err(too_long)?,
             u32::try_from(full).map_err(too_long)?,
         ];
-        // The sizes are written before the file, not after it.
-        let flags = e.flags & !8;
-        let when = head.get(12..16).ok_or(Bad::NotZip)?;
-        let title = e.name.as_bytes();
+        let when = line.get(12..16).ok_or(Bad::NotZip)?;
         let title_len = u16::try_from(title.len()).map_err(too_long)?;
+        let comment_len = u16::try_from(comment.len()).map_err(too_long)?;
         let mut common = Vec::with_capacity(26);
         common.extend(20u16.to_le_bytes());
         common.extend(flags.to_le_bytes());
@@ -360,12 +413,14 @@ pub fn replace(b: &[u8], name: &str, with: &[u8]) -> Told<Vec<u8>> {
         out.extend(body);
 
         lines.extend(CENTRAL.to_le_bytes());
-        lines.extend(head.get(4..6).ok_or(Bad::NotZip)?);
+        lines.extend(line.get(4..6).ok_or(Bad::NotZip)?);
         lines.extend(&common);
-        lines.extend([0; 6]);
-        lines.extend(head.get(38..42).ok_or(Bad::NotZip)?);
+        lines.extend(comment_len.to_le_bytes());
+        lines.extend([0; 4]);
+        lines.extend(line.get(38..42).ok_or(Bad::NotZip)?);
         lines.extend(at.to_le_bytes());
         lines.extend(title);
+        lines.extend(comment);
     }
     let files = u16::try_from(list.len()).map_err(too_long)?;
     let at = u32::try_from(out.len()).map_err(too_long)?;
@@ -379,6 +434,13 @@ pub fn replace(b: &[u8], name: &str, with: &[u8]) -> Told<Vec<u8>> {
     out.extend(at.to_le_bytes());
     out.extend([0; 2]);
     Ok(out)
+}
+
+/// The name and the comment in a line of the list, byte for byte.
+fn as_written(line: &[u8]) -> Option<(&[u8], &[u8])> {
+    let len = |at| u16_at(line, at).map(usize::from);
+    let (name, rest) = line.get(CENTRAL_LEN..)?.split_at_checked(len(28)?)?;
+    Some((name, rest.get(len(30)?..)?))
 }
 
 /// Makes ZIP files for tests.

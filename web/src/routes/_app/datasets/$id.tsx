@@ -13,6 +13,7 @@ import type { RowMatch } from "../../../api/gen/mimir/v1/training_pb";
 import { DataProfile, ProfileTabs, type FixTools, type NewFix } from "../../../components/DataProfile";
 import { fromSource, kindText, madeByMimir, OriginBadge, refreshable, rowsText, UseLink, useKinds } from "../../../components/Datasets";
 import { AnchorLink, ButtonLink } from "../../../components/links";
+import { MediaFolders } from "../../../components/MediaFolders";
 import { Page } from "../../../components/Page";
 import { SampleNote, sampled } from "../../../components/SampleCard";
 import { ago, bytes } from "../../../lib/format";
@@ -47,6 +48,7 @@ function DatasetPage() {
   const uses = [...data.uses, ...data.versionUses.filter((u) => !data.uses.some((o) => o.kind === u.kind && o.id === u.id))];
   const facts = [kindText[d.kind], rowsText(d), d.sizeBytes > 0n ? bytes(d.sizeBytes) : ""].filter(Boolean).join(" · ");
   const table = d.kind === DatasetKind.TABLE && !d.versionOf;
+  const teach = d.versionOf ? undefined : d.kind === DatasetKind.PHOTOS ? "photos" : d.kind === DatasetKind.SOUNDS ? "sounds" : undefined;
 
   return (
     <Page
@@ -54,7 +56,7 @@ function DatasetPage() {
       crumbs={[{ label: t("Datasets"), to: "/datasets" }, { label: d.name }]}
       badge={<OriginBadge d={d} />}
       intro={refreshable(d) ? t("{facts} · refreshed {when}", { facts, when: ago(d.refreshTime ?? d.createTime) }) : t("{facts} · saved {when}", { facts, when: ago(d.createTime) })}
-      actions={(refreshable(d) || table) && (
+      actions={(refreshable(d) || table || teach) && (
         <Group gap="xs" wrap="wrap">
           {refreshable(d) && (
             <Button variant="default" leftSection={<IconRefresh size={18} />} loading={refresh.isPending} onClick={() => refresh.mutate({ id: d.id })}>
@@ -62,6 +64,7 @@ function DatasetPage() {
             </Button>
           )}
           {table && <UseIt d={d} />}
+          {teach && <ButtonLink to="/models/teach" search={{ data: teach, dataset: d.id }} leftSection={<IconBox size={18} />}>{t("Teach a new model with it")}</ButtonLink>}
         </Group>
       )}
     >
@@ -72,8 +75,8 @@ function DatasetPage() {
           <AnchorLink to="/datasets/$id" params={{ id: d.versionOf }} fw={650}>{t("Go to the newest rows")}</AnchorLink>
         </Alert>
       )}
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <Stack gap="md" className="min-w-0">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <Stack gap="md" className="min-w-0 [&>*:last-child]:grow">
           <Source d={d} madeFrom={data.madeFromQueries} madeFromDriver={data.madeFromDriver} modelId={data.historyModelId} modelName={data.historyModelName} />
           {data.versions.length > 0 && <Versions d={d} versions={data.versions} uses={data.versionUses} />}
         </Stack>
@@ -200,7 +203,8 @@ function Source({ d, madeFrom, madeFromDriver, modelId, modelName }: { d: Datase
   if (refreshable(d)) facts.push([t("Last read"), d.refreshTime ? ago(d.refreshTime) : ago(d.createTime)]);
   if (d.target) facts.push([t("Answer column"), d.target]);
   if (d.sample && sampled(d.sample)) facts.push([t("Rows kept"), t("{kept} of the {seen} the query gave", { kept: d.sample.kept.toLocaleString(), seen: d.sample.seen.toLocaleString() })]);
-  if (d.skipped > 0n) facts.push([t("Left out"), t("{rows} with no answer or a missing photo", { rows: count(d.skipped, "row") })]);
+  const folders = d.kind === DatasetKind.PHOTOS || d.kind === DatasetKind.SOUNDS;
+  if (d.skipped > 0n && !folders) facts.push([t("Left out"), t("{rows} with no answer or a missing photo", { rows: count(d.skipped, "row") })]);
   const intro =
     d.origin === "query" ? t("These rows are a copy of what the query gave when it was last read. The database may have changed since: read it again to bring them up to date. Models that learned from them only change when they learn again.")
     : d.origin === "storage" ? t("These rows are a copy of the files as they were when last read. Read them again to pick up changes.")
@@ -210,6 +214,8 @@ function Source({ d, madeFrom, madeFromDriver, modelId, modelName }: { d: Datase
     : d.origin === "forecast" ? t("An order forecast saved these rows from its orders and visits when it learned. It saves new ones each time it learns again.")
     : d.origin === "model_copy" ? t("A model saved its own copy of these examples when it learned again, so the model or run that shared them was left as it was.")
     : d.origin === "built_in" ? t("A set that comes with mimir.")
+    : d.kind === DatasetKind.PHOTOS ? t("Uploaded from a file. Nothing in that file is lost: each photo you move or leave out below can be put back.")
+    : d.kind === DatasetKind.SOUNDS ? t("Uploaded from a file. Nothing in that file is lost: each sound you move or leave out below can be put back.")
     : t("Uploaded from a file. These rows stay as they are until someone adds more.");
   return (
     <Card withBorder radius="lg" padding="lg">
@@ -334,6 +340,7 @@ function Inside({ d }: { d: Dataset }) {
   const queryClient = useQueryClient();
   const table = d.kind === DatasetKind.TABLE || d.kind === DatasetKind.PHOTO_TABLE;
   const readable = table || d.kind === DatasetKind.TEXT;
+  const folders = d.kind === DatasetKind.PHOTOS || d.kind === DatasetKind.SOUNDS;
   const rows = useQuery({ ...datasetRows(d.id, (page - 1) * perPage, perPage, match?.match), enabled: readable, placeholderData: keepPreviousData });
   const fix = useMutation(DatasetService.method.fixDataset, {
     onSuccess: async (res, req) => {
@@ -367,6 +374,9 @@ function Inside({ d }: { d: Dataset }) {
         {table && view === "profile" ? t("A profile of every row: what's in each column, what's odd, and how the rows move over time.")
           : table ? t("Its columns and rows, as saved. The answer column is the one models learn to answer.")
           : d.kind === DatasetKind.TEXT ? t("The start of the writing a language model learns from.")
+          : folders && d.versionOf ? t("Each folder is an answer. They are kept as they were when the run learned from them.")
+          : d.kind === DatasetKind.PHOTOS ? t("Each folder is an answer. Is a photo in the wrong one? Tap it, then pick where it belongs.")
+          : d.kind === DatasetKind.SOUNDS ? t("Each folder is an answer. Is a sound in the wrong one? Tick it, then pick where it belongs.")
           : t("Photos and sounds aren't shown here. These are the answers they are sorted into.")}
       </Text>
       {fix.error && <Alert color="red" icon={<IconAlertCircle />} mb="sm" withCloseButton onClose={() => fix.reset()}>{message(fix.error)}</Alert>}
@@ -376,7 +386,7 @@ function Inside({ d }: { d: Dataset }) {
           <Anchor component="button" type="button" size="sm" fw={650} onClick={() => { setMatch(undefined); setPage(1); }}>{t("Show every row")}</Anchor>
         </Alert>
       )}
-      {table && view === "profile" ? <DataProfile datasetId={d.id} tools={tools} /> : !readable ? (
+      {table && view === "profile" ? <DataProfile datasetId={d.id} tools={tools} /> : folders ? <MediaFolders d={d} /> : !readable ? (
         <Card withBorder radius="lg" padding="lg">
           {d.labels.length === 0 ? <Text size="sm" c="dimmed">{t("No answers are listed for it.")}</Text>
             : <Group gap={6}>{d.labels.map((l) => <Badge key={l} variant="light" color="gray">{l}</Badge>)}</Group>}

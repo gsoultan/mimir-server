@@ -10,7 +10,7 @@ import { ScoringService } from "./gen/mimir/v1/scoring_pb";
 import { VisitService } from "./gen/mimir/v1/visit_pb";
 import { DocumentService } from "./gen/mimir/v1/document_pb";
 import { SolutionService } from "./gen/mimir/v1/solution_pb";
-import { DatasetService, TrainingService } from "./gen/mimir/v1/training_pb";
+import { DatasetService, TrainingService, type MediaView } from "./gen/mimir/v1/training_pb";
 import { WebhookService } from "./gen/mimir/v1/webhook_pb";
 import { TeamService } from "./gen/mimir/v1/team_pb";
 import { TemplateService } from "./gen/mimir/v1/template_pb";
@@ -58,6 +58,9 @@ export const listDatasets = createQueryOptions(DatasetService.method.listDataset
 export const getDataset = (id: string) => createQueryOptions(DatasetService.method.getDataset, { id }, { transport });
 export const datasetRows = (id: string, offset: number, limit: number, match?: { finding: string; column: string; values: string[] }) =>
   createQueryOptions(DatasetService.method.listDatasetRows, { id, offset: BigInt(offset), limit: BigInt(limit), match }, { transport });
+export const listMedia = (id: string, view: MediaView, folder: string, offset: number, limit: number) =>
+  createQueryOptions(DatasetService.method.listMedia, { id, view, folder, offset, limit }, { transport });
+export const findAlike = (id: string, offset: number, limit: number) => createQueryOptions(DatasetService.method.findAlike, { id, offset, limit }, { transport });
 export const listModelData = createQueryOptions(DatasetService.method.listModelData, {}, { transport });
 export const profileDataset = (id: string) => createQueryOptions(DatasetService.method.profileDataset, { id }, { transport });
 export const exampleFiles = (modelId: string) => createQueryOptions(DatasetService.method.listExampleFiles, { modelId }, { transport });

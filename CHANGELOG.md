@@ -19,6 +19,46 @@ mimir now checks it for you.
   picture classifier cuts off are darkened, with how much of the photo that
   is. A model that looks closely says the size of its pieces.
 - The API: `Model.piece`.
+
+### Find photos that are almost the same
+
+A dataset of photos now says when some of them look almost the same: saved
+twice, made smaller or brighter, or taken a moment later. A model tested on
+a copy of a photo it learned from seems better than it is.
+
+- **Look at them side by side, and keep the best of each** with one button,
+  or tap the ones to leave out. Undo brings them back.
+- **The same photo in two folders is a question:** "Is this cat or dog?"
+  Tap the right one and the other is left out.
+- It compares the details of the photos, not their bytes. Among 2,040
+  photos of flowers and 2,996 from a satellite it found two pairs, both the
+  same flower twice, and no two different ones. It finds at least 89 of 100
+  copies that were saved again, made half as large, brighter, or cut a
+  little. When most photos look alike, as from a camera that never moves, it
+  says that this can be fine.
+- **Too much of one answer.** An upload, and the dataset's page, say when one
+  folder has five times as many photos or sounds as another.
+- The API: `FindAlike`, and `copies` in `MoveMedia`.
+
+### Move a photo to the right folder
+
+A dataset of photos or sounds now opens like a folder on your computer, so
+one in the wrong folder can be put right in mimir, without making a new ZIP.
+
+- **Open a folder, tap the photos that don't belong, pick where they go.**
+  That can be another folder, a new one, or nowhere: a blurry photo can be
+  left out. All the photos of a folder can be picked at once. Sounds work
+  the same way, and can be played first.
+- **Nothing is lost.** Undo takes back the last step, and each photo keeps a
+  note of the folder it came from, so it can be put back at any time. The
+  ones you moved and the ones you left out each have a list of their own.
+- **A newer ZIP keeps your moves.** When new photos are added to the
+  dataset, the ones you already moved stay where you put them.
+- Models taught before stay as they are; teach again to use the change.
+- It is all kept inside the dataset's own file, so nothing changes in the
+  database, and older workers read it too.
+- The API: `ListMedia` and `MoveMedia`.
+
 ### Good photo models from few photos
 
 A new model type, **Picture classifier (ready-made start)**
