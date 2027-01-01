@@ -733,6 +733,34 @@ fn a_flush_that_fails_or_stops_keeps_the_answers() {
     });
 }
 
+/// One statement for each number of answers would be kept for the next time
+/// by the program and the database, and take hundreds of megabytes.
+#[test]
+fn any_number_of_answers_is_stored_with_the_same_few_statements() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let (_, m) = taught(&db, "Flushed");
+        let statements = stormbreaker::cache::compiled_shapes_of::<tables::Answer>;
+        let before = statements();
+        for n in 1..=40 {
+            let named = |_| Answer {
+                id: id(),
+                ..answer(&m, "yes", "40")
+            };
+            let some: Vec<Answer> = (0..n).map(named).collect();
+            answers::add(&pg, &some).await.unwrap();
+            // Those of a flush tried again are there already.
+            answers::add(&pg, &some).await.unwrap();
+        }
+        let days = answers::days(&pg, Utc::now()).await.unwrap();
+        let day = days.iter().find(|d| d.model_id == m.id).unwrap();
+        assert_eq!(day.answers, 820);
+        // 1, 4 and 16 written at once, and looked for by 1, 4, 16 and 64.
+        let new = statements() - before;
+        assert!(new <= 7, "{new} statements");
+    });
+}
+
 /// The query for a model's own row, which a flush of its answers locks.
 fn row_of(m: &tables::MlModel) -> Select<tables::MlModel> {
     tables::MlModel::query().filter(tables::MlModel::ID.eq(m.id.clone()))

@@ -9,6 +9,7 @@
 //! The models here are the schema: [`schema::bring_up`] makes a database
 //! match them. There are no migrations beside them.
 
+pub mod batch;
 pub mod schema;
 mod tables;
 

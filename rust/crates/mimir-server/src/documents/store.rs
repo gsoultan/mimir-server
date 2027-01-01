@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use kakarot::Error;
 use mimir_store as tables;
+use mimir_store::batch::insert_all;
 use stormbreaker::aio::{AsyncCrud, AsyncDatabase, AsyncTransaction};
 use stormbreaker::driver::postgres::{AsyncPgDb, AsyncPgTx};
 use stormbreaker::prelude::*;
@@ -366,7 +367,7 @@ async fn insert_passages(
         if some.is_empty() {
             return Ok(());
         }
-        tables::Passage::insert_many_async(&mut some, tx).await?;
+        insert_all(&mut some, tx).await?;
     }
 }
 

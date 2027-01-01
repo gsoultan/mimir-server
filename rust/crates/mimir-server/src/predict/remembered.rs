@@ -8,23 +8,18 @@
 //! read again for each.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use kakarot::Result;
 
+use crate::recent::Recent;
 use crate::seen::Changes;
 
-/// Most things remembered; past it, it starts again empty.
-const MOST: usize = 10_000;
-
-struct Entry<T> {
-    what: Rc<T>,
-    state: u64,
-    at: Instant,
-}
+/// How long what was read last stays at hand, for when the database can't be
+/// asked.
+const HELD: Duration = Duration::from_secs(5 * 60);
 
 /// Things by id, each trusted until something changes on this server, and
 /// for a while at most: how late a change made by another server on the
@@ -32,7 +27,7 @@ struct Entry<T> {
 pub(super) struct Remembered<T> {
     keep: Duration,
     changes: Arc<Changes>,
-    things: RefCell<HashMap<String, Entry<T>>>,
+    things: RefCell<Recent<T>>,
 }
 
 impl<T> Remembered<T> {
@@ -40,39 +35,26 @@ impl<T> Remembered<T> {
         Remembered {
             keep,
             changes,
-            things: RefCell::default(),
+            things: RefCell::new(Recent::new(HELD)),
         }
     }
 
     /// The thing with this id, from before or read now.
     pub async fn get(&self, id: &str, read: impl AsyncFnOnce() -> Result<T>) -> Result<Rc<T>> {
         let state = self.changes.count();
-        if let Some(e) = self.things.borrow().get(id) {
-            if e.state == state && e.at.elapsed() < self.keep {
-                return Ok(e.what.clone());
-            }
+        if let Some(what) = self.things.borrow().get(id, state, self.keep) {
+            return Ok(what);
         }
         // Boxed: this is rare and large, and every question makes room for
         // what it awaits.
         let what = Rc::new(Box::pin(read()).await?);
-        let mut things = self.things.borrow_mut();
-        if things.len() >= MOST {
-            things.clear();
-        }
-        // Kept under the count from before it was read: if something
-        // changed meanwhile it is read again.
-        let entry = Entry {
-            what: what.clone(),
-            state,
-            at: Instant::now(),
-        };
-        things.insert(id.to_owned(), entry);
+        self.things.borrow_mut().put(id, state, what.clone());
         Ok(what)
     }
 
-    /// What was last read for this id, however old.
+    /// What was last read for this id in the last minutes.
     pub fn last(&self, id: &str) -> Option<Rc<T>> {
-        self.things.borrow().get(id).map(|e| e.what.clone())
+        self.things.borrow().last(id)
     }
 }
 
