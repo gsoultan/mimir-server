@@ -1,7 +1,12 @@
 import { MediaView } from "../api/gen/mimir/v1/training_pb";
+import { locale } from "../i18n";
 
-// To is where photos or sounds of a dataset are put.
-export type To = { case: "folder"; value: string } | { case: "leaveOut"; value: true } | { case: "putBack"; value: true };
+// either joins folders as people do: "cat or dog".
+export const either = (folders: string[]) => new Intl.ListFormat(locale, { type: "disjunction" }).format(folders);
+
+// To is where photos or sounds of a dataset are put. To stay is for one that
+// belongs where it is.
+export type To = { case: "folder"; value: string } | { case: "leaveOut"; value: true } | { case: "putBack"; value: true } | { case: "stay"; value: true };
 
 // Step is one move: these, to there.
 export type Step = { names: string[]; to: To };

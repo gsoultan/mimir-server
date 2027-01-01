@@ -70,6 +70,15 @@ service DatasetService {
   rpc FindAlike(FindAlikeRequest) returns (FindAlikeResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // FindMisplaced finds the photos of such a dataset that are probably under
+  // the wrong answer: a ready-made network looks at each, and those that are
+  // much more like the photos of another answer are given. Looking takes a few
+  // hundredths of a second each, so a call looks at as many as it can in about
+  // two seconds: call again until looked is photos. What was seen is kept in
+  // memory, so that calls after that, as when some were moved, are quick.
+  rpc FindMisplaced(FindMisplacedRequest) returns (FindMisplacedResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // TestBucket reads a file or folder from S3-compatible storage and says
   // what is there, so the answer column can be picked before anything is
   // saved.
@@ -623,6 +632,9 @@ message MoveMediaRequest {
     // put_back puts them where they came; without names and from,
     // everything that was moved or left out.
     bool put_back = 6;
+    // stay notes that they belong where they are, so that FindMisplaced
+    // doesn't ask about them again; put_back takes that back.
+    bool stay = 8;
   }
 }
 
@@ -666,6 +678,41 @@ message AlikeMedia {
   int64 count = 2;
   // apart says they are under more than one answer.
   bool apart = 3;
+}
+
+message FindMisplacedRequest {
+  // id is a dataset of photos with a folder for each answer.
+  string id = 1;
+  int32 offset = 2;
+  // limit is how many photos to give, at most 30; 0 is 12.
+  int32 limit = 3;
+}
+
+message FindMisplacedResponse {
+  // misplaced is the page asked for, the surest first, and total how many
+  // there are in all its pages. Those someone moved, or said stay where they
+  // are, aren't among them. Both are empty until every photo is looked at.
+  repeated MisplacedMedia misplaced = 1;
+  int64 total = 2;
+  // typical has, for each answer named in the page, the photo that is most
+  // like it, to hold the others against.
+  repeated Media typical = 3;
+  // looked is how many of the photos were looked at so far.
+  int64 looked = 4;
+  int64 photos = 5;
+  // fetching says the network that looks at them is being downloaded, which
+  // happens once.
+  bool fetching = 6;
+  // unclear says the answers can't be told apart by looking, so that nothing
+  // can be said of any photo: there are too few, or they look much the same.
+  bool unclear = 7;
+}
+
+// MisplacedMedia is a photo that is probably under the wrong answer.
+message MisplacedMedia {
+  Media media = 1;
+  // like is the answer it looks like.
+  string like = 2;
 }
 
 // DatasetUse is something that reads a dataset.

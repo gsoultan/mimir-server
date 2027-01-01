@@ -16,6 +16,7 @@ mod framing;
 pub mod keep;
 mod makerows;
 mod media;
+mod misplaced;
 pub mod pictures;
 pub mod profile;
 mod profiles;

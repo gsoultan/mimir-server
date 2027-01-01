@@ -904,6 +904,16 @@ fn zips_are_created_shown_and_checked() {
     let looked = ask("CheckDataset", json!({ "datasetId": heard }));
     assert_eq!(looked["check"], made["check"]);
     assert_eq!(ask("ListDatasetRows", json!({ "id": heard })), json!({}));
+    // Only photos are looked through for ones in the wrong folder.
+    let looked = json!({ "id": heard }).to_string();
+    let (status, body) = call(
+        rust.addr,
+        "DatasetService/FindMisplaced",
+        &looked,
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("Only photos can be"), "{body}");
 
     // A template's example is made here too, of whatever kind it is.
     for (template, kind, end) in [
@@ -1178,6 +1188,15 @@ fn photos_are_shown_and_moved() {
     );
     assert_eq!(back["names"], json!(["cat/03.png", "cat/04.png"]));
 
+    // One that is said to belong where it is stays there.
+    let stays = json!({ "id": pets, "names": ["cat/05.png"], "stay": true });
+    let right = ask("MoveMedia", stays);
+    assert_eq!(right["names"], json!(["cat/05.png"]));
+    assert_eq!(right["folders"], json!(["cat"]));
+    assert_eq!(right["dataset"]["rows"], "61", "{right}");
+    let seen = ask("ListMedia", json!({ "id": pets, "limit": 1 }));
+    assert_eq!(seen["moved"], Value::Null, "{seen}");
+
     // Left out, they teach nothing any more, and are kept.
     let out = ask(
         "MoveMedia",
@@ -1253,6 +1272,12 @@ fn photos_are_shown_and_moved() {
     let events = audit_of(&db, &home.id, "dataset.fix");
     assert!(
         events.iter().any(|e| e.detail == "2 photos moved to dog"),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e.detail == "1 photo said to be in the right folder"),
         "{events:?}"
     );
     ask("DeleteDataset", json!({ "id": pets }));

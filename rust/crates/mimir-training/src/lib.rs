@@ -52,6 +52,7 @@ pub mod json;
 mod learn;
 pub mod load;
 pub mod memory;
+pub mod misplaced;
 mod network;
 mod pass;
 mod past;

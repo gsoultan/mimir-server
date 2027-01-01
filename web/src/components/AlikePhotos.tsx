@@ -1,12 +1,10 @@
 import { Button, SimpleGrid, Text } from "@mantine/core";
 
 import type { AlikeMedia } from "../api/gen/mimir/v1/training_pb";
-import { locale, t } from "../i18n";
+import { t } from "../i18n";
+import { either } from "../lib/folders";
 import { count } from "../lib/templates";
 import { Photo } from "./MediaTiles";
-
-// either joins folders as people do: "cat or dog".
-const either = new Intl.ListFormat(locale, { type: "disjunction" });
 
 // How many photos of a group stand next to each other in half the width.
 const narrow = 3;
@@ -31,7 +29,7 @@ export function AlikePhotos({ groups, picked, onPick, onLeaveOut, busy, fading }
         return (
           <div key={g.media[0]?.name} className={`min-w-0 rounded-lg p-3 ${wide ? "md:col-span-2" : ""}`} style={{ background: "var(--mimir-surface)" }}>
             <Text size="sm" fw={650} mb="xs" className="break-words">
-              {g.apart ? t("Is this {folders}?", { folders: either.format(folders) }) : t("{what} in {folder}", { what: count(g.count, "photo"), folder: folders[0] })}
+              {g.apart ? t("Is this {folders}?", { folders: either(folders) }) : t("{what} in {folder}", { what: count(g.count, "photo"), folder: folders[0] })}
             </Text>
             <SimpleGrid cols={wide ? { base: 3, sm: 4, md: 6 } : narrow} spacing="xs">
               {g.media.map((m, i) => {

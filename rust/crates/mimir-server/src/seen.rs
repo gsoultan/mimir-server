@@ -46,6 +46,7 @@ const READS: &[&str] = &[
     "ConnectionService/ListTables",
     "ConnectionService/ParseConnectionString",
     "DatasetService/FindAlike",
+    "DatasetService/FindMisplaced",
     "DatasetService/GetDataset",
     "DatasetService/ListDatasetRows",
     "DatasetService/ListDatasets",

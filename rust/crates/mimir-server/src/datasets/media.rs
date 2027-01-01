@@ -328,6 +328,7 @@ fn moved(file: Vec<u8>, kind: Kind, req: pb::MoveMediaRequest) -> Result<Moved> 
         Some(To::Folder(name)) => Place::Folder(folder_name(name).map_err(bad_move)?),
         Some(To::LeaveOut(true)) => Place::LeftOut,
         Some(To::PutBack(true)) => Place::Back,
+        Some(To::Stay(true)) => Place::Stay,
         _ => return Err(invalid("Pick where they belong.")),
     };
     let named = !req.from.is_empty() || req.copies;
@@ -347,7 +348,8 @@ fn moved(file: Vec<u8>, kind: Kind, req: pb::MoveMediaRequest) -> Result<Moved> 
     });
     let before: Vec<String> = before.collect();
     let (new, now) = zip.with_moved(&names, to).map_err(bad_move)?;
-    if now == names {
+    // What is the same ZIP has nothing to keep.
+    if new == file {
         return Ok(Moved {
             new: None,
             names,
@@ -360,6 +362,7 @@ fn moved(file: Vec<u8>, kind: Kind, req: pb::MoveMediaRequest) -> Result<Moved> 
         Place::Folder(f) => format!("{n} moved to {f}"),
         Place::LeftOut => format!("{n} left out"),
         Place::Back => format!("{n} put back"),
+        Place::Stay => format!("{n} said to be in the right folder"),
     };
     let (left, _) = Archive::open(&new)
         .map_err(bad_table)?

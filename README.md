@@ -608,6 +608,17 @@ a model seem better than it is: one button keeps the best of each
 (`DatasetService.FindAlike`). One that is in two folders is shown with both
 names, to tap the right one.
 
+**Check the folders** finds the photos that are probably in the wrong one,
+before anything is taught. Each comes with a question, "Is this rose or
+tulip?", and a typical photo of both; tapping one moves the photo there or
+says that it is fine where it is, and it isn't asked about again. The
+ready-made network of `photo-pretrained` looks at the photos on the server
+itself, about 35 in a second on four cores, and is downloaded the first time as it is for
+teaching. A photo is asked about when the other photos say it is nearly as
+much more like another folder as photos mostly are more like their own. With
+5 in 100 put in a wrong folder on purpose, it found about 9 in 10 of them,
+and asked about fewer than 3 in 100 of the others (`DatasetService.FindMisplaced`).
+
 The moves are kept in the dataset's own ZIP: a moved file gets its new name
 and a comment with the old one, and one left out goes under `.left-out/`,
 which nothing reads while teaching (`DatasetService.ListMedia` and
