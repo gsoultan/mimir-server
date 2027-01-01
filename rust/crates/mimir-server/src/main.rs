@@ -75,6 +75,7 @@ fn serve(cfg: config::Config) -> Result<bool, String> {
     if cfg.bf16 {
         log::warn("-bf16 ($MIMIR_BF16) does nothing in this version", &[]);
     }
+    cpus::start_pool().map_err(|e| format!("threads: {e}"))?;
     if cfg.role == "worker" {
         return role::run(&cfg).map(|()| false);
     }
@@ -98,7 +99,6 @@ fn serve(cfg: config::Config) -> Result<bool, String> {
         }
     };
     shared.upkeep = Some(Upkeep::of(&ready, end.clone()));
-    cpus::start_pool().map_err(|e| format!("threads: {e}"))?;
     let loops = Loops::start(&shared).map_err(|e| format!("background work: {e}"))?;
     let memory = ready.memory.clone();
     let indexes = &shared.documents.indexes;
