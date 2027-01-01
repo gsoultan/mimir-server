@@ -51,14 +51,6 @@ const MAX_FILE: u64 = 64 << 20;
 static UNPACKING: LazyLock<Places> = LazyLock::new(|| Places::new(1));
 
 impl File {
-    const fn new(name: &'static str, bytes: &'static [u8]) -> File {
-        File {
-            name,
-            bytes,
-            unpacked: OnceLock::new(),
-        }
-    }
-
     /// What this gzip file has packed in it. It is unpacked the first time
     /// and then stays in memory for as long as the server runs, for every
     /// answer to share. What bounds that is the app itself: about 20 MB when
@@ -413,10 +405,12 @@ mod tests {
 
     /// An app with one script that is kept only packed.
     fn app(gz: &'static [u8]) -> (Ui, Built) {
-        let files = vec![
-            File::new("assets/a.js.gz", gz),
-            File::new("index.html", b"<p>"),
-        ];
+        let file = |name, bytes| File {
+            name,
+            bytes,
+            unpacked: OnceLock::new(),
+        };
+        let files = vec![file("assets/a.js.gz", gz), file("index.html", b"<p>")];
         let files: Built = files.leak();
         let from = Source::Server(files);
         (Ui { from }, files)

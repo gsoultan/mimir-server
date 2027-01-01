@@ -46,8 +46,12 @@ fn embed() -> io::Result<()> {
     for name in kept {
         let path = root.join(name).canonicalize()?;
         let path = path.to_string_lossy();
+        let bytes = format!("include_bytes!({path:?})");
         // Writing to a String can't fail.
-        let _ = writeln!(table, "    File::new({name:?}, include_bytes!({path:?})),");
+        let _ = writeln!(
+            table,
+            "    File {{ name: {name:?}, bytes: {bytes}, unpacked: OnceLock::new() }},"
+        );
     }
     table.push_str("];\n");
     let out = env::var_os("OUT_DIR").map(PathBuf::from);
