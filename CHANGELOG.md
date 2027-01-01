@@ -112,6 +112,14 @@ server and the worker did not tell each other how wide the text was. They
 do now, and models already taught that way answer again without teaching
 them anew. Update the workers along with the server.
 
+### Workers behind Cloudflare
+
+A worker pointed at a console behind Cloudflare kept reconnecting with
+"HTTP status 505 HTTP Version Not Supported": Cloudflare passes requests
+on over HTTP/1.1, and a worker's link needs HTTP/2 all the way. The worker
+now says so, and [the deploy guide](docs/deploy.md#1-install) says how to
+let workers reach the console without going through Cloudflare.
+
 ### Smaller fixes to data checks
 
 - An order number that repeats on each of the order's lines is read as an

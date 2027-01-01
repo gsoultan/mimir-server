@@ -147,15 +147,7 @@ impl Stream {
                 return Err(end);
             }
             if status.as_u16() != 200 {
-                let code = match status.as_u16() {
-                    401 => Code::Unauthenticated,
-                    403 => Code::PermissionDenied,
-                    _ => Code::Unavailable,
-                };
-                return Err(Status::new(
-                    code,
-                    format!("the server answered HTTP {}", status.as_u16()),
-                ));
+                return Err(refused(status.as_u16()));
             }
         }
         loop {
@@ -176,6 +168,26 @@ impl Stream {
     pub fn finish(&self) {
         self.http.finish();
     }
+}
+
+/// Why the server turned the link down, from the HTTP status it answered.
+fn refused(status: u16) -> Status {
+    let code = match status {
+        401 => Code::Unauthenticated,
+        403 => Code::PermissionDenied,
+        _ => Code::Unavailable,
+    };
+    if status == 505 {
+        // The console got the link over HTTP/1.1: a proxy in front of it
+        // (Cloudflare, nginx's proxy_pass) didn't pass HTTP/2 on.
+        return Status::new(
+            code,
+            "the server answered HTTP 505: a proxy in front of the console passes the link \
+             on over HTTP/1.1, and a worker needs HTTP/2 all the way to the console \
+             (see docs/deploy.md)",
+        );
+    }
+    Status::new(code, format!("the server answered HTTP {status}"))
 }
 
 /// Takes the first message out of `buffer`, once it is all there.
@@ -215,6 +227,19 @@ fn take(buffer: &mut Vec<u8>) -> Result<Option<pb::LinkResponse>, Status> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_proxy_without_http2_is_named() {
+        let why = refused(505);
+        assert_eq!(why.code(), Code::Unavailable);
+        assert!(
+            why.message().contains("HTTP/2 all the way"),
+            "{}",
+            why.message()
+        );
+        assert_eq!(refused(401).code(), Code::Unauthenticated);
+        assert_eq!(refused(502).message(), "the server answered HTTP 502");
+    }
 
     #[test]
     fn messages_are_taken_whole() {
