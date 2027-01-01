@@ -57,8 +57,9 @@ pub struct Shape {
     pub reads: String,
 }
 
-/// A column whose recent cells differ from the examples'.
-#[derive(Clone, Debug, PartialEq)]
+/// A column whose recent cells differ from the examples', or something told of
+/// photos, sounds or answers that does.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Change {
     pub column: String,
     pub score: f64,
@@ -66,6 +67,12 @@ pub struct Change {
     pub a_lot: bool,
     /// What changed, in plain words.
     pub summary: String,
+    /// For what isn't a column: what it is of, which way it changed, and its
+    /// average in the examples and lately ([`super::looks`]).
+    pub of: String,
+    pub way: String,
+    pub was: f64,
+    pub now: f64,
 }
 
 fn text(v: &Value, key: &str) -> String {
@@ -84,6 +91,8 @@ fn list<T>(v: &Value, key: &str, of: impl Fn(&Value) -> Option<T>) -> Vec<T> {
 /// Shapes as a data check keeps them.
 pub fn shapes_from(v: &Value) -> Vec<Shape> {
     let all = v.as_array().into_iter().flatten();
+    // What is told of photos and sounds is kept beside them.
+    let all = all.filter(|c| c.get("of").is_none());
     all.map(|c| Shape {
         name: text(c, "name"),
         kind: text(c, "kind"),
@@ -125,12 +134,19 @@ pub fn shapes_json(shapes: &[Shape]) -> Value {
     Value::Array(shapes.iter().map(one).collect())
 }
 
-/// Changes.
+/// Changes as a data check keeps them.
 pub fn changes_json(changes: &[Change]) -> Value {
     let one = |c: &Change| {
-        serde_json::json!({
+        let mut v = serde_json::json!({
             "column": c.column, "score": c.score, "a_lot": c.a_lot, "summary": c.summary,
-        })
+        });
+        if let Some(m) = v.as_object_mut().filter(|_| !c.of.is_empty()) {
+            m.insert("of".into(), c.of.clone().into());
+            m.insert("way".into(), c.way.clone().into());
+            m.insert("was".into(), c.was.into());
+            m.insert("now".into(), c.now.into());
+        }
+        v
     };
     Value::Array(changes.iter().map(one).collect())
 }
@@ -403,6 +419,7 @@ fn changed(c: &Shape, questions: &[HashMap<String, String>]) -> Option<Change> {
         score: (score * 1000.0).round() / 1000.0,
         a_lot: score >= A_LOT,
         summary: summary(c, &recent, &parts, &numbers, &unseen),
+        ..Change::default()
     })
 }
 

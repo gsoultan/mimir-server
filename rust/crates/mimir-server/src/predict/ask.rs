@@ -31,6 +31,7 @@ use crate::auth::{internal, rate_limited, Principal};
 use crate::log;
 use crate::models::service::{caller, invalid, precondition};
 use crate::quality::answers::{self, kept_fields};
+use crate::quality::looks;
 use crate::workers;
 
 /// What kinds answer that `Predict` leaves to other calls.
@@ -57,6 +58,9 @@ pub(super) struct Question {
     /// Whether it was sent as the numbers themselves.
     pub numbers: bool,
 }
+
+/// What is told of a photo or sound that was asked about.
+pub(super) type Looks = Vec<(&'static str, f64)>;
 
 impl Question {
     /// The question of `fields` alone.
@@ -288,7 +292,12 @@ impl Asks {
             None => (m.clone(), input),
         };
         let copy = self.shadow_copy(row, &q, &input);
+        let looks = match q.media {
+            Some(_) => looks::kept(&asked.kind, &input),
+            None => Vec::new(),
+        };
         let a = self.answer(&db, &asked, input).await?;
+        let q = (q, looks);
         Ok(self.reply(m, &asked, a, top_k, q, start, |id, said| {
             if let Some(copy) = copy {
                 self.shadow(&shelved, copy, said, id);
@@ -338,6 +347,7 @@ impl Asks {
             output: photo.clone(),
             probability: photo,
         };
+        let q = (q, Vec::new());
         let mut res = self.reply(m, m, a, top_k, q, start, |_, _| {});
         res.boxes = found.into_iter().map(boxed).collect();
         res.duration_micros = micros(start);
@@ -454,7 +464,7 @@ impl Asks {
         asked: &Ready,
         a: Answer,
         top_k: usize,
-        q: Question,
+        (q, looks): (Question, Looks),
         start: Instant,
         kept: impl FnOnce(String, Said),
     ) -> pb::PredictResponse {
@@ -504,7 +514,7 @@ impl Asks {
         res.probabilities = Some(tensor(a.probability));
         if let Some(said) = said {
             let fields = kept_fields(q.fields);
-            if let Some(id) = self.keep(live, asked, &said, fields) {
+            if let Some(id) = self.keep(live, asked, &said, fields, looks) {
                 res.prediction_id.clone_from(&id);
                 kept(id, said);
             }
@@ -519,6 +529,7 @@ impl Asks {
         asked: &Ready,
         said: &Said,
         fields: BTreeMap<String, String>,
+        looks: Looks,
     ) -> Option<String> {
         self.answers.keep(answers::Answer {
             model_id: live.id.clone(),
@@ -528,6 +539,7 @@ impl Asks {
             value: said.value,
             confidence: said.confidence,
             fields,
+            looks,
             ..answers::Answer::default()
         })
     }

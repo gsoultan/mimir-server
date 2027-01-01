@@ -4,8 +4,9 @@ import { IconAlertCircle, IconAlertTriangle, IconHelpCircle } from "@tabler/icon
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { message } from "../api/client";
-import { ModelService, type GetModelQualityResponse, type Model } from "../api/gen/mimir/v1/model_pb";
+import { ModelService, type DataChange, type GetModelQualityResponse, type Model } from "../api/gen/mimir/v1/model_pb";
 import { allModelQueries, modelQuality } from "../api/queries";
+import { inList, isSeen, isUnsure, saysChange, toCheck } from "../lib/changes";
 import { score } from "../lib/training";
 import { locale, t } from "../i18n";
 import { count } from "../lib/templates";
@@ -95,6 +96,33 @@ function Unknown({ quality: q }: { quality?: GetModelQualityResponse }) {
   );
 }
 
+function Changed({ c }: { c: DataChange }) {
+  const { title, more } = saysChange(c);
+  return <List.Item><b>{title}</b>{more ? `: ${more}` : "."}</List.Item>;
+}
+
+// Changes lists what changed: of photos or sounds the biggest change, since the
+// others mostly come with it, and those in one line.
+function Changes({ changes, ...list }: { changes: DataChange[]; spacing: number; my?: string; mt?: number }) {
+  const seen = changes.filter(isSeen);
+  return (
+    <List size="sm" {...list}>
+      {changes.filter((c) => !seen.includes(c) || c === seen[0]).map((c) => <Changed key={c.of + c.column} c={c} />)}
+      {seen.length > 1 && <List.Item>{t("Also {list}.", { list: inList(seen.slice(1)) })}</List.Item>}
+    </List>
+  );
+}
+
+// WhatToDo is the way out of a big change.
+function WhatToDo({ big }: { big: DataChange[] }) {
+  const seen = big.find(isSeen);
+  if (seen) {
+    return <>{toCheck(seen)}{" "}{seen.of === "photo" ? t("Until then its answers may be less reliable. If photos look like this from now on, teach it again with some of them.") : t("Until then its answers may be less reliable. If sounds are like this from now on, teach it again with some of them.")}</>;
+  }
+  if (big.every(isUnsure)) return t("Something it is asked about may be new to it. Look at its last answers under Check answers, or teach it again with newer examples.");
+  return t("Its answers may be less reliable. Check that the app asking still sends what it used to, or teach it again with newer examples.");
+}
+
 // DataCheck says whether the questions of the last week still look like
 // the examples the model learned from. It needs no answers sent back.
 function DataCheck({ quality: q }: { quality?: GetModelQualityResponse }) {
@@ -105,17 +133,17 @@ function DataCheck({ quality: q }: { quality?: GetModelQualityResponse }) {
   if (asked < 100) {
     return <Text size="sm" c="dimmed" mb="sm">{t("Once it has been asked 100 questions in a week, this checks they still look like the examples it learned from.")}</Text>;
   }
+  const head = big.some((c) => c.of === "photo") ? t("The photos it gets look different from what it learned from:")
+    : big.some((c) => c.of === "sound") ? t("The sounds it gets are different from what it learned from:")
+    : big.every(isUnsure) ? t("It gets questions it isn't sure about:")
+    : t("The questions it gets look different from what it learned from:");
   return (
     <>
       {big.length > 0 && (
-        <Alert color="orange" icon={<IconAlertTriangle />} mb="sm">{t("The questions it gets look different from what it learned from:")}<List size="sm" spacing={4} my="xs">
-            {big.map((c) => <List.Item key={c.column}><b>{c.column}</b>: {c.summary}</List.Item>)}
-          </List>{t("Its answers may be less reliable. Check that the app asking still sends what it used to, or teach it again with newer examples.")}</Alert>
+        <Alert color="orange" icon={<IconAlertTriangle />} mb="sm">{head}<Changes changes={big} spacing={4} my="xs" /><WhatToDo big={big} /></Alert>
       )}
       {little.length > 0 && (
-        <Text component="div" size="sm" c="dimmed" mb="sm">{t("A little different lately:")}<List size="sm" spacing={2} mt={4}>
-            {little.map((c) => <List.Item key={c.column}><b>{c.column}</b>: {c.summary}</List.Item>)}
-          </List>
+        <Text component="div" size="sm" c="dimmed" mb="sm">{t("A little different lately:")}<Changes changes={little} spacing={2} mt={4} />
         </Text>
       )}
       {q.dataChanges.length === 0 && (

@@ -10,6 +10,7 @@ import { listArchitectures, listJobs, listModels, modelQuality, whoAmI } from ".
 import { AnchorLink, ButtonLink } from "../../components/links";
 import { Page } from "../../components/Page";
 import { Row, RowList, StatusPill } from "../../components/ui";
+import { isSeen, isUnsure, saysChange } from "../../lib/changes";
 import { ago } from "../../lib/format";
 import { answerWord, rightWord } from "../../lib/models";
 import { active, progress } from "../../lib/training";
@@ -62,11 +63,18 @@ function Home() {
       );
     }
     if (q?.dataChanged) {
-      const cols = q.dataChanges.filter((c) => c.aLot).map((c) => c.column);
+      const big = q.dataChanges.filter((c) => c.aLot);
+      const cols = big.map((c) => saysChange(c).title);
+      const seen = big.find(isSeen), unsure = big.every(isUnsure);
       attention.push(
         <Row key={"data" + m.id} tone="warn" icon={<IconAlertTriangle size={20} />}
-          title={t("{name} is being asked different questions", { name: m.name })}
-          detail={cols.length === 1
+          title={unsure ? t("{name} is less sure of its answers", { name: m.name })
+            : seen?.of === "photo" ? t("{name} is being sent different photos", { name: m.name })
+            : seen ? t("{name} is being sent different sounds", { name: m.name })
+            : t("{name} is being asked different questions", { name: m.name })}
+          detail={unsure ? t("Something it is asked about may be new to it.")
+            : seen ? t("{change}, so its answers may be less reliable.", { change: saysChange(seen).title })
+            : cols.length === 1
             ? t("{columns} looks different from the examples it learned from, so its answers may be less reliable.", { columns: cols[0] })
             : t("{columns} look different from the examples it learned from, so its answers may be less reliable.", { columns: cols.join(", ") })}>
           <ButtonLink size="xs" variant="default" to="/models/$id" params={{ id: m.id }}>{t("Look into it")}</ButtonLink>

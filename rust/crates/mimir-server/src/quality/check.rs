@@ -19,14 +19,18 @@ use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use kakarot::{Code, Error};
+use mimir_arch::Architecture;
+use mimir_data::schema;
 use mimir_store as tables;
+use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::drift::{self, Change};
+use super::drift::{self, Change, Shape};
+use super::looks::{self, Told};
 use super::store as answers;
 use crate::alerts::Notifier;
 use crate::background::{Every, Stop};
-use crate::datasets::archs::{PHOTO_TABLE, TABLE};
+use crate::datasets::archs::{PHOTOS, PHOTO_TABLE, SOUNDS, TABLE};
 use crate::datasets::{fixes, store as datasets};
 use crate::db::Database;
 use crate::files;
@@ -210,9 +214,9 @@ impl Checks {
         );
     }
 
-    /// Compares the questions each table model was asked in the last week
-    /// with the examples its live version learned from, and keeps the
-    /// result for the model's page. A column that changed a lot alerts
+    /// Compares the questions each model of a table, photos or sounds was
+    /// asked in the last week with the examples its live version learned from,
+    /// and keeps the result for the model's page. What changed a lot alerts
     /// once, and again after a week if it lasts. It needs no feedback.
     pub async fn questions(&self, now: DateTime<Utc>) -> Result<(), Error> {
         let db = self.db().await?;
@@ -243,37 +247,38 @@ impl Checks {
         let Ok(Some(m)) = models::model(db, id).await else {
             return Ok(()); // deleted since
         };
-        if m.columns.as_array().is_none_or(Vec::is_empty) {
-            return Ok(()); // not a table model
+        let table = m.columns.as_array().is_some_and(|c| !c.is_empty());
+        if !table && seen_by(&m).is_none() {
+            return Ok(());
         }
         let last = models::data_check(db, id).await?;
         let (alert_time, alert_columns) = last
             .as_ref()
             .map(|d| (d.alert_time, d.alert_columns.clone()))
             .unwrap_or_default();
-        let base = match &last {
-            Some(d) if d.version_id == m.version_id => drift::shapes_from(&d.baseline),
+        let mut base = match &last {
+            Some(d) if d.version_id == m.version_id => Examples::from(&d.baseline),
             // First check, or another version went live.
             _ => self.baseline(db, &m).await,
         };
+        let has = |of: &str| base.told.iter().any(|t| t.of == of);
+        if (has(looks::PHOTO) || has(looks::SOUND)) && !has(looks::ANSWERS) {
+            let first = answers::sure(db, id, &m.version_id, None, looks::FIRST).await?;
+            base.told.extend(looks::first(surely(first)));
+        }
         let mut d = tables::DataCheck {
             model_id: id.to_owned(),
             version_id: m.version_id.clone(),
-            baseline: drift::shapes_json(&base),
+            baseline: base.json(),
             check_time: now,
             questions: 0,
             changes: serde_json::json!([]),
             alert_time,
             alert_columns,
         };
-        let mut changes = Vec::new();
-        if !base.is_empty() {
-            let asked = answers::questions(db, id, &m.version_id, now - WEEK, SAMPLE).await?;
-            d.questions = i64::try_from(asked.len()).unwrap_or(i64::MAX);
-            let size = asked.len().saturating_mul(base.len()).saturating_mul(16);
-            changes = files::work(size, move || drift::compare(&base, &asked)).await;
-            d.changes = drift::changes_json(&changes);
-        }
+        let (asked, changes) = self.compared(db, &m, base, now - WEEK).await?;
+        d.questions = i64::try_from(asked).unwrap_or(i64::MAX);
+        d.changes = drift::changes_json(&changes);
         let quiet = changes.is_empty();
         let big: Vec<Change> = changes.into_iter().filter(|c| c.a_lot).collect();
         let mut alert = false;
@@ -296,38 +301,90 @@ impl Checks {
         Ok(())
     }
 
+    /// What changed in the questions since a time, the biggest change first,
+    /// and how many there were.
+    async fn compared(
+        &self,
+        db: &AsyncPgDb,
+        m: &tables::MlModel,
+        base: Examples,
+        since: DateTime<Utc>,
+    ) -> Result<(usize, Vec<Change>), Error> {
+        let (id, version) = (&m.id, &m.version_id);
+        let (mut most, mut changes) = (0, Vec::new());
+        if !base.columns.is_empty() {
+            let asked = answers::questions(db, id, version, since, SAMPLE).await?;
+            most = asked.len();
+            let size = asked.len().saturating_mul(base.columns.len());
+            let size = size.saturating_mul(16);
+            changes = files::work(size, move || drift::compare(&base.columns, &asked)).await;
+        }
+        for told in base.told {
+            let asked = if told.of == looks::ANSWERS {
+                surely(answers::sure(db, id, version, Some(since), SAMPLE).await?)
+            } else {
+                let kept = answers::looks(db, id, version, since, SAMPLE).await?;
+                let numbers = |(answer, v)| Some((answer, told.of_answer(&v)?));
+                kept.into_iter().filter_map(numbers).collect()
+            };
+            most = most.max(asked.len());
+            let size = (asked.len() + told.each.len()).saturating_mul(64);
+            changes.extend(files::work(size, move || told.compare(&asked)).await);
+        }
+        changes.sort_by(|a, b| b.score.total_cmp(&a.score));
+        Ok((most, changes))
+    }
+
     /// What the examples of `m`'s live version look like, or nothing when
     /// they can't be read: an uploaded model, or its examples are gone.
-    async fn baseline(&self, db: &AsyncPgDb, m: &tables::MlModel) -> Vec<drift::Shape> {
+    async fn baseline(&self, db: &AsyncPgDb, m: &tables::MlModel) -> Examples {
         if m.job_id.is_empty() {
-            return Vec::new();
+            return Examples::default();
         }
         let Ok(Some(j)) = models::job(db, &m.job_id).await else {
-            return Vec::new();
+            return Examples::default();
         };
         let Ok(Some(ds)) = datasets::get(db, &j.dataset_id).await else {
-            return Vec::new();
+            return Examples::default();
         };
-        if ds.kind != TABLE && ds.kind != PHOTO_TABLE {
-            return Vec::new();
-        }
+        let (table, seen) = match ds.kind {
+            TABLE => (true, None),
+            PHOTO_TABLE => (true, seen_by(m)),
+            PHOTOS | SOUNDS => (false, seen_by(m)),
+            _ => return Examples::default(),
+        };
         let Ok(b) = files::dataset(&self.data, &ds.id).await else {
-            return Vec::new();
+            return Examples::default();
         };
-        let columns = fixes::columns(&m.columns);
+        let (columns, labels) = (fixes::columns(&m.columns), m.labels.clone());
         let (photos, photo_table) = (ds.kind == PHOTO_TABLE, self.photo_table);
-        let done = files::work(b.len(), move || {
-            let table = if photos { photo_table(&b) } else { Some(b) };
-            let table = table.ok_or("its photos' table can't be read")?;
-            drift::baseline(&table, &ds.target, &columns)
+        // Photos take much longer to look at than their bytes to read.
+        let size = if seen.is_some() { usize::MAX } else { b.len() };
+        let done = files::work(size, move || {
+            let mut base = Examples::default();
+            if let Some(a) = seen {
+                let photo = columns.iter().find(|c| c.kind == schema::PHOTO);
+                let beside = photo.filter(|_| table).map(|c| looks::Beside {
+                    answer: ds.target.clone(),
+                    photo: c.name.clone(),
+                });
+                let told = looks::examples(a, &b, &labels, beside.as_ref())?;
+                base.told.extend(told);
+            }
+            if table {
+                let table = if photos { photo_table(&b) } else { Some(b) };
+                let table = table.ok_or("its photos' table can't be read")?;
+                base.columns = drift::baseline(&table, &ds.target, &columns)?;
+            }
+            Ok(base)
         })
         .await;
-        done.unwrap_or_else(|e| {
+        done.unwrap_or_else(|e: String| {
             log::warn(
                 "data check: couldn't read the examples",
                 &[("model_id", (&m.id).into()), ("error", e.into())],
             );
-            Vec::new()
+            Examples::default()
         })
     }
 
@@ -340,30 +397,49 @@ impl Checks {
         big: &[Change],
         now: DateTime<Utc>,
     ) {
-        let why = format!(
-            "the questions it gets look different from what it learned from, in {}.",
-            columns_said(big)
-        );
+        // Less sure of its answers, with nothing odd about what it was asked.
+        let unsure = big.iter().all(|c| c.of == looks::ANSWERS);
+        let why = match unsure {
+            true => "it is less sure of its answers than it was at first.".to_owned(),
+            false => format!(
+                "the questions it gets look different from what it learned from, in {}.",
+                columns_said(big)
+            ),
+        };
         let taught = self.retrain(db, m, &why, now).await;
         if let Some(n) = &self.notifier {
+            let is = |of: &str| big.iter().any(|c| c.of == of);
+            let (what, look) = match (is(looks::PHOTO), is(looks::SOUND)) {
+                (true, _) => ("photos", "Check the camera, its lens and the light, and that the app asking sends what it used to"),
+                (_, true) => ("sounds", "Check the microphone, and that the app asking sends what it used to"),
+                _ => ("questions", "Check that the app asking sends what it used to"),
+            };
             let next = match &taught {
-                Some(t) => format!(
-                    "Check that the app asking sends what it used to. {}",
-                    t.said
-                ),
-                None => "Check that the app asking sends what it used to, or teach the model again with newer examples.".to_owned(),
+                Some(t) => format!("{look}. {}", t.said),
+                None => format!("{look}, or teach the model again with newer examples."),
             };
             let lines: Vec<String> = big
                 .iter()
-                .map(|c| format!("- {}: {}", c.column, c.summary))
+                .map(|c| match c.of.as_str() {
+                    "" => format!("- {}: {}", c.column, c.summary),
+                    _ => format!("- {}", c.summary),
+                })
                 .collect();
+            let (title, head) = match unsure {
+                true => (
+                    "Less sure of its answers",
+                    format!("{} was asked {asked} questions in the last week, and something about them is new to it:", m.name),
+                ),
+                false => (
+                    "Questions look different",
+                    format!("The last {asked} {what} sent to {} look different from the examples it learned from:", m.name),
+                ),
+            };
             let body = format!(
-                "The last {asked} questions sent to {} look different from the examples it learned from:\n\n{}\n\nIts answers may be less reliable. {next}",
-                m.name,
+                "{head}\n\n{}\n\nIts answers may be less reliable. {next}",
                 lines.join("\n")
             );
-            n.notify(&format!("Questions look different: {}", m.name), &body)
-                .await;
+            n.notify(&format!("{title}: {}", m.name), &body).await;
         }
         let columns = big
             .iter()
@@ -495,14 +571,51 @@ fn model_json(m: &tables::MlModel) -> Json {
     ])
 }
 
-/// The columns that changed, for a sentence.
+/// What the examples a model learned from look like: the columns of a table, and
+/// what is told of photos, sounds and its own first answers.
+#[derive(Default)]
+struct Examples {
+    columns: Vec<Shape>,
+    told: Vec<Told>,
+}
+
+impl Examples {
+    /// As a data check keeps them.
+    fn from(v: &Value) -> Examples {
+        Examples {
+            columns: drift::shapes_from(v),
+            told: Told::all_from(v),
+        }
+    }
+
+    fn json(&self) -> Value {
+        let mut all = drift::shapes_json(&self.columns);
+        if let Some(all) = all.as_array_mut() {
+            all.extend(self.told.iter().map(Told::json));
+        }
+        all
+    }
+}
+
+/// How sure each answer was, as it is compared.
+fn surely(answers: Vec<(String, f64)>) -> Vec<(String, Vec<f64>)> {
+    let one = |(answer, c)| (answer, looks::sure(c));
+    answers.into_iter().map(one).collect()
+}
+
+/// The kind of `m`, when what it is asked about is photos or sounds.
+fn seen_by(m: &tables::MlModel) -> Option<&'static Architecture> {
+    mimir_arch::lookup(&m.architecture).filter(|a| !mimir_arch::looks::told(a).is_empty())
+}
+
+/// What changed, for a sentence.
 fn columns_said(big: &[Change]) -> String {
     match big {
         [] => String::new(),
-        [one] => one.column.clone(),
+        [one] => looks::called(one),
         [first @ .., last] => {
-            let first: Vec<&str> = first.iter().map(|c| c.column.as_str()).collect();
-            format!("{} and {}", first.join(", "), last.column)
+            let first: Vec<String> = first.iter().map(looks::called).collect();
+            format!("{} and {}", first.join(", "), looks::called(last))
         }
     }
 }

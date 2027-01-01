@@ -11,6 +11,7 @@ import { ModelService } from "../../../api/gen/mimir/v1/model_pb";
 import { getJob, getModel, listArchitectures, modelQuality, whoAmI } from "../../../api/queries";
 import { GroupScores, groupsIntro, worseText } from "../../../components/Fairness";
 import { Page } from "../../../components/Page";
+import { saysChange } from "../../../lib/changes";
 import { explains } from "../../../lib/explain";
 import { ago } from "../../../lib/format";
 import { kind, learnsWith } from "../../../lib/algorithms";
@@ -137,12 +138,15 @@ function ModelReport() {
       )}
 
       <Section title={t("Have its questions changed?")}>
-        {!quality?.dataChecked ? <Text size="sm" c="dimmed">{t("Its questions haven't been compared with its examples yet. They are checked every hour for a model that reads a table and was taught here.")}</Text>
+        {!quality?.dataChecked ? <Text size="sm" c="dimmed">{t("Its questions haven't been compared with its examples yet. They are checked every hour for a model that reads a table, photos or sounds and was taught here.")}</Text>
           : quality.dataQuestions < 100n ? <Text size="sm" c="dimmed">{t("Not enough questions in the last week to tell: it needs at least 100.")}</Text>
           : quality.dataChanges.length === 0 ? <Text size="sm">{t("No. The last week's {n} questions look like the examples it learned from.", { n: quality.dataQuestions.toLocaleString(locale) })}</Text>
           : (
             <List size="sm" spacing={4}>
-              {quality.dataChanges.map((c) => <List.Item key={c.column}><b>{c.column}</b>{c.aLot ? ` (${t("a lot")})` : ""}: {c.summary}</List.Item>)}
+              {quality.dataChanges.map((c) => {
+                const { title, more } = saysChange(c);
+                return <List.Item key={c.of + c.column}><b>{title}</b>{c.aLot ? ` (${t("a lot")})` : ""}{more ? `: ${more}` : "."}</List.Item>;
+              })}
             </List>
           )}
       </Section>

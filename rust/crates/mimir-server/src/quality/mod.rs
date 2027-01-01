@@ -9,5 +9,6 @@
 pub mod answers;
 pub mod check;
 pub mod drift;
+pub mod looks;
 pub mod service;
 pub mod store;

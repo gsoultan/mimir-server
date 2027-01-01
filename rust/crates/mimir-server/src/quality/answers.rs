@@ -60,6 +60,8 @@ pub struct Answer {
     pub shadow_of: String,
     /// Whether the two were the same.
     pub agrees: bool,
+    /// What is told of the photo or sound that was asked about.
+    pub looks: Vec<(&'static str, f64)>,
 }
 
 /// The fields a question was asked with, to keep with its answer, or none

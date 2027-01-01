@@ -85,7 +85,7 @@ impl Asks {
                 confidence: f64::from(first.probability),
                 ..Said::default()
             };
-            let id = self.keep(m, m, &said, kept_fields(fields));
+            let id = self.keep(m, m, &said, kept_fields(fields), Vec::new());
             res.prediction_id = id.unwrap_or_default();
         }
         Ok(res)

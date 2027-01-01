@@ -19,7 +19,7 @@ use std::pin::{pin, Pin};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use chrono::Duration as Days;
+use chrono::{DateTime, Duration as Days};
 use common::*;
 use kakarot::{Code, Error};
 use mimir_cluster::{Stop as Told, Why};
@@ -28,6 +28,7 @@ use mimir_server::auth::{Access, ApiKey, Hidden, Principal, User};
 use mimir_server::background::Stop;
 use mimir_server::quality::answers::{Answer, Answers};
 use mimir_server::quality::check::{Checks, LearnsFrom, Local, Relearn, Relearning};
+use mimir_server::quality::looks;
 use mimir_server::quality::store as answers;
 use mimir_server::settings::{store as kept, Telegram, KEY_TELEGRAM};
 use mimir_server::usage::{self, month, Denied, Limits, Meter};
@@ -667,6 +668,7 @@ fn checked_answers_are_counted_without_reading_them() {
             correct: true,
             shadow_of: String::new(),
             agrees: false,
+            looks: None,
         }
     };
     let mut all: Vec<_> = (0..230).map(row).collect();
@@ -1122,5 +1124,135 @@ fn questions_unlike_the_examples_are_told_once_a_week() {
         let kept = tables::DataCheck::find(&db, m.id.clone()).unwrap().unwrap();
         assert_eq!((kept.questions, kept.alert_columns.len()), (120, 1));
         assert_eq!(kept.changes[0]["a_lot"], true);
+    });
+}
+
+/// A photo of stripes, lighter or darker, as a PNG.
+fn striped(light: u8) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    let dot = |x, _| image::Rgb([light + 30 * u8::from(x / 12 % 2 == 0); 3]);
+    image::RgbImage::from_fn(96, 96, dot)
+        .write_to(&mut out, image::ImageFormat::Png)
+        .unwrap();
+    out.into_inner()
+}
+
+/// A team with a photo model, and its 80 examples on disk.
+fn taught_photos(db: &PgDb, name: &str) -> (tables::Team, tables::MlModel) {
+    let t = team(db, name);
+    let mut ds = dataset(&t.id, name, 3, "2026-02-01T00:00:00Z");
+    ds.insert(db).unwrap();
+    let mut zip = mimir_server::templates::zip::Writer::new();
+    for i in 0..80 {
+        let b = striped(100 + i);
+        zip.add(
+            &format!("{}/{i}.png", ["no", "yes"][usize::from(i % 2)]),
+            0,
+            &b,
+            &b,
+        );
+    }
+    let dir = test_data().join("datasets");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{}.zip", ds.id)), zip.finish()).unwrap();
+    let mut j = run_on(&t.id, &ds.id, 3);
+    let mut m = model(&t.id, name, &j.id, &id());
+    m.architecture = "photo-cnn".into();
+    m.features = Vec::new();
+    m.columns = serde_json::json!([]);
+    j.model_id = m.id.clone();
+    j.insert(db).unwrap();
+    m.insert(db).unwrap();
+    (t, m)
+}
+
+/// An answer about a photo of these stripes.
+fn seen(m: &tables::MlModel, light: u8, confidence: f64, time: DateTime<Utc>) -> Answer {
+    let kind = mimir_arch::lookup(&m.architecture).unwrap();
+    let photo = mimir_arch::media::photo_of(&striped(light), kind.photo_size()).unwrap();
+    Answer {
+        confidence,
+        time,
+        fields: BTreeMap::new(),
+        looks: looks::kept(kind, &mimir_arch::media::floats(&photo)),
+        ..answer(m, "yes", "")
+    }
+}
+
+#[test]
+fn photos_unlike_the_examples_and_unsure_answers_are_told() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let checks = Checks::new(
+            cores.clone(),
+            test_data().display().to_string(),
+            None,
+            Rc::new(Teacher::default()),
+            |_| None,
+        );
+        let now = Utc::now();
+        let changes = |m: &tables::MlModel| {
+            let kept = tables::DataCheck::find(&db, m.id.clone()).unwrap();
+            let kept = kept.unwrap();
+            (kept.questions, kept.changes.as_array().unwrap().clone())
+        };
+
+        // Photos like the examples say nothing; darker ones do.
+        let (t, m) = taught_photos(&db, "Dark");
+        let hook = webhook(&db, &t.id);
+        let q = Answers::new();
+        for i in 0..160 {
+            q.keep(seen(&m, 100 + i % 80, 0.9, now - Days::days(8)));
+        }
+        q.flush(&pg).await.unwrap();
+        checks.questions(now - Days::days(7)).await.unwrap();
+        assert_eq!(changes(&m), (160, vec![]));
+        for i in 0..120 {
+            q.keep(seen(&m, 20 + i % 40, 0.9, now));
+        }
+        q.flush(&pg).await.unwrap();
+        checks.questions(now).await.unwrap();
+        checks.questions(now + Days::hours(1)).await.unwrap();
+        let (asked, told) = changes(&m);
+        assert_eq!(asked, 120);
+        assert_eq!(told[0]["of"], "photo", "{told:?}");
+        assert_eq!(told[0]["column"], "light");
+        assert_eq!(told[0]["way"], "less");
+        let e = events(&db, &hook.id);
+        assert_eq!(e.len(), 1, "told once: {e:?}");
+        assert_eq!(e[0]["type"], "model.data_changed");
+        assert_eq!(
+            e[0]["data"]["columns"][0]["summary"],
+            "Darker than the examples: 21% on average, against 61%."
+        );
+
+        // Photos like the examples, but it is much less sure of them than it
+        // was of the first ones.
+        let (t, m) = taught_photos(&db, "Unsure");
+        let hook = webhook(&db, &t.id);
+        for i in 0..400_u32 {
+            let sure = 0.9 + f64::from(i % 10) / 100.0;
+            q.keep(seen(&m, 100 + (i % 80) as u8, sure, now - Days::days(8)));
+        }
+        q.flush(&pg).await.unwrap();
+        checks.questions(now - Days::days(7)).await.unwrap();
+        assert_eq!(changes(&m), (400, vec![]));
+        for i in 0..120 {
+            let sure = 0.5 + f64::from(i % 20) / 100.0;
+            q.keep(seen(&m, 100 + i % 80, sure, now));
+        }
+        q.flush(&pg).await.unwrap();
+        checks.questions(now).await.unwrap();
+        let (_, told) = changes(&m);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(
+            (&told[0]["of"], &told[0]["column"]),
+            (&"answers".into(), &"sure".into())
+        );
+        let e = events(&db, &hook.id);
+        assert_eq!(
+            e[0]["data"]["columns"][0]["summary"],
+            "It is less sure of its answers than it was at first: 60% on average, against 95%."
+        );
     });
 }

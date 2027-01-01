@@ -528,6 +528,7 @@ fn checked_about(d: &Desk, m: &tables::MlModel, fields: Value, truth: &str) {
         correct: truth == "apple",
         shadow_of: String::new(),
         agrees: false,
+        looks: None,
     }
     .insert(&d.db)
     .unwrap();
