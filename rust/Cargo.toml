@@ -96,9 +96,12 @@ opt-level = 1
 # - kinetio-http: a handler ends with the client it works for, one visitor
 #   behind a proxy can't stop the others, and a message can't ask for more
 #   memory than it may (github.com/gsoultan/kinetio-http/pull/37 and 38).
+#   The WebSocket client and shared server socket a worker's link falls
+#   back to behind a proxy without HTTP/2 come from
+#   github.com/gsoultan/kinetio-http/pull/39, until it is merged.
 [patch.crates-io]
 kinetio = { git = "https://github.com/gsoultan/kinetio", rev = "36315b9153e61d7785145f67e588013b94cc5f90" }
-kinetio-http = { git = "https://github.com/gsoultan/kinetio-http", rev = "f16040d9d553af1f21f5631a1b0183d29d66ad7a" }
-kinetio-http-build = { git = "https://github.com/gsoultan/kinetio-http", rev = "f16040d9d553af1f21f5631a1b0183d29d66ad7a" }
-kinetio-http-service = { git = "https://github.com/gsoultan/kinetio-http", rev = "f16040d9d553af1f21f5631a1b0183d29d66ad7a" }
-kinetio-http-tls = { git = "https://github.com/gsoultan/kinetio-http", rev = "f16040d9d553af1f21f5631a1b0183d29d66ad7a" }
+kinetio-http = { git = "https://github.com/gsoultan/kinetio-http", rev = "029a3d66a53426f6769ddcdf673e24be03812581" }
+kinetio-http-build = { git = "https://github.com/gsoultan/kinetio-http", rev = "029a3d66a53426f6769ddcdf673e24be03812581" }
+kinetio-http-service = { git = "https://github.com/gsoultan/kinetio-http", rev = "029a3d66a53426f6769ddcdf673e24be03812581" }
+kinetio-http-tls = { git = "https://github.com/gsoultan/kinetio-http", rev = "029a3d66a53426f6769ddcdf673e24be03812581" }

@@ -146,9 +146,12 @@ them anew. Update the workers along with the server.
 
 A worker pointed at a console behind Cloudflare kept reconnecting with
 "HTTP status 505 HTTP Version Not Supported": Cloudflare passes requests
-on over HTTP/1.1, and a worker's link needs HTTP/2 all the way. The worker
-now says so, and [the deploy guide](docs/deploy.md#1-install) says how to
-let workers reach the console without going through Cloudflare.
+on to the console over HTTP/1.1, and a worker's link needed HTTP/2 all
+the way. When the console turns HTTP/2 down that way, the worker now
+links with a WebSocket instead, which Cloudflare and other proxies that
+speak HTTP/1.1 pass, and keeps to it. Update the console and the workers
+together. [The deploy guide](docs/deploy.md#1-install) says what an
+older worker can do meanwhile.
 
 ### Smaller fixes to data checks
 

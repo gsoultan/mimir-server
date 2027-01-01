@@ -302,6 +302,64 @@ fn a_link_from_elsewhere_has_to_be_encrypted() {
     );
 }
 
+#[test]
+fn a_worker_links_with_a_websocket() {
+    use kinetio_http::client::{WebSocketClient, WsConnectError};
+    use kinetio_http::HeaderList;
+
+    let Some(url) = database() else { return };
+    let _one_at_a_time = serial();
+    let p = People::new(&url);
+    let console = Console::start(&url, Options::default(), "");
+    let a = console.addr;
+    let (id, token) = register(a, &p.owner, &format!("Loft {}", p.suffix));
+    let crew = Arc::new(Crew::default());
+    let machine = Machine::start_over_socket(&console.url(), &token, &crew);
+    until("the worker to join", || console.is_online(&id));
+
+    // A model placed on it arrives over the socket, and it answers.
+    let m = p.model("Churn", "table-mlp");
+    console.keep_weights(&m, &[7; 40]);
+    let body = format!(r#"{{"id":"{}","workerId":"{id}"}}"#, m.id);
+    let (status, body) = ask(a, &p.owner, "ModelService/SetModelWorker", &body);
+    assert_eq!(status, 200, "{body}");
+    until("the weights to arrive", || crew.holds(&m.id));
+    kinetio::block_on(async {
+        for i in 0..20u8 {
+            let answer = question(&console, &m, &id, &[1.0, f32::from(i)]).await;
+            assert_eq!(answer.unwrap(), [1.0 + f32::from(i), 40.0]);
+        }
+    });
+
+    // Deleting it ends the link.
+    answered(a, &p.owner, "WorkerService/DeleteWorker", &by_id(&id));
+    until("the link to end", || !console.is_online(&id));
+    drop(machine);
+
+    // A token that isn't one is turned down before the socket opens, and
+    // says why as a gRPC call would.
+    let refused = kinetio::block_on(async {
+        let mut headers = HeaderList::new();
+        headers
+            .insert("authorization", "Bearer mimirw_nope")
+            .unwrap();
+        headers
+            .insert("sec-websocket-protocol", "mimir-link.v1")
+            .unwrap();
+        let url = format!("http://{a}/mimir.v1.WorkerService/Link");
+        WebSocketClient::connect(&url, None, &headers, Duration::from_secs(10)).await
+    });
+    match refused {
+        Err(WsConnectError::Refused(status, headers, _)) => {
+            assert_eq!(status.as_u16(), 401);
+            assert_eq!(headers.get("grpc-status"), Some("16"));
+            let why = headers.get("grpc-message").unwrap();
+            assert!(why.starts_with("That worker token isn"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 /// Opens a link, says nothing, and reads how the server ends it: the gRPC
 /// status and its message.
 async fn open_link(addr: SocketAddr, headers: &[(&str, &str)]) -> (String, String) {

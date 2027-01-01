@@ -246,12 +246,29 @@ impl Machine {
         Machine::start_in(folder("worker"), server, token, crew)
     }
 
+    /// Starts a worker that links with a WebSocket, as it does once HTTP/2
+    /// is turned down on the way.
+    pub fn start_over_socket<C>(server: &str, token: &str, crew: &Arc<C>) -> Machine
+    where
+        C: Answers + Teaches + 'static,
+    {
+        Machine::run(folder("worker"), server, token, crew, true)
+    }
+
     /// The same, with the key and models of a data folder it had before.
     pub fn start_in<C>(data: PathBuf, server: &str, token: &str, crew: &Arc<C>) -> Machine
     where
         C: Answers + Teaches + 'static,
     {
+        Machine::run(data, server, token, crew, false)
+    }
+
+    fn run<C>(data: PathBuf, server: &str, token: &str, crew: &Arc<C>, websocket: bool) -> Machine
+    where
+        C: Answers + Teaches + 'static,
+    {
         let start = role::Start {
+            websocket,
             server: server.to_owned(),
             token: token.to_owned(),
             tasks: "all".to_owned(),

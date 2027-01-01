@@ -22,6 +22,7 @@ use kinetio_http::{HeaderList, Method, Request, Response, Service, StatusCode};
 use mimir_cluster::gpu::PROGRAM_PATH;
 
 use super::gpu::{SERVES_PROGRAM, STATIC};
+use super::link::is_link_socket;
 use super::{shown_token, store, Workers};
 use crate::auth::hash_token;
 use crate::downloads::reply::{Body, Reply};
@@ -178,6 +179,9 @@ impl<L: Service> Service for Before<L> {
     }
 
     fn is_stream(&self, req: &Request<'_>) -> bool {
+        if is_link_socket(req) {
+            return true;
+        }
         if is_program(req) {
             matches!(req.method(), Method::Get | Method::Head)
         } else {
@@ -186,7 +190,10 @@ impl<L: Service> Service for Before<L> {
     }
 
     async fn call_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
-        if is_program(&req) {
+        if is_link_socket(&req) {
+            // Boxed: it is large, and every other call would make room for it.
+            Box::pin(self.workers.link_socket(req, body, response)).await;
+        } else if is_program(&req) {
             Box::pin(self.answer(&req, response)).await;
         } else {
             self.rest.call_stream(req, body, response).await;

@@ -24,7 +24,7 @@ mod teach;
 mod work;
 
 use mimir_log as log;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
@@ -245,6 +245,9 @@ pub struct Config {
     /// Allows an http:// server on another machine. Tokens and examples
     /// then cross the network unencrypted.
     pub insecure: bool,
+    /// Link with a WebSocket from the start, rather than only once the
+    /// console turns HTTP/2 down.
+    pub websocket: bool,
     /// How many bytes of models to keep; 0 is no limit.
     pub cache_bytes: u64,
     /// The memory to keep within; [`run`] measures it.
@@ -273,6 +276,7 @@ impl Default for Config {
             data: PathBuf::from("."),
             key: None,
             insecure: false,
+            websocket: false,
             cache_bytes: DEFAULT_CACHE_BYTES,
             memory: Guard::default(),
             stop_training_after: Duration::from_secs(60),
@@ -288,6 +292,9 @@ struct Machine {
     /// The secret half of the token.
     secret: String,
     tls: Option<ClientConfig>,
+    /// Link with a WebSocket: the console turned down HTTP/2, as it does
+    /// behind a proxy that speaks HTTP/1.1 to it.
+    over_socket: Cell<bool>,
     key: Key,
     hello: pb::Hello,
     tasks: Tasks,
@@ -338,6 +345,7 @@ impl Machine {
             server: config.server.trim_end_matches('/').to_owned(),
             secret: secret.to_owned(),
             tls,
+            over_socket: Cell::new(config.websocket),
             hello: pb::Hello {
                 device: match config.device.as_str() {
                     "" => machine(),

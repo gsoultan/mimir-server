@@ -105,11 +105,17 @@ address, point the tunnel at this machine's LAN address, and let only the
 proxy reach the port, for example
 `ufw allow from <proxy-ip> to any port 8080 proto tcp` then `ufw deny 8080`.
 
-Workers can't link through the tunnel. Cloudflare passes requests on to the console
-over HTTP/1.1, and a worker's link needs HTTP/2 all the way, so a worker
-pointed at the tunnel's hostname is turned away with `HTTP status 505 HTTP
-Version Not Supported` and keeps reconnecting. Have workers reach the
-console without going through Cloudflare:
+Workers link through the tunnel too. Cloudflare passes requests on to
+the console over HTTP/1.1, and the worker's usual link needs HTTP/2, so
+the console turns it down (`HTTP status 505 HTTP Version Not Supported`)
+and the worker links with a WebSocket instead, which Cloudflare passes.
+The worker's log says so once: `linking with a WebSocket`. Nothing needs
+setting, but the console and the worker both have to be of this version
+or later.
+
+A worker or console of an older version keeps reconnecting with that 505.
+Update both, or have the worker reach the console without going through
+Cloudflare:
 
 - **On the same private network:** start the console with
   `MIMIR_ADDR=0.0.0.0:8080` and `-allow-plain-workers` (add it to the
@@ -123,11 +129,6 @@ console without going through Cloudflare:
   `-server https://<console's address>:8080`. Point the tunnel at
   `https://localhost:8080` with **No TLS Verify** on, since the console's
   own certificate isn't one Cloudflare knows.
-
-Cloudflare's own gRPC setting (**Network → gRPC**) with the tunnel's
-**HTTP2 connection** option may carry a worker's link too, but Cloudflare
-says gRPC to a tunnel's public hostname isn't supported, so don't rely
-on it.
 
 ## 2. Make the database
 

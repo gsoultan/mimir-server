@@ -26,14 +26,16 @@ use std::time::{Duration, Instant};
 use kinetio::time::{sleep, timeout};
 use kinetio::JoinHandle;
 use kinetio_http::grpc::{Call, Code, GrpcService, Sink, Status, Streaming};
-use kinetio_http::Shutdown;
-use line::{framed, serve, within, ByHand, Links};
+use kinetio_http::{serve_on, Config as ServerConfig, HeaderList, Shutdown};
+use line::{framed, serve, within, AnyKey, ByHand, Links};
 use mimir_api::mimir::v1 as pb;
 use mimir_cluster::worker::{
     self, Answers, Config, Crew, Key, Model, Prediction, Progress, ReadDone, ReadFailed, Reading,
     ReadsData, RowsOut, Run, Tasks, Teaches, Unanswered,
 };
-use mimir_cluster::{Error, Failed, Options, Pool, Question, Rows, Source, Split, Stop, Why};
+use mimir_cluster::{
+    Error, Failed, Join, Options, Pool, Question, Rows, Source, Split, Stop, Why, Worker,
+};
 use pb::link_request::Body as Say;
 use pb::link_response::Body as Order;
 
@@ -420,6 +422,91 @@ async fn a_worker_answers_questions() {
         .unwrap_err()
         .to_string()
         .contains("the file is broken"));
+    assert_eq!(joined.leave().await, Why::Asked);
+    server.shutdown.shutdown();
+}
+
+/// A console behind a proxy that speaks HTTP/1.1 to it, as Cloudflare
+/// does: the gRPC link is answered 505, and a WebSocket is taken.
+struct Behind(Pool);
+
+impl kinetio_http::Service for Behind {
+    async fn call(&self, _: kinetio_http::Request<'_>) -> kinetio_http::Response {
+        kinetio_http::Response::text("")
+            .status(kinetio_http::StatusCode::HTTP_VERSION_NOT_SUPPORTED)
+    }
+
+    fn is_stream(&self, _: &kinetio_http::Request<'_>) -> bool {
+        true
+    }
+
+    async fn call_stream(
+        &self,
+        req: kinetio_http::Request<'_>,
+        body: kinetio_http::stream::BodyReader,
+        response: kinetio_http::stream::ResponseWriter,
+    ) {
+        if req.method() != kinetio_http::Method::Get {
+            // As the console answers gRPC over HTTP/1.1, before the body.
+            let status = kinetio_http::StatusCode::HTTP_VERSION_NOT_SUPPORTED;
+            return response.respond(status, HeaderList::new());
+        }
+        use mimir_cluster::socket::{close_for, SocketIn, SocketOut, PATH, PROTOCOL};
+        assert_eq!(req.path(), PATH);
+        let token = req.header("authorization").unwrap_or_default();
+        let id = token.strip_prefix("Bearer ").unwrap_or_default().to_owned();
+        let socket = kinetio_http::ws::accept_with_protocols(&req, body, response, &[PROTOCOL]);
+        let socket = Rc::new(socket.unwrap().into_shared());
+        assert_eq!(socket.protocol(), Some(PROTOCOL));
+        socket.set_max_message(worker::MAX_REPLY_BYTES);
+        let join = Join {
+            worker: Worker {
+                name: id.clone(),
+                id,
+                ..Worker::default()
+            },
+            ..Join::default()
+        };
+        let (incoming, outgoing) = (
+            SocketIn::new(socket.clone()),
+            SocketOut::new(socket.clone()),
+        );
+        let ended = self.0.serve(incoming, outgoing, join, &AnyKey).await;
+        let (code, reason) = close_for(&ended);
+        socket.close(code, &reason).await;
+    }
+}
+
+#[kinetio::test]
+async fn a_worker_behind_a_proxy_without_http2_links_with_a_websocket() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Shutdown::new();
+    let pool = Pool::new(Options::default());
+    let behind = Behind(pool.clone());
+    let served = serve_on(
+        listener.into(),
+        behind,
+        ServerConfig::default(),
+        Some(shutdown.clone()),
+    );
+    kinetio::spawn(async move { served.await.unwrap() });
+    let server = Server {
+        pool,
+        addr,
+        shutdown,
+    };
+    let (sums, crew) = answers();
+    let joined = server.join("one", crew).await;
+    // More than one frame each way.
+    let weights = vec![7; 3 * MIB];
+    let answer = within(ask(&server.pool, &[1.0, 2.0], &weights)).await;
+    assert_eq!(answer.unwrap(), [3.0, (3 * MIB) as f32]);
+    for _ in 0..20 {
+        let answer = within(ask(&server.pool, &[2.0, 2.0], &[])).await;
+        assert_eq!(answer.unwrap()[0], 4.0);
+    }
+    assert_eq!(sums.loads.load(Ordering::Relaxed), 1);
     assert_eq!(joined.leave().await, Why::Asked);
     server.shutdown.shutdown();
 }

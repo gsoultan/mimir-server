@@ -30,7 +30,7 @@ use pb::link_response::Body as Order;
 use super::activity::{Activity, Busy};
 use super::cache::Cache;
 use super::stats::Sampler;
-use super::stream::{Inbox, Stream, Unsent};
+use super::stream::{wants_socket, Inbox, Stream, Unsent};
 use super::teach::stopped;
 use super::work::aside;
 use super::{Machine, Model, Tasks};
@@ -136,16 +136,22 @@ pub(super) struct Link {
 /// Runs one link until it ends or `end` is given.
 pub(super) async fn serve(machine: &Rc<Machine>, end: &Stop) -> Ended {
     let linking = async {
-        let stream = Stream::open(&machine.server, machine.tls.clone(), &machine.secret).await?;
-        let mut inbox = Inbox::default();
-        let welcome = timeout(WELCOME, greet(machine, &stream, &mut inbox))
-            .await
-            .unwrap_or_else(|_| {
-                Err(Status::deadline_exceeded(
-                    "worker: the server didn't say welcome",
-                ))
-            })?;
-        Ok::<_, Status>((stream, inbox, welcome))
+        match link_up(machine).await {
+            Err(why) if wants_socket(&why) && !machine.over_socket.get() => {
+                log::info(
+                    "worker: the way to the console doesn't pass HTTP/2; linking with a WebSocket",
+                    &[("server", (&machine.server).into())],
+                );
+                machine.over_socket.set(true);
+                link_up(machine)
+                    .await
+                    .map_err(|e| match refused_socket(&e) {
+                        true => Status::new(e.code(), format!("{NO_SOCKET} ({})", e.message())),
+                        false => e,
+                    })
+            }
+            linked => linked,
+        }
     };
     let (stream, inbox, welcome) = match select(pin!(linking), pin!(end.wait())).await {
         Either::Left(Ok(linked)) => linked,
@@ -168,6 +174,36 @@ pub(super) async fn serve(machine: &Rc<Machine>, end: &Stop) -> Ended {
     drop(stream);
     link.wind_down().await;
     ended.into()
+}
+
+/// Why a link failed that went over a WebSocket after HTTP/2 was refused.
+const NO_SOCKET: &str =
+    "a proxy in front of the console passes the link on over HTTP/1.1, not HTTP/2, \
+     and the console didn't take it as a WebSocket either: update the console, or let HTTP/2 \
+     through to it (see docs/deploy.md)";
+
+/// Whether the console answered a WebSocket with a status of its own,
+/// as one too old to take the link that way does.
+fn refused_socket(why: &Status) -> bool {
+    why.message().starts_with("the server answered HTTP")
+}
+
+/// Opens a link, the way that last worked, and hears the welcome.
+async fn link_up(machine: &Machine) -> Result<(Stream, Inbox, pb::Welcome), Status> {
+    let (server, tls, secret) = (&machine.server, machine.tls.clone(), &machine.secret);
+    let stream = match machine.over_socket.get() {
+        true => Stream::open_socket(server, tls, secret).await?,
+        false => Stream::open(server, tls, secret).await?,
+    };
+    let mut inbox = Inbox::default();
+    let welcome = timeout(WELCOME, greet(machine, &stream, &mut inbox))
+        .await
+        .unwrap_or_else(|_| {
+            Err(Status::deadline_exceeded(
+                "worker: the server didn't say welcome",
+            ))
+        })?;
+    Ok((stream, inbox, welcome))
 }
 
 /// Says hello, proves this is the machine the token joined from, and

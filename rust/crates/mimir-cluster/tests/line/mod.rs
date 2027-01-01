@@ -35,7 +35,7 @@ pub async fn within<F: Future>(f: F) -> F::Output {
 /// The server's side, taking the tokens "one", "two" and "three".
 pub struct Links(pub Pool);
 
-struct AnyKey;
+pub struct AnyKey;
 
 impl Hooks for AnyKey {
     async fn verify(&self, _: &pb::Hello) -> Result<(), Status> {

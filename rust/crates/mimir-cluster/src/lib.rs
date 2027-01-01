@@ -27,6 +27,7 @@ mod pool;
 mod predict;
 mod read;
 mod room;
+pub mod socket;
 mod train;
 pub mod worker;
 
