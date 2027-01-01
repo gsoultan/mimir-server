@@ -26,6 +26,7 @@ pub mod scenes;
 pub mod service;
 pub mod sources;
 pub mod store;
+mod texts;
 
 pub use keep::blank;
 pub use mimir_data::{cleanup, dates, gosort, gotime, schema, table, tidy};

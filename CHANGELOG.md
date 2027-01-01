@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Check your writing before a language model learns from it
+
+**Check the writing first**, where you fine-tune a language model, looks
+through your examples and says what is worth fixing. Saved texts under
+**Datasets** have the same page.
+
+- **It finds** questions with different answers, repeated examples, answers
+  that are empty or stop halfway, and private details: email addresses, phone
+  numbers, card numbers and Indonesian identity numbers (NIK).
+- **Show them** lists the examples behind each. One button fixes one thing,
+  **Fix them all** the lot, and each can be taken back: the file is kept as it
+  came.
+- **Your own phone number stays.** What many of the answers give, such as the
+  shop's address, isn't hidden with the customers' details unless you ask.
+- Tried on 93,000 public questions and answers: of 15,011 answers written by
+  people it called 11 cut off. 50,000 examples take it under two seconds.
+- The API: `text` in `DataProfile`, `examples` in `ListDatasetRows`, and
+  `FixDataset` takes text datasets.
+
 ### Find photos in the wrong folder
 
 **Check the folders**, on the page of a dataset of photos, looks at every

@@ -2423,7 +2423,15 @@ fn dataset_rows_are_paged_and_datasets_deleted() {
         serde_json::json!([{"values":["59","29"]},{"values":["60","30"]}])
     );
     let (_, body) = rows(&format!(r#"{{"id":"{}"}}"#, text.id));
-    assert_eq!(body, r#"{"text":"Hello there."}"#);
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        v,
+        serde_json::json!({
+            "total": "1",
+            "text": "Hello there.",
+            "examples": [{"place": "1", "answer": "Hello there.", "times": "1"}],
+        })
+    );
     let (status, body) = rows(&format!(r#"{{"id":"{}"}}"#, photos.id));
     assert_eq!((status, body.as_str()), (StatusCode::OK, "{}"));
     let (status, body) = rows(&format!(r#"{{"id":"{}"}}"#, lost.id));

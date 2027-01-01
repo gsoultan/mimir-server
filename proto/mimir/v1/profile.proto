@@ -41,6 +41,26 @@ message DataProfile {
   // sample is set when the rows came from a query: which of them a model
   // learns from, and why. The rest of the profile describes those rows.
   SampleReport sample = 12;
+  // text is set for a text dataset, which has nothing of the above but rows,
+  // its examples, and findings.
+  TextProfile text = 13;
+}
+
+// TextProfile says how much writing there is in a text dataset.
+message TextProfile {
+  // plain says it is plain text, such as a document: rows and the findings
+  // count its paragraphs then, rather than examples.
+  bool plain = 1;
+  // chats, prompts (with what completes each) and passages count the examples
+  // of each kind.
+  int64 chats = 2;
+  int64 prompts = 3;
+  int64 passages = 4;
+  // words counts all words; usual_words those of the middle answer or passage
+  // and longest_words those of the longest.
+  int64 words = 5;
+  int64 usual_words = 6;
+  int64 longest_words = 7;
 }
 
 // SampleReport says which rows of a query a model learns from. When a
@@ -286,6 +306,16 @@ message AnswerGroup {
 //   no_day       count is a weekday (0 Monday) that never has rows
 //   future       count rows are dated after today
 //   ok           every row is filled and nothing else came up
+// For a text dataset, of total examples:
+//   clashes      count questions have different answers; keeping one of each
+//                leaves out a examples
+//   repeats      count examples repeat another
+//   blank        count answers have nothing in them, or only say so
+//   cut          count answers stop in the middle of a sentence
+//   private      count examples have private details, values which kinds:
+//                "email", "phone", "card" (of payment) or "id" (a person's)
+//   own          count examples have values, details so many have that they
+//                are probably the company's own
 message ProfileFinding {
   string code = 1;
   // level is "bad", "warn", "info" or "ok".

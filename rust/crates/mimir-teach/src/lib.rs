@@ -60,6 +60,7 @@ pub mod masks;
 pub mod media;
 mod parts;
 mod pieces;
+pub mod proofread;
 pub mod report;
 pub mod search;
 mod weights;

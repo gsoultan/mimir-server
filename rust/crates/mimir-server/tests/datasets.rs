@@ -178,8 +178,8 @@ fn tables_are_fixed() {
     let file = dir.join(format!("{}.csv", churn.id));
     let kept = dir.join(format!("{}.before-fixes.csv", churn.id));
     std::fs::write(&file, raw).unwrap();
-    let mut text = dataset(&home.id, "notes", 5, "2026-02-02T00:00:00Z");
-    text.insert(&db).unwrap();
+    let mut birds = dataset(&home.id, "birds", 6, "2026-02-02T00:00:00Z");
+    birds.insert(&db).unwrap();
     let mut version = dataset(&home.id, "churn", 1, "2026-02-03T00:00:00Z");
     version.version_of = churn.id.clone();
     version.insert(&db).unwrap();
@@ -272,10 +272,10 @@ fn tables_are_fixed() {
         assert_eq!(v["message"], msg, "{body}");
     };
     bad(
-        &text.id,
+        &birds.id,
         json!([]),
         StatusCode::BAD_REQUEST,
-        "Only the rows of a table can be fixed here.",
+        "Only the rows of a table or the writing of a text can be fixed here.",
     );
     bad(
         &version.id,
@@ -501,8 +501,8 @@ fn tables_are_profiled() {
     churn.target = "churned".into();
     churn.insert(&db).unwrap();
     std::fs::write(dir.join(format!("{}.csv", churn.id)), raw).unwrap();
-    let mut text = dataset(&home.id, "notes", 5, "2026-02-02T00:00:00Z");
-    text.insert(&db).unwrap();
+    let mut birds = dataset(&home.id, "birds", 6, "2026-02-02T00:00:00Z");
+    birds.insert(&db).unwrap();
     let mut photos = dataset(&home.id, "shop", 4, "2026-02-03T00:00:00Z");
     photos.target = "churned".into();
     photos.insert(&db).unwrap();
@@ -545,7 +545,7 @@ fn tables_are_profiled() {
         json!(["JAKARTA", "Jakarta", "jakarta"])
     );
 
-    let (status, body) = profile(&text.id);
+    let (status, body) = profile(&birds.id);
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, "{}");
     let (status, body) = profile(&lost.id);
@@ -1082,6 +1082,158 @@ fn photos_that_look_the_same_are_found() {
     );
     assert_eq!(ask("FindAlike", json!({ "id": pets }))["copies"], "3");
     ask("DeleteDataset", json!({ "id": pets }));
+}
+
+/// What is wrong with the writing for a language model is found and shown, put
+/// right and taken back.
+#[test]
+fn writing_is_looked_through_and_fixed() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let home = Passing::new(&db, "Writing");
+    let admin = user(&db, &home.id, &format!("wr-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let rust = server(url.clone());
+    let as_admin = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let send = |what: &str, req: Value| -> (StatusCode, Value) {
+        let path = format!("DatasetService/{what}");
+        let (status, body) = call(rust.addr, &path, &req.to_string(), &as_admin);
+        (status, serde_json::from_str(&body).unwrap())
+    };
+    let ask = |what: &str, req: Value| -> Value {
+        let (status, body) = send(what, req);
+        assert_eq!(status, StatusCode::OK, "{what}: {body}");
+        body
+    };
+    use base64::Engine;
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+
+    let said = [
+        r#"{"prompt": "Are you open?", "completion": "Until nine. Or ask shop@mimir.shop."}"#,
+        r#"{"prompt": "Are you open?", "completion": "Until nine. Or ask shop@mimir.shop."}"#,
+        r#"{"prompt": "Are you open?", "completion": "No."}"#,
+        r#"{"prompt": "I am at 0812-3456-7890.", "completion": "Thank you, we will call."}"#,
+        r#"{"prompt": "Where are you?", "completion": "Ask shop@mimir.shop."}"#,
+        r#"{"prompt": "What is new?", "completion": "Ask shop@mimir.shop."}"#,
+        r#"{"prompt": "Who are you?", "completion": "Ask shop@mimir.shop."}"#,
+    ];
+    let create = |name: &str, text: &str| {
+        let text = b64(text.as_bytes());
+        let req = json!({ "name": name, "kind": "DATASET_KIND_TEXT", "text": text });
+        let made = ask("CreateDataset", req);
+        made["dataset"]["id"].as_str().unwrap().to_owned()
+    };
+    let id = create("answers", &said.join("\n"));
+    let profile = ask("ProfileDataset", json!({ "id": id }))["profile"].clone();
+    assert_eq!(
+        profile,
+        json!({
+            "rows": "7",
+            "read": "7",
+            "findings": [
+                { "code": "private", "level": "bad", "count": "1", "total": "7", "values": ["phone"] },
+                { "code": "clashes", "level": "warn", "count": "1", "total": "7", "a": 1 },
+                { "code": "repeats", "level": "bad", "count": "1", "total": "7" },
+                { "code": "own", "level": "info", "count": "5", "total": "7", "values": ["shop@mimir.shop"] },
+            ],
+            "text": { "prompts": "7", "words": "44", "usualWords": "2", "longestWords": "5" },
+        })
+    );
+
+    // All of them, or those behind something that was found.
+    let all = ask(
+        "ListDatasetRows",
+        json!({ "id": id, "limit": 1, "offset": 3 }),
+    );
+    assert_eq!(all["total"], "7");
+    assert_eq!(
+        all["examples"],
+        json!([{ "place": "4", "question": "I am at 0812-3456-7890.", "answer": "Thank you, we will call.", "times": "1" }])
+    );
+    assert!(all["text"].as_str().unwrap().starts_with(said[0]));
+    let behind = |finding: &str| {
+        let of = json!({ "id": id, "match": { "finding": finding } });
+        ask("ListDatasetRows", of)["examples"].clone()
+    };
+    let open = "Until nine. Or ask shop@mimir.shop.";
+    assert_eq!(
+        behind("clashes"),
+        json!([
+            { "place": "1", "question": "Are you open?", "answer": open, "times": "2" },
+            { "place": "3", "question": "Are you open?", "answer": "No.", "times": "1", "goes": true },
+        ])
+    );
+    assert_eq!(behind("private")[0]["details"], json!(["0812-3456-7890"]));
+    let (status, why) = send(
+        "ListDatasetRows",
+        json!({ "id": id, "match": { "finding": "empty" } }),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        why["message"],
+        "Mimir can't pick the examples for \"empty\"."
+    );
+
+    // The first fixes are made in the order that suits them.
+    let fix = |kinds: &[&str]| {
+        let fixes: Vec<Value> = kinds.iter().map(|k| json!({ "kind": k })).collect();
+        ask("FixDataset", json!({ "id": id, "fixes": fixes }))["dataset"].clone()
+    };
+    let fixed = fix(&["private", "repeats", "clashes"]);
+    assert_eq!(fixed["rows"], "5");
+    assert_eq!(
+        fixed["fixes"],
+        json!([
+            { "kind": "clashes", "changed": "1" },
+            { "kind": "repeats", "changed": "1" },
+            { "kind": "private", "changed": "1", "values": ["shop@mimir.shop"] },
+        ])
+    );
+    let now = ask("ListDatasetRows", json!({ "id": id }));
+    assert_eq!(
+        now["text"],
+        format!(
+            "{}\n{}\n{}\n",
+            said[0],
+            r#"{"prompt":"I am at [phone].","completion":"Thank you, we will call."}"#,
+            said[4..].join("\n")
+        )
+    );
+    let left = ask("ProfileDataset", json!({ "id": id }))["profile"]["findings"].clone();
+    assert_eq!(left[0], json!({ "code": "ok", "level": "ok" }));
+    let fixed = fix(&["clashes", "own"])["fixes"][1].clone();
+    assert_eq!(
+        fixed,
+        json!({ "kind": "own", "changed": "5", "values": ["shop@mimir.shop"] })
+    );
+
+    // What isn't a fix for writing changes nothing.
+    let (status, why) = send(
+        "FixDataset",
+        json!({ "id": id, "fixes": [{ "kind": "drop", "column": "prompt" }] }),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(why["message"], "Mimir doesn't know the fix \"drop\".");
+
+    // Taken back, it is as it came.
+    assert_eq!(fix(&["repeats"])["rows"], "6");
+    let back = fix(&[]);
+    assert_eq!((&back["rows"], &back["fixes"]), (&json!("7"), &Value::Null));
+    let now = ask("ListDatasetRows", json!({ "id": id }));
+    assert_eq!(now["text"], said.join("\n"));
+
+    // Nothing is left of a file of nothing but the same.
+    let plain = create("notes", "Just a few words.");
+    let profile = ask("ProfileDataset", json!({ "id": plain }))["profile"].clone();
+    assert_eq!(
+        profile["text"],
+        json!({ "plain": true, "passages": "1", "words": "4", "usualWords": "4", "longestWords": "4" })
+    );
 }
 
 /// Photos in the wrong folder are moved, left out and put back, and the

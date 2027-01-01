@@ -25,6 +25,7 @@ use super::schema::Column;
 use super::service::{caller, page, Datasets, MOST_CELLS};
 use super::store;
 use super::table::{self, Described};
+use super::texts;
 use crate::again::Turn;
 use crate::auth::{failed_precondition, internal};
 use crate::csv;
@@ -209,8 +210,8 @@ impl Datasets {
         Ok(())
     }
 
-    /// A table's fixes set and made on its rows as they came, so a fix left
-    /// out of the list is taken back.
+    /// A table's fixes, or a text's, set and made on its rows as they came, so
+    /// a fix left out of the list is taken back.
     pub(super) async fn fix_dataset(
         &self,
         ctx: Ctx,
@@ -221,8 +222,10 @@ impl Datasets {
         // Its rows stay as they are read here until they are put right.
         let turn = keep::turn(&req.id).await?;
         let d = self.owned(&db, p, &req.id).await?;
-        if d.kind != archs::TABLE {
-            return Err(invalid("Only the rows of a table can be fixed here."));
+        if !matches!(d.kind, archs::TABLE | archs::TEXT) {
+            return Err(invalid(
+                "Only the rows of a table or the writing of a text can be fixed here.",
+            ));
         }
         if !d.version_of.is_empty() {
             return Err(Error::new(
@@ -248,8 +251,12 @@ impl Datasets {
             .await
             .map_err(|e| internal("read dataset", e))?;
         let known = columns(&d.columns);
-        let target = d.target.clone();
+        let (target, text) = (d.target.clone(), d.kind == archs::TEXT);
         let (rows, done, described) = files::work(raw.len(), move || {
+            if text {
+                let (file, done, t) = texts::fixed(&raw, &fixes)?;
+                return Ok((Rows::fixed(file, raw, &done), done, t));
+            }
             let (header, _, _) = page(&raw, 0, 0);
             cleanup::check(&fixes, &header, &target).map_err(|e| bad_fix(&e))?;
             let (file, done) = cleanup::apply(&raw, &fixes).map_err(|e| bad_fix(&e))?;

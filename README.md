@@ -183,6 +183,27 @@ quantized or not. Upload either:
   answers, `{"prompt": ..., "completion": ...}`, of which it learns the
   completion, or `{"text": ...}` passages.
 
+**Check the writing first** looks through it before anything is taught, since
+a model learns the mistakes in its examples along with the rest. The
+dataset's page then shows every question with its answer, and what is worth
+fixing:
+
+- one question with different answers, where the fix keeps the answer most
+  examples give, or the last in the file;
+- the same example more than once;
+- answers with nothing in them, or that stop in the middle of a sentence;
+- private details: email addresses, phone numbers, the numbers of payment
+  cards and Indonesian identity numbers (NIK), which a model could repeat to
+  anyone. They become `[email]`, `[phone]`, `[card]` and `[id]`. Those that
+  many answers give are probably your own, such as the shop's phone number,
+  so they stay unless you hide them too.
+
+**Show them** lists the examples behind each, one button fixes it, or all of
+them at once, and **Take back** undoes a fix: the file is kept as it came. It
+is all done on your server, 50,000 examples in under two seconds. In the API
+these are the findings of `DatasetService.ProfileDataset`, the fixes of
+`FixDataset`, and `examples` in `ListDatasetRows`.
+
 A file can be up to 64 MB and 100,000 examples; each example counts up to
 its first 512 tokens. A run defaults to 3 passes of 4 examples a step at
 a learning rate of 2e-4, rank 8 pairs scaled by 16/8, and keeps a tenth

@@ -59,6 +59,19 @@ pub struct Writing {
 /// `{"prompt": ..., "completion": ...}` or `{"text": ...}`. Any other file
 /// is plain text, such as a document, learned whole, in passages.
 pub fn parse(file: &[u8]) -> Result<Writing> {
+    let text = opened(file)?;
+    let mut w = Writing::default();
+    if is_lines(text) {
+        w.json_lines(text)?;
+    } else {
+        w.passages(text);
+    }
+    w.at_most()?;
+    Ok(w)
+}
+
+/// The text of a file that isn't too large or empty.
+pub(crate) fn opened(file: &[u8]) -> Result<&str> {
     if file.len() > MAX_TEXT_BYTES {
         return bad_table(format!(
             "the file can be at most {} MB",
@@ -72,14 +85,33 @@ pub fn parse(file: &[u8]) -> Result<Writing> {
     if text.is_empty() {
         return bad_table("the file is empty");
     }
-    let mut w = Writing::default();
-    if text.starts_with('{') {
-        w.json_lines(text)?;
-    } else {
-        w.passages(text);
+    Ok(text)
+}
+
+/// Whether a text is JSON Lines rather than plain text.
+pub(crate) fn is_lines(text: &str) -> bool {
+    text.starts_with('{')
+}
+
+/// Calls each with every example of JSON Lines, and its line and the number of
+/// that, from 1.
+pub(crate) fn each_line<'a>(
+    text: &'a str,
+    mut each: impl FnMut(usize, &'a str, Example) -> Result<()>,
+) -> Result<()> {
+    for (n, line) in text.split('\n').enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let example = Line::read(line)
+            .and_then(Line::example)
+            .map_err(|e| Error::Table(format!("line {}: {e}", n + 1)))?;
+        if let Some(example) = example {
+            each(n + 1, line, example)?;
+        }
     }
-    w.at_most()?;
-    Ok(w)
+    Ok(())
 }
 
 impl Writing {
@@ -104,23 +136,15 @@ impl Writing {
     }
 
     fn json_lines(&mut self, text: &str) -> Result<()> {
-        for (n, line) in text.split('\n').enumerate() {
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
-            }
-            let example = Line::read(line)
-                .and_then(Line::example)
-                .map_err(|e| Error::Table(format!("line {}: {e}", n + 1)))?;
-            let Some(example) = example else { continue };
+        each_line(text, |_, _, example| {
             match example {
                 Example::Chat(_) => self.chats += 1,
                 Example::Completion { .. } => self.prompts += 1,
                 Example::Passage(_) => self.passages += 1,
             }
             self.examples.push(example);
-            self.at_most()?;
-        }
+            self.at_most()
+        })?;
         if self.examples.is_empty() {
             return bad_table("the file has no examples");
         }

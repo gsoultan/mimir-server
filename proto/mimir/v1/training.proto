@@ -26,12 +26,13 @@ service DatasetService {
   // says which went and why the rest stayed.
   rpc DeleteDatasets(DeleteDatasetsRequest) returns (DeleteDatasetsResponse);
   // ListDatasetRows reads a page of a dataset's rows, so people can see
-  // what is in it: a table's rows, or the start of a text dataset.
+  // what is in it: a table's rows, or a text dataset's examples.
   rpc ListDatasetRows(ListDatasetRowsRequest) returns (ListDatasetRowsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
   // ProfileDataset describes what is in a table dataset: each column,
-  // what's odd, how the rows move over time and what goes with the answer.
+  // what's odd, how the rows move over time and what goes with the answer. Of
+  // a text dataset it says how much there is and what is wrong with it.
   rpc ProfileDataset(ProfileDatasetRequest) returns (ProfileDatasetResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
@@ -53,9 +54,10 @@ service DatasetService {
   // RefreshDataset runs a dataset's query again and replaces its rows.
   rpc RefreshDataset(RefreshDatasetRequest) returns (RefreshDatasetResponse);
   // FixDataset sets the fixes of a table dataset's rows, such as one value
-  // written several ways read as one, and makes them on its rows now. They
-  // are made again each time the rows are read anew, and the rows as they
-  // came are kept, so leaving a fix out of the list takes it back.
+  // written several ways read as one, or of a text dataset's examples, and
+  // makes them now. They are made again each time the rows are read anew, and
+  // the rows as they came are kept, so leaving a fix out of the list takes it
+  // back.
   rpc FixDataset(FixDatasetRequest) returns (FixDatasetResponse);
   // ListMedia shows the photos or sounds of a dataset that has a folder of
   // them for each answer: the folders, and a page of one.
@@ -524,22 +526,31 @@ message Dataset {
   repeated DatasetFix fixes = 25;
 }
 
-// DatasetFix is one fix made on a table's rows.
+// DatasetFix is one fix made on a table's rows or a text's examples.
 message DatasetFix {
   // kind is what it does: "spellings" reads one value written several
   // ways in column as the way most rows write it; "code" reads values in
   // column (numbers such as -999) as empty; "duplicates" leaves out rows
   // that are exact copies of an earlier one; "fill" fills column's empty
   // cells with its usual value (the middle number, or the most common
-  // value); "drop" leaves column out.
+  // value); "drop" leaves column out. Of a text dataset "clashes" keeps one
+  // answer to each question, the one most examples give or else the last;
+  // "repeats" keeps the first of the examples that are the same; "blank"
+  // leaves out those whose answer has nothing in it and "cut" those whose
+  // answer stops halfway; "private" writes [phone], [email], [card] or [id] in
+  // place of private details, and "own" does of those so many examples have
+  // that they are probably the company's own, which "private" leaves. Text
+  // has no column.
   string kind = 1;
   string column = 2;
   // values are those that "code" reads as empty. For "fill" it is the one
   // that empty cells get: leave it out for the usual value, which the server
-  // sets here and keeps when more rows come.
+  // sets here and keeps when more rows come. In the same way "own" has the
+  // details it hides, and "private" those it leaves.
   repeated string values = 3;
   // changed counts the cells, or for duplicates the rows, the fix changed
-  // when the rows were last read. Set by the server.
+  // when the rows were last read, and for text the examples. Set by the
+  // server.
   int64 changed = 4;
 }
 
@@ -942,7 +953,8 @@ message ListDatasetRowsRequest {
 
 // RowMatch picks the rows behind a ProfileFinding: finding is its code,
 // one of "duplicates", "empty", "code", "variants" or "future", with its
-// column and, for "code", its values.
+// column and, for "code", its values; for a text dataset one of "clashes",
+// "repeats", "blank", "cut", "private" or "own".
 message RowMatch {
   string finding = 1;
   string column = 2;
@@ -953,11 +965,35 @@ message ListDatasetRowsResponse {
   // columns is a table's header row.
   repeated string columns = 1;
   repeated Row rows = 2;
-  // total is how many rows the table has.
+  // total is how many rows the table has, or examples the text.
   int64 total = 3;
   // text is the start of a text dataset; text_cut says there is more.
   string text = 4;
   bool text_cut = 5;
+  // examples are those of a text dataset: questions and answers, or passages;
+  // of plain text its paragraphs. A long one comes in part.
+  repeated TextExample examples = 6;
+}
+
+// TextExample is one thing a language model learns to write.
+message TextExample {
+  // place is its line in the file, or for plain text which paragraph it is,
+  // from 1.
+  int64 place = 1;
+  // question is what the answer is to, empty for a passage; before is how
+  // many messages of the chat came before it.
+  string question = 2;
+  int64 before = 3;
+  // answer is a chat's last answer, a prompt's completion, or the passage.
+  string answer = 4;
+  // times is how many examples are the same, when they were picked for
+  // "repeats" or "clashes". Each then comes once.
+  int64 times = 5;
+  // goes says that the fix for what they were picked for leaves it out.
+  bool goes = 6;
+  // details are the private details in it, as they are written, when it was
+  // picked for "private" or "own".
+  repeated string details = 7;
 }
 
 message ProfileDatasetRequest {

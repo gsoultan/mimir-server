@@ -1491,7 +1491,7 @@ fn ranges(
     Some(link)
 }
 
-fn finding(code: &str, level: &str) -> pb::ProfileFinding {
+pub fn finding(code: &str, level: &str) -> pb::ProfileFinding {
     pb::ProfileFinding {
         code: code.into(),
         level: level.into(),
