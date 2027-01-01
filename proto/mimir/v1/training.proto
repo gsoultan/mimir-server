@@ -1417,7 +1417,10 @@ message GuessPoint {
   double guess = 2;
 }
 
-message ListJobsRequest {}
+message ListJobsRequest {
+  // brief leaves out each run's history, which can be long; GetJob has it.
+  bool brief = 1;
+}
 
 message ListJobsResponse {
   repeated Job jobs = 1;

@@ -8,6 +8,7 @@
 //! for a number, 2026-12-31 for a date and nothing for a missing value, after
 //! looking at a whole column before touching a cell.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -100,7 +101,12 @@ pub fn commas(b: &[u8]) -> Vec<u8> {
     rewrite(b.get(from..).unwrap_or_default(), sep, None).unwrap_or_else(|| b.to_vec())
 }
 
-const BOM: &[u8] = "\u{feff}".as_bytes();
+/// Reads the records of b, whatever stands between its cells, without the
+/// spaces before one.
+pub fn records(b: &[u8]) -> csv::Reader<'_> {
+    let (sep, from) = separator(b);
+    reader(b.get(from..).unwrap_or_default(), sep)
+}
 
 /// Go's `bytes.TrimSpace(b)` is empty.
 fn blank(b: &[u8]) -> bool {
@@ -110,7 +116,7 @@ fn blank(b: &[u8]) -> bool {
 /// What stands between the cells, and where the table starts (after a `sep=;`
 /// line).
 fn separator(b: &[u8]) -> (u8, usize) {
-    let head = b.strip_prefix(BOM).unwrap_or(b);
+    let head = b.strip_prefix(csv::BYTE_ORDER_MARK).unwrap_or(b);
     let start = b.len() - head.len();
     if head.len() >= 6
         && head
@@ -272,7 +278,7 @@ pub fn rupiah(v: &str) -> bool {
 }
 
 /// Go's `plain.Number` in a style.
-fn number(v: &str, s: Style) -> Option<(String, Mark)> {
+fn number(v: &str, s: Style) -> Option<(Cow<'_, str>, Mark)> {
     plain::number_mark(v, s == Style::Comma)
 }
 
@@ -293,7 +299,7 @@ fn look(b: &[u8], sep: u8, query: bool, known: &[Column]) -> Option<Vec<Seen>> {
     let mut cols: Vec<Seen> = header
         .iter()
         .map(|h| {
-            let h = h.strip_prefix('\u{feff}').unwrap_or(h).trim().to_owned();
+            let h = h.trim().to_owned();
             Seen {
                 id: schema::id_name(&h),
                 col: TidyColumn {
@@ -522,7 +528,7 @@ impl Seen {
             self.reads = Style::Comma;
         }
         self.col.read = number(&self.col.cell, self.reads)
-            .map(|(o, _)| o)
+            .map(|(o, _)| o.into_owned())
             .unwrap_or_default();
     }
 
@@ -569,10 +575,10 @@ impl Seen {
     }
 
     /// V in plain form.
-    fn cell(&self, v: &str) -> String {
+    fn cell<'a>(&'a self, v: &'a str) -> Cow<'a, str> {
         let v = plain::clean(v);
         if plain::empty(v) || self.is != What::Words && plain::empty_word(v) {
-            return String::new();
+            return Cow::Borrowed("");
         }
         match self.is {
             What::Numbers => {
@@ -580,22 +586,19 @@ impl Seen {
                     return out;
                 }
             }
-            What::Dates => {
-                if dates::is_plain_date(v) {
-                    return v.to_owned();
-                }
+            What::Dates if !dates::is_plain_date(v) => {
                 if let Some((out, _)) = dates::date(v, self.reads) {
-                    return out;
+                    return Cow::Owned(out);
                 }
             }
             What::YesNo => {
                 if let Some(out) = self.respell.get(v) {
-                    return out.clone();
+                    return Cow::Borrowed(out);
                 }
             }
-            What::Words => {}
+            What::Dates | What::Words => {}
         }
-        v.to_owned()
+        Cow::Borrowed(v)
     }
 }
 
@@ -611,10 +614,6 @@ fn rewrite(b: &[u8], sep: u8, cols: Option<&[Seen]>) -> Option<Vec<u8>> {
             let col = cols.and_then(|c| c.get(i)).filter(|_| !first);
             match col {
                 Some(c) => csv::write_cell(&mut out, i, &c.cell(v)),
-                None if first && i == 0 => {
-                    let v = v.strip_prefix('\u{feff}').unwrap_or(v);
-                    csv::write_cell(&mut out, i, v);
-                }
                 None => csv::write_cell(&mut out, i, v),
             }
         });

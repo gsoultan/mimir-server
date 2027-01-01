@@ -34,11 +34,7 @@ type Given<'a> = (&'a str, &'a [&'a str], &'a [&'a [&'a str]]);
 
 fn lists(all: &[Given<'_>]) -> Arc<Lists> {
     let list = |(name, header, rows): &Given<'_>| {
-        let l = List {
-            name: (*name).to_owned(),
-            header: strings(header),
-            rows: table(rows),
-        };
+        let l = List::made(name, strings(header), &table(rows));
         (list_key(name), Arc::new(l))
     };
     Arc::new(all.iter().map(list).collect())

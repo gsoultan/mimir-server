@@ -8,6 +8,7 @@
 //! photo's thumbnail beside it as `<document>.jpg`. While one is read, a note
 //! of how often that was tried is there too ([`super::tries`]).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, DurationRound, Utc};
@@ -17,7 +18,7 @@ use stormbreaker::aio::{AsyncCrud, AsyncDatabase, AsyncTransaction};
 use stormbreaker::driver::postgres::{AsyncPgDb, AsyncPgTx};
 use stormbreaker::prelude::*;
 
-use super::index::{Index, Maker};
+use super::index::{Named, Part, Source};
 use super::tries;
 use crate::accounts::store::new_id;
 use crate::auth::internal;
@@ -118,16 +119,6 @@ pub async fn update_collection(db: &AsyncPgDb, c: &tables::Collection) -> Result
     Ok(n > 0)
 }
 
-/// Every document of a team's, for totals per collection.
-pub async fn team_documents(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::Document>, Error> {
-    tables::Document::query()
-        .filter(tables::Document::TEAM_ID.eq(Some(team.to_owned())))
-        .limit(100000)
-        .all_async(db)
-        .await
-        .map_err(db_err("team documents"))
-}
-
 /// A collection's documents, newest first.
 pub async fn list_documents(
     db: &AsyncPgDb,
@@ -150,32 +141,6 @@ pub async fn get_document(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Doc
         .first_async(db)
         .await
         .map_err(db_err("get document"))
-}
-
-/// A document's passages in order.
-pub async fn document_passages(
-    db: &AsyncPgDb,
-    document: &str,
-) -> Result<Vec<tables::Passage>, Error> {
-    tables::Passage::query()
-        .filter(tables::Passage::DOCUMENT_ID.eq(document.to_owned()))
-        .order_by(tables::Passage::NUMBER.asc())
-        .limit(MAX_PASSAGES)
-        .all_async(db)
-        .await
-        .map_err(db_err("document passages"))
-}
-
-/// A team's models, newest first.
-pub async fn team_models(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::MlModel>, Error> {
-    tables::MlModel::query()
-        .filter(tables::MlModel::TEAM_ID.eq(Some(team.to_owned())))
-        .order_by(tables::MlModel::CREATE_TIME.desc())
-        .order_by(tables::MlModel::ID.desc())
-        .limit(1000)
-        .all_async(db)
-        .await
-        .map_err(db_err("list models"))
 }
 
 /// One model.
@@ -257,7 +222,7 @@ pub async fn delete_document(
 }
 
 /// A file that isn't there is as good as deleted.
-pub(super) fn missing_is_fine(done: std::io::Result<()>) -> std::io::Result<()> {
+fn missing_is_fine(done: std::io::Result<()>) -> std::io::Result<()> {
     match done {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         done => done,
@@ -427,35 +392,94 @@ pub async fn reset_running_documents(db: &AsyncPgDb, ids: Option<&[String]>) -> 
         .map_err(db_err("reset running documents"))
 }
 
-/// Reads a collection's passages into memory, at most [`MAX_PASSAGES`], a
-/// page at a time: a page's rows are gone before the next is read.
-pub async fn load_index(db: &AsyncPgDb, collection: &str) -> Result<Index, Error> {
-    type P = tables::Passage;
-    let mut ids: Vec<String> = P::query()
-        .filter(P::COLLECTION_ID.eq(collection.to_owned()))
-        .limit(MAX_PASSAGES)
-        .pluck_async(db, P::ID)
-        .await
-        .map_err(db_err("collection passages"))?;
-    ids.sort_unstable();
-    let names = tables::Document::query()
-        .filter(tables::Document::COLLECTION_ID.eq(collection.to_owned()))
-        .project_async(db, (tables::Document::ID, tables::Document::NAME))
-        .await
-        .map_err(db_err("list documents"))?;
-    let mut maker = Maker::new(names);
+/// Which of these documents are there and were read.
+pub async fn read_of(db: &AsyncPgDb, ids: &[String]) -> Result<HashSet<String>, Error> {
+    type D = tables::Document;
+    let mut out = HashSet::new();
     for some in ids.chunks(PAGE) {
-        let mut rows = P::query()
-            .filter(P::ID.is_in(some.iter().cloned()))
-            .all_async(db)
+        let there = D::query()
+            .filter(D::ID.is_in(some.iter().cloned()))
+            .filter(D::STATUS.eq(SUCCEEDED))
+            .pluck_async(db, D::ID)
             .await
-            .map_err(db_err("collection passages"))?;
-        let add = move || {
-            rows.sort_unstable_by(|a, b| a.id.cmp(&b.id));
-            maker.add(rows);
-            maker
-        };
-        maker = aside(add).await;
+            .map_err(db_err("read documents"))?;
+        out.extend(there);
     }
-    Ok(maker.finish())
+    Ok(out)
+}
+
+/// A collection as its index is made of it.
+#[derive(Clone)]
+pub struct Stored {
+    db: AsyncPgDb,
+    collection: String,
+}
+
+impl Stored {
+    pub fn new(db: AsyncPgDb, collection: &str) -> Stored {
+        let collection = collection.to_owned();
+        Stored { db, collection }
+    }
+
+    /// Its documents that were read.
+    fn read(&self) -> stormbreaker::Select<tables::Document> {
+        tables::Document::query()
+            .filter(tables::Document::COLLECTION_ID.eq(self.collection.clone()))
+            .filter(tables::Document::STATUS.eq(SUCCEEDED))
+    }
+}
+
+impl Source for Stored {
+    async fn count(&self) -> Result<usize, Error> {
+        let n = self.read().count_async(&self.db).await;
+        let n = n.map_err(db_err("count documents"))?;
+        Ok(usize::try_from(n).unwrap_or(0))
+    }
+
+    /// No more than its passages may be, as each has one at least.
+    async fn documents(&self, since: Option<DateTime<Utc>>) -> Result<Vec<Named>, Error> {
+        type D = tables::Document;
+        let mut read = self.read().limit(MAX_PASSAGES);
+        if since.is_some() {
+            read = read.filter(D::END_TIME.ge(since));
+        }
+        let found = read.project_async(&self.db, (D::ID, D::NAME, D::END_TIME));
+        let found = found.await.map_err(db_err("list documents"))?;
+        let named = found.into_iter();
+        Ok(named
+            .map(|(id, name, ended)| Named::new(id, name, ended))
+            .collect())
+    }
+
+    /// At most [`MAX_PASSAGES`], a page at a time: a page's rows are gone
+    /// before the next is read.
+    async fn passages(&self, of: Vec<Named>) -> Result<Part, Error> {
+        type P = tables::Passage;
+        let mut ids: Vec<String> = Vec::new();
+        for some in of.chunks(PAGE) {
+            let of_these = P::query()
+                .filter(P::DOCUMENT_ID.is_in(some.iter().map(|d| d.id.to_string())))
+                .limit(MAX_PASSAGES.saturating_sub(ids.len() as u64))
+                .pluck_async(&self.db, P::ID)
+                .await
+                .map_err(db_err("collection passages"))?;
+            ids.extend(of_these);
+        }
+        ids.sort_unstable();
+        let mut part = Part::new(of);
+        for some in ids.chunks(PAGE) {
+            let mut rows = P::query()
+                .filter(P::ID.is_in(some.iter().cloned()))
+                .all_async(&self.db)
+                .await
+                .map_err(db_err("collection passages"))?;
+            let add = move || {
+                rows.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+                part.add(rows);
+                part
+            };
+            part = aside(add).await;
+        }
+        Ok(part)
+    }
 }

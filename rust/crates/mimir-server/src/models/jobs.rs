@@ -17,6 +17,7 @@ use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
+use super::ended::Run;
 use super::gofmt::duration_secs;
 use super::proto::{self, job_proto, report_proto};
 use super::service::{caller, endpoint, invalid, precondition, Models};
@@ -25,6 +26,7 @@ use crate::accounts::service::valid_id;
 use crate::auth::{internal, Guard, Principal};
 use crate::datasets::archs::TABLE;
 use crate::datasets::store::names as dataset_names;
+use crate::files;
 
 kakarot::grpc_service!(pub TrainingService = "mimir.v1.TrainingService");
 
@@ -34,7 +36,7 @@ const MAX_MIN_NEW_ROWS: i64 = 1_000_000_000;
 
 const STUDY_MIN_ROWS: i64 = 25;
 
-fn no_run() -> Error {
+pub(crate) fn no_run() -> Error {
     Error::new(Code::NOT_FOUND, "No such training run.")
 }
 
@@ -74,27 +76,34 @@ impl Models {
         db: &AsyncPgDb,
         j: &tables::TrainingJob,
     ) -> Result<pb::Job> {
-        let name = crate::datasets::store::get(db, &j.dataset_id)
-            .await
-            .ok()
-            .flatten()
-            .map(|d| d.name)
-            .unwrap_or_default();
-        Ok(job_proto(j, &name))
+        let name = crate::datasets::store::name(db, &j.dataset_id).await;
+        Ok(job_proto(j, &name.ok().flatten().unwrap_or_default()))
     }
 
     /// The team's runs, newest first, without studies.
-    async fn list_jobs(&self, ctx: Ctx, _req: pb::ListJobsRequest) -> Result<pb::ListJobsResponse> {
+    async fn list_jobs(&self, ctx: Ctx, req: pb::ListJobsRequest) -> Result<pb::ListJobsResponse> {
         let p = caller(&ctx)?;
         let db = self.db().await?;
-        let js = store::jobs(&db, p.team()).await?;
+        let js = if req.brief {
+            store::jobs_in_brief(&db, p.team()).await?
+        } else {
+            store::jobs(&db, p.team()).await?
+        };
         let names = dataset_names(&db, p.team()).await?;
-        Ok(pb::ListJobsResponse {
-            jobs: js
-                .iter()
-                .map(|j| job_proto(j, names.get(&j.dataset_id).map_or("", String::as_str)))
-                .collect(),
-        })
+        let mut jobs: Vec<pb::Job> = js
+            .iter()
+            .map(|j| job_proto(j, names.get(&j.dataset_id).map_or("", String::as_str)))
+            .collect();
+        if req.brief {
+            let runs: Vec<Run<'_>> = js.iter().map(|j| (j.id.as_str(), j.end_time)).collect();
+            let passes = self.passes(&db, &runs).await?;
+            for j in &mut jobs {
+                j.accuracy = passes.get(&j.id).map_or(0.0, |p| p.accuracy);
+            }
+        }
+        // The histories of a thousand runs are a million small pieces.
+        files::let_go(js);
+        Ok(pb::ListJobsResponse { jobs })
     }
 
     /// One run with its report, and the file a pass learned from.
@@ -122,7 +131,9 @@ impl Models {
         if j.status == JOB_RUNNING {
             return Err(precondition("Stop the run before deleting it."));
         }
-        if !store::delete_job(&db, &self.data, &j.id).await? {
+        let (data, id) = (self.data.clone(), j.id.clone());
+        let deleted = files::to_its_end(0, async move { store::delete_job(&db, &data, &id).await });
+        if !deleted.await? {
             // It started running, or went, since it was read: Go reports
             // its store's ErrNotFound as a failure of its own.
             return Err(internal("delete job", "not found"));

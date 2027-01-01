@@ -339,7 +339,7 @@ pub async fn watch(http: &Client, own: &Caller, roots: &[String], pool: &Pool, r
     let mut seen = HashSet::new();
     loop {
         sleep(Duration::from_secs(5)).await;
-        let q = api::ListJobsRequest::default();
+        let q = api::ListJobsRequest { brief: true };
         let Ok(all) = own
             .call::<_, api::ListJobsResponse>(http, "TrainingService/ListJobs", &q)
             .await

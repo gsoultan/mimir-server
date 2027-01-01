@@ -11,13 +11,14 @@
 use std::collections::{HashMap, HashSet};
 
 use mimir_arch::registry::output;
-use mimir_arch::{Architecture, How, Learner, Spec};
+use mimir_arch::{Architecture, Spec};
 use mimir_data::csv;
 use mimir_data::keys::{Key, Keys};
 
 use crate::error::{Error, Result};
-use crate::holdout::Rows;
-use crate::load::{load, Source};
+use crate::holdout::{latest_by, uses_every_row, Rows};
+use crate::load::{load, Loaded, Source};
+use crate::report::Report;
 use crate::score::judge;
 use crate::settings::Settings;
 use crate::task::{resolve, Base, Follow, Ticks, SEED};
@@ -96,17 +97,17 @@ pub fn compare_tables(old: &[u8], newer: &[u8], target: &str) -> Result<TableCha
 
 /// Reads rows by the names of their columns, so that two files with their
 /// columns in another order compare.
-struct ByName(Vec<Option<usize>>);
+pub(crate) struct ByName(Vec<Option<usize>>);
 
 impl ByName {
-    fn of(header: &[String], cols: &[String]) -> ByName {
+    pub(crate) fn of(header: &[String], cols: &[String]) -> ByName {
         let find = |c| header.iter().position(|h| h == c);
         ByName(cols.iter().map(find).collect())
     }
 
     /// A row's cells, trimmed as reading the table trims them. One a short row
     /// lacks is empty.
-    fn cells<'a>(&'a self, row: &'a [String]) -> impl Iterator<Item = &'a str> {
+    pub(crate) fn cells<'a>(&'a self, row: &'a [String]) -> impl Iterator<Item = &'a str> {
         self.as_they_are(row).map(str::trim)
     }
 
@@ -173,23 +174,42 @@ pub fn add_rows(old: &[u8], newer: &[u8]) -> Result<Added> {
 /// Scores the model a pass continued from on the examples the pass is
 /// scored on: the same rows kept aside, as a run picks them from src with
 /// s. A pass is then put live only if it does at least as well on the same
-/// rows, not against a score from other ones.
+/// rows, not against a score from other ones. made is the report of the run
+/// that made the base, an empty one when it left none, and None for a model
+/// that was uploaded: nobody knows what that one learned from.
 ///
-/// None when it can't be scored so: the base reads other columns or gives
-/// other answers than the examples now have, or its kind learns in a way
-/// that picks no rows.
+/// None when it can't be scored so, and the score it had when it was made is
+/// the one to go by:
+///
+/// - The base reads other columns or gives other answers than the examples now
+///   have, or its kind learns in a way that picks no rows.
+/// - It learned from rows that are kept aside now, and would do better on them
+///   than on new ones: all of them, when it learned from every row in the end,
+///   and most of them, when its run picked those it kept aside another way (see
+///   `comparable`).
+///
+/// A network goes on from what the base learned. Where that knew rows kept
+/// aside now, the pass itself does a little too well on them. After a base from
+/// before there were tickets this wears off, as every pass from then on leaves
+/// the same rows out. Where every pass learns from every row in the end it
+/// stays: their scores can be compared with each other, but say too much of new
+/// rows.
 pub fn score_base(
     src: &Source,
     a: &Architecture,
     s: &Settings,
     base: &Base,
+    made: Option<&Report>,
     follow: &dyn Follow,
 ) -> Result<Option<f64>> {
-    let by_cells = Learner::of(&a.name).is_some_and(|l| matches!(l.how, How::Cells(_)));
-    if a.answers == output::WRITTEN || by_cells || a.from_folders || base.weights.is_empty() {
+    let rows_known = uses_every_row(a) || made.is_some_and(|made| made.knows_all(s));
+    if a.answers == output::WRITTEN || a.from_folders || rows_known || base.weights.is_empty() {
         return Ok(None);
     }
     let l = load(src, a, s, SEED, &Ticks::new(follow))?;
+    if made.is_some_and(|made| !comparable(made, &l)) {
+        return Ok(None);
+    }
     let spec = resolve(a, &l.spec);
     let was = Spec {
         input_shape: spec.input_shape.clone(),
@@ -209,6 +229,24 @@ pub fn score_base(
         false => 0.0,
     };
     Ok(Some(judge(&*model, set, spread, follow)?.accuracy))
+}
+
+/// Whether what is kept aside in l says more of a model than the score it has
+/// from the run with this report.
+///
+/// It does when that run kept the same aside, of the examples there were then.
+/// Two runs that go by tickets do, but for the few [`crate::tickets`] speaks of,
+/// and two that go by the same dates both keep the latest. One from before there
+/// were tickets kept places aside among as many rows as there were, which are
+/// others now.
+///
+/// It also does when that run had too few examples to keep any aside. Its score
+/// is from the very ones it learned from, so no later pass could do as well, and
+/// the few it knows count for less the more there are now.
+fn comparable(made: &Report, l: &Loaded) -> bool {
+    let by = l.held_out_by.as_str();
+    let alike = (made.last_ticket > 0) == (l.last_ticket() > 0) && latest_by(made, by) == Some(by);
+    alike || made.on_training
 }
 
 #[cfg(test)]

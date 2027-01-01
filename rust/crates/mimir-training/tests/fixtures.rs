@@ -107,6 +107,11 @@ fn read(dir: &Path, name: &str) -> Option<Was> {
 
 fn teach(w: &Was) -> Result<Outcome, Error> {
     let settings: Settings = serde_json::from_value(w.about["settings"].clone()).unwrap();
+    let settings = Settings {
+        // As Go picked the examples it kept aside.
+        by_count: true,
+        ..settings
+    };
     fit(&common::task(&w.name, &w.source, settings), &Nobody)
 }
 

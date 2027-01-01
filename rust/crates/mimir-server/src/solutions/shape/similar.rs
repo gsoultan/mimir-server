@@ -193,7 +193,7 @@ impl Similar {
         }
         let found = alike.find(&mut next.ticks)?;
         let l = &self.list;
-        let name = |i: usize| l.header.get(i).map_or("", String::as_str);
+        let name = |i: usize| l.header().get(i).map_or("", String::as_str);
         let mut header = vec![cols.name(self.key), RANK, name(self.list_item), WITH_IT];
         if self.list_amount.is_some() {
             header.push(USUAL);

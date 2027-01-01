@@ -194,10 +194,14 @@ pub fn best_first(a: f64, b: f64) -> Ordering {
         .unwrap_or_else(|| a.is_nan().cmp(&b.is_nan()))
 }
 
-/// The `n` best, best first, and of two as good the one that comes first
-/// among what was searched.
-pub fn top(mut all: Vec<Scored>, n: usize) -> Vec<Scored> {
-    all.sort_unstable_by(|a, b| best_first(a.score, b.score).then(a.at.cmp(&b.at)));
+/// The `n` best, best first. Which of two as good comes first is for `first`
+/// to say, by their places among what was searched.
+pub fn top(
+    mut all: Vec<Scored>,
+    n: usize,
+    first: impl Fn(usize, usize) -> Ordering,
+) -> Vec<Scored> {
+    all.sort_unstable_by(|a, b| best_first(a.score, b.score).then_with(|| first(a.at, b.at)));
     all.truncate(n);
     all
 }
@@ -242,8 +246,14 @@ mod tests {
             let all = s.iter().enumerate();
             all.map(|(at, &score)| Scored { at, score }).collect()
         };
-        let best = top(of(&[0.5, f64::NAN, 0.9, 0.5]), 3);
+        let in_order = |a: usize, b: usize| a.cmp(&b);
+        let best = top(of(&[0.5, f64::NAN, 0.9, 0.5]), 3, in_order);
         assert_eq!(best.iter().map(|s| s.at).collect::<Vec<_>>(), [2, 0, 3]);
-        assert_eq!(top(of(&[f64::NAN, 0.1]), 9)[1].at, 0);
+        assert_eq!(top(of(&[f64::NAN, 0.1]), 9, in_order)[1].at, 0);
+        let other_way = top(of(&[0.5, f64::NAN, 0.9, 0.5]), 3, |a, b| b.cmp(&a));
+        assert_eq!(
+            other_way.iter().map(|s| s.at).collect::<Vec<_>>(),
+            [2, 3, 0]
+        );
     }
 }

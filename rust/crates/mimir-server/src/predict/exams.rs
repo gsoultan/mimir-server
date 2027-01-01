@@ -141,7 +141,7 @@ async fn run(
         let all = store::versions(&db, &m.id).await.unwrap_or_default();
         let number = all.iter().find(|v| v.id == m.version_id);
         let number = number.map_or(0, |v| v.number);
-        (Ready::live(data, &m, &kind), number, None)
+        (Ready::live(data, &m, &kind).await, number, None)
     } else {
         let Ok(Some(v)) = store::version(&db, &m.id, &req.version_id).await else {
             let id = go_quote(&req.version_id);

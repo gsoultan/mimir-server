@@ -17,7 +17,7 @@ use mimir_training::advise::{profile_of, quick_test};
 use mimir_training::holdout::held_out_rows;
 use mimir_training::load::load;
 use mimir_training::memory::need_memory;
-use mimir_training::{Error, Settings};
+use mimir_training::{Error, Report, Settings};
 
 /// What the system says of this process's memory, in megabytes.
 fn held(what: &str) -> u64 {
@@ -67,12 +67,21 @@ fn only_the_rows_used_become_numbers() {
     let (l, took) = taking(|| load(&src, a, &s, 42, &Unwatched).unwrap());
     assert!((25_000..25_010).contains(&l.left), "{} left out", l.left);
     assert!(took < FEW, "a run that fits 5,000 rows took {took} MB");
-    let left = l.left;
+    let made = |left, last_ticket| Report {
+        left,
+        last_ticket,
+        ..Report::default()
+    };
+    let few = made(l.left, l.last_ticket());
+    let columns = l.columns.clone();
     drop(l);
 
     // Whether the run left any out or had memory for all of them.
-    for (left, kept) in [(left, 1000), (0, 6000)] {
-        let (rows, took) = taking(|| held_out_rows(&src, a, &s, left).unwrap().unwrap().0);
+    for (made, kept) in [(few, 1000), (made(0, u64::MAX), 6000)] {
+        let (rows, took) = taking(|| {
+            let found = held_out_rows(&src, a, &s, &made, &columns, false);
+            found.unwrap().unwrap().0
+        });
         let about = kept * 99 / 100..=kept;
         assert!(about.contains(&rows.len()), "{} rows", rows.len());
         assert!(took < FEW, "finding its rows again took {took} MB");

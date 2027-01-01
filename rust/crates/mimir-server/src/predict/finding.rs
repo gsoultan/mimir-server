@@ -16,44 +16,51 @@ use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::ask::{EMBEDDINGS, RELEVANCE, TRANSCRIPT};
-use super::{reaches, Asks};
+use super::Asks;
 use crate::accounts::service::valid_id;
 use crate::asking::Shelved;
 use crate::auth::Principal;
 use crate::models::proto::api_name;
 use crate::models::service::{invalid, not_found};
-use crate::models::store;
+use crate::models::store::{self, Named};
 
 /// How long a team's list of models is used before it is read again.
 pub(super) const KEEP: Duration = Duration::from_secs(2);
 
-/// The kind of a model that comes with the server; a person's own kind
-/// neither writes nor searches.
-fn built_in(m: &tables::MlModel) -> Option<&'static Architecture> {
-    mimir_arch::lookup(&m.architecture)
+/// The type of a model that comes with the server, by its name; a person's
+/// own type neither writes nor searches.
+fn built_in(architecture: &str) -> Option<&'static Architecture> {
+    mimir_arch::lookup(architecture)
 }
 
-fn answers(m: &tables::MlModel, want: &str) -> bool {
-    built_in(m).is_some_and(|a| a.answers == want)
+fn answers(architecture: &str, want: &str) -> bool {
+    built_in(architecture).is_some_and(|a| a.answers == want)
+}
+
+fn writes(architecture: &str) -> bool {
+    answers(architecture, output::WRITTEN)
+}
+
+fn only_embeds(architecture: &str) -> bool {
+    answers(architecture, EMBEDDINGS)
+}
+
+fn embeds(architecture: &str) -> bool {
+    only_embeds(architecture) || writes(architecture)
+}
+
+fn reranks(architecture: &str) -> bool {
+    answers(architecture, RELEVANCE)
 }
 
 /// Whether a model writes text.
 pub fn is_language(m: &tables::MlModel) -> bool {
-    answers(m, output::WRITTEN)
+    writes(&m.architecture)
 }
 
 /// Whether a model is made to embed texts.
 pub fn is_embedding(m: &tables::MlModel) -> bool {
-    answers(m, EMBEDDINGS)
-}
-
-/// Whether a model puts passages in order.
-pub fn is_reranker(m: &tables::MlModel) -> bool {
-    answers(m, RELEVANCE)
-}
-
-fn embeds(m: &tables::MlModel) -> bool {
-    is_embedding(m) || is_language(m)
+    only_embeds(&m.architecture)
 }
 
 /// The refusal of a server that leaves models to its workers, of models
@@ -65,30 +72,32 @@ fn only_here(what: &str) -> Error {
     )
 }
 
-/// What a model must be for one of these calls, and how its absence and
-/// its twins are told.
+/// What a model's type must do for one of these calls, and how the model's
+/// absence and its twins are told.
 struct Wanted<'a> {
-    is: fn(&tables::MlModel) -> bool,
+    is: fn(&str) -> bool,
     none: &'a str,
     several: &'a str,
 }
 
+/// Whether `p` may use a model, of which a list tells the name.
+fn may_use(p: &Principal, m: &Named) -> bool {
+    m.team_id.as_deref().unwrap_or("") == p.team() && p.access.allows(&m.id)
+}
+
 impl Asks {
-    /// The models of a team.
-    async fn of_team(&self, db: &AsyncPgDb, team: &str) -> Result<Rc<Vec<tables::MlModel>>> {
-        let read = self.teams.get(team, async || store::models(db, team).await);
+    /// What the models of a team are called.
+    async fn of_team(&self, db: &AsyncPgDb, team: &str) -> Result<Rc<Vec<Named>>> {
+        let read = self.teams.get(team, async || store::named(db, team).await);
         read.await
     }
 
-    /// The models of the caller's team that they may use and `is` fits.
-    async fn usable(
-        &self,
-        p: &Principal,
-        is: fn(&tables::MlModel) -> bool,
-    ) -> Result<Vec<tables::MlModel>> {
+    /// The models of the caller's team that they may use and whose type `is`
+    /// fits.
+    async fn usable(&self, p: &Principal, is: fn(&str) -> bool) -> Result<Vec<Named>> {
         let db = self.db().await?;
         let all = self.of_team(&db, p.team()).await?;
-        let mine = all.iter().filter(|m| is(m) && reaches(p, m));
+        let mine = all.iter().filter(|m| is(&m.architecture) && may_use(p, m));
         Ok(mine.cloned().collect())
     }
 
@@ -102,7 +111,7 @@ impl Asks {
         let db = self.db().await?;
         let all = self.of_team(&db, p.team()).await?;
         let fits =
-            |m: &&tables::MlModel| (wanted.is)(m) && reaches(p, m) && api_name(&m.name) == name;
+            |m: &&Named| (wanted.is)(&m.architecture) && may_use(p, m) && api_name(&m.name) == name;
         let mut found = all.iter().filter(fits);
         let Some(m) = found.next() else {
             return Err(Error::new(Code::NOT_FOUND, wanted.none));
@@ -126,7 +135,7 @@ impl Asks {
             let none =
                 format!("There's no language model called {reference} that this key may use.");
             let wanted = Wanted {
-                is: is_language,
+                is: writes,
                 none: &none,
                 several: "models",
             };
@@ -147,22 +156,22 @@ impl Asks {
     }
 
     /// The language models the caller may ask.
-    pub async fn language_models(&self, p: &Principal) -> Result<Vec<tables::MlModel>> {
-        self.usable(p, is_language).await
+    pub async fn language_models(&self, p: &Principal) -> Result<Vec<Named>> {
+        self.usable(p, writes).await
     }
 
     /// The embedding models and re-rankers the caller may use.
-    pub async fn search_models(&self, p: &Principal) -> Result<Vec<tables::MlModel>> {
-        self.usable(p, |m| is_embedding(m) || is_reranker(m)).await
+    pub async fn search_models(&self, p: &Principal) -> Result<Vec<Named>> {
+        self.usable(p, |a| only_embeds(a) || reranks(a)).await
     }
 
     /// The model `reference`, an id or the name apps send, among those the
-    /// caller may use that `is` fits.
+    /// caller may use whose type `is` fits.
     async fn search_model(
         &self,
         p: &Principal,
         reference: &str,
-        is: fn(&tables::MlModel) -> bool,
+        is: fn(&str) -> bool,
         what: &str,
     ) -> Result<Rc<Shelved>> {
         let m = if valid_id(reference) {
@@ -176,7 +185,7 @@ impl Asks {
             };
             self.by_api_name(p, reference, wanted).await?
         };
-        if !is(&m.row) {
+        if !is(&m.row.architecture) {
             return Err(invalid(&format!("{} isn't {what}.", m.row.name)));
         }
         if !self.engine().local() {
@@ -195,7 +204,7 @@ impl Asks {
     /// A model that puts passages in order.
     pub async fn rerank_model(&self, p: &Principal, reference: &str) -> Result<Rc<Shelved>> {
         let what = "a search re-ranker";
-        self.search_model(p, reference, is_reranker, what).await
+        self.search_model(p, reference, reranks, what).await
     }
 
     /// Go's `SpeechModel` but for its admission, which
@@ -207,7 +216,7 @@ impl Asks {
                 "There's no speech to text model called {reference} that this key may use."
             );
             let wanted = Wanted {
-                is: |m| answers(m, TRANSCRIPT),
+                is: |a| answers(a, TRANSCRIPT),
                 none: &none,
                 several: "speech to text models",
             };
@@ -240,7 +249,7 @@ impl Asks {
 
     /// Why a model can't be asked here for what `want` says, if it can't.
     pub(crate) fn check_media(&self, m: &tables::MlModel, want: &str) -> Result<()> {
-        let Some(a) = built_in(m).filter(|a| a.answers == want) else {
+        let Some(a) = built_in(&m.architecture).filter(|a| a.answers == want) else {
             let what = if want == TRANSCRIPT {
                 "a speech to text model"
             } else {

@@ -203,6 +203,7 @@ pub struct Version {
 /// the benchmark "June": ...`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Benchmark {
+    pub id: String,
     pub name: String,
     pub rows: Option<Vec<u8>>,
 }
@@ -223,11 +224,16 @@ pub trait Jobs: Send + Sync {
     fn job(&self, id: &str) -> Result<Job>;
     /// Moves a job on, with what went wrong and the model it made, if any.
     fn set_status(&self, id: &str, status: JobStatus, error: &str, model_id: &str) -> Result<()>;
+    /// Moves a job from one state to another, with nothing to say, and says
+    /// whether it was in the first: a person may have moved it on.
+    fn move_on(&self, id: &str, from: JobStatus, to: JobStatus) -> Result<bool>;
     /// Notes the worker that ran a job, what it did with its result, and
     /// how its model did.
     fn set_worker(&self, id: &str, worker: &str) -> Result<()>;
     fn set_note(&self, id: &str, note: &str) -> Result<()>;
     fn set_report(&self, id: &str, report: &Report) -> Result<()>;
+    /// The report of a job, an empty one when it left none.
+    fn report(&self, id: &str) -> Result<Report>;
     /// Notes how far a job is.
     fn progress(&self, id: &str, epoch: usize, step: usize, steps: usize, history: &[Epoch]);
     /// Notes what looking for new rows found, and when to look again.
@@ -248,7 +254,8 @@ pub trait Datasets: Send + Sync {
     fn dataset(&self, id: &str) -> Result<Dataset>;
     /// Reads its file.
     fn source(&self, d: &Dataset) -> Result<Source>;
-    /// The rows its benchmarks froze.
+    /// The rows its benchmarks froze, and those of the datasets that its rows
+    /// were copied from.
     fn benchmarks(&self, id: &str) -> Result<Vec<Benchmark>>;
     /// Runs its query again, or reads its files again, and gives the rows
     /// as a CSV with how they were picked, None when all were kept. like
@@ -300,6 +307,10 @@ pub trait Workers: Send + Sync {
     /// Runs t on a worker, only on the one with this id when it isn't
     /// empty.
     fn train(&self, job: &str, worker: &str, t: &Task<'_>, follow: &dyn Follow) -> Ran;
+    /// The job is over: what it made is stored, or it made nothing. Until
+    /// what a worker made is, the worker keeps what it can make it from
+    /// again.
+    fn settled(&self, _job: &str, _stored: bool) {}
     /// How many runs they take at once.
     fn slots(&self) -> usize {
         0

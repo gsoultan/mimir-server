@@ -9,7 +9,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
+use base64::Engine as _;
 use common::*;
+use kinetio_http::Method;
 
 fn solution(team: &str, name: &str, at: &str, steps: serde_json::Value) -> tables::Solution {
     tables::Solution {
@@ -557,4 +559,447 @@ fn a_saved_query_that_gives_too_much_says_so() {
         "The query gives more than 64 MB. Pick fewer rows or columns under Change."
     );
     grown.delete(&db).unwrap();
+}
+
+/// A team of its own, and the cookie of someone who may do everything in it.
+fn desk(url: &str, name: &str) -> (PgDb, tables::Team, String) {
+    let db = PgDb::connect(url).unwrap();
+    let home = team(&db, name);
+    let admin = user(&db, &home.id, &format!("{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    (db, home, cookie)
+}
+
+/// Puts a file in the place of the one kept for a list of a solution.
+fn keep_list(sol: &tables::Solution, file: &str, csv: &str) -> std::path::PathBuf {
+    let dir = test_data().join("solutions").join(&sol.id);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (path, new) = (dir.join(file), dir.join("new"));
+    std::fs::write(&new, csv).unwrap();
+    std::fs::rename(new, &path).unwrap();
+    path
+}
+
+/// Writes `csv`, as long as what is there, into the file at `path` so that it
+/// looks the same as before: only whoever reads it again finds out.
+fn rewrite(path: &std::path::Path, csv: &str) {
+    let before = std::fs::metadata(path).unwrap();
+    assert_eq!(before.len(), csv.len() as u64);
+    std::fs::write(path, csv).unwrap();
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(before.modified().unwrap()).unwrap();
+}
+
+/// The columns a solution adds from a list of its own are there for the rows
+/// an app sends, whichever way it asks.
+#[test]
+fn an_app_gets_the_columns_of_a_solutions_own_list() {
+    let url = url_of_test();
+    if url.is_empty() {
+        return;
+    }
+    let _one_at_a_time = serial();
+    let (db, home, cookie) = desk(&url, "Priced");
+    let day = "2026-03-01T00:00:00Z";
+    let steps = serde_json::json!({
+        "lists": [{"name": "Prices"}],
+        "joins": [{"list": "Prices", "column": "plan", "bring": ["price"]}],
+        "combines": [{"name": "total", "math": "price * n"}],
+    });
+    let mut priced = solution(&home.id, "priced", day, steps);
+    priced.insert(&db).unwrap();
+    let list = "\u{feff}Plan, price\nGold,10\nsilver,5\nGOLD ,99\n";
+    let file = keep_list(&priced, "list-prices.csv", list);
+    let asks = serde_json::json!({"questions": [{"solution_id": priced.id, "label": "Cost"}]});
+    let mut asks = solution(&home.id, "asks", day, asks);
+    asks.insert(&db).unwrap();
+
+    let rust = server(url);
+    let headers = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let me = Caller {
+        a: rust.addr,
+        headers,
+    };
+    let rows = [
+        serde_json::json!({"plan": " gold ", "n": "3"}),
+        serde_json::json!({"plan": "tin", "n": "2"}),
+    ];
+    let answer = |id: &str| {
+        let rows = rows.iter().map(|r| serde_json::json!({"fields": r}));
+        let rows: Vec<_> = rows.collect();
+        let asked = serde_json::json!({"id": id, "rows": rows});
+        me.ask("AnswerSolution", &asked.to_string())
+    };
+    let (status, body) = answer(&priced.id);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let got = json(&body);
+    assert_eq!(got["main"], "total");
+    let first = serde_json::json!({"price": "10", "total": "30"});
+    assert_eq!(got["answers"][0]["values"], first, "{got}");
+    assert_eq!(got["answers"][1]["values"]["price"], "", "{got}");
+
+    // The standard API.
+    let at = format!("/api/v2/solutions/{}/answers", priced.id);
+    let sent = serde_json::json!({"rows": rows}).to_string();
+    let got = http(rust.addr, Method::Post, &at, sent.as_bytes(), &headers);
+    assert_eq!(got.status, 200, "{}", got.text());
+    let got = json(got.text());
+    let first = &got["data"][0];
+    assert_eq!((&first["price"], &first["total"]), (&10.into(), &30.into()));
+
+    // Asked by another solution, it says the same.
+    let (status, body) = answer(&asks.id);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(json(&body)["answers"][0]["values"]["Cost"], "30");
+
+    // Without its file it says what to do about it.
+    std::fs::remove_file(&file).unwrap();
+    let (status, body) = answer(&priced.id);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        json(&body)["message"],
+        "The list Prices can't be read: The file for Prices is gone. Upload it again"
+    );
+}
+
+/// What an app asks reads only the lists that the steps name, and those only
+/// once for as long as they stay the same.
+#[test]
+fn answers_read_the_lists_they_need_and_each_once() {
+    let url = url_of_test();
+    if url.is_empty() {
+        return;
+    }
+    let _one_at_a_time = serial();
+    let (db, home, cookie) = desk(&url, "Once");
+    let steps = serde_json::json!({
+        // Of the second there is no file.
+        "lists": [{"name": "Prices"}, {"name": "Notes"}],
+        "joins": [{"list": "Prices", "column": "plan", "bring": ["price"]}],
+        "combines": [{"name": "total", "math": "price * n"}],
+    });
+    let mut priced = solution(&home.id, "priced", "2026-03-01T00:00:00Z", steps);
+    priced.insert(&db).unwrap();
+    let file = keep_list(&priced, "list-prices.csv", "plan,price\ngold,10\n");
+    let rust = server(url);
+    let me = Caller {
+        a: rust.addr,
+        headers: [("cookie", &cookie), ("user-agent", CHROME)],
+    };
+    let asked =
+        serde_json::json!({"id": priced.id, "rows": [{"fields": {"plan": "gold", "n": "3"}}]});
+    let total = || {
+        let got = me.ok("AnswerSolution", &asked.to_string());
+        got["answers"][0]["values"]["total"].clone()
+    };
+    assert_eq!(total(), "30");
+    rewrite(&file, "plan,price\ngold,20\n");
+    assert_eq!(total(), "30");
+    keep_list(&priced, "list-prices.csv", "plan,price\ngold,50\n");
+    assert_eq!(total(), "150");
+}
+
+/// The page of solutions is asked for every few seconds while one runs, so it
+/// says how many rows a long list has only once that is known.
+#[test]
+fn a_page_of_solutions_reads_no_long_list() {
+    let url = url_of_test();
+    if url.is_empty() {
+        return;
+    }
+    let _one_at_a_time = serial();
+    let (db, home, cookie) = desk(&url, "Long");
+    let steps = serde_json::json!({"lists": [{"name": "Prices"}]});
+    let mut priced = solution(&home.id, "priced", "2026-03-01T00:00:00Z", steps);
+    priced.insert(&db).unwrap();
+    let rows = "gold,10\n".repeat(10_000);
+    let file = keep_list(&priced, "list-prices.csv", &format!("plan,price\n{rows}"));
+    let rust = server(url);
+    let me = Caller {
+        a: rust.addr,
+        headers: [("cookie", &cookie), ("user-agent", CHROME)],
+    };
+    // The columns of the list and how many rows it has.
+    let said = |sol: &serde_json::Value| {
+        let list = &sol["steps"]["lists"][0];
+        (list["columns"].clone(), list["rowsCount"].clone())
+    };
+    let on_page = || said(&me.ok("ListSolutions", "{}")["solutions"][0]);
+    let get = serde_json::json!({"id": priced.id}).to_string();
+    let alone = || said(&me.ok("GetSolution", &get)["solution"]);
+
+    let columns = serde_json::json!(["plan", "price"]);
+    assert_eq!(on_page(), (columns.clone(), serde_json::Value::Null));
+    assert_eq!(alone(), (columns.clone(), "10000".into()));
+    rewrite(&file, &format!("PLAN,PRICE\n{rows}"));
+    assert_eq!(on_page(), (columns.clone(), "10000".into()));
+    assert_eq!(alone(), (columns, "10000".into()));
+}
+
+/// Whoever builds a solution is told what others add to a list, for which
+/// only the columns of their own lists are read.
+#[test]
+fn a_check_reads_no_rows_of_the_lists_of_others() {
+    let url = url_of_test();
+    if url.is_empty() {
+        return;
+    }
+    let _one_at_a_time = serial();
+    let (db, home, cookie) = desk(&url, "Checked");
+    let steps = serde_json::json!({
+        "lists": [{"name": "Prices"}],
+        "joins": [{"list": "Prices", "column": "plan", "bring": ["price"]}],
+        "combines": [{"name": "total", "math": "price * n"}],
+    });
+    let mut priced = solution(&home.id, "priced", "2026-03-01T00:00:00Z", steps);
+    priced.insert(&db).unwrap();
+    // It has more rows than are read of any list.
+    let rows = "a,1\n".repeat(1_000_001);
+    keep_list(&priced, "list-prices.csv", &format!("plan,price\n{rows}"));
+    let rust = server(url);
+    let me = Caller {
+        a: rust.addr,
+        headers: [("cookie", &cookie), ("user-agent", CHROME)],
+    };
+    let csv = base64::engine::general_purpose::STANDARD.encode("plan,n\na,2\n");
+    let asked = serde_json::json!({"rows": {"csv": csv}, "solutionIds": [priced.id]});
+    let got = me.ok("CheckSolution", &asked.to_string());
+    let fit = &got["fits"][0];
+    assert_eq!(fit["found"], serde_json::json!(["plan", "n"]), "{fit}");
+    assert_eq!(fit["adds"], serde_json::json!(["price"]), "{fit}");
+}
+
+/// A saved connection to a PostgreSQL database; returns its id.
+fn connection(db: &PgDb, team: &str, name: &str) -> String {
+    let id = id();
+    let sealed = SecretBox::new(&KEY).seal("pw", &format!("connections.secret:{id}"));
+    let settings =
+        serde_json::json!({"host": "db.example.com", "database": "shop", "user": "reader"});
+    let mut saved = tables::Connection {
+        id: id.clone(),
+        create_time: at("2026-01-02T00:00:00Z"),
+        name: name.into(),
+        team_id: Some(team.into()),
+        kind: "postgres".into(),
+        settings,
+        secret: sealed.unwrap(),
+        check_time: None,
+        check_ok: false,
+        check_message: String::new(),
+        created_by: String::new(),
+    };
+    saved.insert(db).unwrap();
+    id
+}
+
+fn forecast(team: &str, name: &str) -> tables::VisitForecast {
+    tables::VisitForecast {
+        id: id(),
+        create_time: at("2026-03-01T00:00:00Z"),
+        name: name.into(),
+        team_id: Some(team.into()),
+        driver: String::new(),
+        dsn: String::new(),
+        orders_query: String::new(),
+        visits_query: String::new(),
+        findings: serde_json::json!({}),
+        chance_job_id: String::new(),
+        amount_job_id: String::new(),
+        chance_model_id: String::new(),
+        amount_model_id: String::new(),
+        error: String::new(),
+        created_by: String::new(),
+        taught_at: None,
+        teaches: 0,
+        repeat_seconds: 0,
+        next_run: None,
+        history_months: 0,
+        proof: serde_json::json!({}),
+        connection_id: String::new(),
+        promos_query: String::new(),
+        days_off_query: String::new(),
+        question: String::new(),
+        recent_days: 0,
+        longer_days: 0,
+        average_days: 0,
+        ahead_days: 0,
+        spec: serde_json::json!({}),
+    }
+}
+
+/// Whatever a solution reads and asks has its name, on the page of all of them
+/// too, unless it is gone or another team's.
+#[test]
+fn what_a_solution_uses_is_shown_by_its_name() {
+    let url = url_of_test();
+    if url.is_empty() {
+        return;
+    }
+    let _one_at_a_time = serial();
+    let (db, home, cookie) = desk(&url, "Named");
+    let away = team(&db, "Elsewhere");
+    let day = "2026-03-01T00:00:00Z";
+    let shop = connection(&db, &home.id, "Shop");
+    let mut churn = dataset(&home.id, "churn", 1, day);
+    churn.insert(&db).unwrap();
+    let none = serde_json::json!({});
+    let mut plain = solution(&home.id, "plain", day, none.clone());
+    plain.insert(&db).unwrap();
+    let mut other = solution(&away.id, "other", day, none);
+    other.insert(&db).unwrap();
+    let (mut orders, mut others) = (forecast(&home.id, "orders"), forecast(&away.id, "others"));
+    orders.insert(&db).unwrap();
+    others.insert(&db).unwrap();
+    let (mut forest, mut far) = (
+        model(&home.id, "forest", "", ""),
+        model(&away.id, "far", "", ""),
+    );
+    forest.insert(&db).unwrap();
+    far.insert(&db).unwrap();
+    let steps = serde_json::json!({
+        "lists": [
+            {"name": "A", "connection_id": shop, "query": "select 1"},
+            {"name": "B", "connection_id": id(), "query": "select 1"},
+            {"name": "C", "dataset_id": churn.id},
+            {"name": "D", "solution_id": plain.id},
+            {"name": "E", "solution_id": other.id},
+        ],
+        "questions": [
+            {"label": "a", "forecast_id": orders.id},
+            {"label": "b", "forecast_id": others.id},
+            {"label": "c", "model_id": forest.id},
+            {"label": "d", "model_id": far.id},
+            {"label": "e", "solution_id": plain.id},
+            {"label": "f", "solution_id": other.id},
+        ],
+    });
+    let mut uses = solution(&home.id, "uses", "2026-03-02T00:00:00Z", steps);
+    (uses.driver, uses.connection_id) = ("postgres".into(), shop);
+    uses.insert(&db).unwrap();
+
+    let rust = server(url);
+    let me = Caller {
+        a: rust.addr,
+        headers: [("cookie", &cookie), ("user-agent", CHROME)],
+    };
+    let get = serde_json::json!({"id": uses.id}).to_string();
+    let page = me.ok("ListSolutions", "{}")["solutions"][0].take();
+    for sol in [page, me.ok("GetSolution", &get)["solution"].take()] {
+        assert_eq!(
+            (&sol["name"], &sol["sourceDetail"]),
+            (&"uses".into(), &"Shop".into())
+        );
+        let words = |of: &serde_json::Value, word: &str| of[word].as_str().unwrap_or("").to_owned();
+        let lists = sol["steps"]["lists"].as_array().unwrap();
+        let lists: Vec<_> = lists.iter().map(|l| words(l, "sourceDetail")).collect();
+        assert_eq!(lists, ["Shop", "", "churn", "plain", "a deleted solution"]);
+        let asked = sol["steps"]["questions"].as_array().unwrap();
+        let asked = asked
+            .iter()
+            .map(|q| [words(q, "answers"), words(q, "modelName")]);
+        let want = [
+            ["forecast", "orders"],
+            ["forecast", ""],
+            ["label", "forest"],
+            ["", ""],
+            ["solution", "plain"],
+            ["solution", ""],
+        ];
+        assert_eq!(asked.collect::<Vec<_>>(), want);
+    }
+}
+
+/// A run adds the rows of one list and the columns of another, as they are
+/// when it begins, and isn't held up by one that no step uses.
+#[test]
+fn a_run_reads_the_lists_its_steps_use() {
+    use mimir_server::background::start::{Loops, FINISH};
+    use mimir_server::solutions::runner;
+
+    let url = url_of_test();
+    if url.is_empty() {
+        return;
+    }
+    let _one_at_a_time = serial();
+    let (db, _home, cookie) = desk(&url, "Runs");
+    // What other tests left waiting would run first.
+    let left = tables::SolutionRun::query().filter(tables::SolutionRun::STATUS.le(2));
+    left.delete(&db).unwrap();
+    let mut loops = Loops::default();
+    let shared = shared(url.clone());
+    loops.own("solutions", &shared, runner::serve).unwrap();
+    let rust = server(url);
+    let me = Caller {
+        a: rust.addr,
+        headers: [("cookie", &cookie), ("user-agent", CHROME)],
+    };
+    let csv = |csv: &str| {
+        let csv = base64::engine::general_purpose::STANDARD.encode(csv);
+        serde_json::json!({"csv": csv})
+    };
+    let steps = |lists: serde_json::Value| {
+        serde_json::json!({
+            "lists": lists,
+            "joins": [{"list": "Prices", "column": "plan", "bring": ["price"]}],
+            "adds": [{"list": "More"}],
+            "combines": [{"name": "total", "math": "price * n"}],
+        })
+    };
+    // The rows of its result once it has run.
+    let ran = |sol: &serde_json::Value| {
+        let get = serde_json::json!({"id": sol["id"]}).to_string();
+        for _ in 0..1000 {
+            let mut got = me.ok("GetSolution", &get);
+            match got["solution"]["latest"]["status"].as_str() {
+                Some("JOB_STATUS_SUCCEEDED") => return got["sample"].take(),
+                Some("JOB_STATUS_FAILED") => panic!("{got}"),
+                _ => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+        panic!("it never ran");
+    };
+    let new = serde_json::json!({
+        "name": "Orders",
+        "rows": csv("plan,n\ngold,3\n"),
+        "steps": steps(serde_json::json!([
+            {"name": "Prices", "rows": csv("Plan,price\nGOLD,10\nsilver,5\n")},
+            {"name": "More", "rows": csv("N,plan\n2,silver\n")},
+            {"name": "Notes", "rows": csv("note\nx\n")},
+        ])),
+    });
+    let made = me.ok("CreateSolution", &new.to_string())["solution"].take();
+    // How many of each, what one costs and what they cost together.
+    let want = |gold: [&str; 3], silver: [&str; 3]| {
+        let row = |plan: &str, [n, price, total]: [&str; 3]| serde_json::json!({"values": [plan, n, price, total, ""]});
+        serde_json::json!([row("gold", gold), row("silver", silver)])
+    };
+    assert_eq!(ran(&made), want(["3", "10", "30"], ["2", "5", "10"]));
+
+    let folder = test_data()
+        .join("solutions")
+        .join(made["id"].as_str().unwrap());
+    std::fs::remove_file(folder.join("list-notes.csv")).unwrap();
+    let mut run = serde_json::json!({"id": made["id"]});
+    me.ok("RunSolution", &run.to_string());
+    assert_eq!(ran(&made), want(["3", "10", "30"], ["2", "5", "10"]));
+    run["file"] = csv("plan,n\ngold,4\n")["csv"].take();
+    me.ok("StartSolutionRun", &run.to_string());
+    assert_eq!(ran(&made), want(["4", "10", "40"], ["2", "5", "10"]));
+
+    // A list sent anew is read anew, for answers too.
+    let changed = serde_json::json!({
+        "id": made["id"],
+        "name": "Orders",
+        "steps": steps(serde_json::json!([
+            {"name": "Prices", "rows": csv("Plan,price\nGOLD,20\nsilver,7\n")},
+            {"name": "More"},
+        ])),
+    });
+    me.ok("UpdateSolution", &changed.to_string());
+    assert_eq!(ran(&made), want(["3", "20", "60"], ["2", "7", "14"]));
+    let asked =
+        serde_json::json!({"id": made["id"], "rows": [{"fields": {"plan": "Silver", "n": "1"}}]});
+    let got = me.ok("AnswerSolution", &asked.to_string());
+    assert_eq!(got["answers"][0]["values"]["total"], "7", "{got}");
+    loops.finish(FINISH);
 }

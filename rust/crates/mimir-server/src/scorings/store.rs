@@ -17,6 +17,7 @@ use stormbreaker::prelude::*;
 use super::models::JOB_RUNNING;
 use crate::auth::internal;
 use crate::benchmarks::store::now;
+use crate::files;
 use crate::secret::SecretBox;
 
 /// A scoring: the row, its DSN opened.
@@ -39,6 +40,11 @@ pub fn result_path(data: &str, id: &str) -> PathBuf {
 
 pub fn temp_path(data: &str, id: &str) -> PathBuf {
     dir(data).join(format!("{id}.part"))
+}
+
+/// Where it is counted how often the server went down with it.
+pub fn tries_path(data: &str, id: &str) -> PathBuf {
+    dir(data).join(format!("{id}.tries"))
 }
 
 /// The DSN is opened, and a scoring whose DSN can't be is an error.
@@ -109,22 +115,27 @@ pub async fn set_repeat(db: &AsyncPgDb, id: &str, seconds: i64) -> Result<bool> 
 
 /// The row and its files; a running one can't go. Whether it went.
 pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool> {
-    let n = tables::Scoring::query()
-        .filter(tables::Scoring::ID.eq(id.to_owned()))
-        .filter(tables::Scoring::STATUS.ne(JOB_RUNNING))
-        .delete_async(db)
-        .await
-        .map_err(|e| internal("delete scoring", e))?;
-    if n == 0 {
-        return Ok(false);
-    }
     let all = [
         input_path(data, id),
         result_path(data, id),
         temp_path(data, id),
+        tries_path(data, id),
     ];
-    match crate::files::remove(all).await {
-        Ok(()) => Ok(true),
-        Err(e) => Err(internal("remove scoring file", e)),
-    }
+    let (db, id) = (db.clone(), id.to_owned());
+    files::to_its_end(0, async move {
+        let n = tables::Scoring::query()
+            .filter(tables::Scoring::ID.eq(id))
+            .filter(tables::Scoring::STATUS.ne(JOB_RUNNING))
+            .delete_async(&db)
+            .await
+            .map_err(|e| internal("delete scoring", e))?;
+        if n == 0 {
+            return Ok(false);
+        }
+        match files::remove(all).await {
+            Ok(()) => Ok(true),
+            Err(e) => Err(internal("remove scoring file", e)),
+        }
+    })
+    .await
 }

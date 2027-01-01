@@ -32,10 +32,15 @@
 //!   ([`set_compute_budget`]), which language models and files run by their
 //!   graph keep to. A language model holds a cache for each conversation it
 //!   writes at once, at most four, or as many as the file has slots, each as
-//!   long as the model's context. Those of a fine-tune start at 512 tokens
-//!   and grow with the conversations, and don't count towards the budget;
-//!   nor does the work of text encoders, speech and photo models, which do
-//!   one thing at a time each.
+//!   long as the model's context; those of a fine-tune are as long as the
+//!   conversation, from 512 tokens on. All of it is counted before it is
+//!   taken. When it doesn't fit, what is only kept for the next turn of a
+//!   chat or the next run goes, of any model and the least recently used
+//!   first, and then the conversation waits for others to end. Those that
+//!   fit go on meanwhile, but not past one that has waited for a minute.
+//!   One that never fits is refused at once. While memory is short little is
+//!   kept ([`set_memory_short`]). The work of text encoders, speech and
+//!   photo models isn't counted; they do one thing at a time each.
 //! - Questions that wait: 256 MiB of rows; past that they fail with
 //!   [`Error::LowMemory`]. Whoever waits for a language model waits on the
 //!   thread that asked, so the threads the server gives limit those.
@@ -80,7 +85,10 @@ mod turn;
 
 pub use answer::{found, Answer, Cutoff, Found, Guess};
 pub use batch::{set_default_batching, Batching, Observer, Reply};
-pub use budget::{compute_budget, compute_budget_at, set_compute_budget};
+pub use budget::{
+    compute_budget, compute_budget_at, compute_in_use, memory_short, set_compute_budget,
+    set_compute_budget_at, set_memory_short,
+};
 pub use cache::{in_memory, open_weights, Cache, Gate, Helper, LanguageFiles, Loader};
 pub use cancel::Cancel;
 pub use encoder::{encoder_kind, Purpose, TextEncoder};

@@ -19,8 +19,9 @@ use kinetio::sync::mpsc::{channel, Receiver, Sender};
 use kinetio::time::timeout;
 use kinetio::JoinHandle;
 use kinetio_http::grpc::Status;
+use kinetio_http::protobuf::Message;
 use mimir_api::mimir::v1 as pb;
-use mimir_cluster::{Hooks, Incoming, Join, Outgoing, Pool, Sample, Worker, PROOF_CONTEXT};
+use mimir_cluster::{Hooks, Incoming, Join, Outgoing, Parcel, Pool, Sample, Worker, PROOF_CONTEXT};
 use pb::link_request::Body as Say;
 use pb::link_response::Body as Hear;
 
@@ -46,9 +47,10 @@ impl Incoming for In {
 struct Out(Sender<pb::LinkResponse>);
 
 impl Outgoing for Out {
-    async fn send(&mut self, message: &pb::LinkResponse) -> Result<(), Status> {
+    async fn send(&mut self, parcel: Parcel) -> Result<(), Status> {
+        let message = pb::LinkResponse::decode(&parcel.encode_to_vec()).unwrap();
         let gone = |_| Status::cancelled("gone");
-        self.0.send(message.clone()).await.map_err(gone)
+        self.0.send(message).await.map_err(gone)
     }
 }
 
@@ -106,6 +108,7 @@ pub fn trainer(capacity: i32) -> pb::Hello {
     pb::Hello {
         trains: true,
         group_architectures: vec!["table-mlp".to_owned()],
+        checks_version: true,
         ..hello(capacity)
     }
 }
@@ -205,7 +208,7 @@ impl Fake {
         self.let_go(task_id, false).await;
     }
 
-    /// The console says that it has a run's result.
+    /// The console says that it has stored a run's result.
     pub async fn received(&mut self, task_id: &str) {
         self.let_go(task_id, true).await;
     }

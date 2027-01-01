@@ -21,8 +21,8 @@ use super::super::lambda::Lambda;
 use super::super::rest::Web;
 use super::super::runpod::{self, RunPod};
 use super::super::vast::{self, Vast};
-use super::super::Config;
-use super::{machine, WORKER};
+use super::super::{Config, Found};
+use super::{machine, machine_name, old_name, TOGETHER, WORKER};
 
 /// One request a stand-in got.
 #[derive(Debug, Clone)]
@@ -168,8 +168,12 @@ async fn runpod() {
     );
     assert_eq!(r.exited(&c, "pod1").await, Ok(None));
     assert_eq!(r.exited(&c, "gone").await, Ok(Some(None)));
-    assert_eq!(r.find(&c, WORKER).await.unwrap().unwrap(), "pod1");
-    assert_eq!(r.find(&c, "another-worker").await, Ok(None));
+    let found = Found {
+        id: "pod1".to_owned(),
+        shared: true,
+    };
+    assert_eq!(r.find(&c, WORKER).await, Ok(vec![found]));
+    assert_eq!(r.find(&c, "another-worker").await, Ok(Vec::new()));
     assert_eq!(r.stop(&c, "pod1").await, Ok(()));
     assert_eq!(r.stop(&c, "gone").await, Ok(()), "it is gone already");
     assert_eq!(r.stop(&c, "bad").await.unwrap_err(), "no answer (HTTP 500)");
@@ -213,7 +217,7 @@ async fn lambda() {
     );
     assert_eq!(l.exited(&c, "i1").await, Ok(Some(None)));
     assert_eq!(l.exited(&c, "i2").await, Ok(None));
-    assert_eq!(l.find(&c, WORKER).await.unwrap().unwrap(), "i1");
+    assert_eq!(l.find(&c, WORKER).await.unwrap()[0].id, "i1");
     assert_eq!(l.stop(&c, "i1").await, Ok(()));
     let last = seen.lock().unwrap().last().unwrap().json();
     assert_eq!(last, json!({"instance_ids": ["i1"]}));
@@ -262,7 +266,7 @@ async fn vast() {
     assert_eq!(v.exited(&c, "777").await, Ok(None));
     assert_eq!(v.exited(&c, "778").await, Ok(Some(None)));
     assert_eq!(v.exited(&c, "1").await, Ok(Some(None)));
-    assert_eq!(v.find(&c, WORKER).await.unwrap().unwrap(), "777");
+    assert_eq!(v.find(&c, WORKER).await.unwrap()[0].id, "777");
     assert_eq!(v.stop(&c, "777").await, Ok(()));
     m.env.insert("ODD".to_owned(), "a b".to_owned());
     assert_eq!(
@@ -276,6 +280,38 @@ async fn vast() {
     let (base, _) = api([]);
     let said = Vast::at(&base).start(&c, &m).await.unwrap_err();
     assert_eq!(said, "looking for a RTX 4090:4: not found: no such thing");
+}
+
+/// Where a machine is known by its name alone, those of workers made at the
+/// same time are told apart. One with the name that an earlier version gave
+/// comes last, as it may be any of theirs.
+#[kinetio::test]
+async fn machines_are_known_by_their_names() {
+    let [one, two] = TOGETHER.map(machine_name);
+    let old = old_name(TOGETHER[0]);
+    let named = [(1, &old), (2, &two), (3, &one)];
+    let pods = named.map(|(id, name)| json!({"id": id.to_string(), "name": name}));
+    let instances = named.map(|(id, name)| json!({"id": id, "label": name}));
+    let (runpod, _) = api([("GET /pods", json!(pods))]);
+    let (lambda, _) = api([("GET /instances", json!({"data": pods}))]);
+    let (vast, _) = api([("GET /instances/", json!({"instances": instances}))]);
+    let c = with_key("k");
+    for (worker, own) in TOGETHER.into_iter().zip(["3", "2"]) {
+        let expected = [
+            Found::sure(own),
+            Found {
+                id: "1".to_owned(),
+                shared: true,
+            },
+        ];
+        for found in [
+            RunPod::at(&runpod).find(&c, worker).await,
+            Lambda::at(&lambda).find(&c, worker).await,
+            Vast::at(&vast).find(&c, worker).await,
+        ] {
+            assert_eq!(found.unwrap(), expected, "{worker}");
+        }
+    }
 }
 
 /// A service account with the throwaway key in testdata/.
@@ -326,7 +362,7 @@ async fn gcp() {
     let id = g.start(&c, &m).await.unwrap();
     assert_eq!(id, m.name);
     assert_eq!(g.exited(&c, &id).await, Ok(Some(None)));
-    assert_eq!(g.find(&c, WORKER).await.unwrap().unwrap(), id);
+    assert_eq!(g.find(&c, WORKER).await, Ok(vec![Found::sure(&*id)]));
     assert_eq!(g.stop(&c, &id).await, Ok(()));
     let calls = seen.lock().unwrap().clone();
     let what: Vec<&str> = calls.iter().map(|c| c.what.as_str()).collect();
@@ -413,7 +449,7 @@ async fn aws() {
     let (a, c) = (Aws::at(&base), on_ec2());
     let id = a.start(&c, &machine()).await.unwrap();
     assert_eq!(id, "i-123");
-    assert_eq!(a.find(&c, WORKER).await.unwrap().unwrap(), id);
+    assert_eq!(a.find(&c, WORKER).await, Ok(vec![Found::sure(&*id)]));
     let asked = seen.lock().unwrap().last().unwrap().form();
     assert_eq!(asked["Filter.1.Name"], "tag:mimir-worker-id");
     assert_eq!(

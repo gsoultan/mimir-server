@@ -10,6 +10,8 @@
 //! runs, and fine-tunes, as an uploaded one does.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
 use ferrostat::llm::{Llm, LlmConfig};
@@ -25,6 +27,7 @@ use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::table::MIN_ROWS;
 
 use crate::error::{Error, Result};
+use crate::parts::{Memory, ROWS};
 use crate::pieces::{learn_pieces, Pieces};
 use crate::report::{Epoch, TextReport, Written};
 use crate::weights::{normal, put, Named};
@@ -186,7 +189,9 @@ fn taught(texts: &[String], aside: &[String], plan: &Plan, watch: &dyn Watch) ->
         .filter(|t| !t.trim().is_empty())
         .cloned()
         .collect();
-    let pieces = learn_pieces(&kept, shape.vocab);
+    let text: usize = texts.iter().chain(aside).map(String::len).sum();
+    let room = watch.budget().map(|b| b.saturating_sub(2 * text));
+    let pieces = learn_pieces(spelled_from(&kept, room), shape.vocab);
     let md = metadata(&shape, &pieces);
     let encoded = md.encode()?;
     let view = MetadataView::parse(&encoded)?;
@@ -198,7 +203,18 @@ fn taught(texts: &[String], aside: &[String], plan: &Plan, watch: &dyn Watch) ->
     }
     let mut tape = Tape::new();
     let mut llm = fresh(&mut tape, &shape, pieces.tokens.len())?;
-    let loss = learn(&mut tape, &mut llm, &lessons, plan, watch)?;
+    let held = 2 * text
+        + all.len() * std::mem::size_of::<u32>()
+        + lessons.len() * std::mem::size_of::<&[u32]>();
+    let mut mem = Memory::new(watch, &tape, held)?;
+    let longest = vec![1; shape.context + 1];
+    let mut batch = Batch::default();
+    mem.measure(&mut tape, ROWS, |tape| {
+        batch.fill(std::iter::once(longest.as_slice()));
+        llm.loss(tape, &batch.tokens, batch.rows, Some(&batch.learn))
+            .map_err(Error::from)
+    })?;
+    let loss = learn(&mut tape, &mut llm, &mut mem, &lessons, plan, watch)?;
     let aside = stream(&words, aside)?;
     let (held_loss, held_right) = score(&mut tape, &mut llm, &cut(&aside, shape.context))?;
     let file = whole_model(weights(&tape, &llm, &shape)?, md)?;
@@ -208,6 +224,42 @@ fn taught(texts: &[String], aside: &[String], plan: &Plan, watch: &dyn Watch) ->
         held_loss,
         held_right,
     })
+}
+
+/// What learning the pieces of words takes for each character of a word
+/// it hasn't seen before, at the most, and for the word itself.
+const PER_CHAR: usize = 64;
+const PER_WORD: usize = 48;
+
+/// The first of the texts whose different words leave learning their
+/// pieces within room bytes: all of them without a limit, or when they
+/// hold too few characters to need more. The pieces of the most common
+/// words are then learned from those, and the words of the rest are
+/// spelled in them.
+fn spelled_from(texts: &[String], room: Option<usize>) -> &[String] {
+    let Some(room) = room else {
+        return texts;
+    };
+    let size: usize = texts.iter().map(String::len).sum();
+    if size.saturating_mul(PER_CHAR + PER_WORD) <= room {
+        return texts;
+    }
+    let mut seen = HashSet::new();
+    let mut need = 0usize;
+    for (i, t) in texts.iter().enumerate() {
+        for w in t.split(' ').filter(|w| !w.is_empty()) {
+            let mut h = std::hash::DefaultHasher::new();
+            w.hash(&mut h);
+            if seen.insert(h.finish()) {
+                let chars = w.chars().count() + 1;
+                need = need.saturating_add(chars * PER_CHAR + PER_WORD);
+            }
+        }
+        if need > room {
+            return texts.get(..i).unwrap_or_default();
+        }
+    }
+    texts
 }
 
 fn too_little() -> Error {
@@ -325,6 +377,7 @@ fn fresh(tape: &mut Tape<f32>, s: &Shape, vocab: usize) -> Result<Llm> {
 fn learn(
     tape: &mut Tape<f32>,
     llm: &mut Llm,
+    mem: &mut Memory,
     lessons: &[&[u32]],
     plan: &Plan,
     watch: &dyn Watch,
@@ -349,15 +402,26 @@ fn learn(
             }
             go_on(watch)?;
             opt.set_lr(rate(step, warm, total));
-            batch.fill(part.iter().filter_map(|&i| lessons.get(i).copied()));
-            let l = llm.loss(tape, &batch.tokens, batch.rows, Some(&batch.learn))?;
-            let v = f64::from(tape.value(l)?.item()?);
+            let part: Vec<&[u32]> = part
+                .iter()
+                .filter_map(|&i| lessons.get(i).copied())
+                .collect();
+            // The loss is the mean over the tokens learned, every one but
+            // the first of each piece.
+            let learned: Vec<f64> = part
+                .iter()
+                .map(|p| p.len().saturating_sub(1) as f64)
+                .collect();
+            let v = mem.step(tape, &learned, |tape, some| {
+                batch.fill(part.get(some).unwrap_or_default().iter().copied());
+                Ok(llm.loss(tape, &batch.tokens, batch.rows, Some(&batch.learn))?)
+            })?;
+            let v = f64::from(v);
             if v.is_nan() {
                 return Err(Error::Other(
                     "llm: teach: the loss became NaN; try a smaller learning rate".into(),
                 ));
             }
-            tape.backward(l)?;
             opt.step(tape)?;
             tape.zero_grad();
             tape.reset();
@@ -507,6 +571,8 @@ pub(crate) fn tiny(texts: &[String]) -> Result<Vec<u8>> {
 #[allow(clippy::unwrap_used)]
 pub(crate) mod tests {
     use super::*;
+    use crate::parts::parts_of;
+    use crate::parts::tests::{apart, Budget};
     use ferrostat::llm::Pretrained;
     use ferrostat::map::Map;
 
@@ -518,6 +584,41 @@ pub(crate) mod tests {
             .filter(|l| !l.trim().is_empty())
             .map(str::to_owned)
             .collect()
+    }
+
+    #[test]
+    fn pieces_are_learned_from_the_texts_that_fit() {
+        let texts: Vec<String> = (0..100).map(|i| format!("w{i:03} x{i:03}")).collect();
+        assert_eq!(spelled_from(&texts, None).len(), 100);
+        assert_eq!(spelled_from(&texts, Some(1 << 30)).len(), 100);
+        // Each text has two words of four characters of its own.
+        let each = 2 * (5 * PER_CHAR + PER_WORD);
+        assert_eq!(spelled_from(&texts, Some(10 * each)), &texts[..10]);
+        assert!(spelled_from(&texts, Some(1)).is_empty());
+    }
+
+    #[test]
+    fn teaches_the_same_in_parts() {
+        let texts = lines();
+        let plan = Plan {
+            shape: SMALL,
+            steps: 3,
+            epochs: 1,
+        };
+        let whole = taught(&texts, &[], &plan, &mimir_arch::Unwatched).unwrap();
+        let roomy = taught(&texts, &[], &plan, &Budget(1 << 40)).unwrap();
+        assert!(whole.file == roomy.file, "not the same with room");
+        parts_of(3);
+        let parts = taught(&texts, &[], &plan, &mimir_arch::Unwatched).unwrap();
+        parts_of(usize::MAX);
+        assert!(
+            (whole.loss - parts.loss).abs() < 1e-4,
+            "{} {}",
+            whole.loss,
+            parts.loss
+        );
+        let d = apart(&whole.file, &parts.file);
+        assert!(d < 2e-4, "{d} apart");
     }
 
     #[test]

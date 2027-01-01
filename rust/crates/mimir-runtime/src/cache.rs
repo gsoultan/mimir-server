@@ -18,6 +18,7 @@ use mimir_arch::{Architecture, Spec};
 
 use crate::answer::Answer;
 use crate::batch::{Batcher, Batching, Observer, Reply, Shared};
+use crate::budget;
 use crate::cancel::{lock, Cancel, Watched};
 use crate::encoder::{Purpose, TextEncoder};
 use crate::error::{bad_input, bad_weights, Error, Result};
@@ -223,6 +224,11 @@ impl Cache {
     /// keep bytes, keeping the one used last, and returns how many bytes
     /// went. The limit stays as it was, so the cache fills again as memory
     /// allows.
+    ///
+    /// What the models that stay keep between their uses goes too, down to
+    /// half of the compute budget: a language model whose chats have ended
+    /// holds more memory for their next turns than a small one does whole.
+    /// [`crate::set_memory_short`] has it stay so.
     pub fn shed(&self, keep: u64) -> u64 {
         let mut m = lock(&self.0.models);
         let before = m.used;
@@ -230,6 +236,7 @@ impl Cache {
         let freed = before - m.used;
         drop(m);
         drop(gone);
+        budget::shed();
         freed
     }
 

@@ -132,6 +132,8 @@ pub struct Examples {
     /// Examples picked for scoring that were copies of ones learned from,
     /// so aren't scored (see [`split`]).
     copies: usize,
+    /// The highest ticket kept aside, when tickets said what was.
+    last_ticket: u64,
 }
 
 impl Clone for Examples {
@@ -167,6 +169,7 @@ impl Examples {
             epoch: AtomicU64::new(0),
             made: 0,
             copies: 0,
+            last_ticket: 0,
         }
     }
 
@@ -183,6 +186,7 @@ impl Examples {
             epoch: AtomicU64::new(0),
             made: self.made,
             copies: self.copies,
+            last_ticket: self.last_ticket,
         }
     }
 
@@ -192,6 +196,7 @@ impl Examples {
             batch: batch.clamp(1, rows.len().max(1)),
             made: 0,
             copies: 0,
+            last_ticket: 0,
             ..self.of(rows)
         }
     }
@@ -255,6 +260,13 @@ impl Examples {
     /// learned from, and so aren't scored.
     pub fn copies(&self) -> usize {
         self.copies
+    }
+
+    /// Of the examples kept aside, the highest ticket any of them had (see
+    /// `tickets.rs`): none with one as low is learned from. 0 when something
+    /// else said which are kept aside.
+    pub fn last_ticket(&self) -> u64 {
+        self.last_ticket
     }
 
     /// Appends the numbers of the example at a place in the source.
@@ -464,6 +476,10 @@ pub struct Parting<'a> {
     /// learned from; an example with no time counts as the earliest.
     /// Empty for random ones.
     pub when: &'a [i64],
+    /// The ticket of each example (see `tickets.rs`), for keeping aside those
+    /// with the lowest: random ones, that stay the same when examples are
+    /// added. Empty for ones that how many examples there are decides.
+    pub tickets: &'a [u64],
     /// The share kept aside.
     pub aside: f64,
     pub seed: u64,
@@ -475,7 +491,8 @@ pub struct Parting<'a> {
 pub type Parted = (Examples, Option<Examples>);
 
 /// Shuffles the examples of a source and keeps a share of them aside for
-/// scoring.
+/// scoring. Whatever needs to know which those are goes by this, so that
+/// everyone parts the same examples alike.
 pub fn split(source: Pool, shape: Vec<usize>, how: &Parting<'_>) -> Result<Parted> {
     let n = match &source.answers {
         Answers::Labels(y) => y.len(),
@@ -485,12 +502,15 @@ pub fn split(source: Pool, shape: Vec<usize>, how: &Parting<'_>) -> Result<Parte
     let aside = ((n as f64 * how.aside).max(0.0) as usize).min(n);
     let taught = n - aside;
     let dated = how.when.len() == n;
+    let mut last_ticket = 0;
     if dated {
         let when = |i: usize| how.when.get(i).copied().unwrap_or_default();
         perm.sort_by_key(|&i| when(i));
         // The rows learned from are still taught in a shuffled order.
         let (first, _) = perm.split_at_mut(taught);
         Rand::new(Pcg::new(how.seed, how.seed.wrapping_add(1))).shuffle(first);
+    } else if how.tickets.len() == n {
+        last_ticket = lowest_last(&mut perm, how.tickets, aside);
     }
     if taught < 1 {
         return Err(Error::table("nothing left to learn from"));
@@ -516,8 +536,27 @@ pub fn split(source: Pool, shape: Vec<usize>, how: &Parting<'_>) -> Result<Parte
     let (first, rest) = perm.split_at(taught);
     let mut train = build(first);
     train.copies = copies;
-    let test = rest.get(copies..).filter(|r| !r.is_empty()).map(build);
+    let test = rest
+        .get(copies..)
+        .filter(|r| !r.is_empty())
+        .map(|r| Examples {
+            last_ticket,
+            ..build(r)
+        });
     Ok((train, test))
+}
+
+/// Moves the examples with the `aside` lowest tickets behind the others,
+/// keeping the order of both, and gives the highest of those; 0 when `aside`
+/// is.
+fn lowest_last(perm: &mut [usize], tickets: &[u64], aside: usize) -> u64 {
+    let mut lowest = tickets.to_vec();
+    let Some(at) = aside.checked_sub(1).filter(|&at| at < lowest.len()) else {
+        return 0;
+    };
+    let last = *lowest.select_nth_unstable(at).1;
+    perm.sort_by_key(|&i| tickets.get(i).is_some_and(|&ticket| ticket <= last));
+    last
 }
 
 /// In tenths, the most of the rows picked for scoring that can be copies
@@ -628,6 +667,50 @@ mod tests {
         // A table that simply repeats is scored as it is.
         let (train, test) = split(rows(100, 4), vec![1], &aside(0.2)).unwrap();
         assert_eq!((train.copies(), test.unwrap().len()), (0, 20));
+    }
+
+    /// With a ticket each, the examples with the lowest are kept aside, and
+    /// both sides come in the shuffled order they always did.
+    #[test]
+    fn the_lowest_tickets_are_kept_aside() {
+        let tickets: Vec<u64> = (1..=110).map(|i| i * 37 % 211).collect();
+        let part = |n: usize, same: usize| {
+            let how = Parting {
+                tickets: &tickets[..n],
+                ..aside(0.2)
+            };
+            let (train, test) = split(rows(n, same), vec![1], &how).unwrap();
+            (train, test.unwrap())
+        };
+        let (train, test) = part(100, 100);
+        let last = test.last_ticket();
+        assert_eq!((train.len(), test.len(), train.last_ticket()), (80, 20, 0));
+        assert!(train.rows().iter().all(|&i| tickets[i] > last));
+        assert_eq!(test.rows().iter().map(|&i| tickets[i]).max(), Some(last));
+        let shuffled = Rand::new(Pcg::new(42, 42)).perm(100);
+        for side in [train.rows(), test.rows()] {
+            let order: Vec<usize> = shuffled
+                .iter()
+                .copied()
+                .filter(|i| side.contains(i))
+                .collect();
+            assert_eq!(side, order);
+        }
+
+        // Copies of rows learned from aren't scored.
+        let (train, test) = part(100, 85);
+        assert!(train.copies() > 0);
+        assert_eq!(test.len() + train.copies(), 20);
+        assert!(test.last_ticket() == last);
+
+        // Without one for each, how many there are decides.
+        let few = Parting {
+            tickets: &tickets[..99],
+            ..aside(0.2)
+        };
+        let (_, test) = split(rows(100, 100), vec![1], &few).unwrap();
+        let test = test.unwrap();
+        assert_eq!((test.rows(), test.last_ticket()), (&shuffled[80..], 0));
     }
 
     #[test]

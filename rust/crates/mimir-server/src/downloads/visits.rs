@@ -113,6 +113,13 @@ struct PlanVisits {
     started: bool,
 }
 
+/// Why a plan that is made again or deleted meanwhile isn't sent to its end:
+/// the salespeople it had are gone, and a file without them would look whole.
+fn changed() -> Error {
+    let why = "the plan was made again or deleted while it was being downloaded";
+    Error::new(Code::NOT_FOUND, why)
+}
+
 impl PlanVisits {
     async fn page(&mut self) -> Result<Option<Vec<u8>>> {
         let mut out = String::new();
@@ -138,9 +145,8 @@ impl PlanVisits {
                     let people = store::plan_people_by_id(&self.db, &next).await?;
                     // In the order of the ids, however they were read.
                     for id in &next {
-                        if let Some(sp) = people.iter().find(|sp| sp.id == *id) {
-                            self.write(sp, &mut out);
-                        }
+                        let sp = people.iter().find(|sp| sp.id == *id);
+                        self.write(sp.ok_or_else(changed)?, &mut out);
                     }
                     self.read += next.len();
                     // A page of people without visits isn't the end.

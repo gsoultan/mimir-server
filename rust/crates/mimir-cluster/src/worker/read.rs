@@ -8,11 +8,10 @@
 
 use std::mem;
 
-use kinetio::sync::mpsc::Sender;
 use mimir_api::mimir::v1 as pb;
 use pb::link_request::Body as Say;
 
-use super::session::Link;
+use super::session::{Link, Out};
 use super::ReadFailed;
 
 /// Rows travel in chunks of at most this many rows or about this many
@@ -28,7 +27,7 @@ const CHUNK_BYTES: usize = 1 << 20;
 #[derive(Debug)]
 pub struct RowsOut {
     task_id: String,
-    out: Sender<pb::LinkRequest>,
+    out: Out,
     columns: Vec<String>,
     width: usize,
     cells: Vec<String>,
@@ -36,7 +35,7 @@ pub struct RowsOut {
 }
 
 impl RowsOut {
-    fn new(task_id: String, out: Sender<pb::LinkRequest>) -> RowsOut {
+    fn new(task_id: String, out: Out) -> RowsOut {
         RowsOut {
             task_id,
             out,
@@ -88,8 +87,7 @@ impl RowsOut {
     }
 
     async fn send(&self, reply: pb::ReadReply) -> bool {
-        let body = Some(Say::ReadReply(reply));
-        self.out.send(pb::LinkRequest { body }).await.is_ok()
+        self.out.say(Say::ReadReply(reply)).await
     }
 }
 
@@ -130,6 +128,7 @@ impl Link {
 mod tests {
     use kinetio::sync::mpsc::channel;
 
+    use super::super::activity::Activity;
     use super::*;
 
     /// A table of many columns that hold next to nothing still takes the
@@ -138,12 +137,13 @@ mod tests {
     fn a_wide_table_travels_in_small_chunks() {
         kinetio::block_on(async {
             let (out, mut sent) = channel(1);
+            let out = Out::new(out, Activity::default());
             let mut rows = RowsOut::new("1".to_owned(), out);
             rows.begin(vec!["a".to_owned(); 1000]);
             let mut taken = None;
             for _ in 0..CHUNK_ROWS {
                 assert!(rows.add(&mut Vec::new()).await);
-                let said = sent.try_recv().unwrap().and_then(|m| m.body);
+                let said = sent.try_recv().unwrap().and_then(|w| w.message.body);
                 if let Some(Say::ReadReply(chunk)) = said {
                     taken = Some(chunk.cells.len() * size_of::<String>());
                     break;

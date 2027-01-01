@@ -3,7 +3,8 @@ import { expect, test } from "bun:test";
 import { create } from "@bufbuild/protobuf";
 
 import { BenchmarkSchema, BenchmarkScoreSchema } from "../api/gen/mimir/v1/benchmark_pb";
-import { behind, headlineText, medal, metricHint, metricTitle } from "./benchmark";
+import { RunReportSchema } from "../api/gen/mimir/v1/training_pb";
+import { behind, headlineText, howItDid, medal, metricHint, metricTitle, sameRows } from "./benchmark";
 
 const labels = create(BenchmarkSchema, { kind: "class", metric: "right answers" });
 const balanced = create(BenchmarkSchema, { kind: "class", metric: "balanced score (macro F1)" });
@@ -20,6 +21,25 @@ test("metricHint and metricTitle say what the leaderboard sorts by", () => {
   expect(metricHint(balanced)).toContain("rare");
   expect(metricTitle(labels)).toBe("Right answers");
   expect(metricTitle(create(BenchmarkSchema, {}))).toBe("Score");
+});
+
+test("sameRows calls the rows new only when they were to every model", () => {
+  const fair = create(BenchmarkScoreSchema, { rank: 1 });
+  const saw = create(BenchmarkScoreSchema, { learned: true });
+  expect(sameRows([fair])).toContain("none of which it learned from");
+  expect(sameRows([fair, saw])).not.toContain("none of which");
+  expect(sameRows([fair, saw])).toContain("Teach it again");
+  // Nobody took the test yet, and one that learned from the rows still can.
+  expect(sameRows([])).toBe("Every model answers the same rows.");
+});
+
+test("howItDid says so when a model learned from some of the rows", () => {
+  const report = create(RunReportSchema, { kind: "class", examples: 5n });
+  const fair = create(BenchmarkScoreSchema, { report });
+  const saw = create(BenchmarkScoreSchema, { report, learned: true });
+  expect(howItDid(fair)).toEqual(report);
+  expect(howItDid(saw)).toEqual({ ...report, onTraining: true });
+  expect(howItDid(create(BenchmarkScoreSchema, { learned: true }))).toBeUndefined();
 });
 
 test("medal marks the first three places only", () => {

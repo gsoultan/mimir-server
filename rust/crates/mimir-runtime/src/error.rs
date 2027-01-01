@@ -24,6 +24,8 @@ pub enum Error {
     /// A prompt longer than the model reads, which is a question that doesn't
     /// fit too.
     TooLong { tokens: usize, max: usize },
+    /// One so much longer that its tokens weren't counted.
+    FarTooLong { max: usize },
     /// A file that doesn't hold the model it should.
     BadWeights(String),
     /// The work would take more memory than the compute budget; see
@@ -61,7 +63,10 @@ impl Error {
 
     /// Whether the question was at fault, not the model or the server.
     pub fn is_bad_input(&self) -> bool {
-        matches!(self.root(), Error::BadInput(_) | Error::TooLong { .. })
+        matches!(
+            self.root(),
+            Error::BadInput(_) | Error::TooLong { .. } | Error::FarTooLong { .. }
+        )
     }
 
     /// Whether the caller went away or ran out of time.
@@ -84,6 +89,9 @@ impl Error {
             Error::TooLong { tokens, max } => {
                 format!("the prompt is {tokens} tokens; this model reads at most {max}")
             }
+            Error::FarTooLong { max } => {
+                format!("the prompt is far too long; this model reads at most {max} tokens")
+            }
             e => e.to_string(),
         }
     }
@@ -102,7 +110,7 @@ impl fmt::Display for Error {
     /// Writes the error.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::BadInput(_) | Error::TooLong { .. } => {
+            Error::BadInput(_) | Error::TooLong { .. } | Error::FarTooLong { .. } => {
                 let reason = self.reason();
                 write!(f, "runtime: input does not fit the model: {reason}")
             }
@@ -196,6 +204,12 @@ mod tests {
         assert!(run
             .to_string()
             .starts_with("runtime: run model m: runtime: input"));
+        let far = Error::FarTooLong { max: 4 };
+        assert!(far.is_bad_input());
+        assert_eq!(
+            far.reason(),
+            "the prompt is far too long; this model reads at most 4 tokens"
+        );
         let low = Error::LowMemory(" (1 B of 2 B in use)".into());
         assert_eq!(low.to_string(), "memory is running low (1 B of 2 B in use)");
     }

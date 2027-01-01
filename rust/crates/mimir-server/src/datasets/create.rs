@@ -20,7 +20,7 @@ use super::archives::{is_archive, Upload};
 use super::archs;
 use super::check::describe_table;
 use super::fixes::{columns, describe};
-use super::keep::{self, blank};
+use super::keep::{self, blank, Rows};
 use super::reads::{bad_bucket, refresh_error, sample_json};
 use super::sample::By;
 use super::scenes;
@@ -372,7 +372,7 @@ impl Datasets {
         };
         d.name = name;
         d.team_id = Some(p.team().to_owned());
-        self.insert(&db, &mut d, &dsn, file).await?;
+        self.insert(&db, &mut d, &dsn, file.map(Rows::from)).await?;
         self.record
             .audit(p, "dataset.create", &d.name, &format!("{} rows", d.rows))
             .await;
@@ -390,11 +390,11 @@ impl Datasets {
         db: &AsyncPgDb,
         d: &mut tables::Dataset,
         dsn: &str,
-        file: Option<Vec<u8>>,
+        rows: Option<Rows>,
     ) -> Result<()> {
         d.id = new_id();
         d.dsn = self.seal_dsn(dsn, &d.id)?;
-        keep::put(db, &self.data, d, file).await
+        keep::put(db, &self.data, d, rows).await
     }
 
     /// A dataset's rows read again from where they came, or built again from

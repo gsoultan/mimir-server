@@ -11,6 +11,8 @@ pub(crate) mod layers;
 mod photos;
 mod speech;
 
+use std::borrow::Cow;
+
 use ferrostat::audio::Clip;
 use mimir_arch::learner::go_on;
 use mimir_arch::media::{photo, SOUND_RATE};
@@ -112,37 +114,50 @@ pub fn photo_search(
 /// Teaches a small Whisper to write down the words of each recording's
 /// folder, and scores it on the recordings kept aside by how often it
 /// writes their words exactly. seed is 42 for the runs of the server. It
-/// holds every recording read, at most 30 seconds of each, 1.9 MB.
+/// reads each recording again whenever it is heard, so that it holds no
+/// more of them at once than fit the memory the run may use, and at most
+/// 30 seconds of each.
 pub fn speech(
     files: &dyn Files,
     folders: &Folders,
     seed: u64,
     watch: &dyn Watch,
 ) -> Result<Taught> {
-    let mut recs: Vec<(Vec<f32>, String)> = Vec::new();
+    let mut said: Vec<String> = Vec::new();
+    let mut found: Vec<(&str, usize)> = Vec::new();
+    let mut longest = 0;
     for (label, names) in folders.iter().filter(|(_, names)| !names.is_empty()) {
-        let words = folder_words(label);
+        said.push(folder_words(label));
         for name in names {
             go_on(watch)?;
             match read_speech(files, name) {
-                Ok(s) if !s.is_empty() => recs.push((s, words.clone())),
+                Ok(s) if !s.is_empty() => {
+                    longest = longest.max(s.len());
+                    found.push((name, said.len() - 1));
+                }
                 _ => {}
             }
         }
     }
-    if recs.len() < MIN_ROWS {
+    if found.len() < MIN_ROWS {
         return bad_table(format!(
             "only {} recordings could be read; at least {MIN_ROWS} are needed. Recordings must be WAV files",
-            recs.len()
+            found.len()
         ));
     }
-    let longest = recs.iter().map(|(s, _)| s.len()).max().unwrap_or(0);
-    let order = Rand::new(Pcg::new(seed, 0x5eec)).perm(recs.len());
-    let held = media_held(recs.len());
+    let order = Rand::new(Pcg::new(seed, 0x5eec)).perm(found.len());
+    let held = media_held(found.len());
     let (test, learn) = order.split_at(held);
-    let rec = |&i: &usize| recs.get(i).map(|(s, w)| (s.as_slice(), w.as_str()));
-    let train: Vec<speech::Recording<'_>> = learn.iter().filter_map(rec).collect();
-    let small = train.len() < LARGE;
+    let stored = |which: &[usize]| Stored {
+        files,
+        said: which
+            .iter()
+            .filter_map(|&i| found.get(i))
+            .map(|&(name, k)| (name, said.get(k).map_or("", String::as_str)))
+            .collect(),
+    };
+    let train = stored(learn);
+    let small = train.said.len() < LARGE;
     let size = |small_one, large_one| if small { small_one } else { large_one };
     let o = speech::Options {
         embed: size(128, 192),
@@ -153,22 +168,43 @@ pub fn speech(
         vocab: size(500, 2_000),
         text_context: size(32, 64),
         seconds: longest.div_ceil(SOUND_RATE as usize).clamp(1, MAX_SECONDS),
-        epochs: media_epochs(train.len(), 16),
+        epochs: media_epochs(train.said.len(), 16),
         batch: 16,
         seed,
     };
     let file = speech::teach(&train, &o, watch).map_err(teaching)?;
     let mut got = Taught {
         file,
-        examples: train.len(),
+        examples: train.said.len(),
         held,
         accuracy: 0.0,
     };
     if held > 0 {
-        let test: Vec<_> = test.iter().filter_map(rec).collect();
-        got.accuracy = speech::score(&got.file, &test, o.text_context - 3, watch)?;
+        got.accuracy = speech::score(&got.file, &stored(test), o.text_context - 3, watch)?;
     }
     Ok(got)
+}
+
+/// Recordings of an upload by name, each with the words said in it, read
+/// again whenever they are heard.
+struct Stored<'a> {
+    files: &'a dyn Files,
+    said: Vec<(&'a str, &'a str)>,
+}
+
+impl speech::Sounds for Stored<'_> {
+    fn count(&self) -> usize {
+        self.said.len()
+    }
+
+    fn words(&self, i: usize) -> &str {
+        self.said.get(i).map_or("", |s| s.1)
+    }
+
+    fn samples(&self, i: usize) -> Result<Cow<'_, [f32]>> {
+        let name = self.said.get(i).map_or("", |s| s.0);
+        Ok(Cow::Owned(read_speech(self.files, name)?))
+    }
 }
 
 /// A recording as samples at the rate the models hear, at most
@@ -176,6 +212,7 @@ pub fn speech(
 fn read_speech(files: &dyn Files, name: &str) -> Result<Vec<f32>> {
     let b = files.read(name, MAX_SOUND_BYTES)?;
     let mut clip = Clip::read_wav(&b)?;
+    drop(b);
     let keep = (clip.rate as usize).saturating_mul(MAX_SECONDS + 1);
     clip.samples.truncate(keep);
     let mut samples = clip.resample(SOUND_RATE)?.samples;
@@ -187,7 +224,7 @@ fn read_speech(files: &dyn Files, name: &str) -> Result<Vec<f32>> {
 /// what it learned from.
 fn teaching(e: Error) -> Error {
     match e {
-        Error::Stopped => Error::Stopped,
+        e @ (Error::Stopped | Error::Table(_)) => e,
         e => Error::Table(e.to_string()),
     }
 }

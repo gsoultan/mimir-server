@@ -141,6 +141,31 @@ fn an_answer_can_be_given_up() {
     }
 }
 
+/// A text that doesn't fit however it is spelled is refused before it is
+/// spelled, and one that may fit after.
+#[test]
+fn a_text_far_too_long_is_refused_before_the_work() {
+    let (lm, cancel) = (tiny(1), Cancel::new());
+    let max = lm.context() - 1;
+    let mut most = "x".repeat(10_000);
+    while lm.vocab.is_past(&most, lm.context()) {
+        most.pop();
+    }
+    assert!(most.len() > lm.context());
+    let got = lm.generate(&cancel, &most, upto(2));
+    let tokens = lm.encode(&most, false, true).unwrap().len();
+    assert_eq!(got, Err(Error::TooLong { tokens, max }));
+    most.push('x');
+    let far = Err(Error::FarTooLong { max });
+    assert_eq!(lm.generate(&cancel, &most, upto(2)), far);
+    let chat = [Message::new(ROLE_USER, most)];
+    assert_eq!(lm.chat(&cancel, &chat, upto(2)), far);
+    // Nor is anything spelled for one who has left.
+    cancel.cancel();
+    let got = lm.encode_until(&cancel, "Once", false, true);
+    assert_eq!(got, Err(Error::Cancelled));
+}
+
 #[test]
 fn a_listener_that_fails_ends_the_answer() {
     let lm = tiny(1);

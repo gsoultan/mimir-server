@@ -17,10 +17,12 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::{pin, Pin};
 use std::sync::Mutex;
+use std::time::Instant;
 
 use chrono::Duration as Days;
 use common::*;
 use kakarot::{Code, Error};
+use mimir_cluster::{Stop as Told, Why};
 use mimir_server::alerts::Notifier;
 use mimir_server::auth::{Access, ApiKey, Hidden, Principal, User};
 use mimir_server::background::Stop;
@@ -119,6 +121,37 @@ fn refused(r: Result<(), Denied>) -> usage::Refused {
         Err(Denied::Limit(r)) => r,
         other => panic!("expected a limit, got {other:?}"),
     }
+}
+
+#[test]
+fn counts_are_written_while_the_last_calls_are_answered() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let t = team(&db, "Leaving");
+        let ann = user(&db, &t.id, &format!("ann-{}@example.com", id()), 2, "");
+        let (meter, web) = (Meter::new(), principal(&ann, None));
+        limit(&pg, &meter, "{}").await;
+        let (leaving, stop) = (Told::new(), Stop::new());
+        let began = Instant::now();
+        let more = async |_: &AsyncPgDb| Ok(());
+        let (word, end) = (leaving.clone(), stop.clone());
+        let writer = kinetio::spawn(usage::run(cores, meter.clone(), word, end, more));
+
+        // The server is told to stop: what was asked so far is written, and
+        // so is what comes of the calls that are still being answered.
+        meter.admit(&pg, &web).await.unwrap();
+        leaving.stop(Why::Asked);
+        until(async || written(&pg, &ann).await == 1).await;
+        meter.admit(&pg, &web).await.unwrap();
+        until(async || written(&pg, &ann).await == 2).await;
+        assert!(began.elapsed() < usage::FLUSH_EVERY);
+
+        // The last of it on the way out.
+        meter.admit(&pg, &web).await.unwrap();
+        stop.stop();
+        writer.await.unwrap();
+        assert_eq!(written(&pg, &ann).await, 3);
+    });
 }
 
 #[test]
@@ -354,6 +387,7 @@ fn counts_are_written_when_it_stops() {
         let going = kinetio::spawn(usage::run(
             cores.clone(),
             meter.clone(),
+            Told::new(),
             stop.clone(),
             async move |pg: &AsyncPgDb| kept.flush(pg).await,
         ));
@@ -596,6 +630,80 @@ fn answers_are_kept_judged_and_listed_for_review() {
     let v = json(&body);
     assert_eq!((&v["waiting"], &v["checked"]), (&"1".into(), &"1".into()));
     assert_eq!(v["answers"][0]["fields"], json(r#"{"age":"41"}"#));
+}
+
+/// The review page says how many checked answers the model can learn from.
+/// There are thousands, each with its question, and the database counts them.
+#[test]
+fn checked_answers_are_counted_without_reading_them() {
+    let url = url_of_test();
+    if url.is_empty() {
+        return;
+    }
+    let _one = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let team = Passing::new(&db, "Counted");
+    let mut m = model(&team.id, "Counted", "", "");
+    m.insert(&db).unwrap();
+    // Two answers a minute, some of them kept without their question.
+    let row = |n: i64| {
+        let time = at("2026-03-01T00:00:00Z") + Days::minutes(n / 2);
+        let question = match n % 5 {
+            3 => serde_json::json!({}),
+            _ => serde_json::json!({"age": "30"}),
+        };
+        tables::Answer {
+            id: id(),
+            create_time: time,
+            model_id: m.id.clone(),
+            version_id: String::new(),
+            label: "yes".into(),
+            value: 0.0,
+            confidence: 0.9,
+            fields: question,
+            feedback_time: Some(time),
+            truth_label: "yes".into(),
+            truth_value: 0.0,
+            correct: true,
+            shadow_of: String::new(),
+            agrees: false,
+        }
+    };
+    let mut all: Vec<_> = (0..230).map(row).collect();
+    // One no one has checked, and what a version on trial said.
+    let unchecked = tables::Answer {
+        feedback_time: None,
+        ..row(5)
+    };
+    let tried = tables::Answer {
+        shadow_of: all[6].id.clone(),
+        ..row(6)
+    };
+    all.extend([unchecked, tried]);
+    tables::Answer::insert_many(&mut all, &db).unwrap();
+    let on = kinetio::Runtime::new().unwrap();
+    on.block_on(async {
+        let pg = AsyncPgDb::connect(&url).await.unwrap();
+        for limit in (0..=13).chain([99, 100, 101, 229, 230, 5_000]) {
+            let read = answers::checked(&pg, &m.id, limit).await.unwrap();
+            let counted = answers::count_checked(&pg, &m.id, limit).await;
+            assert_eq!(counted.unwrap(), read.len() as i64, "of {limit}");
+        }
+        tables::Answer::query()
+            .filter(tables::Answer::ID.eq(all[4].id.clone()))
+            .update(&db, vec![tables::Answer::FIELDS.set(unreadable())])
+            .unwrap();
+        let read = answers::checked(&pg, &m.id, 5_000).await;
+        assert!(read.is_err(), "it can be read");
+    });
+    let ann = user(&db, &team.id, &format!("co-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &ann);
+    let rust = server(url);
+    let who = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let of = format!(r#"{{"modelId":"{}"}}"#, m.id);
+    let (status, body) = call(rust.addr, "ModelService/ListReviews", &of, &who);
+    let told = (status, body.as_str());
+    assert_eq!(told, (StatusCode::OK, r#"{"checked":"184"}"#));
 }
 
 #[test]

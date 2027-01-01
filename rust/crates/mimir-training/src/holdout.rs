@@ -9,17 +9,20 @@
 
 use std::collections::HashSet;
 
-use mimir_arch::Architecture;
+use mimir_arch::{Architecture, How, Learner};
 use mimir_data::csv;
 use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::keys::{Key, Keys};
-use mimir_data::table::Table;
+use mimir_data::schema::{features, Column, ID};
+use mimir_data::table::{names_a_time, Table};
 
 use crate::error::{Error, Result};
 use crate::examples::{fnv1a, Inputs};
 use crate::load::{from_table, Source};
-use crate::memory::{keep, rows_without};
+use crate::memory::{keep, narrow, rows_without};
+use crate::report::Report;
 use crate::settings::{DatasetKind, Settings};
+use crate::tickets;
 
 /// The most rows a benchmark keeps, so scoring a model on one stays quick.
 pub const MAX_BENCHMARK_ROWS: usize = 10_000;
@@ -59,8 +62,9 @@ pub fn freeze(table: &[u8], share: f64, seed: u64, most: usize) -> Result<(Vec<u
 }
 
 /// A table with every row that is also in one of frozen (CSVs with a
-/// header) left out, and how many that is, so a model never learns from
-/// the examples it will be tested on.
+/// header) left out, and how many that is, as runs up to version 0.7.1 did
+/// it: cell by cell, in the order of the columns. Later ones look closer (see
+/// [`crate::frozen::without_tests`]); this finds out what an earlier one read.
 pub fn without(table: Vec<u8>, frozen: &[Vec<u8>]) -> Result<(Vec<u8>, usize)> {
     let mut keys = Keys::default();
     let mut held: HashSet<Key> = HashSet::new();
@@ -136,27 +140,78 @@ fn kept(table: &[u8], mut keep: impl FnMut(&[String]) -> bool) -> Result<(Vec<u8
     Ok((out.into_bytes(), left))
 }
 
-/// Which rows of a table a run with settings s kept aside for scoring, as
-/// places among the rows that have an answer, in the file's order: the
-/// same rows the run scored the model on, as a run splits them the same
-/// way every time. With them, the date column whose latest rows were held
-/// out, or nothing when they were picked at random. None when nothing was
-/// held out. Only a plain table can be split again this way.
+/// Whether the models of a kind have used every row in the end. So have those
+/// of the kinds that read a table's cells themselves: they part the rows in a
+/// way of their own, to score or to know when to stop, and then most learn from
+/// all of them.
+pub fn uses_every_row(a: &Architecture) -> bool {
+    Learner::of(&a.name).is_some_and(|l| matches!(l.how, How::Cells(_)))
+}
+
+/// Which rows of a table a run kept aside for scoring, as places among the
+/// rows that have an answer, in the file's order: the same rows the run scored
+/// the model on, as a run splits them the same way every time. With them, the
+/// date column whose latest rows were held out, or nothing when they were
+/// picked at random. None when nothing was held out. Only a plain table can be
+/// split again this way.
 ///
-/// left is how many rows the run left out to fit its memory, as its report
-/// says. The table may have been too large for this machine, so no more than
-/// one row's numbers are held.
+/// The run had settings s, made is its report, and columns are those of the
+/// model it made. The rows its dataset's benchmarks had are taken out of src
+/// first, as the run did it (see [`crate::leave_benchmarks_out`]). A model that
+/// learned from every row in the end learned from these too (see
+/// [`Report::knows_all`]).
+///
+/// The table may have other rows and columns now than the run read; renewed
+/// says it was read again since. What the model never learned from can still be
+/// told:
+///
+/// - Of rows picked by their tickets, a row that was there then is found again,
+///   as a ticket has nothing to do with the other rows, and one added since is
+///   new to the model. Those the model learned from have a higher ticket than
+///   the last one kept aside, so they stay out also when the split now would
+///   take one of them. A row changed since counts as new, though the model
+///   learned from what it was.
+/// - Where the latest are kept aside, rows added since are later still. Only
+///   older ones that were added, or later ones that went, would bring some it
+///   learned from among the latest: how far back they went isn't noted.
+/// - A run from before there were tickets picked places among as many rows as
+///   there were. With other rows these places say nothing, so that is an error.
+///
+/// A row is told by the columns the model reads, so any others are passed over.
+/// Without one of those it can't be told anymore, which is an error too. So it
+/// is when nobody knows whether the run went by dates (see `latest_by`).
+///
+/// The table may have been too large for this machine, so no more than one
+/// row's numbers are held.
 pub fn held_out_rows(
     src: &Source,
     a: &Architecture,
     s: &Settings,
-    left: usize,
+    made: &Report,
+    columns: &[Column],
+    renewed: bool,
 ) -> Result<Option<(Vec<usize>, String)>> {
     if src.kind != DatasetKind::Table {
         return Err(Error::table(""));
     }
+    if made.on_training {
+        return Ok(None);
+    }
+    let s = &Settings {
+        by_count: made.last_ticket == 0,
+        ..s.clone()
+    };
     let mut t = src.table_of_numbers()?;
-    let learned = rows_without(&t, left);
+    let added = read_by(&mut t, columns).ok_or_else(untold)?;
+    let by = latest_by(made, &t.date_column).ok_or_else(untold)?;
+    if by.is_empty() {
+        go_by_no_date(&mut t);
+    } else if by != t.date_column {
+        return Err(untold());
+    }
+    let all = t.rows;
+    let mut tickets = tickets::of_table(&t, &src.file, s, SPLIT_SEED)?;
+    let learned = rows_without(&t, made.left);
     let inputs = Inputs::Rows {
         x: match &learned {
             Some(rows) => stand_ins(&t, &src.file, rows.iter().copied()),
@@ -166,12 +221,19 @@ pub fn held_out_rows(
     };
     if let Some(rows) = &learned {
         keep(&mut t, rows);
+        narrow(&mut tickets, rows);
     }
-    let l = from_table(&mut t, a, s, SPLIT_SEED, inputs)?;
+    let l = from_table(&mut t, a, s, SPLIT_SEED, inputs, &tickets)?;
     let Some(test) = l.test else {
         return Ok(None);
     };
     let mut rows = test.rows().to_vec();
+    if !s.by_count {
+        let kept = |&i: &usize| tickets.get(i).is_some_and(|&t| t <= made.last_ticket);
+        rows.retain(kept);
+    } else if l.held_out_by.is_empty() && (renewed || added || other_rows(made, all)) {
+        return Err(untold());
+    }
     if let Some(learned) = learned {
         // These are places among the rows the run learned from.
         rows = rows
@@ -181,6 +243,70 @@ pub fn held_out_rows(
     }
     rows.sort_unstable();
     Ok(Some((rows, l.held_out_by)))
+}
+
+/// Why the rows a run kept aside can't be found, as the end of a sentence
+/// about its examples.
+fn untold() -> Error {
+    Error::other(
+        "which of them it was scored on can't be told anymore. Teach it again to check it.",
+    )
+}
+
+/// The date column whose latest rows the run with this report kept aside, ""
+/// when it picked them at random. None when nobody knows.
+///
+/// dated is the column the examples have their dates in now, if any. A run whose
+/// report doesn't say went by it when it is named like a time. Up to version
+/// 0.7.1 no other column counted, and later the only one with dates did.
+pub(crate) fn latest_by<'a>(made: &'a Report, dated: &'a str) -> Option<&'a str> {
+    let guess = || (dated.is_empty() || names_a_time(dated)).then_some(dated);
+    made.latest_by().or_else(guess)
+}
+
+/// Whether the run with this report can't have read this many rows. One from
+/// before these were counted doesn't say.
+fn other_rows(made: &Report, rows: usize) -> bool {
+    let parts = [made.taught_rows, made.examples, made.copies, made.left];
+    let read = parts.into_iter().fold(0, usize::saturating_add);
+    made.taught_rows > 0 && read != rows
+}
+
+/// Leaves of t what a model with these columns reads, and says whether it has
+/// more. None when it lacks one of them.
+///
+/// A model from before columns had kinds has none. It reads all the numbers.
+fn read_by(t: &mut Table, columns: &[Column]) -> Option<bool> {
+    if columns.is_empty() {
+        return Some(false);
+    }
+    let gone = |c: &Column| t.columns.iter().all(|now| now.name != c.name);
+    if columns.iter().any(|c| c.width() > 0 && gone(c)) {
+        return None;
+    }
+    let mut more = false;
+    for now in &mut t.columns {
+        let name = std::mem::take(&mut now.name);
+        let read = columns.iter().find(|c| c.name == name).cloned();
+        more |= read.is_none();
+        *now = read.unwrap_or_else(|| Column {
+            name,
+            // Nothing is read from one of these.
+            kind: ID.into(),
+            ..Column::default()
+        });
+    }
+    if !columns.iter().any(|c| c.name == t.date_column) {
+        go_by_no_date(t);
+    }
+    t.features = features(&t.columns);
+    Some(more)
+}
+
+/// Takes the dates away that would say which rows are the latest.
+fn go_by_no_date(t: &mut Table) {
+    t.when.clear();
+    t.date_column.clear();
 }
 
 /// How many numbers [`stand_ins`] gives for a row.
@@ -246,8 +372,9 @@ pub fn random_row(
 mod tests {
     use mimir_arch::Unwatched;
 
-    use crate::load::load;
+    use crate::load::{load, Loaded};
     use crate::memory::need_memory;
+    use crate::report::Story;
 
     use super::*;
 
@@ -318,17 +445,265 @@ mod tests {
             file: table(50),
             ..Source::default()
         };
-        let a = mimir_arch::lookup("number-boost").unwrap();
+        let (a, s) = kind("number-boost");
+        let (l, made) = run(&src, a, &s);
+        let ask = |s: &Settings, made: &Report| {
+            held_out_rows(&src, a, s, made, &l.columns, false).unwrap()
+        };
+        let (rows, by) = ask(&s, &made).unwrap();
+        assert_eq!((rows.len(), by.as_str()), (10, ""));
+        assert!(rows.is_sorted());
+        let none = Settings { hold_out: 0.0, ..s };
+        let (_, made) = run(&src, a, &none);
+        assert_eq!(ask(&none, &made), None);
+
+        // So few rows that none were kept aside: more of them don't change that.
+        let (a, s) = kind("table-forest");
+        let few = Settings {
+            hold_out: 0.05,
+            ..s
+        };
+        let (l, made) = run(&numbered(0..19), a, &few);
+        let now = held_out_rows(&numbered(0..100), a, &few, &made, &l.columns, true);
+        assert_eq!(now.unwrap(), None);
+    }
+
+    /// A kind of model, and the settings of a run that keeps a fifth aside.
+    fn kind(name: &str) -> (&'static Architecture, Settings) {
         let s = Settings {
             hold_out: 0.2,
             batch_size: 8,
             ..Settings::default()
         };
-        let (rows, by) = held_out_rows(&src, a, &s, 0).unwrap().unwrap();
-        assert_eq!((rows.len(), by.as_str()), (10, ""));
-        assert!(rows.is_sorted());
-        let none = Settings { hold_out: 0.0, ..s };
-        assert_eq!(held_out_rows(&src, a, &none, 0).unwrap(), None);
+        (mimir_arch::lookup(name).unwrap(), s)
+    }
+
+    /// What a run parts its examples into, and what its report says of that.
+    fn run(src: &Source, a: &Architecture, s: &Settings) -> (Loaded, Report) {
+        let l = load(src, a, s, SPLIT_SEED, &Unwatched).unwrap();
+        let made = Report {
+            on_training: l.test.is_none(),
+            left: l.left,
+            taught_rows: l.train.len(),
+            copies: l.train.copies(),
+            examples: l.test.as_ref().map_or(0, |t| t.len()),
+            last_ticket: l.last_ticket(),
+            kept_by: l.held_out_by.clone(),
+            ..Report::default()
+        };
+        (l, made)
+    }
+
+    /// The rows of a table with these numbers, each told by its own.
+    fn numbered(rows: impl IntoIterator<Item = usize>) -> Source {
+        let row = |i: usize| format!("{i}.5,{}\n", ["no", "yes"][i % 3 % 2]);
+        let rows: String = rows.into_iter().map(row).collect();
+        Source {
+            file: format!("x,y\n{rows}").into_bytes(),
+            ..Source::default()
+        }
+    }
+
+    /// The numbers of the rows a run learned from.
+    fn learned(l: &Loaded) -> HashSet<usize> {
+        let mut x = Vec::new();
+        l.train
+            .rows()
+            .iter()
+            .for_each(|&i| l.train.write(i, &mut x));
+        x.into_iter().map(|x| x as usize).collect()
+    }
+
+    /// However the table changed since, no row the model learned from is taken
+    /// for one it never saw, and those it was scored on are still found.
+    #[test]
+    fn rows_learned_from_are_told_from_the_others_later() {
+        let (a, s) = kind("table-forest");
+        let (l, made) = run(&numbered(0..1000), a, &s);
+        let learned = learned(&l);
+        assert_eq!((learned.len(), made.examples), (800, 200));
+        let tables: [(&str, Vec<usize>); 5] = [
+            ("the same", (0..1000).collect()),
+            ("in another order", (0..1000).rev().collect()),
+            ("a few more", (0..1003).collect()),
+            ("twice as many", (500..2000).chain(0..500).collect()),
+            ("a third gone", (0..1000).filter(|i| i % 3 > 0).collect()),
+        ];
+        for (what, now) in tables {
+            let src = numbered(now.iter().copied());
+            let (rows, _) = held_out_rows(&src, a, &s, &made, &l.columns, true)
+                .unwrap()
+                .unwrap();
+            assert!(rows.is_sorted());
+            let asked: Vec<usize> = rows.iter().map(|&i| now[i]).collect();
+            assert!(asked.iter().all(|i| !learned.contains(i)), "{what}");
+            let scored = |i: &&usize| **i < 1000 && !learned.contains(*i);
+            let (found, all) = (
+                asked.iter().filter(scored).count(),
+                now.iter().filter(scored).count(),
+            );
+            assert!(found * 100 >= all * 97, "{what}: {found} of {all}");
+        }
+    }
+
+    /// A run from before rows drew tickets parted them by how many there were.
+    #[test]
+    fn a_run_from_before_tickets_is_parted_as_it_was() {
+        let (a, s) = kind("table-forest");
+        let old = Settings {
+            by_count: true,
+            ..s.clone()
+        };
+        let src = numbered(0..1000);
+        let (l, made) = run(&src, a, &old);
+        assert_eq!(made.last_ticket, 0);
+        let ask = |src: &Source, renewed| held_out_rows(src, a, &s, &made, &l.columns, renewed);
+        let (rows, _) = ask(&src, false).unwrap().unwrap();
+        let learned = learned(&l);
+        assert_eq!(rows.len(), 200);
+        assert!(rows.iter().all(|i| !learned.contains(i)));
+
+        // Among other rows, or the same number of others, its places are lost.
+        // With a column more, even one of dates, it is another table.
+        let more = with(&src, "signup", |i| format!("2026-01-{:02}", i % 28 + 1));
+        assert_eq!(more.table().unwrap().date_column, "signup");
+        for (src, renewed) in [(numbered(0..1001), false), (more, false), (src, true)] {
+            assert_eq!(ask(&src, renewed).unwrap_err().to_string(), UNTOLD);
+        }
+    }
+
+    const UNTOLD: &str =
+        "which of them it was scored on can't be told anymore. Teach it again to check it.";
+
+    /// A table with one more column before the others.
+    fn with(src: &Source, name: &str, cell: impl Fn(usize) -> String) -> Source {
+        let text = String::from_utf8(src.file.clone()).unwrap();
+        let cell = |(i, line): (usize, &str)| match i {
+            0 => format!("{name},{line}\n"),
+            i => format!("{},{line}\n", cell(i - 1)),
+        };
+        Source {
+            file: text
+                .lines()
+                .enumerate()
+                .map(cell)
+                .collect::<String>()
+                .into(),
+            ..Source::default()
+        }
+    }
+
+    /// The model still reads the columns it did, so those are what a row is
+    /// told by, whatever others the table got.
+    #[test]
+    fn rows_are_told_by_the_columns_the_model_reads() {
+        let (a, s) = kind("table-forest");
+        let src = numbered(0..1000);
+        let (l, made) = run(&src, a, &s);
+        let ask = |src: &Source| held_out_rows(src, a, &s, &made, &l.columns, true);
+        let (was, _) = ask(&src).unwrap().unwrap();
+        assert_eq!(was.len(), 200);
+        type Cell = fn(usize) -> String;
+        let others: [(&str, Cell); 3] = [
+            ("spend", |i| (i * 7 % 60).to_string()),
+            ("signup", |i| format!("2026-01-{:02}", i % 28 + 1)),
+            ("No", |i| (2000 - i).to_string()),
+        ];
+        for (name, cell) in others {
+            let more = with(&src, name, cell);
+            let (rows, by) = ask(&more).unwrap().unwrap();
+            assert_eq!((&rows, by.as_str()), (&was, ""), "{name}");
+            // By all the columns there are now, a row that was there then is
+            // another one, unless what was added only numbers them.
+            let (rows, _) = held_out_rows(&more, a, &s, &made, &[], true)
+                .unwrap()
+                .unwrap();
+            assert_eq!(rows == was, name == "No", "{name}");
+        }
+
+        let text = String::from_utf8(src.file).unwrap();
+        let gone = Source {
+            file: text.replacen("x,", "z,", 1).into(),
+            ..Source::default()
+        };
+        assert_eq!(ask(&gone).unwrap_err().to_string(), UNTOLD);
+    }
+
+    /// A table with a column of dates of this name, its latest rows last.
+    fn dated(name: &str, n: usize) -> Source {
+        let row = |i: usize| {
+            let (m, d) = (i / 28 + 1, i % 28 + 1);
+            format!("2025-{m:02}-{d:02},{},{}\n", i * 7 % 60, i % 2)
+        };
+        let rows: String = (0..n).map(row).collect();
+        Source {
+            file: format!("{name},x,y\n{rows}").into_bytes(),
+            ..Source::default()
+        }
+    }
+
+    /// Of rows with dates the latest are kept aside, and those added since are
+    /// later still.
+    #[test]
+    fn later_rows_were_never_learned_from() {
+        let (a, s) = kind("table-forest");
+        let (l, made) = run(&dated("signup", 200), a, &s);
+        assert_eq!((made.last_ticket, made.kept_by.as_str()), (0, "signup"));
+        for n in [200, 300] {
+            let src = dated("signup", n);
+            let (rows, by) = held_out_rows(&src, a, &s, &made, &l.columns, n > 200)
+                .unwrap()
+                .unwrap();
+            assert_eq!(by, "signup");
+            assert_eq!(rows, (n - n / 5..n).collect::<Vec<_>>());
+        }
+    }
+
+    /// Not every run from before there were tickets went by the dates its table
+    /// is known to have now. Its report says, or else the column's name does.
+    #[test]
+    fn a_run_from_before_tickets_went_by_dates_or_not() {
+        let (a, s) = kind("table-forest");
+        let latest: Vec<usize> = (160..200).collect();
+        for (name, guess) in [("signup", None), ("signup_date", Some(&latest))] {
+            let src = dated(name, 200);
+            // What a run kept aside that picked them at random.
+            let mut t = src.table_of_numbers().unwrap();
+            go_by_no_date(&mut t);
+            let old = Settings {
+                by_count: true,
+                ..s.clone()
+            };
+            let inputs = Inputs::Rows {
+                x: t.numbers(&src.file, 0..t.rows),
+                width: t.features.len(),
+            };
+            let l = from_table(&mut t, a, &old, SPLIT_SEED, inputs, &[]).unwrap();
+            let mut random = l.test.unwrap().rows().to_vec();
+            random.sort_unstable();
+            assert!(random.len() == 40 && random != latest);
+
+            for (said, want) in [
+                (Some(""), Some(&random)),
+                (Some(name), Some(&latest)),
+                (None, guess),
+            ] {
+                let made = Report {
+                    taught_rows: 160,
+                    examples: 40,
+                    story: said.map(|by| Story {
+                        kept_by: by.into(),
+                        ..Story::default()
+                    }),
+                    ..Report::default()
+                };
+                let got = held_out_rows(&src, a, &s, &made, &l.columns, false);
+                match want {
+                    Some(rows) => assert_eq!(&got.unwrap().unwrap().0, rows, "{name}, {said:?}"),
+                    None => assert_eq!(got.unwrap_err().to_string(), UNTOLD),
+                }
+            }
+        }
     }
 
     /// Rows of a table with copies among them, as a run keeps them aside: from
@@ -344,30 +719,29 @@ mod tests {
             file: format!("a,b,y\n{rows}").into_bytes(),
             ..Source::default()
         };
-        for (name, budget) in [
-            ("table-boost", 0),
-            ("table-boost", 500),
-            ("number-boost", 700),
+        for (name, budget, by_count) in [
+            ("table-boost", 0, false),
+            ("table-boost", 500, false),
+            ("number-boost", 700, false),
+            ("table-boost", 0, true),
+            ("number-boost", 700, true),
         ] {
-            let a = mimir_arch::lookup(name).unwrap();
+            let (a, later) = kind(name);
             let s = Settings {
-                hold_out: 0.2,
-                batch_size: 8,
                 budget: if budget > 0 {
                     need_memory(a, budget, 2)
                 } else {
                     0
                 },
-                ..Settings::default()
+                by_count,
+                ..later.clone()
             };
-            let l = load(&src, a, &s, SPLIT_SEED, &Unwatched).unwrap();
-            assert_eq!(l.left > 0, budget > 0);
+            let (l, made) = run(&src, a, &s);
+            assert_eq!((l.left > 0, l.last_ticket() > 0), (budget > 0, !by_count));
             // Whoever asks later doesn't know what the run could use.
-            let later = Settings {
-                budget: 0,
-                ..s.clone()
-            };
-            let (found, _) = held_out_rows(&src, a, &later, l.left).unwrap().unwrap();
+            let (found, _) = held_out_rows(&src, a, &later, &made, &l.columns, false)
+                .unwrap()
+                .unwrap();
             let test = l.test.unwrap();
             let most = (2000 - l.left) / 5;
             assert!(
@@ -376,6 +750,15 @@ mod tests {
                 found.len()
             );
             assert!(found.is_sorted() && found.len() == test.len());
+            if !by_count {
+                // What are copies to the model still are when a column it
+                // doesn't read tells them apart.
+                let more = with(&src, "z", |i| i.to_string());
+                let (again, _) = held_out_rows(&more, a, &later, &made, &l.columns, true)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(again, found);
+            }
 
             // The same rows, by what is in them.
             let t = src.table().unwrap();

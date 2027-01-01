@@ -5,7 +5,7 @@ import { useDisclosure, useHotkeys, useLocalStorage, useMediaQuery } from "@mant
 import { Spotlight, spotlight, type SpotlightActionData } from "@mantine/spotlight";
 import { IconAlertCircle, IconBox, IconDeviceDesktop, IconKey, IconLanguage, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLogout, IconMenu2, IconMoon, IconPlus, IconSearch, IconSelector, IconShieldLock, IconSun, IconWifiOff } from "@tabler/icons-react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouterState } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 
 import { message } from "../api/client";
@@ -42,6 +42,9 @@ export const Route = createFileRoute("/_app")({
 // A page's loader failed: most often a session that ended, or a screen the
 // person may not open. Say so in plain words instead of a blank page.
 function ErrorPage({ error, reset }: { error: unknown; reset: () => void }) {
+  const router = useRouter();
+  // Loads the page anew, and shows it when that works.
+  const again = () => void router.invalidate();
   const code = ConnectError.from(error).code;
   if (code === Code.FailedPrecondition && message(error).includes("two-step")) {
     location.assign("/security");
@@ -58,7 +61,7 @@ function ErrorPage({ error, reset }: { error: unknown; reset: () => void }) {
         <Alert color="gray" icon={<IconWifiOff />} title={t("You're offline")} className="w-full">{t("mimir needs the server for this page. Models saved on this device still answer.")}</Alert>
         <Group>
           <Button component={Link} to="/device">{t("Models on this device")}</Button>
-          <Button variant="default" onClick={reset}>{t("Try again")}</Button>
+          <Button variant="default" onClick={again}>{t("Try again")}</Button>
         </Group>
       </Stack>
     );
@@ -70,7 +73,7 @@ function ErrorPage({ error, reset }: { error: unknown; reset: () => void }) {
       </Alert>
       <Group>
         <Button component={Link} to="/" onClick={reset}>{t("Go home")}</Button>
-        <Button variant="default" onClick={reset}>{t("Try again")}</Button>
+        <Button variant="default" onClick={again}>{t("Try again")}</Button>
       </Group>
     </Stack>
   );

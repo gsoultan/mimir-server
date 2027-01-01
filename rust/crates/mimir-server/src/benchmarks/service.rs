@@ -9,6 +9,7 @@
 //! one. Scoring models (`ScoreModels`) is in [`super::scoring`], for a server
 //! that asks them itself.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -17,16 +18,19 @@ use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_arch::Architecture;
 use mimir_store as tables;
+use mimir_training::frozen::in_common;
 use mimir_training::holdout::{freeze, MAX_BENCHMARK_ROWS};
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
+use super::learned::{self, Judge, LeftOut, Weights};
 use super::report;
 use super::store;
 use crate::accounts::service::{actor, clean_name, timestamp, valid_id, Recorder};
 use crate::auth::{internal, Guard};
 use crate::csv;
 use crate::datasets::archs::TABLE;
+use crate::datasets::cleanup::fixes_of;
 use crate::datasets::store as datasets;
 use crate::db::Database;
 use crate::files;
@@ -46,11 +50,23 @@ pub struct Benchmarks {
     /// The data folder: benchmarks/ and datasets/ are in it.
     data: String,
     record: Recorder,
+    /// Which benchmarks' rows runs left out, as this core remembers it.
+    left_out: LeftOut,
 }
 
 impl Benchmarks {
     pub fn new(db: Database, data: String, record: Recorder) -> Benchmarks {
-        Benchmarks { db, data, record }
+        Benchmarks {
+            db,
+            data,
+            record,
+            left_out: LeftOut::default(),
+        }
+    }
+
+    /// Tells which models learned from rows they are tested on.
+    pub(super) fn judge<'a>(&'a self, db: &'a AsyncPgDb) -> Judge<'a> {
+        Judge::new(db, &self.data, &self.left_out)
     }
 
     async fn db(&self) -> Result<AsyncPgDb> {
@@ -78,15 +94,18 @@ impl Benchmarks {
         let db = self.db().await?;
         let bs = store::list(&db, p.team()).await?;
         let names = dataset_names(&db, p.team()).await?;
+        let mut judge = self.judge(&db);
         let mut res = pb::ListBenchmarksResponse::default();
         for b in &bs {
             if !req.dataset_id.is_empty() && b.dataset_id != req.dataset_id {
                 continue;
             }
             let scores = store::scores(&db, &b.id).await?;
+            let finished = scores.iter().filter(|s| s.status == JOB_SUCCEEDED);
+            let learned = judge.learned(b, finished.map(learned::scored)).await?;
             let name = names.get(&b.dataset_id).map_or("", String::as_str);
-            let mut bp = benchmark_proto(b, name, &scores);
-            if let Some(top) = leader(b, &scores) {
+            let mut bp = benchmark_proto(b, name, &scores, &learned);
+            if let Some(top) = leader(b, &scores, &learned) {
                 // As Go's store.Get, whichever team the model is in.
                 if let Ok(Some(m)) = models::get(&db, &top.model_id).await {
                     bp.leader_name = m.name;
@@ -130,19 +149,28 @@ impl Benchmarks {
             .filter(|m| p.access.allows(&m.id))
             .map(|m| (m.id.as_str(), m))
             .collect();
+        let header = header(&self.data, &b.id).await?;
+        let customs = datasets::customs(&db).await?;
+        let scored: HashSet<&str> = scores.iter().map(|s| s.model_id.as_str()).collect();
+        let could = |m: &&tables::MlModel| {
+            let id = m.id.as_str();
+            reach.contains_key(id) && !scored.contains(id) && fits(&b, &header, m, &customs).is_ok()
+        };
+        let candidates: Vec<&tables::MlModel> = ms.iter().filter(could).collect();
+        let weights = scores.iter().map(learned::scored);
+        let weights = weights.chain(candidates.iter().map(|m| learned::live(m)));
+        let learned = self.judge(&db).learned(&b, weights).await?;
         let names = dataset_names(&db, p.team()).await?;
         let name = names.get(&b.dataset_id).map_or("", String::as_str);
-        let mut bench = benchmark_proto(&b, name, &scores);
+        let mut bench = benchmark_proto(&b, name, &scores, &learned);
         let mut res = pb::GetBenchmarkResponse::default();
-        let mut scored: HashSet<String> = HashSet::new();
         let mut rank = 0;
-        for sc in ranked(&b, &scores) {
-            scored.insert(sc.model_id.clone());
+        for sc in ranked(&b, &scores, &learned) {
             let Some(m) = reach.get(sc.model_id.as_str()) else {
                 continue;
             };
-            let mut sp = score_proto(sc, m);
-            if sc.status == JOB_SUCCEEDED {
+            let mut sp = score_proto(sc, m, &learned);
+            if sc.status == JOB_SUCCEEDED && !sp.learned {
                 rank += 1;
                 sp.rank = rank;
             }
@@ -154,19 +182,13 @@ impl Benchmarks {
             }
         }
         res.benchmark = Some(bench);
-        let header = header(&self.data, &b.id).await?;
-        let customs = datasets::customs(&db).await?;
-        for m in &ms {
-            if reach.contains_key(m.id.as_str())
-                && !scored.contains(&m.id)
-                && fits(&b, &header, m, &customs).is_ok()
-            {
-                res.candidates.push(pb::Candidate {
-                    model_id: m.id.clone(),
-                    model_name: m.name.clone(),
-                    architecture: m.architecture.clone(),
-                });
-            }
+        for m in candidates {
+            res.candidates.push(pb::Candidate {
+                model_id: m.id.clone(),
+                model_name: m.name.clone(),
+                architecture: m.architecture.clone(),
+                learned: learned.contains(&learned::live(m)),
+            });
         }
         Ok(res)
     }
@@ -220,10 +242,14 @@ impl Benchmarks {
         let table = files::dataset(&self.data, &d.id)
             .await
             .map_err(|e| internal("read dataset", e))?;
-        let (rows, n) = if !req.csv.is_empty() {
+        let (rows, n, own) = if !req.csv.is_empty() {
             let (up, d) = (req.csv, d.clone());
             let checked = files::work(up.len() + table.len(), move || {
-                test_rows(plain_rows(&up, &d), &table, &d.target)
+                let (rows, n) = test_rows(plain_rows(&up, &d), &table, &d.target)?;
+                let tests = [rows];
+                let shared = in_common(&table, &tests, &fixes_of(&d.fixes));
+                let [rows] = tests;
+                Ok::<_, String>((rows, n, shared.is_ok_and(|n| n == 0)))
             });
             checked.await.map_err(invalid)?
         } else {
@@ -238,10 +264,11 @@ impl Benchmarks {
             let frozen = files::work(table.len(), move || {
                 freeze(&table, share, seed, MAX_BENCHMARK_ROWS)
             });
-            frozen.await.map_err(|e| match e {
+            let (rows, n) = frozen.await.map_err(|e| match e {
                 mimir_training::Error::Table(why) => invalid(why),
                 e => invalid(e.to_string()),
-            })?
+            })?;
+            (rows, n, false)
         };
         let kind = if d.number_target { NUMBER } else { "class" };
         let mut target = d.target.clone();
@@ -263,6 +290,7 @@ impl Benchmarks {
                 target: &target,
                 kind,
                 rows: i64::try_from(n).unwrap_or(i64::MAX),
+                own,
                 created_by: &actor(p),
                 team_id: p.team(),
             },
@@ -278,7 +306,7 @@ impl Benchmarks {
             )
             .await;
         Ok(pb::CreateBenchmarkResponse {
-            benchmark: Some(benchmark_proto(&b, &d.name, &[])),
+            benchmark: Some(benchmark_proto(&b, &d.name, &[], &HashSet::new())),
         })
     }
 
@@ -415,48 +443,60 @@ fn report_of(v: &Value) -> Option<&Value> {
         .then_some(v)
 }
 
-/// Best first, then the unfinished in the order asked for.
+/// Where a score stands on the leaderboard: with the finished ones of models
+/// to which the rows were new, with those of models that learned from some of
+/// them, or with the unfinished.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    Ranked,
+    Learned,
+    Unfinished,
+}
+
+fn part(s: &tables::BenchmarkScore, learned: &HashSet<Weights>) -> Part {
+    match s.status == JOB_SUCCEEDED {
+        true if learned.contains(&learned::scored(s)) => Part::Learned,
+        true => Part::Ranked,
+        false => Part::Unfinished,
+    }
+}
+
+/// The scores part by part, best first, the unfinished in the order asked for.
 fn ranked<'a>(
     b: &tables::Benchmark,
     scores: &'a [tables::BenchmarkScore],
+    learned: &HashSet<Weights>,
 ) -> Vec<&'a tables::BenchmarkScore> {
-    let mut out: Vec<&tables::BenchmarkScore> = scores.iter().collect();
+    let mut out: Vec<(Part, &tables::BenchmarkScore)> =
+        scores.iter().map(|s| (part(s, learned), s)).collect();
     let lower = b.kind == NUMBER;
-    out.sort_by(|x, y| {
-        let (dx, dy) = (x.status == JOB_SUCCEEDED, y.status == JOB_SUCCEEDED);
-        use std::cmp::Ordering;
-        match (dx, dy) {
-            (true, false) => return Ordering::Less,
-            (false, true) => return Ordering::Greater,
-            (true, true) if x.headline != y.headline => {
-                let o = x
-                    .headline
-                    .partial_cmp(&y.headline)
-                    .unwrap_or(Ordering::Equal);
-                return if lower { o } else { o.reverse() };
-            }
-            _ => {}
-        }
-        x.id.cmp(&y.id)
+    out.sort_by(|(px, x), (py, y)| {
+        let best = x.headline.total_cmp(&y.headline);
+        let best = match (px, lower) {
+            (Part::Unfinished, _) => Ordering::Equal,
+            (_, true) => best,
+            (_, false) => best.reverse(),
+        };
+        px.cmp(py).then(best).then_with(|| x.id.cmp(&y.id))
     });
-    out
+    out.into_iter().map(|(_, s)| s).collect()
 }
 
-/// The best finished score.
+/// The best finished score of a model to which the rows were new.
 fn leader<'a>(
     b: &tables::Benchmark,
     scores: &'a [tables::BenchmarkScore],
+    learned: &HashSet<Weights>,
 ) -> Option<&'a tables::BenchmarkScore> {
-    ranked(b, scores)
-        .into_iter()
-        .next()
-        .filter(|s| s.status == JOB_SUCCEEDED)
+    let first = ranked(b, scores, learned).into_iter().next();
+    first.filter(|s| part(s, learned) == Part::Ranked)
 }
 
-pub fn benchmark_proto(
+fn benchmark_proto(
     b: &tables::Benchmark,
     dataset_name: &str,
     scores: &[tables::BenchmarkScore],
+    learned: &HashSet<Weights>,
 ) -> pb::Benchmark {
     let mut sample: Option<&Value> = None;
     let mut scored = 0;
@@ -483,12 +523,18 @@ pub fn benchmark_proto(
         metric: metric.to_owned(),
         lower_is_better: lower,
         scored,
-        leader_headline: leader(b, scores).map_or(0.0, |s| s.headline),
+        leader_headline: leader(b, scores, learned).map_or(0.0, |s| s.headline),
         ..pb::Benchmark::default()
     }
 }
 
-pub(super) fn score_proto(sc: &tables::BenchmarkScore, m: &tables::MlModel) -> pb::BenchmarkScore {
+/// A score, without its rank. `learned` are the weights that learned from some
+/// of the benchmark's rows.
+pub(super) fn score_proto(
+    sc: &tables::BenchmarkScore,
+    m: &tables::MlModel,
+    learned: &HashSet<Weights>,
+) -> pb::BenchmarkScore {
     pb::BenchmarkScore {
         model_id: m.id.clone(),
         model_name: m.name.clone(),
@@ -500,6 +546,7 @@ pub(super) fn score_proto(sc: &tables::BenchmarkScore, m: &tables::MlModel) -> p
         stale: sc.status == JOB_SUCCEEDED && sc.weights_sha != m.sha256,
         scored_time: sc.scored_at.map(timestamp),
         rank: 0,
+        learned: learned.contains(&learned::scored(sc)),
     }
 }
 
@@ -638,10 +685,41 @@ mod tests {
         ];
         let ids =
             |v: Vec<&tables::BenchmarkScore>| v.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
-        assert_eq!(ids(ranked(&bench("class"), &scores)), ["3", "2", "0", "1"]);
-        assert_eq!(ids(ranked(&bench("number"), &scores)), ["2", "3", "0", "1"]);
-        assert_eq!(leader(&bench("class"), &scores).unwrap().id, "3");
-        assert!(leader(&bench("class"), &scores[..1]).is_none());
+        let (class, number, none) = (bench("class"), bench("number"), HashSet::new());
+        assert_eq!(ids(ranked(&class, &scores, &none)), ["3", "2", "0", "1"]);
+        assert_eq!(ids(ranked(&number, &scores, &none)), ["2", "3", "0", "1"]);
+        assert_eq!(leader(&class, &scores, &none).unwrap().id, "3");
+        assert!(leader(&class, &scores[..1], &none).is_none());
+    }
+
+    #[test]
+    fn models_that_learned_the_rows_come_after_the_others() {
+        let mut scores = vec![
+            score("1", 1, 0.0),
+            score("2", JOB_SUCCEEDED, 0.5),
+            score("3", JOB_SUCCEEDED, 0.9),
+            score("4", JOB_SUCCEEDED, 0.7),
+            score("5", JOB_SUCCEEDED, 1.0),
+        ];
+        let learned: HashSet<Weights> = scores[2..].iter().map(learned::scored).collect();
+        let class = bench("class");
+        let ids = |scores: &[tables::BenchmarkScore]| {
+            let ranked = ranked(&class, scores, &learned);
+            ranked.iter().map(|s| s.id.clone()).collect::<String>()
+        };
+        assert_eq!(ids(&scores), "25341");
+        let shown = benchmark_proto(&class, "", &scores, &learned);
+        assert_eq!((shown.scored, shown.leader_headline), (4, 0.5));
+        // None of them is the best, even with nobody else there.
+        let first = scores.remove(1);
+        assert_eq!(ids(&scores), "5341");
+        assert!(leader(&class, &scores, &learned).is_none());
+        let shown = benchmark_proto(&class, "", &scores, &learned);
+        assert_eq!((shown.scored, shown.leader_headline), (3, 0.0));
+        // Taught again, a model has other weights.
+        scores[1].weights_sha = "newer".into();
+        assert_eq!(leader(&class, &scores, &learned).unwrap().id, "3");
+        assert!(leader(&class, &[first], &learned).is_some());
     }
 
     #[test]

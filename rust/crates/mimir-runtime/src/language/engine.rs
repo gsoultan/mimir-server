@@ -11,16 +11,25 @@
 //! Both compute the same, but the graph rounds what quantized weights are
 //! multiplied with to 8 bits, as llama.cpp does, which is
 //! faster and moves the logits a little.
+//!
+//! Either keeps the keys and values of what it read, for each layer and
+//! position: hundreds of megabytes for a conversation. How much is worked
+//! out here before anything is allocated ([`Takes`]), so that a
+//! conversation starts only once there is room for it.
 
-use ferrostat::llm::{LoraConfig, Pretrained, PROJECTIONS};
+use std::collections::HashSet;
+
+use ferrostat::llm::{LlmConfig, LoraConfig, Pretrained, PROJECTIONS};
 use ferrostat::map::Map;
 use ferrostat::model::{Dim, Feed, Model, Session};
 use ferrostat::StatError;
+use mim::ValueKind;
 
 use super::sequences::Read;
-use crate::budget::Share;
+use crate::budget::{self, Share};
+use crate::convert::CONTEXT;
 use crate::error::{bad_weights, Error, Result};
-use crate::file::named;
+use crate::file::{named, variables_size};
 
 /// The most tokens read in one run. A run can't be stopped, so this is how
 /// long one who cancels waits, and how long a long prompt holds up the
@@ -71,11 +80,129 @@ pub(super) fn inputs(file: &mim::File<'_>) -> Result<Inputs> {
     }
 }
 
+/// The bytes that a conversation takes.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Takes {
+    /// Its cache, all of it from the start.
+    cache: usize,
+    /// What its runs work in, or a little more: what they take isn't known
+    /// before they run.
+    work: usize,
+    /// For a file that writes several conversations at once, what it would
+    /// take if it wrote one.
+    single: Option<usize>,
+}
+
+impl Takes {
+    /// What one with a file's graph takes, which reads the tokens of so
+    /// many conversations in one run.
+    pub fn of_graph(file: &mim::File<'_>, together: usize) -> Result<Takes> {
+        let graph = file.graph()?;
+        let most = MOST_AT_ONCE.saturating_mul(together);
+        // Its free dimension is the number of tokens a run reads.
+        let size = |v: &mim::graph::Value<'_>| {
+            v.shape.iter().fold(4usize, |n, d| {
+                n.saturating_mul(usize::try_from(d).unwrap_or(most))
+            })
+        };
+        // The new caches are written over the old ones.
+        let caches: HashSet<u32> = graph.updates().map(|u| u.value).collect();
+        let largest = (0u32..)
+            .zip(graph.values())
+            .filter(|(i, v)| v.kind == ValueKind::Intermediate && !caches.contains(i))
+            .map(|(_, v)| size(&v))
+            .max();
+        let logits = graph.values().find(|v| v.kind == ValueKind::Output);
+        let row = logits.map_or(0, |v| size(&v)) / most.max(1);
+        // A session keeps the steps of each number of tokens it has read,
+        // and their logits: of 1, 2, 4 up to the most at once, and of the
+        // guesses of a helper. A repeated run needs those of its own once
+        // more. Between its steps a run has fewer values than this, and
+        // most are smaller.
+        let work = |most: usize, largest: usize| {
+            let rows = most.saturating_mul(3).saturating_add(ANY_NUMBER);
+            let steps = largest.saturating_mul(8);
+            row.saturating_mul(rows).saturating_add(steps)
+        };
+        let (cache, largest) = (variables_size(file)?, largest.unwrap_or(0));
+        let one = |bytes: usize| bytes / together.max(1);
+        Ok(Takes {
+            cache,
+            work: work(most, largest),
+            single: (together > 1)
+                .then(|| one(cache).saturating_add(work(MOST_AT_ONCE, one(largest)))),
+        })
+    }
+
+    /// What one of n tokens takes with ferrostat's own model.
+    fn of_own(c: &LlmConfig, n: usize) -> Takes {
+        let product = |of: &[usize]| of.iter().fold(1usize, |a, b| a.saturating_mul(*b));
+        // Attention over the cache, and the widths of a layer, for the
+        // steps of each number of tokens.
+        let widths = n.saturating_add(c.hidden).saturating_add(c.embed);
+        let steps = product(&[16, MOST_AT_ONCE, widths]);
+        Takes {
+            // Keys and values of 32 bits, for each layer and position.
+            cache: product(&[2, 4, c.layers, c.kv_heads, c.head_dim, n]),
+            work: steps.saturating_add(product(&[2 * ANY_NUMBER, 4, c.vocab])),
+            single: None,
+        }
+    }
+
+    pub fn bytes(self) -> usize {
+        self.cache.saturating_add(self.work)
+    }
+
+    /// Fails if this never fits, not even alone, and says what to do. The
+    /// cache is that of length tokens, which `of_file` says is so in the
+    /// file: that can be made again with a shorter one.
+    pub fn fits(self, length: usize, of_file: bool) -> Result<()> {
+        let most = budget::most();
+        if self.bytes() <= most {
+            return Ok(());
+        }
+        let shorter = (self.cache / length.max(1)).saturating_mul(CONTEXT);
+        let enough = length > CONTEXT && shorter.saturating_add(self.work) <= most;
+        let what = if of_file && enough {
+            format!("Convert it again with a shorter context (mim-import -graph -ctx {CONTEXT})")
+        } else if self.single.is_some_and(|bytes| bytes <= most) {
+            "Convert it again for one chat at a time (mim-import -graph -slots 1)".to_owned()
+        } else {
+            "Use a smaller model".to_owned()
+        };
+        Err(Error::MemoryBudget(format!(
+            "a chat with it takes {} of memory and this server can give it {}. {what}, or give the server more memory",
+            size(self.bytes(), true),
+            size(most, false)
+        )))
+    }
+}
+
+/// A number of bytes as people read it, "470 MB" or "4.7 GB", rounded up or
+/// down.
+fn size(bytes: usize, up: bool) -> String {
+    let count = |unit: usize| {
+        if up {
+            bytes.div_ceil(unit)
+        } else {
+            bytes / unit
+        }
+    };
+    let mb = count(1 << 20);
+    if mb < 1000 {
+        return format!("{mb} MB");
+    }
+    let tenths = count((1 << 30) / 10);
+    format!("{}.{} GB", tenths / 10, tenths % 10)
+}
+
 /// Reads the tokens of one conversation.
 pub(super) trait Reader: Send {
-    /// Gets ready for a conversation of up to n tokens, with room for at
-    /// most `most`, and says whether it still knows what it read before.
-    fn hold(&mut self, n: usize, most: usize) -> Result<bool>;
+    /// The most tokens the conversation can have.
+    fn length(&self) -> usize;
+
+    /// The bytes it holds of the budget.
+    fn bytes(&self) -> usize;
 
     /// Reads ids at the positions from pos on, and appends to out the
     /// logits of the last of them, or of each.
@@ -89,22 +216,26 @@ pub(super) trait Reader: Send {
 /// What makes the readers of a model.
 pub(super) enum Engine {
     /// The file's graph, each conversation in a session of its own.
-    Graph(Model),
+    Graph(Model, Takes),
     /// ferrostat's own model, whose weights its forks share.
     Own(Box<Pretrained>),
 }
 
 impl Engine {
     /// Opens the model of a file, or of a fine-tune with its adapter.
-    pub fn open(map: Map, adapter: Option<&Map>) -> Result<Engine> {
+    pub fn open(map: &Map, adapter: Option<&Map>) -> Result<Engine> {
         if adapter.is_some() {
-            return Ok(Engine::Own(Box::new(own(map, adapter)?)));
+            return Ok(Engine::Own(Box::new(own(map.clone(), adapter)?)));
         }
-        // A graph that can't be run shows now, not at the first question.
-        let graph = Model::from_map(map.clone()).and_then(|m| m.session().map(|_| m));
-        match graph {
-            Ok(m) => Ok(Engine::Graph(m)),
-            Err(e @ StatError::Unsupported(_)) => match own(map, None) {
+        // A graph that can't be run shows here, not at the first question:
+        // reading it checks its operations, types and shapes. A session
+        // would find no more, and take the whole cache for it.
+        match Model::from_map(map.clone()) {
+            Ok(m) => {
+                let file = mim::File::parse(map.bytes())?;
+                Ok(Engine::Graph(m, Takes::of_graph(&file, 1)?))
+            }
+            Err(e @ StatError::Unsupported(_)) => match own(map.clone(), None) {
                 Ok(m) => Ok(Engine::Own(Box::new(m))),
                 Err(_) => bad_weights(e),
             },
@@ -112,13 +243,56 @@ impl Engine {
         }
     }
 
-    pub fn reader(&self) -> Result<Box<dyn Reader>> {
+    /// The longest conversation of up to context tokens that the memory of
+    /// this server can hold, for a cache that is as long as its
+    /// conversation. That of a graph is as long as its file says. Nor is it
+    /// cut to less than any conversation starts with: that doesn't fit, and
+    /// [`fits`](Self::fits) says so.
+    pub fn longest(&self, context: usize) -> usize {
+        let Engine::Own(own) = self else {
+            return context;
+        };
+        let takes = |n| Takes::of_own(own.config(), n).bytes();
+        let each = takes(1).saturating_sub(takes(0)).max(1);
+        let most = budget::most().saturating_sub(takes(0)) / each;
+        context.min(most.max(LEAST_CACHE))
+    }
+
+    /// How long a cache to make for a conversation of up to n tokens, of a
+    /// context: longer ones than were asked for find their next turn in it.
+    pub fn length(&self, n: usize, context: usize) -> usize {
+        match self {
+            Engine::Graph(..) => context,
+            Engine::Own(_) => {
+                let double = n.max(LEAST_CACHE).checked_next_power_of_two();
+                double.unwrap_or(n).min(context.max(n))
+            }
+        }
+    }
+
+    /// The bytes a conversation takes with a cache of length tokens. Fails
+    /// if it never fits.
+    pub fn takes(&self, length: usize) -> Result<usize> {
+        let (takes, of_file) = match self {
+            Engine::Graph(_, takes) => (*takes, true),
+            Engine::Own(own) => (Takes::of_own(own.config(), length), false),
+        };
+        takes.fits(length, of_file)?;
+        Ok(takes.bytes())
+    }
+
+    /// What reads a conversation of up to length tokens, in room it was
+    /// given.
+    pub fn reader(&self, length: usize, share: Share) -> Result<Box<dyn Reader>> {
         Ok(match self {
-            Engine::Own(own) => Box::new(Own {
-                model: own.fork()?,
-                share: Share::default(),
-            }),
-            Engine::Graph(model) => Box::new(Graph::new(model)?),
+            Engine::Graph(model, _) => Box::new(Graph::new(model, share)?),
+            Engine::Own(own) => {
+                let mut model = own.fork()?;
+                model.start(length)?;
+                let mut own = Own { model, share };
+                own.count();
+                Box::new(own)
+            }
         })
     }
 }
@@ -214,27 +388,20 @@ struct Own {
     share: Share,
 }
 
-impl Reader for Own {
-    fn hold(&mut self, n: usize, most: usize) -> Result<bool> {
-        if n <= self.model.capacity() {
-            return Ok(true);
-        }
-        let c = *self.model.config();
-        let double = n.max(LEAST_CACHE).checked_next_power_of_two();
-        let capacity = double.unwrap_or(n).min(most.max(n));
-        // Keys and values of 32 bits, for each layer and position.
-        let bytes = [2, 4, c.layers, c.kv_heads, c.head_dim, capacity]
-            .iter()
-            .try_fold(1usize, |a, &b| a.checked_mul(b))
-            .unwrap_or(usize::MAX);
-        if bytes > self.share.limit() {
-            return Err(Error::MemoryBudget(format!(
-                "a conversation of {capacity} tokens takes {bytes} bytes"
-            )));
-        }
-        self.model.start(capacity)?;
+impl Own {
+    /// Says how much it holds now. The engine takes no limit of its own.
+    fn count(&mut self) {
         self.share.holds(self.model.memory());
-        Ok(false)
+    }
+}
+
+impl Reader for Own {
+    fn length(&self) -> usize {
+        self.model.capacity()
+    }
+
+    fn bytes(&self) -> usize {
+        self.share.bytes()
     }
 
     fn read(&mut self, ids: &[u32], pos: usize, all: bool, out: &mut Vec<f32>) -> Result<()> {
@@ -244,6 +411,7 @@ impl Reader for Own {
         } else {
             out.extend_from_slice(self.model.feed(ids)?);
         }
+        self.count();
         Ok(())
     }
 
@@ -262,14 +430,20 @@ pub(super) struct Graph {
 }
 
 impl Graph {
-    pub fn new(model: &Model) -> Result<Graph> {
+    /// A session of model with its whole cache, in room it was given.
+    pub fn new(model: &Model, share: Share) -> Result<Graph> {
         Ok(Graph {
             session: model.session()?,
-            share: Share::default(),
+            share,
             tokens: Vec::new(),
             positions: Vec::new(),
             slots: Vec::new(),
         })
+    }
+
+    /// The bytes it holds of the budget.
+    pub fn bytes(&self) -> usize {
+        self.share.bytes()
     }
 
     /// Runs reads in one run, with their slots when batched, and returns
@@ -328,8 +502,13 @@ pub(super) fn graph_at_once(n: usize, all: bool) -> usize {
 
 /// A conversation with a graph of its own.
 impl Reader for Graph {
-    fn hold(&mut self, _: usize, _: usize) -> Result<bool> {
-        Ok(true)
+    /// Its cache is as long as any conversation the model takes.
+    fn length(&self) -> usize {
+        usize::MAX
+    }
+
+    fn bytes(&self) -> usize {
+        self.share.bytes()
     }
 
     fn read(&mut self, ids: &[u32], pos: usize, all: bool, out: &mut Vec<f32>) -> Result<()> {

@@ -23,7 +23,10 @@ use std::time::Instant;
 use common::*;
 use machines::*;
 use mimir_cluster::{Error, Question};
+use mimir_server::asking::{self, Engine, Ready};
+use mimir_server::memguard::Guard;
 use mimir_server::workers::Options;
+use mimir_training::Workers as _;
 
 /// The test database, or a word on why the test does nothing.
 fn database() -> Option<String> {
@@ -299,6 +302,64 @@ fn a_link_from_elsewhere_has_to_be_encrypted() {
     );
 }
 
+#[test]
+fn a_worker_links_with_a_websocket() {
+    use kinetio_http::client::{WebSocketClient, WsConnectError};
+    use kinetio_http::HeaderList;
+
+    let Some(url) = database() else { return };
+    let _one_at_a_time = serial();
+    let p = People::new(&url);
+    let console = Console::start(&url, Options::default(), "");
+    let a = console.addr;
+    let (id, token) = register(a, &p.owner, &format!("Loft {}", p.suffix));
+    let crew = Arc::new(Crew::default());
+    let machine = Machine::start_over_socket(&console.url(), &token, &crew);
+    until("the worker to join", || console.is_online(&id));
+
+    // A model placed on it arrives over the socket, and it answers.
+    let m = p.model("Churn", "table-mlp");
+    console.keep_weights(&m, &[7; 40]);
+    let body = format!(r#"{{"id":"{}","workerId":"{id}"}}"#, m.id);
+    let (status, body) = ask(a, &p.owner, "ModelService/SetModelWorker", &body);
+    assert_eq!(status, 200, "{body}");
+    until("the weights to arrive", || crew.holds(&m.id));
+    kinetio::block_on(async {
+        for i in 0..20u8 {
+            let answer = question(&console, &m, &id, &[1.0, f32::from(i)]).await;
+            assert_eq!(answer.unwrap(), [1.0 + f32::from(i), 40.0]);
+        }
+    });
+
+    // Deleting it ends the link.
+    answered(a, &p.owner, "WorkerService/DeleteWorker", &by_id(&id));
+    until("the link to end", || !console.is_online(&id));
+    drop(machine);
+
+    // A token that isn't one is turned down before the socket opens, and
+    // says why as a gRPC call would.
+    let refused = kinetio::block_on(async {
+        let mut headers = HeaderList::new();
+        headers
+            .insert("authorization", "Bearer mimirw_nope")
+            .unwrap();
+        headers
+            .insert("sec-websocket-protocol", "mimir-link.v1")
+            .unwrap();
+        let url = format!("http://{a}/mimir.v1.WorkerService/Link");
+        WebSocketClient::connect(&url, None, &headers, Duration::from_secs(10)).await
+    });
+    match refused {
+        Err(WsConnectError::Refused(status, headers, _)) => {
+            assert_eq!(status.as_u16(), 401);
+            assert_eq!(headers.get("grpc-status"), Some("16"));
+            let why = headers.get("grpc-message").unwrap();
+            assert!(why.starts_with("That worker token isn"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 /// Opens a link, says nothing, and reads how the server ends it: the gRPC
 /// status and its message.
 async fn open_link(addr: SocketAddr, headers: &[(&str, &str)]) -> (String, String) {
@@ -347,7 +408,7 @@ async fn question(
         input,
     };
     let deadline = Instant::now() + Duration::from_secs(20);
-    let weights = async || Err("the worker has them already".to_owned());
+    let weights = async || Err::<Vec<u8>, _>("the worker has them already".to_owned());
     match console
         .machines
         .pool()
@@ -372,7 +433,7 @@ fn a_model_placed_on_a_worker_is_answered_there() {
     until("the worker to join", || console.is_online(&id));
 
     let m = p.model("Churn", "table-mlp");
-    console.keep_weights(&m.id, &[7; 40]);
+    console.keep_weights(&m, &[7; 40]);
     let place = |model: &str, worker: &str| {
         let body = format!(r#"{{"id":"{model}","workerId":"{worker}"}}"#);
         ask(a, &p.owner, "ModelService/SetModelWorker", &body)
@@ -428,6 +489,134 @@ fn a_model_placed_on_a_worker_is_answered_there() {
     let (status, body) = place(&m.id, "");
     assert_eq!(status, 200, "{body}");
     drop(machine);
+}
+
+/// A model too large to be read whole goes out from where its file lies, when
+/// it is asked something and when it is placed.
+#[test]
+fn a_large_model_is_sent_to_its_worker() {
+    let Some(url) = database() else { return };
+    let _one_at_a_time = serial();
+    let p = People::new(&url);
+    let console = Console::start(&url, Options::default(), "");
+    let (id, token) = register(console.addr, &p.owner, &format!("Attic {}", p.suffix));
+    let crew = Arc::new(Crew::default());
+    let _machine = Machine::start(&console.url(), &token, &crew);
+    until("the worker to join", || console.is_online(&id));
+    let large = vec![7; 9 << 20];
+    let arrived = |m: &tables::MlModel| {
+        let held = crew.held.lock().unwrap();
+        held.get(&m.id).map(|(_, size)| *size)
+    };
+
+    let mut asked = p.model("Asked", "table-mlp");
+    asked.worker_id.clone_from(&id);
+    console.keep_weights(&asked, &large);
+    let data = console.data.display().to_string();
+    let kind = mimir_arch::lookup("table-mlp").unwrap();
+    let ready = kinetio::block_on(Ready::live(&data, &asked, kind));
+    let engine = Engine::new(asking::Options {
+        pool: Some(console.machines.pool().clone()),
+        ..asking::Options::here(data)
+    });
+    let until_then = Instant::now() + Duration::from_secs(30);
+    let answer = kinetio::block_on(engine.answer(&ready, vec![1.0, 2.0], until_then));
+    assert_eq!(answer.unwrap().output, [3.0, large.len() as f32]);
+    assert_eq!(arrived(&asked), Some(large.len()));
+
+    let placed = p.model("Placed", "table-mlp");
+    console.keep_weights(&placed, &large);
+    let body = format!(r#"{{"id":"{}","workerId":"{id}"}}"#, placed.id);
+    answered(console.addr, &p.owner, "ModelService/SetModelWorker", &body);
+    until("the weights to arrive", || arrived(&placed).is_some());
+    assert_eq!(arrived(&placed), Some(large.len()));
+}
+
+/// What a run would be made from again is on its worker until the model is
+/// stored.
+#[test]
+fn a_worker_lets_go_of_a_run_once_its_model_is_stored() {
+    let Some(url) = database() else { return };
+    let _one_at_a_time = serial();
+    let p = People::new(&url);
+    let console = Console::start(&url, Options::default(), "");
+    let (id, token) = register(console.addr, &p.owner, &format!("Keeps {}", p.suffix));
+    let crew = Arc::new(Crew::default());
+    let _machine = Machine::start(&console.url(), &token, &crew);
+    until("the worker to join", || console.is_online(&id));
+    let queue = Queue::of(&console, &url);
+    let teachers = &queue.crew;
+    let source = examples("bought");
+    let task = queued(mimir_arch::lookup("table-mlp").unwrap(), &source, 2);
+    for job in ["failed", "stored"] {
+        let (_, made) = teachers
+            .train(job, &id, &task, &Listener::default())
+            .unwrap();
+        made.unwrap();
+    }
+    teachers.settled("failed", false);
+    teachers.settled("stored", true);
+    let forgotten = || crew.forgotten.lock().unwrap().clone();
+    until("the word", || !forgotten().is_empty());
+    // What the server says of a run comes in the order it says it.
+    assert_eq!(forgotten(), ["stored"]);
+}
+
+/// A server with less memory than sending a run takes. What it holds already
+/// makes no difference: it could never be done.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_run_that_cant_be_sent_for_lack_of_memory_says_so() {
+    let Some(url) = database() else { return };
+    let _one_at_a_time = serial();
+    let p = People::new(&url);
+    let options = Options {
+        memory: Guard::new(1 << 20, "test"),
+        ..Options::default()
+    };
+    let console = Console::start(&url, options, "");
+    let crew = Arc::new(Crew::default());
+    let machines: Vec<(String, Machine)> = ["One", "Two"]
+        .map(|name| {
+            let name = format!("Small {name} {}", p.suffix);
+            let (id, token) = register(console.addr, &p.owner, &name);
+            let machine = Machine::start(&console.url(), &token, &crew);
+            until("the worker to join", || console.is_online(&id));
+            (id, machine)
+        })
+        .into();
+    let mut queue = Queue::of(&console, &url);
+    let mut large = examples("bought");
+    large.file.resize(2 << 20, b'\n');
+    let kind = mimir_arch::lookup("table-mlp").unwrap();
+    let nobody = Listener::default();
+
+    // Where runs are taught here too, it is left to this server.
+    let task = queued(kind, &large, 2);
+    assert!(queue.crew.teacher.trains_here());
+    assert!(queue.crew.train("job", "", &task, &nobody).is_none());
+    let shared = queue.crew.train_group("job", 2, 2, &task, &nobody);
+    assert!(shared.is_none(), "one worker or this server may do");
+    // Else it says what to do.
+    let says = |ran: mimir_training::jobs::Ran| {
+        let (worker, made) = ran.unwrap();
+        assert_eq!(worker, "");
+        made.unwrap_err().to_string()
+    };
+    let begins = "sending this run to a worker takes about 2.0 MiB of the server's memory, which can spare 819.2 KiB at most. ";
+    let placed = says(queue.crew.train("job", &machines[0].0, &task, &nobody));
+    assert!(placed.starts_with(begins), "{placed}");
+    queue.crew.teacher = mimir_server::training::Teacher::new(Default::default());
+    let anywhere = says(queue.crew.train("job", "", &task, &nobody));
+    assert_eq!(anywhere, placed);
+    assert!(crew.taught.lock().unwrap().is_empty());
+
+    // A small one goes out all the same.
+    let small = examples("bought");
+    let ran = queue
+        .crew
+        .train("job", "", &queued(kind, &small, 2), &nobody);
+    ran.unwrap().1.unwrap();
 }
 
 /// A setting as it was, put back when the test ends.
@@ -665,6 +854,8 @@ fn a_rented_machine_downloads_this_program() {
             let req = Client::new().get(&url).header("authorization", bearer);
             let res = req.send().await.unwrap();
             let kind = res.headers().get("content-type").unwrap_or_default();
+            let length = res.headers().get("content-length");
+            assert_eq!(length, Some(&*res.body().len().to_string()));
             (res.status().as_u16(), kind.to_owned(), res.body().to_vec())
         })
     };

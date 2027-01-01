@@ -29,6 +29,7 @@ use super::modal_api::{
     SecretGetOrCreateRequest, SecretGetOrCreateResponse, CREATE_IF_MISSING, EPHEMERAL, EVICTED,
     FAILURE, OPEN, SUCCESS, TERMINATED, TIMEOUT,
 };
+use super::Found;
 
 /// The Modal app the machines run under, as listed under Apps on
 /// modal.com.
@@ -445,14 +446,18 @@ impl Modal {
         Ok(account.terminate(id).await?)
     }
 
-    pub async fn find(&self, config: &Config, worker_id: &str) -> Result<Option<String>, String> {
+    pub async fn find(&self, config: &Config, worker_id: &str) -> Result<Vec<Found>, String> {
         let account = self.account(config).await?;
         let request = SandboxListRequest {
             app_id: account.app().await?,
             tags: tags(worker_id),
         };
         let all: SandboxListResponse = account.api.call("SandboxListV2", &request).await?;
-        Ok(all.sandboxes.into_iter().next().map(|s| s.id))
+        Ok(all
+            .sandboxes
+            .into_iter()
+            .map(|s| Found::sure(s.id))
+            .collect())
     }
 }
 

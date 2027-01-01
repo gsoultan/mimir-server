@@ -8,6 +8,8 @@
 //! decoder that writes its words, with a byte-level vocabulary learned from
 //! them, written as a Whisper converted from Hugging Face is.
 
+use std::borrow::Cow;
+
 use ferrostat::audio::{Speech, Whisper};
 use ferrostat::map::Map;
 use ferrostat::nn::optim::Optimizer;
@@ -21,6 +23,7 @@ use mimir_data::gorand::{Pcg, Rand};
 
 use super::layers::{rate, Act, Layer, Names, Shape};
 use crate::error::{Error, Result};
+use crate::parts::{Memory, ROWS};
 use crate::pieces::{Spelling, CONTROL};
 use crate::weights::{normal, Named};
 
@@ -80,14 +83,99 @@ impl Options {
 /// A recording, at [`RATE`], and the words said in it.
 pub(super) type Recording<'a> = (&'a [f32], &'a str);
 
-/// A recording's spectrogram and the tokens the decoder reads and writes:
-/// the start, no timestamps, the words and the end.
-type Prepared = (Vec<f32>, Vec<u32>);
+/// Recordings and the words said in each. Their samples are asked for
+/// whenever they are heard, so that a run need not hold them all.
+pub(super) trait Sounds {
+    /// How many recordings there are.
+    fn count(&self) -> usize;
+    /// The words said in recording i; nothing past the last.
+    fn words(&self, i: usize) -> &str;
+    /// The samples of recording i, at [`RATE`].
+    fn samples(&self, i: usize) -> Result<Cow<'_, [f32]>>;
+}
 
-/// Teaches a Whisper from the recordings and returns its file.
-pub(super) fn teach(recs: &[Recording<'_>], o: &Options, watch: &dyn Watch) -> Result<Vec<u8>> {
-    let texts: Vec<String> = recs.iter().map(|(_, t)| (*t).to_owned()).collect();
+impl Sounds for Vec<Recording<'_>> {
+    fn count(&self) -> usize {
+        self.len()
+    }
+
+    fn words(&self, i: usize) -> &str {
+        self.get(i).map_or("", |r| r.1)
+    }
+
+    fn samples(&self, i: usize) -> Result<Cow<'_, [f32]>> {
+        Ok(Cow::Borrowed(self.get(i).map_or(&[][..], |r| r.0)))
+    }
+}
+
+/// A recording ready to be heard.
+struct Heard {
+    /// Which of the recordings it is.
+    at: usize,
+    /// The tokens the decoder reads and writes: the start, no timestamps,
+    /// the words and the end.
+    seq: Vec<u32>,
+    /// Its spectrogram, while there is room to hold it.
+    mel: Option<Mel>,
+}
+
+/// A spectrogram without the frames of silence that fill its window up:
+/// the first frames of each band, and what all those after them hold.
+struct Mel {
+    bands: usize,
+    frames: usize,
+    kept: Vec<f32>,
+    fill: f32,
+}
+
+impl Mel {
+    /// The spectrogram of a window of so many frames, band after band, kept
+    /// without the frames at its end that all hold the same.
+    fn trim(mel: &[f32], frames: usize) -> Mel {
+        let fill = mel.get(frames.saturating_sub(1)).copied().unwrap_or(0.0);
+        let same = |v: &f32| v.to_bits() == fill.to_bits();
+        let bands = mel.chunks(frames.max(1));
+        let used = bands
+            .clone()
+            .map(|band| band.iter().rposition(|v| !same(v)).map_or(0, |at| at + 1))
+            .max()
+            .unwrap_or(0);
+        let kept = bands.clone().flat_map(|band| band.iter().take(used));
+        Mel {
+            bands: bands.len(),
+            frames: used,
+            kept: kept.copied().collect(),
+            fill,
+        }
+    }
+
+    /// The bytes it holds.
+    fn bytes(&self) -> usize {
+        self.kept.capacity() * std::mem::size_of::<f32>()
+    }
+
+    /// The whole spectrogram of a window of so many frames, after out.
+    fn fill_into(&self, frames: usize, out: &mut Vec<f32>) {
+        for k in 0..self.bands {
+            let band = self.kept.get(k * self.frames..(k + 1) * self.frames);
+            let band = band.unwrap_or_default();
+            out.extend_from_slice(band);
+            out.resize(out.len() + frames.saturating_sub(band.len()), self.fill);
+        }
+    }
+}
+
+/// Teaches a Whisper from the recordings and returns its file. Each step
+/// is taken in parts that fit the memory the run may use, as [`Memory`]
+/// says. Spectrograms are held while there is room for them beside a
+/// step, and made again from their recording when a step hears it
+/// otherwise.
+pub(super) fn teach(recs: &dyn Sounds, o: &Options, watch: &dyn Watch) -> Result<Vec<u8>> {
+    let texts: Vec<String> = (0..recs.count())
+        .map(|i| recs.words(i).to_owned())
+        .collect();
     let spelling = Spelling::learn(&texts, o.vocab.saturating_sub(SPECIALS.len()));
+    drop(texts);
     let eos = spelling.tokens.len() as u32;
     let (start, no_times) = (eos + 1, eos + 2);
     let mut tokens = spelling.tokens.clone();
@@ -97,43 +185,99 @@ pub(super) fn teach(recs: &[Recording<'_>], o: &Options, watch: &dyn Watch) -> R
     let mut net = Net::new(&mut tape, o, tokens.len())?;
     // A Whisper of the fresh weights makes the spectrograms as the one
     // taught will hear them.
-    let mut ear = Whisper::from_map(Map::keep(net.file(&tape, &md)?))?;
+    let fresh = net.file(&tape, &md)?;
+    let mut mem = Memory::new(watch, &tape, fresh.len())?;
+    let ear = Whisper::from_map(Map::keep(fresh))?;
+    let silence = vec![0.0; MELS * o.frames()];
+    let longest = vec![start; o.text_context];
+    mem.measure(&mut tape, ROWS, |tape| {
+        net.loss(tape, &silence, &[longest.as_slice()], eos)
+    })?;
+    drop(silence);
+    let mut ears = Ears {
+        recs,
+        ear,
+        seconds: o.seconds,
+        mel: Vec::new(),
+    };
     let mut heard = Vec::new();
-    for (samples, words) in recs {
-        let words = words.trim();
-        if words.is_empty() || samples.is_empty() {
+    for at in 0..recs.count() {
+        let words = recs.words(at).trim();
+        if words.is_empty() {
             continue;
         }
-        let window = samples.get(..o.seconds * RATE).unwrap_or(samples);
-        let mut mel = Vec::new();
-        ear.spectrogram_into(window, &mut mel)?;
+        go_on(watch)?;
+        if !ears.make(at)? {
+            continue;
+        }
         let mut ids = spelling.encode(&format!(" {words}"));
         ids.truncate(o.text_context.saturating_sub(3));
         let mut seq = Vec::with_capacity(ids.len() + 3);
         seq.extend([start, no_times]);
         seq.extend(ids);
         seq.push(eos);
-        heard.push((mel, seq));
+        let mel = Mel::trim(&ears.mel, o.frames());
+        let room = mem.spare(ROWS, o.batch).unwrap_or(usize::MAX);
+        let mel = (mel.bytes() <= room).then(|| {
+            mem.hold(mel.bytes());
+            mel
+        });
+        heard.push(Heard { at, seq, mel });
     }
-    drop(ear);
     if heard.len() < MIN_RECORDINGS {
         return Err(Error::Other(format!(
             "whisper: too few recordings with their words to teach from: {}, want at least {MIN_RECORDINGS}",
             heard.len()
         )));
     }
-    learn(&mut tape, &mut net, &heard, eos, o, watch)?;
+    learn(
+        &mut tape, &mut net, &mut mem, &heard, &mut ears, eos, o, watch,
+    )?;
+    drop(ears);
     net.file(&tape, &md)
+}
+
+/// What makes the spectrograms of recordings.
+struct Ears<'a> {
+    recs: &'a dyn Sounds,
+    ear: Whisper,
+    seconds: usize,
+    /// The spectrogram made last.
+    mel: Vec<f32>,
+}
+
+impl Ears<'_> {
+    /// Makes the spectrogram of the first seconds of a recording; false
+    /// when it has no samples.
+    fn make(&mut self, at: usize) -> Result<bool> {
+        let samples = self.recs.samples(at)?;
+        if samples.is_empty() {
+            return Ok(false);
+        }
+        let window = samples.get(..self.seconds * RATE).unwrap_or(&samples);
+        self.ear.spectrogram_into(window, &mut self.mel)?;
+        Ok(true)
+    }
+
+    /// The spectrograms of recordings, one after another, into out.
+    fn hear(&mut self, some: &[&Heard], frames: usize, out: &mut Vec<f32>) -> Result<()> {
+        out.clear();
+        for h in some {
+            match &h.mel {
+                Some(mel) => mel.fill_into(frames, out),
+                None => {
+                    self.make(h.at)?;
+                    out.extend_from_slice(&self.mel);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The share of the recordings whose words the model taught writes down
 /// exactly, but for case and spaces, at most most tokens of each.
-pub(super) fn score(
-    file: &[u8],
-    recs: &[Recording<'_>],
-    most: usize,
-    watch: &dyn Watch,
-) -> Result<f64> {
+pub(super) fn score(file: &[u8], recs: &dyn Sounds, most: usize, watch: &dyn Watch) -> Result<f64> {
     let mut whisper = Whisper::from_map(Map::from_bytes(file)?)?;
     let how = Speech {
         language: Some("en"),
@@ -141,15 +285,16 @@ pub(super) fn score(
         max_tokens: most,
     };
     let mut right = 0;
-    for (samples, words) in recs {
+    for i in 0..recs.count() {
         go_on(watch)?;
-        let said = whisper.transcribe(samples, &how)?.text();
+        let samples = recs.samples(i)?;
+        let said = whisper.transcribe(&samples, &how)?.text();
         let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
-        if same_words(&said, words) {
+        if same_words(&said, recs.words(i)) {
             right += 1;
         }
     }
-    Ok(f64::from(right) / recs.len().max(1) as f64)
+    Ok(f64::from(right) / recs.count().max(1) as f64)
 }
 
 /// Whether two texts are the same but for case.
@@ -159,11 +304,16 @@ fn same_words(a: &str, b: &str) -> bool {
 }
 
 /// Teaches the network to write each recording's tokens: AdamW warms up,
-/// then follows half a cosine down to a twentieth of its rate.
+/// then follows half a cosine down to a twentieth of its rate. The loss of
+/// a batch is the mean over the tokens of its recordings, so a part of it
+/// counts by the share of the tokens it has.
+#[allow(clippy::too_many_arguments)]
 fn learn(
     tape: &mut Tape<f32>,
     net: &mut Net,
-    heard: &[Prepared],
+    mem: &mut Memory,
+    heard: &[Heard],
+    ears: &mut Ears<'_>,
     pad: u32,
     o: &Options,
     watch: &dyn Watch,
@@ -175,26 +325,28 @@ fn learn(
     let batch = o.batch.max(1);
     let total = heard.len().div_ceil(batch) * o.epochs;
     let warm = (total / 10).clamp(1, 200);
-    let (mut step, mut mels, mut rows) = (0, Vec::new(), Vec::new());
+    let (mut step, mut mels) = (0, Vec::new());
     for epoch in 0..o.epochs {
         let order = rng.perm(heard.len());
         for part in order.chunks(batch) {
             go_on(watch)?;
             opt.set_lr(rate(LEARNING_RATE, 0.05, step, warm, total));
-            mels.clear();
-            rows.clear();
-            for (mel, seq) in part.iter().filter_map(|&k| heard.get(k)) {
-                mels.extend_from_slice(mel);
-                rows.push(seq.as_slice());
-            }
-            let l = net.loss(tape, &mels, &rows, pad)?;
-            let v = tape.value(l)?.item()?;
+            let part: Vec<&Heard> = part.iter().filter_map(|&k| heard.get(k)).collect();
+            let tokens: Vec<f64> = part
+                .iter()
+                .map(|h| h.seq.len().saturating_sub(2) as f64)
+                .collect();
+            let v = mem.step(tape, &tokens, |tape, some| {
+                let some = part.get(some).unwrap_or_default();
+                ears.hear(some, o.frames(), &mut mels)?;
+                let rows: Vec<&[u32]> = some.iter().map(|h| h.seq.as_slice()).collect();
+                net.loss(tape, &mels, &rows, pad)
+            })?;
             if v.is_nan() {
                 return Err(Error::Other(
                     "whisper: teach: the loss became NaN; try a smaller learning rate".into(),
                 ));
             }
-            tape.backward(l)?;
             opt.step(tape)?;
             tape.zero_grad();
             tape.reset();
@@ -434,6 +586,8 @@ fn metadata(o: &Options, tokens: &[String]) -> Metadata {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::parts::parts_of;
+    use crate::parts::tests::{apart, Budget};
     use crate::weights::golden::same_as_go;
     use mimir_arch::Unwatched;
 
@@ -471,6 +625,62 @@ mod tests {
         same_as_go(&file, "whisper");
         let accuracy = score(&file, &recs, 13, &Unwatched).unwrap();
         assert!((0.0..=1.0).contains(&accuracy));
+    }
+
+    #[test]
+    fn teaches_the_same_in_parts() {
+        let said = ["stop", "turn left", "go on to the next one"];
+        let tone = |c: usize, n: usize| -> Vec<f32> {
+            let f = (200 + 100 * c) as f64;
+            (0..n)
+                .map(|k| {
+                    (0.5 * (2.0 * std::f64::consts::PI * f * k as f64 / 16_000.0).sin()) as f32
+                })
+                .collect()
+        };
+        // Of different lengths, so that each part is padded its own way.
+        let sounds: Vec<Vec<f32>> = (0..9).map(|i| tone(i % 3, 4000 + 1000 * i)).collect();
+        let recs: Vec<Recording<'_>> = sounds
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.as_slice(), said[i % 3]))
+            .collect();
+        let o = Options {
+            embed: 32,
+            encoder_layers: 1,
+            decoder_layers: 1,
+            heads: 2,
+            hidden: 64,
+            vocab: 280,
+            text_context: 16,
+            seconds: 1,
+            epochs: 2,
+            batch: 4,
+            seed: 42,
+        };
+        let whole = teach(&recs, &o, &Unwatched).unwrap();
+        let roomy = teach(&recs, &o, &Budget(1 << 40)).unwrap();
+        assert!(whole == roomy, "not the same with room");
+        parts_of(1);
+        let parts = teach(&recs, &o, &Unwatched).unwrap();
+        parts_of(usize::MAX);
+        let d = apart(&whole, &parts);
+        assert!(d < 2e-4, "{d} apart");
+    }
+
+    #[test]
+    fn a_spectrogram_held_without_its_silence_is_the_same() {
+        let mel = [1., 2., 0.5, 0.5, 0.5, 0.5, 3., 0.5, 4., 0.5, 0.5, 0.5];
+        let held = Mel::trim(&mel, 6);
+        assert_eq!((held.bands, held.frames, held.kept.len()), (2, 3, 6));
+        let mut out = vec![9.0];
+        held.fill_into(6, &mut out);
+        assert_eq!(out[1..], mel);
+        let silent = Mel::trim(&[0.25; 12], 6);
+        assert_eq!(silent.frames, 0);
+        out.clear();
+        silent.fill_into(6, &mut out);
+        assert_eq!(out, [0.25; 12]);
     }
 
     #[test]

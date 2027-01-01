@@ -13,28 +13,27 @@ use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
 use mimir_training::jobs::JobStatus;
-use mimir_training::renew::add_rows;
 
+use super::answers::Answered;
 use super::newer::header;
 use super::{copy_name, next_pass, Again};
 
 use crate::auth::{Access, Principal, User, DATABASE_QUERY, EDITOR};
-use crate::csv::write_record;
 use crate::datasets::archives::bad_table;
 use crate::datasets::archs::TABLE;
+use crate::datasets::cleanup::fixes_of;
+use crate::datasets::fixes::columns;
 use crate::datasets::reads::refresh_error;
 use crate::files;
 use crate::models::event::emit_in;
 use crate::models::renew::{kind_word, Source};
 use crate::models::service::{caller, precondition};
 use crate::models::store as models;
-use crate::quality::answers::whole_label;
 use crate::quality::check::{LearnsFrom, Local, Relearn, Relearning};
 use crate::quality::service::CHECKED_ROWS;
-use crate::quality::store::{checked, fields};
+use crate::quality::store::checked;
 use crate::storage;
 use crate::training::done::job_event;
-use mimir_data::gofmt::sprint_float;
 
 /// Who asks when an alert has a model taught again.
 const ALERTS: &str = "mimir";
@@ -147,7 +146,8 @@ impl Again {
     }
 
     /// Adds the answers people checked to the table a model learned from,
-    /// and has it learn them.
+    /// and has it learn them. They join the rows as they came, for the fixes
+    /// are made on all of them together afterwards.
     async fn teach_checked(
         &self,
         p: &Principal,
@@ -155,6 +155,9 @@ impl Again {
     ) -> Result<pb::TeachCheckedAnswersResponse> {
         let db = self.models.db().await?;
         let m = self.models.get(&db, p, id).await?;
+        // Held from before its examples are read: had a newer file replaced
+        // them in between, the answers would bring the old ones back.
+        let _turn = self.turn(&m).await?;
         let reg = models::registry(&db).await?;
         let src = match self.models.renewable(&db, &m, &reg).await? {
             (Some(src), None) => src,
@@ -173,10 +176,9 @@ impl Again {
             )));
         }
         let unreadable = || precondition("The examples this model learned from can't be read.");
-        let old = self.datasets.read(&src.data.id).await;
-        let old = old.ok_or_else(unreadable)?;
-        let (cols, _) = header(&old);
-        if cols.is_empty() {
+        let came = self.datasets.read_raw(&src.data).await;
+        let came = came.map_err(|_| unreadable())?;
+        if header(&came).0.is_empty() {
             return Err(unreadable());
         }
         let answers = checked(&db, &m.id, CHECKED_ROWS).await?;
@@ -187,30 +189,38 @@ impl Again {
             )));
         }
         let count = i64::try_from(answers.len()).unwrap_or(i64::MAX);
-        let (target, labels) = (src.data.target, m.labels);
-        // The examples with the checked answers after them: a few rows
-        // alone are too few to read as a table, and the rows already in the
-        // examples are added once.
-        let joined =
-            files::aside(move || add_rows(&old, &rows_of(&cols, &target, &labels, &answers)));
-        let joined = joined.await.map_err(bad_table)?;
+        let fixed = match fixes_of(&src.data.fixes).is_empty() {
+            true => None,
+            false => Some(
+                self.datasets
+                    .read(&src.data.id)
+                    .await
+                    .ok_or_else(unreadable)?,
+            ),
+        };
+        let answered = Answered {
+            answers,
+            labels: m.labels.clone(),
+            target: src.data.target.clone(),
+            cols: columns(&src.data.columns),
+            came,
+            fixed,
+        };
+        let joined = files::aside(move || answered.join()).await;
+        let joined = joined.map_err(bad_table)?;
         if joined.added == 0 {
             return Err(precondition(
                 "Every checked answer is already in its examples, so there's nothing new to learn yet.",
             ));
         }
-        let renewed = self
-            .renew(
-                p,
-                pb::RenewExamplesRequest {
-                    model_id: m.id,
-                    file: joined.table,
-                    file_name: "checked answers.csv".to_owned(),
-                    r#use: pb::FileUse::Add,
-                    ..pb::RenewExamplesRequest::default()
-                },
-            )
-            .await?;
+        let req = pb::RenewExamplesRequest {
+            model_id: m.id.clone(),
+            file: joined.table,
+            file_name: "checked answers.csv".to_owned(),
+            r#use: pb::FileUse::Add,
+            ..pb::RenewExamplesRequest::default()
+        };
+        let renewed = self.renew_from(&db, p, &m, src, req, true).await?;
         let file = renewed.job.as_ref().and_then(|j| j.file.as_ref());
         Ok(pb::TeachCheckedAnswersResponse {
             answers: count,
@@ -287,29 +297,4 @@ fn note(d: &tables::Dataset, changed: bool, why: &str) -> String {
         _ => return format!("Taught again on its own, from the rows fetched just now: {why}"),
     };
     said.to_owned()
-}
-
-/// Checked answers as rows with the examples' columns: each question's cells,
-/// and the right answer in `target`, a long one in full, as the model's
-/// `labels` have it.
-fn rows_of(
-    cols: &[String],
-    target: &str,
-    labels: &[String],
-    answers: &[tables::Answer],
-) -> Vec<u8> {
-    let mut out = String::new();
-    write_record(&mut out, cols);
-    for a in answers {
-        let mut asked = fields(&a.fields).unwrap_or_default();
-        let cell = |c: &String| match c == target {
-            false => asked.remove(c).unwrap_or_default(),
-            // A model that gives a number names no label.
-            true if a.label.is_empty() => sprint_float(a.truth_value),
-            true => whole_label(labels, &a.truth_label).to_owned(),
-        };
-        let row: Vec<String> = cols.iter().map(cell).collect();
-        write_record(&mut out, &row);
-    }
-    out.into_bytes()
 }

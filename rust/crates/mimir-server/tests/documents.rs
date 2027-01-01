@@ -12,6 +12,7 @@
 
 mod common;
 
+use common::line::Line;
 use common::*;
 use serde_json::{json, Value};
 
@@ -443,4 +444,220 @@ fn collections_and_documents_answer() {
     );
     let _ = std::fs::remove_dir_all(dir);
     let _ = std::fs::remove_dir_all(photos_dir);
+}
+
+/// A collection of documents that this model finds things in.
+fn collection(db: &PgDb, team: &str, name: &str, model: &str) -> String {
+    let mut c = tables::Collection {
+        id: id(),
+        create_time: at("2026-03-02T00:00:00Z"),
+        name: name.into(),
+        team_id: Some(team.into()),
+        embedding_model_id: model.into(),
+        language_model_id: String::new(),
+        instructions: String::new(),
+        created_by: String::new(),
+        kind: "documents".into(),
+        speech_model_id: String::new(),
+        rerank_model_id: String::new(),
+    };
+    c.insert(db).unwrap();
+    c.id
+}
+
+/// The page of the collections says how much each holds. The database adds
+/// that up, so it takes a line for each, however many documents there are, and
+/// of the models only what they are called.
+#[test]
+fn collections_say_how_much_they_hold_without_reading_it() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let (team, other) = (Passing::new(&db, "Holds"), Passing::new(&db, "Others"));
+    let admin = user(&db, &team.id, &format!("holds-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let a = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let finder = |team: &str| {
+        let m = model(&db, team, "Finder", "text-embedding", 0);
+        let row = tables::MlModel::query().filter(tables::MlModel::ID.eq(m.clone()));
+        let unread = tables::MlModel::COLUMNS.set(unreadable());
+        row.update(&db, vec![unread]).unwrap();
+        m
+    };
+    let (ours, theirs) = (finder(&team.id), finder(&other.id));
+    // More bytes than a number of four bytes holds, and a word on what went
+    // wrong with each.
+    let fill = |team: &str, model: &str, name: &str, many: i64| {
+        let c = collection(&db, team, name, model);
+        let one = |n: i64| tables::Document {
+            id: id(),
+            create_time: at("2026-03-03T00:00:00Z"),
+            name: format!("{n}.txt"),
+            team_id: Some(team.into()),
+            collection_id: c.clone(),
+            kind: "text".into(),
+            bytes: 100_000_000 + n,
+            status: 4,
+            error: "It couldn't be read. ".repeat(100),
+            passages: n % 7,
+            created_by: String::new(),
+            end_time: None,
+        };
+        let mut all: Vec<_> = (0..many).map(one).collect();
+        tables::Document::insert_many(&mut all, &db).unwrap();
+        c
+    };
+    let full = fill(&team.id, &ours, "Full", 300);
+    let few = fill(&team.id, &ours, "Few", 2);
+    let empty = collection(&db, &team.id, "Empty", &ours);
+    fill(&other.id, &theirs, "Theirs", 5);
+
+    let line = Line::to(&url);
+    let srv = server(line.url());
+    let list = || post(srv.addr, "DocumentService/ListCollections", json!({}), &a);
+    list();
+    line.came();
+    let (st, told) = list();
+    let came = line.came();
+    assert_eq!(st, 200, "{told}");
+    let holds = |c: &Value| {
+        let long = |name: &str| c[name].as_str().unwrap_or("0").parse::<i64>().unwrap();
+        let documents = c["documents"].as_i64().unwrap_or(0);
+        (documents, long("passages"), long("bytes"))
+    };
+    let told = told["collections"].as_array().unwrap();
+    let got: Vec<_> = told
+        .iter()
+        .map(|c| (c["id"].as_str().unwrap(), holds(c)))
+        .collect();
+    let passages: i64 = (0..300).map(|n| n % 7).sum();
+    let want = [
+        (empty.as_str(), (0, 0, 0)),
+        (few.as_str(), (2, 1, 200_000_001)),
+        (full.as_str(), (300, passages, 30_000_044_850)),
+    ];
+    assert_eq!(got, want);
+    assert!(came.bytes < 20 << 10, "{came:?}");
+    // The page of each says the same.
+    for c in told {
+        let one = json!({"id": c["id"]});
+        let (st, got) = post(srv.addr, "DocumentService/GetCollection", one, &a);
+        assert_eq!(st, 200, "{got}");
+        assert_eq!(&got["collection"], c);
+    }
+}
+
+/// A model that is asked for by name is looked for among names, and only the
+/// one that has it is read.
+#[test]
+fn a_model_is_found_by_name_without_reading_the_others() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let team = Passing::new(&db, "Named");
+    let admin = user(&db, &team.id, &format!("named-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let a = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let finder = model(&db, &team.id, "Doc Embed", "text-embedding", 0);
+    let writer = model(&db, &team.id, "Doc LM", "language-model", 1);
+    let wide = model(&db, &team.id, "Wide", "table-forest", 2);
+    tables::MlModel::query()
+        .filter(tables::MlModel::ID.eq(wide))
+        .update(&db, vec![tables::MlModel::COLUMNS.set(unreadable())])
+        .unwrap();
+
+    let srv = server(url);
+    let ask = |method: &str, body: Value| {
+        let (st, b) = post(srv.addr, &format!("DocumentService/{method}"), body, &a);
+        assert_eq!(st, 200, "{b}");
+        b["collection"].clone()
+    };
+    let by_name =
+        json!({"name": "Help", "embeddingModelId": "doc-embed", "languageModelId": "doc-lm"});
+    let made = ask("CreateCollection", by_name);
+    let same = json!({"id": made["id"], "name": "Help", "languageModelId": "doc-lm"});
+    for c in [&made, &ask("UpdateCollection", same)] {
+        assert_eq!(c["embeddingModelId"], finder.as_str());
+        assert_eq!(c["embeddingModelName"], "Doc Embed");
+        assert_eq!(c["languageModelId"], writer.as_str());
+        assert_eq!(c["languageModelName"], "Doc LM");
+    }
+}
+
+/// The page of a document shows its text. What a search compares passages by
+/// takes more than that, and stays in the database.
+#[test]
+fn passages_are_shown_without_what_a_search_compares() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let team = Passing::new(&db, "Passages");
+    let admin = user(
+        &db,
+        &team.id,
+        &format!("passages-{}@example.com", id()),
+        3,
+        "",
+    );
+    let (_, cookie) = session(&db, &admin);
+    let a = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let finder = model(&db, &team.id, "Finder", "text-embedding", 0);
+    let c = collection(&db, &team.id, "Long", &finder);
+    let d = document(
+        &db,
+        &team.id,
+        &c,
+        "long.txt",
+        "text",
+        "2026-03-03T00:00:00Z",
+    );
+    // 1,536 numbers each.
+    let part = |number: i32| tables::Passage {
+        id: id(),
+        create_time: at("2026-03-03T00:00:00Z"),
+        document_id: d.clone(),
+        collection_id: c.clone(),
+        number,
+        text: format!("Part {number}."),
+        vector: Some(vec![7; 6 << 10]),
+        search: Default::default(),
+        start_seconds: f64::from(number) + 0.25,
+        end_seconds: f64::from(number) + 0.75,
+    };
+    let mut parts: Vec<_> = (1..=40).rev().map(part).collect();
+    tables::Passage::insert_many(&mut parts, &db).unwrap();
+
+    let line = Line::to(&url);
+    let srv = server(line.url());
+    let show = || {
+        let body = json!({"id": d, "passages": true});
+        post(srv.addr, "DocumentService/GetDocument", body, &a)
+    };
+    show();
+    line.came();
+    let (st, got) = show();
+    let came = line.came();
+    assert_eq!(st, 200, "{got}");
+    let want: Vec<Value> = parts
+        .iter()
+        .rev()
+        .map(|p| {
+            json!({"id": p.id, "documentId": d, "documentName": "long.txt", "number": p.number,
+                "text": p.text, "startSeconds": p.start_seconds, "endSeconds": p.end_seconds})
+        })
+        .collect();
+    assert_eq!(got["passages"], json!(want));
+    assert!(came.bytes < 20 << 10, "{came:?}");
 }

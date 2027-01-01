@@ -29,6 +29,7 @@ use mimir_training::score::Tally;
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
+use super::learned::live;
 use super::service::{fits, headline, score_proto, BenchmarkService, Benchmarks};
 use super::store;
 use crate::asking::{self, Engine, Fault, Ready};
@@ -134,10 +135,12 @@ impl Scoring {
                 ms.push(m);
             }
         }
+        let mut judge = self.benchmarks.judge(&db);
+        let learned = judge.learned(&b, ms.iter().map(live)).await?;
         let mut res = pb::ScoreModelsResponse::default();
         for m in ms {
             let queued = store::queue(&db, &b.id, &m.id, &m.sha256).await?;
-            let mut shown = score_proto(&queued, &m);
+            let mut shown = score_proto(&queued, &m, &learned);
             shown.status = crate::scorings::models::job_status(JOB_QUEUED);
             res.scores.push(shown);
             self.later(queued.id, b.clone(), m);
@@ -146,8 +149,8 @@ impl Scoring {
     }
 
     /// Scores a model a run just made on the benchmarks frozen from the
-    /// dataset it learned from, so the leaderboard keeps up. What goes wrong
-    /// is logged.
+    /// dataset it learned from, or from one that has the same rows, so the
+    /// leaderboard keeps up. What goes wrong is logged.
     pub async fn on_benchmarks(&self, db: &AsyncPgDb, j: &tables::TrainingJob) {
         if j.model_id.is_empty() {
             return;
@@ -238,7 +241,7 @@ impl Scoring {
                 m.architecture
             ));
         };
-        let ready = Arc::new(Ready::live(self.engine.data(), m, &kind));
+        let ready = Arc::new(Ready::live(self.engine.data(), m, &kind).await);
         let path = store::path(self.engine.data(), &b.id);
         let target = b.target.clone();
         let exam = Arc::new(aside(move || Exam::read(path, &target)).await?);

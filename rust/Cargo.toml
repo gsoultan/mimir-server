@@ -89,19 +89,18 @@ opt-level = 1
 opt-level = 1
 
 # Fixes in our own libraries that wait for their next releases:
-# - dbio-core: a name is looked up beside the core, and a connection the
-#   database has closed is noticed before it is used again
-#   (github.com/gsoultan/dbio/pull/41).
 # - kinetio: work handed to threads keeps off the CPU of the core that hands
-#   it over, and the runtime survives what used to hang or break it
-#   (github.com/gsoultan/kinetio/pull/28 to 32).
+#   it over, the runtime survives what used to hang or break it, and with
+#   thousands of connections those with something to read go first
+#   (github.com/gsoultan/kinetio/pull/28 to 33).
 # - kinetio-http: a handler ends with the client it works for, one visitor
 #   behind a proxy can't stop the others, and a message can't ask for more
-#   memory than it may (github.com/gsoultan/kinetio-http/pull/38).
+#   memory than it may, and the WebSocket client and shared server socket a
+#   worker's link falls back to behind a proxy without HTTP/2
+#   (github.com/gsoultan/kinetio-http/pull/37 to 39).
 [patch.crates-io]
-dbio-core = { git = "https://github.com/gsoultan/dbio", rev = "89cc078febf049aae4bd946ec40589cfcc584067" }
-kinetio = { git = "https://github.com/gsoultan/kinetio", rev = "4b20beb3d7f9d08538a74def01b2ae5caeb14822" }
-kinetio-http = { git = "https://github.com/gsoultan/kinetio-http", rev = "5bbd259be3283626a785fc9d3c8acbf2647ac589" }
-kinetio-http-build = { git = "https://github.com/gsoultan/kinetio-http", rev = "5bbd259be3283626a785fc9d3c8acbf2647ac589" }
-kinetio-http-service = { git = "https://github.com/gsoultan/kinetio-http", rev = "5bbd259be3283626a785fc9d3c8acbf2647ac589" }
-kinetio-http-tls = { git = "https://github.com/gsoultan/kinetio-http", rev = "5bbd259be3283626a785fc9d3c8acbf2647ac589" }
+kinetio = { git = "https://github.com/gsoultan/kinetio", rev = "36315b9153e61d7785145f67e588013b94cc5f90" }
+kinetio-http = { git = "https://github.com/gsoultan/kinetio-http", rev = "665e9f016faee5f89a905f6fe22c86ba8d53f27e" }
+kinetio-http-build = { git = "https://github.com/gsoultan/kinetio-http", rev = "665e9f016faee5f89a905f6fe22c86ba8d53f27e" }
+kinetio-http-service = { git = "https://github.com/gsoultan/kinetio-http", rev = "665e9f016faee5f89a905f6fe22c86ba8d53f27e" }
+kinetio-http-tls = { git = "https://github.com/gsoultan/kinetio-http", rev = "665e9f016faee5f89a905f6fe22c86ba8d53f27e" }

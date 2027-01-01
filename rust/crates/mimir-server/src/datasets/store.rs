@@ -112,6 +112,16 @@ pub async fn row_counts(db: &AsyncPgDb, team: &str) -> Result<HashMap<String, i6
     Ok(found.into_iter().collect())
 }
 
+/// What one dataset is called, for what shows no more of it.
+pub async fn name(db: &AsyncPgDb, id: &str) -> Result<Option<String>, Error> {
+    let found = tables::Dataset::query()
+        .filter(tables::Dataset::ID.eq(id.to_owned()))
+        .pluck_async(db, tables::Dataset::NAME)
+        .await
+        .map_err(db_err("dataset name"))?;
+    Ok(found.into_iter().next())
+}
+
 /// One dataset.
 pub async fn get(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Dataset>, Error> {
     tables::Dataset::query()

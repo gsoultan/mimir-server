@@ -66,6 +66,15 @@ impl Jobs for StoredJobs {
         })
     }
 
+    fn move_on(&self, id: &str, from: JobStatus, to: JobStatus) -> Result<bool> {
+        self.side.insist(|| {
+            let id = id.to_owned();
+            self.side.ask(SOON, async move |desk| {
+                rows::move_on(&desk.db().await?, &id, &[from], to).await
+            })
+        })
+    }
+
     fn set_worker(&self, id: &str, worker: &str) -> Result<()> {
         self.side.insist(|| {
             let (id, worker) = (id.to_owned(), worker.to_owned());
@@ -89,6 +98,16 @@ impl Jobs for StoredJobs {
             let (id, report) = (id.to_owned(), rows::doc(report));
             self.side.ask(SOON, async move |desk| {
                 rows::set_report(&desk.db().await?, &id, report).await
+            })
+        })
+    }
+
+    fn report(&self, id: &str) -> Result<Report> {
+        self.side.insist(|| {
+            let id = id.to_owned();
+            self.side.ask(SOON, async move |desk| {
+                let row = rows::job(&desk.db().await?, &id).await?;
+                Ok(rows::read(row.report))
             })
         })
     }

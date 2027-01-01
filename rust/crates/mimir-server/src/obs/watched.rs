@@ -6,7 +6,10 @@
 
 //! What goes around everything a core serves: each request gets its id, a line
 //! in the log and its place in the metrics and in a trace, and one whose
-//! handler breaks gets an answer and leaves the others alone.
+//! handler breaks gets an answer and leaves the others alone. An answer goes
+//! through here a little at a time, so that what a call keeps until it has
+//! been sent (see [`crate::keeping`]) lasts until the caller has nearly all
+//! of it.
 
 use std::cell::Cell;
 use std::future::{poll_fn, Future};
@@ -16,13 +19,14 @@ use std::sync::Arc;
 use std::task::Poll;
 use std::time::Instant;
 
-use kinetio_http::stream::{BodyReader, ResponseWriter};
+use kinetio_http::stream::{BodyReader, Reset, ResponseWriter};
 use kinetio_http::{HeaderList, Method, Request, Response, Service, StatusCode, Version};
-use kinetio_http_service::stream::{exchange, Transport};
+use kinetio_http_service::stream::{exchange, Head, Transport};
 use mimir_trace::{Context, Span, PARENT, STATE};
 
 use super::{request_id, Metrics};
 use crate::background::caught;
+use crate::keeping::until_sent;
 use crate::log;
 use crate::outbound::http::status_text;
 use crate::refusal::{self, Speaks, BROKE};
@@ -39,11 +43,14 @@ const GONE: u16 = 499;
 /// every few seconds and say nothing.
 const QUIET: [&str; 3] = ["/healthz", "/readyz", "/metrics"];
 
+/// The most of an answer that is handed to the caller's connection at once.
+/// The connection takes the next piece only when it has sent nearly all of
+/// the last, over HTTP/1.1 and over HTTP/2.
+const PIECE: usize = 256 << 10;
+
 /// How much is done for each request.
 #[derive(Clone, Debug)]
 pub enum Watching {
-    /// Nothing.
-    Nothing,
     /// An id and a log line: a server that isn't set up yet.
     Requests,
     /// And the metrics and the traces.
@@ -62,15 +69,14 @@ impl<S> Watched<S> {
         Watched { inner, watching }
     }
 
-    /// Begins to watch a request; `None` when it isn't to be.
-    fn see(&self, req: &Request<'_>) -> Option<Seen> {
+    /// Begins to watch a request.
+    fn see(&self, req: &Request<'_>) -> Seen {
         let id = request_id::of(req.header(request_id::HEADER));
         let (metrics, span) = match &self.watching {
-            Watching::Nothing => return None,
             Watching::Requests => (None, Span::default()),
             Watching::Everything(metrics) => (Some(metrics.clone()), span(req, &id)),
         };
-        Some(Seen {
+        Seen {
             metrics,
             span,
             id,
@@ -80,7 +86,7 @@ impl<S> Watched<S> {
             speaks: Speaks::of(req),
             since: Instant::now(),
             status: Cell::new(None),
-        })
+        }
     }
 }
 
@@ -213,9 +219,7 @@ fn route(path: &str) -> &'static str {
 
 impl<S: Service> Service for Watched<S> {
     async fn call(&self, req: Request<'_>) -> Response {
-        let Some(seen) = self.see(&req) else {
-            return Box::pin(self.inner.call(req)).await;
-        };
+        let seen = self.see(&req);
         let answer = seen.working(pin!(self.inner.call(req))).await;
         let answer = answer.unwrap_or_else(|| BROKE.answer(seen.speaks));
         seen.status.set(Some(answer.status_code()));
@@ -227,16 +231,18 @@ impl<S: Service> Service for Watched<S> {
     }
 
     async fn call_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
-        let Some(seen) = self.see(&req) else {
-            return Box::pin(self.inner.call_stream(req, body, response)).await;
-        };
+        let seen = self.see(&req);
         // The handler writes to an exchange of ours, so that the status it
         // answers with is seen on its way to the caller.
         let (_, writer, here) = exchange();
+        if req.method() == Method::Head {
+            // It may say how long the body would be and send none.
+            here.set_bodyless();
+        }
         let work = pin!(self.inner.call_stream(req, body, writer));
         let work = pin!(seen.working(work));
         let mut response = Some(response);
-        if passed_on(work, &here, &mut response, &seen).await {
+        if until_sent(passed_on(work, &here, &mut response, &seen)).await {
             return;
         }
         match response {
@@ -245,16 +251,17 @@ impl<S: Service> Service for Watched<S> {
                 let answer = seen.marked(BROKE.answer(seen.speaks));
                 refusal::send(answer, response).await;
             }
-            // Too late for a status: breaking here as well has the
-            // connection cut rather than end as if all had been sent.
-            Some(_) => std::panic::resume_unwind(Box::new("the handler broke part way")),
+            // Too late for a status: cut off, so that it doesn't end as if
+            // all had been sent.
+            Some(response) => response.abort(),
             None => {}
         }
     }
 }
 
 /// Does the handler's `work` while its answer goes from `here` to
-/// `response`. False when the handler broke before its answer ended.
+/// `response`. False when it broke before its answer ended, or gave up on
+/// it part way.
 async fn passed_on(
     mut work: Pin<&mut impl Future<Output = Option<()>>>,
     here: &Transport,
@@ -274,7 +281,13 @@ async fn passed_on(
                 Poll::Pending => {}
             }
         }
-        relayed = relayed || relay.as_mut().poll(cx).is_ready();
+        if !relayed {
+            match relay.as_mut().poll(cx) {
+                Poll::Ready(true) => relayed = true,
+                Poll::Ready(false) => return Poll::Ready(false),
+                Poll::Pending => {}
+            }
+        }
         if worked && relayed {
             Poll::Ready(true)
         } else {
@@ -284,30 +297,39 @@ async fn passed_on(
     .await
 }
 
-/// A piece of an answer.
-enum Piece {
+/// A part of an answer's body, or how it ended.
+enum Part {
     Body(Vec<u8>),
     End(Option<HeaderList>),
+    /// The handler gave up on it, or didn't keep to the length it said.
+    Broken,
 }
 
 /// Passes an answer on as it comes, no faster than the caller reads it.
-async fn relay(here: &Transport, response: &mut Option<ResponseWriter>, seen: &Seen) {
-    let mut head = next(here, Transport::take_head).await;
+/// False when it broke off, which leaves `response` as far as it came.
+async fn relay(here: &Transport, response: &mut Option<ResponseWriter>, seen: &Seen) -> bool {
+    let Some(mut head) = next(here, start).await else {
+        return false;
+    };
     seen.mark(&mut head.headers);
     seen.status.set(Some(head.status));
     if head.end {
         if let Some(response) = response.take() {
             response.respond(head.status, head.headers);
         }
-        return;
+        return true;
     }
     if let Some(response) = response {
-        response.send_head(head.status, head.headers);
+        match here.announced_length() {
+            Some(length) => response.send_sized_head(head.status, head.headers, length),
+            None => response.send_head(head.status, head.headers),
+        }
     }
     loop {
-        let end = match (next(here, piece).await, response.as_mut()) {
-            (Piece::Body(mut chunk), Some(out)) => {
-                if out.write_vec(&mut chunk).await.is_ok() {
+        let end = match (next(here, part).await, response.as_mut()) {
+            (Part::Broken, _) => return false,
+            (Part::Body(part), Some(out)) => {
+                if hand_over(part, out).await.is_ok() {
                     continue;
                 }
                 // The caller is gone: so is this exchange, which the
@@ -315,27 +337,54 @@ async fn relay(here: &Transport, response: &mut Option<ResponseWriter>, seen: &S
                 here.close();
                 None
             }
-            (Piece::End(trailers), _) => trailers,
-            (Piece::Body(_), None) => None,
+            (Part::End(trailers), _) => trailers,
+            (Part::Body(_), None) => None,
         };
         if let Some(response) = response.take() {
             response.finish(end);
         }
-        return;
+        return true;
     }
 }
 
-/// The next piece of the body, or its end.
-fn piece(here: &Transport) -> Option<Piece> {
-    let mut chunk = Vec::new();
-    here.outbound(|out| std::mem::swap(&mut chunk, out));
-    if !chunk.is_empty() {
-        return Some(Piece::Body(chunk));
+/// Hands a part of an answer to the caller's connection. That takes over
+/// whatever it is given, so a large part goes a [`PIECE`] at a time, each
+/// once the one before has nearly gone. When this is over the caller has all
+/// of it but the last piece.
+async fn hand_over(mut part: Vec<u8>, to: &mut ResponseWriter) -> Result<(), Reset> {
+    if part.len() <= PIECE {
+        return to.write_vec(&mut part).await;
+    }
+    for piece in part.chunks(PIECE) {
+        to.write(piece).await?;
+    }
+    Ok(())
+}
+
+/// The head of an answer, once there is one; `None` in it when the handler
+/// gave up before anything was sent.
+fn start(here: &Transport) -> Option<Option<Head>> {
+    if here.is_aborted() {
+        return Some(None);
+    }
+    here.take_head().map(Some)
+}
+
+/// The next part of the body, or how it ended.
+fn part(here: &Transport) -> Option<Part> {
+    // First, as one that broke off is drained as well.
+    if here.is_aborted() {
+        return Some(Part::Broken);
+    }
+    let mut part = Vec::new();
+    here.outbound(|out| std::mem::swap(&mut part, out));
+    if !part.is_empty() {
+        return Some(Part::Body(part));
     }
     if let Some(trailers) = here.take_finish() {
-        return Some(Piece::End(trailers));
+        return Some(Part::End(trailers));
     }
-    here.is_drained().then_some(Piece::End(None))
+    here.is_drained().then_some(Part::End(None))
 }
 
 /// Waits until `look` finds something.
@@ -349,3 +398,5 @@ async fn next<T>(here: &Transport, look: impl Fn(&Transport) -> Option<T>) -> T 
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) mod wire;

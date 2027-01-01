@@ -8,18 +8,31 @@
 
 use std::future::{poll_fn, Future};
 use std::pin::{pin, Pin};
+use std::sync::Arc;
 use std::task::Poll;
 use std::time::Instant;
 
 use kinetio::time::sleep_until;
+use kinetio_http::protobuf::Message;
 use mimir_api::mimir::v1 as pb;
+use mimir_os::cpus;
 use mimir_trace::Span;
 use pb::link_request::Body as Reply;
 use pb::link_response::Body as Order;
 
-use crate::error::{Error, Failed};
+use crate::error::{size, Error, Failed};
+use crate::parcel::{Field, Kind, Parcel, LARGE};
 use crate::pool::{Has, Pool, Slot, Want, Work};
+use crate::room::Need;
 use crate::train::MAX_TASK_BYTES;
+
+/// The field of a `PredictTask` and of a `LoadTask` that holds the weights.
+const WEIGHTS: u32 = 5;
+
+/// A model's file: one that is mapped, or its bytes.
+pub trait Weights: AsRef<[u8]> + Send + Sync + 'static {}
+
+impl<T: AsRef<[u8]> + Send + Sync + 'static> Weights for T {}
 
 /// A question for a model.
 #[derive(Debug, Clone, Copy)]
@@ -67,12 +80,47 @@ fn spec(input_shape: &[i64], labels: &[String]) -> pb::ModelSpec {
 
 /// A model's file, unless it is too large to send. The worker would end its
 /// link over it, and with that everything else it does, each time anew.
-fn fitting(file: Vec<u8>) -> Result<Vec<u8>, Error> {
-    if file.len() > MAX_TASK_BYTES {
+fn fitting<B: Weights>(file: B) -> Result<Arc<B>, Error> {
+    if file.as_ref().len() > MAX_TASK_BYTES {
         let why = "this model's file is over 1 GB, which is too large to send to a worker. Run the model on the console instead";
         return Err(Error::Failed(why.to_owned()));
     }
-    Ok(file)
+    Ok(Arc::new(file))
+}
+
+/// Writes out `task`, which brings a worker the weights in `file`, once
+/// there is memory for that, until `deadline` at most. A core has another
+/// thread do it when they are large. This is the only copy made of them.
+async fn pack<B: Weights>(
+    pool: &Pool,
+    (kind, need): (Kind, Need),
+    task_id: String,
+    task: impl Message + Send + 'static,
+    file: Arc<B>,
+    deadline: Instant,
+) -> Result<Parcel, Error> {
+    let bytes = (*file).as_ref().len();
+    let room = pool.room().wait(bytes, need, deadline).await?;
+    let write = move || {
+        let weights = Field::Bytes(WEIGHTS, (*file).as_ref());
+        let parcel = Parcel::pack(kind, &task_id, &task, &[weights]);
+        drop(room); // it is in use from here on, and measured
+        parcel
+    };
+    if bytes < LARGE {
+        write()
+    } else {
+        cpus::aside(write).await
+    }
+}
+
+/// Why a worker wasn't sent a model, for whoever asked it something.
+fn unsent(why: Error) -> Error {
+    match why {
+        Error::NoRoom(_) => Error::LowMemory("the console".to_owned()),
+        Error::OverBudget { need, most } => Error::Failed(format!("sending it this model takes about {} of the console's memory, which can spare {} at most. Give the console more memory, or raise -memory-limit", size(need), size(most))),
+        why => why,
+    }
 }
 
 /// `work`, or [`Error::TimedOut`] once `deadline` is past.
@@ -115,11 +163,11 @@ impl Pool {
     /// A question whose worker drops off before answering is asked once
     /// more of another, when the model may run on any: a question changes
     /// nothing, so asking twice is safe.
-    pub async fn predict(
+    pub async fn predict<B: Weights>(
         &self,
         question: &Question<'_>,
         deadline: Instant,
-        weights: impl AsyncFn() -> Result<Vec<u8>, String>,
+        weights: impl AsyncFn() -> Result<B, String>,
     ) -> Result<Option<Answer>, Failed> {
         let about = [
             ("mimir.model_id", question.model_id.into()),
@@ -133,11 +181,11 @@ impl Pool {
         asked
     }
 
-    async fn ask_twice(
+    async fn ask_twice<B: Weights>(
         &self,
         question: &Question<'_>,
         deadline: Instant,
-        weights: impl AsyncFn() -> Result<Vec<u8>, String>,
+        weights: impl AsyncFn() -> Result<B, String>,
     ) -> Result<Option<Answer>, Failed> {
         let first = self.ask(question, deadline, &weights).await;
         let lost = matches!(&first, Err(f) if f.error == Error::LinkLost);
@@ -151,11 +199,11 @@ impl Pool {
         }
     }
 
-    async fn ask(
+    async fn ask<B: Weights>(
         &self,
         q: &Question<'_>,
         deadline: Instant,
-        weights: &impl AsyncFn() -> Result<Vec<u8>, String>,
+        weights: &impl AsyncFn() -> Result<B, String>,
     ) -> Result<Option<Answer>, Failed> {
         let want = Want {
             architecture: q.architecture,
@@ -173,7 +221,7 @@ impl Pool {
         else {
             return Ok(None);
         };
-        let answer = by(deadline, self.ask_on(&mut slot, q, weights)).await;
+        let answer = self.ask_on(&mut slot, q, deadline, weights).await;
         let worker = std::mem::take(&mut slot.worker);
         match answer {
             Ok(answer) => Ok(Some(Answer { worker, ..answer })),
@@ -181,16 +229,18 @@ impl Pool {
         }
     }
 
-    /// Asks the worker of `slot`. The question names the version to answer
-    /// with, so that a worker with another one asks for the weights. They
-    /// ride along when it isn't thought to have them. While they are on
-    /// their way to it already, any version will do: it answers with the
-    /// one it has, or asks, rather than loading the same weights twice.
-    async fn ask_on(
+    /// Asks the worker of `slot`, until `deadline`. The question names the
+    /// version to answer with, so that a worker with another one asks for
+    /// the weights. They ride along when it isn't thought to have them.
+    /// While they are on their way to it already, any version will do: it
+    /// answers with the one it has, or asks, rather than loading the same
+    /// weights twice.
+    async fn ask_on<B: Weights>(
         &self,
         slot: &mut Slot,
         q: &Question<'_>,
-        weights: &impl AsyncFn() -> Result<Vec<u8>, String>,
+        deadline: Instant,
+        weights: &impl AsyncFn() -> Result<B, String>,
     ) -> Result<Answer, Error> {
         let has = self.has(slot.link, q.model_id, q.version);
         let mut need = has == Has::No;
@@ -199,13 +249,23 @@ impl Pool {
             // It is known to have them only once it has answered with them.
             let unsure = need || has == Has::Perhaps;
             let sending = unsure.then(|| self.sending(slot.link, q.model_id, q.version));
-            if need {
-                task.weights = fitting(weights().await.map_err(Error::Weights)?)?;
-            } else if has == Has::Soon {
-                task.version.clear();
-            }
-            slot.start(Order::Predict(task)).await?;
-            let reply = slot.reply().await?;
+            let parcel = if need {
+                let read = async { weights().await.map_err(Error::Weights) };
+                let file = fitting(by(deadline, read).await?)?;
+                let what = (Kind::Predict, Need::Now);
+                let made = pack(self, what, slot.id(), task, file, deadline);
+                made.await.map_err(unsent)?
+            } else {
+                if has == Has::Soon {
+                    task.version.clear();
+                }
+                Order::Predict(task).into()
+            };
+            let asked = async {
+                slot.start(parcel).await?;
+                slot.reply().await
+            };
+            let reply = by(deadline, asked).await?;
             slot.done();
             let Reply::PredictResult(result) = reply else {
                 return Err(Error::Failed("unexpected reply".to_owned()));
@@ -235,14 +295,15 @@ impl Pool {
     /// Hands a model to every connected worker that can answer for it and
     /// doesn't hold this version yet, so the first question after a run is
     /// as quick as the rest. A worker keeps answering with the version it
-    /// has until the new one is loaded. It returns how many took it and
+    /// has until the new one is loaded. Those for which there isn't memory
+    /// yet wait for the ones before them. It returns how many took it and
     /// the first failure, which leaves that worker to be sent the weights
     /// with its first question.
-    pub async fn warm(
+    pub async fn warm<B: Weights>(
         &self,
         model: &Handout<'_>,
         deadline: Instant,
-        weights: impl AsyncFnOnce() -> Result<Vec<u8>, String>,
+        weights: impl AsyncFnOnce() -> Result<B, String>,
     ) -> (usize, Option<Failed>) {
         let mut slots = self.cold(
             model.architecture,
@@ -264,9 +325,11 @@ impl Pool {
                 return (0, Some(failed));
             }
         };
-        let handouts = slots
+        let handouts: Vec<_> = slots
             .iter_mut()
-            .map(|slot| hand(slot, model, &file, deadline));
+            .map(|slot| hand(self, slot, model, file.clone(), deadline))
+            .collect();
+        drop(file); // whoever writes it out last frees it
         let mut took = 0;
         let mut first = None;
         for done in together(handouts).await {
@@ -296,28 +359,34 @@ fn predict_task(task_id: String, q: &Question<'_>) -> pb::PredictTask {
 }
 
 /// Sends one worker a model and waits for it to load it.
-async fn hand(
+async fn hand<B: Weights>(
+    pool: &Pool,
     slot: &mut Slot,
     model: &Handout<'_>,
-    file: &[u8],
+    file: Arc<B>,
     deadline: Instant,
 ) -> Result<(), Failed> {
-    let load = by(deadline, async {
-        slot.start(Order::Load(pb::LoadTask {
-            task_id: slot.id(),
-            model_id: model.model_id.to_owned(),
-            architecture: model.architecture.to_owned(),
-            spec: Some(spec(model.input_shape, model.labels)),
-            weights: file.to_vec(),
-            version: model.version.to_owned(),
-        }))
-        .await?;
-        match slot.reply().await? {
+    let task = pb::LoadTask {
+        task_id: slot.id(),
+        model_id: model.model_id.to_owned(),
+        architecture: model.architecture.to_owned(),
+        spec: Some(spec(model.input_shape, model.labels)),
+        weights: Vec::new(),
+        version: model.version.to_owned(),
+    };
+    let load = async {
+        let what = (Kind::Load, Need::Later);
+        let parcel = pack(pool, what, slot.id(), task, file, deadline).await?;
+        let loading = async {
+            slot.start(parcel).await?;
+            slot.reply().await
+        };
+        match by(deadline, loading).await? {
             Reply::LoadResult(r) if r.error.is_empty() => Ok(()),
             Reply::LoadResult(r) => Err(Error::Failed(r.error)),
             _ => Err(Error::Failed("unexpected reply".to_owned())),
         }
-    });
+    };
     let done = load.await;
     match done {
         Ok(()) => {

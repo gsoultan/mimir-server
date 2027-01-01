@@ -34,6 +34,17 @@ pub trait Watch: Sync {
     fn stopped(&self) -> bool {
         false
     }
+    /// The most bytes a run may hold of what it learns from and work with
+    /// at once; None for no limit.
+    fn budget(&self) -> Option<usize> {
+        None
+    }
+    /// The most bytes the numbers of its next step may take now, less than
+    /// usual while memory is short; None for no limit. It is asked before
+    /// each step.
+    fn room(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// Nobody does.
@@ -55,6 +66,14 @@ pub(crate) struct Quiet<'a>(pub &'a dyn Watch);
 impl Watch for Quiet<'_> {
     fn stopped(&self) -> bool {
         self.0.stopped()
+    }
+
+    fn budget(&self) -> Option<usize> {
+        self.0.budget()
+    }
+
+    fn room(&self) -> Option<usize> {
+        self.0.room()
     }
 }
 
@@ -147,6 +166,14 @@ impl Watch for Stage<'_> {
 
     fn stopped(&self) -> bool {
         self.whole.stopped()
+    }
+
+    fn budget(&self) -> Option<usize> {
+        self.whole.budget()
+    }
+
+    fn room(&self) -> Option<usize> {
+        self.whole.room()
     }
 }
 

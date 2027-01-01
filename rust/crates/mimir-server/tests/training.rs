@@ -19,12 +19,14 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use common::line::Line;
 use common::*;
+use mimir_data::gorand::{Pcg, Rand};
 use mimir_server::templates::jpeg::{self, Rgba};
 use mimir_server::templates::zip::Writer;
+use mimir_server::training::calls::Training;
 use mimir_server::training::models::StoredModels;
 use mimir_server::training::side::Side;
 use mimir_server::training::{rows, Teaching, LEAVE};
-use mimir_training::jobs::{self, Job};
+use mimir_training::jobs::{self, Job, JobStatus};
 use mimir_training::Models as _;
 use serde_json::{json, Value};
 
@@ -42,6 +44,8 @@ struct School {
     addr: SocketAddr,
     /// What runs, in the order it stops: the calls, then the queue.
     open: Option<(Running, Teaching)>,
+    /// What they share.
+    shared: Option<Shared>,
 }
 
 impl School {
@@ -65,6 +69,7 @@ impl School {
             team,
             addr: SocketAddr::from(([127, 0, 0, 1], 0)),
             open: None,
+            shared: None,
         };
         school.start();
         Some(school)
@@ -73,6 +78,7 @@ impl School {
     fn start(&mut self) {
         let shared = alone(self.url.clone(), &self.data);
         let teaching = shared.teacher.start(&shared).unwrap();
+        self.shared = Some(shared.clone());
         let calls = serve(shared);
         self.addr = calls.addr;
         self.open = Some((calls, teaching));
@@ -232,6 +238,56 @@ fn a_table_model_is_taught_and_kept() {
     assert_eq!(guess["estimates"][0]["runs"], 1, "{guess}");
     assert_eq!(guess["rows"], "300");
     assert!(guess["memory"]["need"].is_string(), "{guess}");
+}
+
+/// How long a run takes is guessed from the latest ten of its type. The
+/// passes of older ones, which can take many kilobytes for each, are read only
+/// for how many a run usually makes.
+#[test]
+fn a_guess_reads_the_passes_of_the_latest_runs() {
+    let _one = serial();
+    let Some(school) = School::new("Guess") else {
+        return;
+    };
+    let loans = school.table("Loans", &loans(60), "paid");
+    let passes = |many: i64, millis: i64| -> Value {
+        let pass = |n| json!({"epoch": n, "loss": 0.5, "accuracy": 0.9, "millis": millis});
+        (1..=many).map(pass).collect()
+    };
+    let run = |n: i64, history: Value| {
+        let mut r = run_on(&school.team, &loans, 3);
+        r.architecture = "table-mlp".into();
+        r.create_time += chrono::Duration::hours(n);
+        r.start_time = Some(r.create_time);
+        r.end_time = Some(r.create_time + chrono::Duration::minutes(5));
+        (r.trained_rows, r.history) = (100, history);
+        r.insert(&school.db).unwrap();
+        r
+    };
+    let mut older: Vec<_> = (0..3).map(|n| run(n, unreadable())).collect();
+    // From three passes of three seconds each to twelve of twelve.
+    for n in 3..13 {
+        run(n, passes(n, 1000 * n));
+    }
+    let guess = |epochs: i64| {
+        let ask = json!({"architecture": "table-mlp", "datasetId": loans, "epochs": epochs});
+        let mut told = school.call("TrainingService/EstimateJob", &ask)?;
+        let here = told["estimates"][0].take();
+        Ok::<_, Value>((here["runs"].clone(), here["seconds"].clone()))
+    };
+    let (of_four, of_usual) = (guess(4), guess(0));
+    // None that can't be read stay behind for other tests.
+    for r in &mut older {
+        r.history = passes(50, 1);
+        r.update(&school.db).unwrap();
+    }
+    // Between seven and eight seconds for a hundred rows, of which it has
+    // sixty.
+    let took = |seconds: &str| Ok((json!(10), json!(seconds)));
+    assert_eq!(of_four, took("18"));
+    assert!(of_usual.is_err(), "it knows them all");
+    assert_eq!(guess(4), took("18"));
+    assert_eq!(guess(0), took("41"), "of nine passes");
 }
 
 /// What homes of a size sell for.
@@ -477,6 +533,67 @@ fn a_long_run_is_watched_and_stopped() {
     school.wait(&run, |j| j["status"] == "JOB_STATUS_CANCELLED");
 }
 
+/// The queue may begin a run, or end it, between the look at it and the stop.
+#[test]
+fn a_run_that_moved_on_is_stopped_as_it_is_by_then() {
+    type Row = tables::TrainingJob;
+    const WAITS: i32 = 1;
+    const LEARNS: i32 = 2;
+    const MADE: i32 = 3;
+    const STOPPED: i32 = 5;
+    let _one = serial();
+    let Some(school) = School::new("Stop late") else {
+        return;
+    };
+    let row = |id: &str| Row::find(&school.db, id.to_owned()).unwrap().unwrap();
+    let core = Core::new(school.shared.as_ref().unwrap());
+    let db = || async { core.db.get().await.unwrap() };
+    // Stops a run that was in this state when it was read.
+    let stop = |read: Row, status: i32| {
+        let read = Row { status, ..read };
+        let stopping = async { Training::new(&core).stop(&db().await, &read).await };
+        kinetio::block_on(stopping)
+    };
+    let loans = school.table("Loans", &loans(3000), "paid");
+
+    // It waited then, and learns by now. It is over once it has stopped.
+    let long = json!({"epochs": 1000, "batchSize": 4});
+    let long = school.queue(&loans, "table-mlp", long).unwrap();
+    school.wait(&long, |j| {
+        j["history"].as_array().is_some_and(|h| !h.is_empty())
+    });
+    stop(row(&long), WAITS).unwrap();
+    school.wait(&long, |j| j["status"] == "JOB_STATUS_CANCELLED");
+    // Only one learns here at a time, so this one shows that it has.
+    let next = school.queue(&loans, "table-linear", json!({"epochs": 5}));
+    let next = next.unwrap();
+    school.finished(&next);
+    let left = row(&long);
+    assert_eq!((left.status, &*left.model_id), (STOPPED, ""));
+
+    // It learned then, and has made its model by now.
+    let why = stop(row(&next), LEARNS).unwrap_err();
+    assert_eq!(why.message, "This run is already over.");
+    assert_eq!(row(&next).status, MADE);
+
+    // It is marked running, and no server runs it.
+    let mut lost = row(&next);
+    lost.status = LEARNS;
+    lost.update(&school.db).unwrap();
+    stop(lost, WAITS).unwrap();
+    assert_eq!(row(&next).status, STOPPED);
+    // Nor does the queue put one that was stopped back.
+    let (runs, waits) = ([JobStatus::Running], JobStatus::Queued);
+    let back = async { rows::move_on(&db().await, &next, &runs, waits).await };
+    assert_eq!(kinetio::block_on(back), Ok(false));
+    assert_eq!(row(&next).status, STOPPED);
+
+    let gone = row(&next);
+    gone.clone().delete(&school.db).unwrap();
+    let why = stop(gone, WAITS).unwrap_err();
+    assert_eq!(why.message, "No such training run.");
+}
+
 #[test]
 fn a_run_goes_on_after_the_server_stops() {
     let _one = serial();
@@ -573,6 +690,11 @@ fn what_a_run_made_is_stored_once() {
     assert_eq!(second.number, 2);
     assert_eq!(version(b"twice"), second);
     assert_eq!(std::fs::read(&file).unwrap(), b"second");
+    // The next pass goes on from what answers now, whatever is under the
+    // model's own name.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::write(&file, b"another").unwrap();
+    assert_eq!(models.weights(&made).unwrap().bytes(), b"second");
     let files = std::fs::read_dir(school.data.join("models")).unwrap();
     let spare = files.filter(|f| {
         let name = f.as_ref().unwrap().file_name();
@@ -607,6 +729,49 @@ fn what_a_run_made_is_stored_once() {
             q.delete_async(&db).await.unwrap();
         }
     });
+    side.end();
+    thread.join().unwrap();
+}
+
+/// The version that answered until a pass outlives it: a question being answered
+/// and a backup going on may need its file. It goes with the next pass.
+#[test]
+fn the_version_replaced_is_kept_until_the_next_pass() {
+    let _one = serial();
+    let Some(mut school) = School::new("Passes") else {
+        return;
+    };
+    school.stop();
+    let (side, thread) = Side::start(alone(school.url.clone(), &school.data)).unwrap();
+    let side = Arc::new(side);
+    let models = StoredModels {
+        side: side.clone(),
+        data: school.data.display().to_string(),
+    };
+    let by_run = || jobs::Model {
+        name: "Passes".into(),
+        architecture: "table-mlp".into(),
+        job_id: id(),
+        team_id: school.team.clone(),
+        ..jobs::Model::default()
+    };
+    let made = models.create(&by_run(), b"first").unwrap();
+    let first = tables::MlModel::find(&school.db, made.clone()).unwrap();
+    let first = format!("models/versions/{}.mim", first.unwrap().version_id);
+    let kept = || school.data.join(&first).exists();
+    let pass = |live: bool| {
+        let v = models.add_version(&made, &by_run(), b"a pass", live, "");
+        v.unwrap()
+    };
+    // As many that did worse as are kept, so that the first is the oldest.
+    for _ in 0..20 {
+        pass(false);
+    }
+    assert!(kept(), "it answers");
+    pass(true);
+    assert!(kept(), "it answered until now");
+    pass(false);
+    assert!(!kept());
     side.end();
     thread.join().unwrap();
 }
@@ -758,15 +923,124 @@ fn a_taught_model_is_scored_and_checked_across_groups() {
         "The examples have no \"colour\" column to split by."
     );
 
-    // The rows are a quarter of those the run read: of all 200, or of the ones
+    // They are the rows the run scored it on, so it gets as many right: a
+    // quarter of those the run read, all but the benchmark's, or of the ones
     // that fit its memory, as its report says. Then a few are copies of rows it
     // learned from, which aren't scored.
-    assert_eq!(got["rows"], 50);
     let mut job = tables::TrainingJob::find(&s.db, run).unwrap().unwrap();
-    job.report["left"] = json!(80);
+    let read = 200 - job.report["benchmark"].as_i64().unwrap();
+    assert!((120..160).contains(&read), "{}", job.report);
+    let scored = got["rows"].as_i64().unwrap();
+    assert_eq!(scored, job.report["examples"]);
+    assert_eq!(got["right"], job.history[0]["accuracy"]);
+    assert!((read / 5..=read / 4).contains(&scored), "{scored} rows");
+    let left = 60;
+    job.report["left"] = json!(left);
     job.update(&s.db).unwrap();
     let fewer = check("").unwrap()["rows"].as_i64().unwrap();
-    assert!((20..=30).contains(&fewer), "{fewer} rows");
+    let read = read - left;
+    assert!((read / 8..=read / 4).contains(&fewer), "{fewer} rows");
+}
+
+/// People in two regions who left or stayed. In the west what they spent says
+/// which. In the east nothing does, so a model gets about half of them right,
+/// but nearly all of those it learned from.
+fn leavers(rows: usize) -> String {
+    let mut r = Rand::new(Pcg::new(3, 4));
+    let mut csv = String::from("region,spend,visits,calls,returns,churned\n");
+    for i in 0..rows {
+        let (east, x) = (i % 2 == 0, [(); 5].map(|()| r.float64() * 100.0));
+        let yes = if east { x[4] < 50.0 } else { x[0] < 50.0 };
+        let (region, churned) = (["west", "east"][usize::from(east)], ["no", "yes"]);
+        write!(csv, "{region}").unwrap();
+        x[..4].iter().for_each(|v| write!(csv, ",{v:.3}").unwrap());
+        writeln!(csv, ",{}", churned[usize::from(yes)]).unwrap();
+    }
+    csv
+}
+
+/// The rows a model is checked on are ones it never learned from: also when a
+/// benchmark held some back from its run, and when the examples have changed
+/// since. Where there are none, the answer says why.
+#[test]
+fn groups_are_checked_on_rows_the_model_never_learned_from() {
+    let _one = serial();
+    let Some(s) = School::new("Groups") else {
+        return;
+    };
+    let table = s.table("churn", &leavers(2000), "churned");
+    let made = s.call(
+        "BenchmarkService/CreateBenchmark",
+        &json!({"name": "held out", "datasetId": table, "share": 0.2}),
+    );
+    assert_eq!(made.unwrap()["benchmark"]["rows"], "400");
+    let teach = |table: &str, arch: &str, settings: Value| {
+        let run = s.queue(table, arch, settings).unwrap();
+        let model = s.finished(&run)["modelId"].take();
+        (run, model)
+    };
+    let check = |model: &Value| {
+        let req = json!({"modelId": model, "column": "region"});
+        s.call("ModelService/CheckGroups", &req)
+    };
+    // How many rows it was asked about, and the share right of the east's.
+    let east = |model: &Value| {
+        let got = check(model).unwrap();
+        let mut groups = got["groups"].as_array().unwrap().iter();
+        let east = groups.find(|g| g["name"] == "east").unwrap();
+        (
+            got["rows"].as_i64().unwrap(),
+            east["right"].as_f64().unwrap(),
+        )
+    };
+    let guessing = 0.35..0.65;
+    let (run, model) = teach(&table, "table-forest", json!({"holdOut": 0.25}));
+    let (rows, right) = east(&model);
+    assert_eq!(rows, 400, "a quarter of the 1600 its run read");
+    assert!(guessing.contains(&right), "{right} right in the east");
+
+    // The examples are read again, with half as many more.
+    let renew = |rows: String| {
+        std::fs::write(s.data.join(format!("datasets/{table}.csv")), rows).unwrap();
+        let of = tables::Dataset::ID.eq(table.clone());
+        let now = tables::Dataset::REFRESH_TIME.set(Some(chrono::Utc::now()));
+        let changed = tables::Dataset::query().filter(of).update(&s.db, vec![now]);
+        assert_eq!(changed.unwrap(), 1);
+    };
+    renew(leavers(3000));
+    let (rows, right) = east(&model);
+    assert!((560..=650).contains(&rows), "{rows} rows");
+    assert!(guessing.contains(&right), "{right} right in the east");
+
+    // And with a column this model doesn't read. The benchmark's rows are no
+    // longer told from the others then, but it never learned from them either.
+    let wider = |(i, row): (usize, &str)| match i {
+        0 => format!("children,{row}\n"),
+        i => format!("{},{row}\n", i * 7 % 5),
+    };
+    renew(leavers(2000).lines().enumerate().map(wider).collect());
+    let (rows, right) = east(&model);
+    assert!((450..=500).contains(&rows), "{rows} rows");
+    assert!(guessing.contains(&right), "{right} right in the east");
+
+    // A run from before rows drew tickets doesn't say which it learned from.
+    let mut job = tables::TrainingJob::find(&s.db, run).unwrap().unwrap();
+    let ticket = job.report.as_object_mut().unwrap().remove("last_ticket");
+    assert!(ticket.is_some_and(|t| t.is_u64()));
+    job.update(&s.db).unwrap();
+    let why = |model: &Value| check(model).unwrap_err()["message"].take();
+    assert_eq!(why(&model), "The examples this model learned from can't be split again: which of them it was scored on can't be told anymore. Teach it again to check it.");
+
+    let (_, model) = teach(&table, "table-forest", json!({"learnAll": true}));
+    assert_eq!(why(&model), "This model learned from every row in the end, so none are left to check it on fairly. Teach it again with \"Learn from every row at the end\" switched off.");
+    let row = |i: usize| format!("{},{}\n", i * 7 % 50, i * 7 % 50 / 10 + 1);
+    let stars: String = (0..200).map(row).collect();
+    let stars = s.table("stars", &format!("spend,stars\n{stars}"), "stars");
+    let (_, model) = teach(&stars, "rating-scale", json!({}));
+    assert_eq!(
+        why(&model),
+        "This kind of model uses every row to learn, so none are left to check it on fairly."
+    );
 }
 
 /// What the database holds of a run, its model and the model's version,
@@ -791,6 +1065,9 @@ fn stored(school: &School, run: &str) -> Value {
     }
     let report = j.report.as_object_mut().unwrap();
     report.remove("ms_per_example");
+    // How it parted its rows. Version 0.7 went by how many there are.
+    let ticket = report.remove("last_ticket");
+    assert!(ticket.is_some_and(|t| t.is_u64()), "{report:?}");
     json!({
         "job": {
             "name": j.name, "description": j.description, "architecture": j.architecture,
@@ -913,7 +1190,9 @@ fn apart(at: &str, got: &Value, want: &Value, off: f64, out: &mut Vec<String>) {
 
 /// The runs, models and versions of the same data are what version 0.7, the
 /// last one written in Go, kept of them (testdata/taught.json), but for what
-/// was learned.
+/// was learned. That version picked other rows to keep aside, so what a report
+/// says of those, such as how often each answer is among them, is this
+/// server's own.
 #[test]
 fn what_is_stored_is_what_version_0_7_stored() {
     let _one = serial();

@@ -14,6 +14,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use kinetio_http::Service;
+use mimir_cluster::Stop as Told;
 use mimir_runtime::Cancel;
 
 use crate::accounts::service::{Accounts, Recorder};
@@ -116,6 +117,9 @@ pub struct Shared {
     pub together: Arc<predict::Together>,
     /// The server's own updates.
     pub upkeep: Option<Arc<Upkeep>>,
+    /// Given when this server is told to stop: what works by itself ends at
+    /// once, while the last calls are still being answered.
+    pub leaving: Told,
     /// The memory this process keeps itself within.
     pub memory: memguard::Guard,
     /// What is counted.
@@ -166,8 +170,9 @@ impl workers::Around for Nearby {
         else {
             return;
         };
-        let (engine, ready) = (engine.clone(), Asked::live(engine.data(), m, kind));
+        let (engine, m) = (engine.clone(), m.clone());
         drop(kinetio::spawn(async move {
+            let ready = Asked::live(engine.data(), &m, kind).await;
             let until = Instant::now() + workers::WARM_LIMIT;
             if let Err(e) = engine.load(&ready, &Cancel::until(until)).await {
                 crate::log::warn(
@@ -236,6 +241,7 @@ impl Shared {
             histories: Arc::default(),
             together: Arc::default(),
             upkeep: None,
+            leaving: Told::new(),
             memory: memguard::Guard::off(),
             metrics: None,
             metrics_token: String::new(),
@@ -270,6 +276,7 @@ impl Shared {
                 .as_ref()
                 .map_or_else(String::new, |t| t.pin.clone()),
             tls: ready.tls.is_some(),
+            memory: ready.memory.clone(),
         };
         let (machines, engine) = machines(options, &teacher, |pool| Options {
             data: cfg.data.clone(),
@@ -306,6 +313,7 @@ impl Shared {
             histories: Arc::default(),
             together: Arc::new(predict::Together::new(&cfg.helper_models)),
             upkeep: None,
+            leaving: Told::new(),
             memory: ready.memory.clone(),
             metrics: Some(metrics),
             metrics_token: cfg.metrics_token.clone(),
@@ -474,7 +482,7 @@ impl Core {
 pub fn watched(c: &Core) -> Watched<Front<impl Service>> {
     let watching = match &c.shared.metrics {
         Some(metrics) => Watching::Everything(metrics.clone()),
-        None => Watching::Nothing,
+        None => Watching::Requests,
     };
     Watched::new(front(c), watching)
 }

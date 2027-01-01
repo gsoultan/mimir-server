@@ -11,9 +11,10 @@ use kinetio_http::Method;
 use serde_json::{json, Value};
 
 use super::config::Config;
-use super::machine::{machine_name, Env, Machine, CONTAINER_IMAGE};
+use super::machine::{names, Env, Machine, CONTAINER_IMAGE};
 use super::providers::gpu_name;
 use super::rest::{escape, gone_is_fine, text, Refused, Rest, Web};
+use super::Found;
 
 /// Stops the pod from inside, with the program every pod has for it and the
 /// key RunPod gave it, which is for this pod only. The console then sees
@@ -74,16 +75,21 @@ impl RunPod {
         gone_is_fine(self.0.call(Method::Delete, &path, token, None).await)
     }
 
-    pub async fn find(&self, config: &Config, worker_id: &str) -> Result<Option<String>, String> {
-        let name = machine_name(worker_id);
-        let path = format!("/pods?name={}", escape(&name));
-        let pods = self
-            .0
-            .call(Method::Get, &path, &config.token_secret, None)
-            .await?;
-        let ours = |p: &&Value| text(p, "name") == name && text(p, "desiredStatus") != "TERMINATED";
-        let pod = pods.as_array().and_then(|pods| pods.iter().find(ours));
-        Ok(pod.map(|p| text(p, "id").to_owned()))
+    pub async fn find(&self, config: &Config, worker_id: &str) -> Result<Vec<Found>, String> {
+        let mut found = Vec::new();
+        for (name, shared) in names(worker_id) {
+            let path = format!("/pods?name={}", escape(&name));
+            let token = &config.token_secret;
+            let pods = self.0.call(Method::Get, &path, token, None).await?;
+            let ours =
+                |p: &&Value| text(p, "name") == name && text(p, "desiredStatus") != "TERMINATED";
+            let ours = pods.as_array().into_iter().flatten().filter(ours);
+            found.extend(ours.map(|p| Found {
+                id: text(p, "id").to_owned(),
+                shared,
+            }));
+        }
+        Ok(found)
     }
 }
 

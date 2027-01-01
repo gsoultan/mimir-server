@@ -1,3 +1,4 @@
+import { Code, ConnectError } from "@connectrpc/connect";
 import { useMutation } from "@connectrpc/connect-query";
 import { Alert, Anchor, Card, Group, SegmentedControl, Select, Stack, Text } from "@mantine/core";
 import { IconDeviceLaptop, IconDownload, IconListCheck, IconRoute } from "@tabler/icons-react";
@@ -6,7 +7,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { ModelService, PredictService, type Architecture, type Model } from "../../api/gen/mimir/v1/model_pb";
-import { listArchitectures, listModels, listVisitForecasts, whoAmI } from "../../api/queries";
+import { getModel, listArchitectures, listModels, listVisitForecasts, whoAmI } from "../../api/queries";
 import { forecastModels } from "../../lib/forecasts";
 import { Ask, askIntro, type Answer, type Question } from "../../components/Ask";
 import { Chat } from "../../components/Chat";
@@ -23,25 +24,35 @@ import { t } from "../../i18n";
 
 export const Route = createFileRoute("/_app/try")({
   validateSearch: z.object({ model: z.string().optional(), mode: z.enum(["write"]).optional(), where: z.enum(["device"]).optional() }),
-  loader: ({ context }) => Promise.all([
-    context.queryClient.ensureQueryData(listModels),
-    context.queryClient.ensureQueryData(listArchitectures),
-  ]),
+  loaderDeps: ({ search }) => ({ model: search.model }),
+  loader: async ({ context: { queryClient }, deps }) => {
+    const open = async (models: Model[]) => {
+      const model = picked(models, deps.model);
+      if (model) await queryClient.ensureQueryData(getModel(model.id));
+    };
+    const [{ models }] = await Promise.all([
+      queryClient.ensureQueryData(listModels),
+      queryClient.ensureQueryData(listArchitectures),
+    ]);
+    try {
+      await open(models);
+    } catch (e) {
+      if (ConnectError.from(e).code !== Code.NotFound) throw e;
+      // Someone deleted it after the list was read.
+      const now = await queryClient.fetchQuery({ ...listModels, staleTime: 0 });
+      await open(now.models);
+    }
+  },
   component: Try,
 });
 
-function Try() {
-  const { model: selected, mode: writeMode, where } = Route.useSearch();
-  const mode = writeMode ?? "chat";
-  const { data: me } = useSuspenseQuery(whoAmI);
-  const navigate = Route.useNavigate();
-  const { data } = useSuspenseQuery(listModels);
-  const { data: archs } = useSuspenseQuery(listArchitectures);
-  const { data: forecasts } = useQuery(listVisitForecasts);
-  const predict = useMutation(PredictService.method.predict);
-  const getExample = useMutation(ModelService.method.getModelExample);
+// picked is the model the address names, or else the first of the list.
+const picked = (models: Model[], id?: string) => models.find((m) => m.id === id) ?? models[0];
 
-  const model = data.models.find((m) => m.id === selected) ?? data.models[0];
+function Try() {
+  const { model: selected } = Route.useSearch();
+  const { data } = useSuspenseQuery(listModels);
+  const model = picked(data.models, selected);
   if (!model) {
     return (
       <Page title={t("Try a model")} intro={t("Ask a model a question here and see its answer, before your apps rely on it.")}>
@@ -52,12 +63,29 @@ function Try() {
       </Page>
     );
   }
+  return <TryModel id={model.id} models={data.models} />;
+}
+
+// TryModel asks one model. The list doesn't say what a model reads, so the
+// model comes from its own query.
+function TryModel({ id, models }: { id: string; models: Model[] }) {
+  const { mode: writeMode, where } = Route.useSearch();
+  const mode = writeMode ?? "chat";
+  const { data: me } = useSuspenseQuery(whoAmI);
+  const navigate = Route.useNavigate();
+  const { data } = useSuspenseQuery(getModel(id));
+  const { data: archs } = useSuspenseQuery(listArchitectures);
+  const { data: forecasts } = useQuery(listVisitForecasts);
+  const predict = useMutation(PredictService.method.predict);
+  const getExample = useMutation(ModelService.method.getModelExample);
+
+  const model = data.model!;
   const arch = archs.architectures.find((a) => a.name === model.architecture);
   const pickModel = (
     <Select
       label={t("Model")}
       className="w-full max-w-sm"
-      data={data.models.map((m) => ({ value: m.id, label: m.name }))}
+      data={models.map((m) => ({ value: m.id, label: m.name }))}
       value={model.id}
       allowDeselect={false}
       onChange={(id) => void navigate({ search: { model: id ?? undefined, where } })}

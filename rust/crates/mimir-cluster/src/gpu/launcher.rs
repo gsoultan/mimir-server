@@ -19,10 +19,11 @@ use std::time::{Duration, SystemTime};
 use kinetio::future::select;
 use kinetio::time::timeout;
 
+use super::claims::{same_account, Claims, Taken};
 use super::config::Config;
 use super::machine::{machine_name, Machine};
 use super::providers::{provider, Provider};
-use super::{Console, Options, Rents};
+use super::{Console, Found, Options, Rents};
 use crate::event::{lock, Bell, Stop};
 
 /// How long a machine has to download the program and join; pulling the
@@ -139,7 +140,7 @@ impl Again {
 /// The machine that was started, or found, and works here.
 #[derive(Clone)]
 struct Rented {
-    id: String,
+    machine: Found,
     /// The config it was started with: what it was rented by must stop it.
     config: Config,
     /// When it was started, or found.
@@ -179,16 +180,7 @@ struct Place {
 
 /// Whether a machine started with one config is found with the other.
 fn same_place(a: &Config, b: &Config) -> bool {
-    fn place(c: &Config) -> [&str; 5] {
-        [
-            &c.provider,
-            &c.region,
-            &c.worker_id,
-            &c.token_id,
-            &c.token_secret,
-        ]
-    }
-    place(a) == place(b)
+    a.worker_id == b.worker_id && same_account(a, b)
 }
 
 /// What people call the provider of `config`.
@@ -220,6 +212,8 @@ pub(super) struct Launcher {
     now: Mutex<Now>,
     options: Arc<Options>,
     slot: usize,
+    /// Every machine in `now` is in here too, as this launcher's.
+    claims: Arc<Claims>,
     wake: Bell,
 }
 
@@ -269,7 +263,7 @@ impl Now {
         self.status.machine = self
             .rented
             .as_ref()
-            .map(|r| r.id.clone())
+            .map(|r| r.machine.id.clone())
             .unwrap_or_default();
     }
 
@@ -290,10 +284,10 @@ impl Now {
         self.set(State::Failed, error, at);
     }
 
-    /// Follows `id`, started with `config`, or `found` where that rents.
-    fn follow(&mut self, id: String, config: Config, found: bool, at: SystemTime) {
+    /// Follows a machine started with `config`, or `found` where that rents.
+    fn follow(&mut self, machine: Found, config: Config, found: bool, at: SystemTime) {
         self.rented = Some(Rented {
-            id,
+            machine,
             config,
             started: at,
             found,
@@ -311,12 +305,6 @@ impl Now {
             again: Again::default(),
             error: String::new(),
         });
-    }
-
-    /// Whether a machine found with `config` is one of those followed.
-    fn knows(&self, id: &str, config: &Config) -> bool {
-        let runs = |r: &Rented| r.id == id && r.config.provider == config.provider;
-        self.rented.as_ref().is_some_and(runs) || self.leaving.iter().any(|m| m.is(id, config))
     }
 
     /// Whether machines are started where `config` says.
@@ -382,11 +370,12 @@ impl Now {
 }
 
 impl Launcher {
-    pub fn new(options: Arc<Options>, slot: usize) -> Launcher {
+    pub fn new(options: Arc<Options>, slot: usize, claims: Arc<Claims>) -> Launcher {
         Launcher {
             now: Mutex::default(),
             options,
             slot,
+            claims,
             wake: Bell::default(),
         }
     }
@@ -454,7 +443,7 @@ impl Launcher {
             let mut now = lock(&self.now);
             now.halts = now.halts.wrapping_add(1);
             if let Some(rented) = now.rented.take() {
-                now.leave(rented.id, rented.config);
+                now.leave(rented.machine.id, rented.config);
                 now.rest(at);
                 // Don't start it again at once for the runs it leaves behind.
                 now.retry.soon(at);
@@ -564,31 +553,42 @@ impl Launcher {
         }
     }
 
-    /// Notes what a provider said when it was asked for a machine. It is
-    /// followed where machines are rented now, and removed elsewhere.
-    fn looked(&self, config: &Config, found: Option<String>) {
+    /// Notes what a provider said when it was asked for machines. The one
+    /// that is this launcher's is followed where machines are rented now, and
+    /// removed elsewhere.
+    fn looked(&self, config: &Config, found: Vec<Found>) {
         let at = self.time();
         let mut now = lock(&self.now);
         let here = now.rents_at(config) && now.rented.is_none();
+        let taken = self.claims.take(self.slot, config, found, here);
         let place = now.place(config).map(|i| now.places.remove(i));
+        let again = place.as_ref().map(|p| p.again).unwrap_or_default();
         if here && place.is_some_and(|p| !p.error.is_empty()) {
             now.rest(at); // it can be reached again
         }
-        let Some(id) = found.filter(|id| !now.knows(id, config)) else {
-            return;
+        let machine = match taken {
+            Taken::Ours(machine) => machine,
+            Taken::None => return,
+            Taken::Undecided => {
+                if let Some(place) = now.look_at(config) {
+                    place.again = again;
+                    place.again.later(at);
+                }
+                return;
+            }
         };
         log::info(
             "gpucloud: found a machine from before",
             &[
                 ("provider", (&config.provider).into()),
-                ("machine", (&id).into()),
+                ("machine", (&machine.id).into()),
             ],
         );
         if here {
             let config = now.config.clone();
-            now.follow(id, config, true, at);
+            now.follow(machine, config, true, at);
         } else {
-            now.leave(id, config.clone());
+            now.leave(machine.id, config.clone());
         }
     }
 
@@ -654,8 +654,9 @@ impl Launcher {
         match started {
             Ok(id) => {
                 log::info("gpucloud: started", &[("machine", (&id).into())]);
+                self.claims.started(self.slot, &config, &id);
                 if now.halts == halts {
-                    now.follow(id, config, false, at);
+                    now.follow(Found::sure(id), config, false, at);
                 } else {
                     // Someone stopped it while it was being started.
                     now.leave(id, config);
@@ -678,7 +679,7 @@ impl Launcher {
     /// when it stops or never joins, and lets it go once it is no longer
     /// wanted or its hours are up.
     async fn watch(&self, cloud: &impl Rents, console: &impl Console, rented: &Rented) {
-        let (config, id) = (&rented.config, rented.id.as_str());
+        let (config, id) = (&rented.config, rented.machine.id.as_str());
         let about = [
             ("provider", (&config.provider).into()),
             ("machine", id.into()),
@@ -694,7 +695,13 @@ impl Launcher {
                 None
             }
         };
-        let online = console.online(&config.worker_id);
+        let online = if rented.machine.shared {
+            // Another worker may be the one that learns on it.
+            let mut workers = self.claims.may_be_on(config).into_iter();
+            workers.any(|w| console.online(&w))
+        } else {
+            console.online(&config.worker_id)
+        };
         let logs = provider(&config.provider).map_or("", |p| p.logs);
         match self.judge(id, exited.is_some(), online) {
             Verdict::Keep => {}
@@ -736,7 +743,7 @@ impl Launcher {
         let at = self.time();
         let mut now = lock(&self.now);
         let now = &mut *now;
-        let Some(rented) = now.rented.as_mut().filter(|r| r.id == id) else {
+        let Some(rented) = now.rented.as_mut().filter(|r| r.machine.id == id) else {
             return Verdict::Keep; // someone stopped it meanwhile
         };
         let mut arrived = false;
@@ -782,16 +789,17 @@ impl Launcher {
     fn part(&self, id: &str, stopped: bool, wrong: Option<String>) {
         let at = self.time();
         let mut now = lock(&self.now);
-        let Some(rented) = now.rented.take_if(|r| r.id == id) else {
+        let Some(rented) = now.rented.take_if(|r| r.machine.id == id) else {
             return; // someone stopped it meanwhile
         };
         let own_timeout = provider(&rented.config.provider).is_some_and(|p| p.own_timeout);
         if stopped && own_timeout {
+            self.claims.gone(&rented.config, id);
             // There may be another, from a start that seemed to fail.
             now.look_at(&rented.config);
         } else {
             // Of one that stopped something may be left, such as its disk.
-            now.leave(rented.id, rented.config);
+            now.leave(rented.machine.id, rented.config);
         }
         match wrong {
             Some(error) => now.fail(error, at),
@@ -820,6 +828,7 @@ impl Launcher {
                 Ok(()) => {
                     log::info("gpucloud: removed the machine", &about);
                     now.leaving.retain(|m| !m.is(&id, &config));
+                    self.claims.gone(&config, &id);
                     // There may be another, from a start that seemed to fail.
                     now.look_at(&config);
                 }

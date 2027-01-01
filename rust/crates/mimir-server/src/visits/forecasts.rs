@@ -36,6 +36,7 @@ use crate::auth::{Principal, DATABASE_QUERY};
 use crate::datasets::tidy;
 use crate::files;
 use crate::models::event::{emit, model_event};
+use crate::models::keep;
 use crate::settings::daysoff::MAX_DAYS_OFF;
 use crate::text::go_quote;
 
@@ -564,7 +565,9 @@ impl Visits {
         if !models.is_empty() {
             self.partners()?;
         }
-        if !store::delete_forecast(&db, &self.data, &fc.id).await? {
+        let (of, data, gone) = (db.clone(), self.data.clone(), fc.id.clone());
+        let delete = async move { store::delete_forecast(&of, &data, &gone).await };
+        if !files::to_its_end(0, delete).await? {
             return Err(no_forecast());
         }
         self.record
@@ -593,7 +596,7 @@ impl Visits {
         if let Some(partners) = &self.partners {
             partners.forget(id);
         }
-        if !forecast_store::delete_model(db, &self.data, id).await? {
+        if !keep::delete(db, &self.data, id).await? {
             return Ok(());
         }
         self.record.audit(p, "model.delete", &m.name, "").await;

@@ -28,6 +28,9 @@ pub enum Error {
     LowMemory(String),
     /// The run could only be taught here, where memory is short now.
     HeldBack,
+    /// There is no memory now to send the run to a worker, which takes this
+    /// much.
+    NoRoom(String),
     /// Nobody can run the job now.
     NoWorker,
     /// The worker teaching a run went away.
@@ -90,6 +93,10 @@ impl fmt::Display for Error {
             Error::Cancelled => f.write_str("training: cancelled"),
             Error::LowMemory(m) => with(f, "memory is running low", m),
             Error::HeldBack => f.write_str("training: memory is short; waiting to train here"),
+            Error::NoRoom(need) => write!(
+                f,
+                "sending it to a worker takes about {need} of the server's memory, which isn't free now"
+            ),
             Error::NoWorker => {
                 f.write_str("no worker is connected that can train this kind of model")
             }

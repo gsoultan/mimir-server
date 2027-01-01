@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Models made from files, replaced and deleted, and the model types
-//! people describe. Needs
+//! Models made from files, replaced and deleted, also when whoever asked
+//! leaves part way, and the model types people describe. Needs
 //! MIMIR_TEST_DATABASE_URL (a database `mimir-server migrate` made);
 //! without it the tests say so and pass.
 
@@ -13,10 +13,13 @@
 
 mod common;
 
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::io::Read;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use common::leaving::{answered, leave_everywhere, shortly, soon};
 use common::*;
 use ferrostat::random::Rng;
 use ferrostat::tensor::Tape;
@@ -24,8 +27,10 @@ use kinetio_http::Method;
 use mimir_arch::kinds::network::Net;
 use mimir_arch::Spec;
 use mimir_server::models::create::Intake;
+use mimir_server::models::keep;
 use mimir_server::models::signature::Rules;
 use serde_json::{json, Value};
+use stormbreaker::driver::postgres::AsyncPgDb;
 
 /// A team of the test's own, and an admin of it.
 struct Team {
@@ -378,6 +383,21 @@ fn a_version_is_put_live_and_a_model_deleted() {
     t.ok(a, using, &to(&m.version_id));
     assert_eq!(std::fs::read(live(&m.id)).unwrap(), digits());
 
+    // One that was deleted since it was looked up isn't put live.
+    let deleted = tables::ModelVersion {
+        id: id(),
+        ..second.clone()
+    };
+    let why = kinetio::Runtime::new().unwrap().block_on(async {
+        let db = AsyncPgDb::connect(&url_of_test()).await.unwrap();
+        let data = test_data().display().to_string();
+        keep::use_version(&db, &data, &deleted).await.unwrap_err()
+    });
+    let gone = format!(r#"No version with id "{}"."#, deleted.id);
+    assert_eq!(why.message, gone);
+    assert_eq!(t.model(&m.id).unwrap().version_id, m.version_id);
+    assert_eq!(std::fs::read(live(&m.id)).unwrap(), digits());
+
     // A model others run on stays.
     let mut tune = tables::MlModel {
         id: id(),
@@ -559,6 +579,9 @@ fn a_model_is_packed_to_run_on_its_own() {
         &json!({"name": "My Digits", "description": "reads", "architecture": "mnist-mlp", "weights": STANDARD.encode(&weights)}),
     );
     let id = v["model"]["id"].as_str().unwrap();
+    // What it answers with is packed, whatever is under its own name.
+    std::fs::remove_file(live(id)).unwrap();
+    std::fs::write(live(id), b"another version's").unwrap();
     let get = |id: &str, query: &str, cookie: &str| {
         let headers = [("cookie", cookie), ("user-agent", CHROME)];
         let path = format!("/api/models/{id}/standalone{query}");
@@ -620,4 +643,138 @@ fn a_model_is_packed_to_run_on_its_own() {
         ..Default::default()
     };
     assert!(!model.ask(&question).unwrap().guesses.is_empty());
+}
+
+/// The row says which weights a model answers with. The file under the model's
+/// own name is for one from before versions had files, or whose folder was put
+/// back by hand.
+#[test]
+fn a_model_answers_with_the_version_its_row_names() {
+    let data = std::env::temp_dir().join(format!("mimir-names-{}", id()));
+    let versions = data.join("models").join("versions");
+    std::fs::create_dir_all(&versions).unwrap();
+    let folder = data.display().to_string();
+    let file = |m: &tables::MlModel| {
+        let runtime = kinetio::Runtime::new().unwrap();
+        runtime.block_on(keep::live_weights(&folder, m))
+    };
+    let mut m = model("", "Names", "", "second");
+    let own = data.join("models").join(format!("{}.mim", m.id));
+    std::fs::write(&own, b"weights").unwrap();
+    assert_eq!(file(&m), own);
+    let second = versions.join("second.mim");
+    std::fs::write(&second, b"weights").unwrap();
+    assert_eq!(file(&m), second);
+    m.version_id.clear();
+    assert_eq!(file(&m), own);
+    std::fs::remove_dir_all(&data).unwrap();
+}
+
+/// A model has its files and its rows, or none of them, and the file under its
+/// name is of the version that is live, wherever whoever made it or changed it
+/// leaves.
+#[test]
+fn a_model_is_whole_though_whoever_changes_it_leaves() {
+    let Some(url) = database() else { return };
+    let _one_at_a_time = serial();
+    let t = Team::new(&url);
+    let data = std::env::temp_dir().join(format!("mimir-whole-{}", id()));
+    let versions = data.join("models").join("versions");
+    std::fs::create_dir_all(&versions).unwrap();
+    let front = app::front(&Core::serving(&alone(url, &data)));
+    let rows = || {
+        let theirs = tables::MlModel::TEAM_ID.eq(Some(t.team.clone()));
+        let models = tables::MlModel::query().filter(theirs);
+        let models = models.pluck(&t.db, tables::MlModel::ID).unwrap();
+        let theirs = tables::ModelVersion::MODEL_ID.is_in(models.clone());
+        let versions = tables::ModelVersion::query().filter(theirs);
+        let versions = versions.pluck(&t.db, tables::ModelVersion::ID).unwrap();
+        [models, versions].map(BTreeSet::from_iter)
+    };
+    let files = || {
+        ["models", "models/versions"].map(|folder| {
+            let all = std::fs::read_dir(data.join(folder)).unwrap();
+            let names = all.map(|f| f.unwrap().file_name().into_string().unwrap());
+            let id = |name: String| name.strip_suffix(".mim").map(str::to_owned);
+            names.filter_map(id).collect::<BTreeSet<_>>()
+        })
+    };
+    // Once the changes whose callers left are done.
+    let whole = async || {
+        let whole = soon(|| rows() == files()).await;
+        assert!(whole, "{:?} for {:?}", files(), rows());
+    };
+    let read = |file: String| std::fs::read(data.join(file)).unwrap();
+    kinetio::Runtime::new().unwrap().block_on(async {
+        let ranker = STANDARD.encode(test_file("tiny-rerank.mim"));
+        let new = json!({"name": "ranker", "architecture": "mim", "weights": ranker});
+        let stayed = Cell::new(0);
+        let make = async || {
+            let make = "ModelService/CreateModel";
+            let made = answered(&front, &t.cookie, make, &new).await;
+            stayed.set(stayed.get() + 1);
+            made["model"]["id"].as_str().unwrap().to_owned()
+        };
+        let made = leave_everywhere(&make, async || {
+            let list = "ModelService/ListModels";
+            answered(&front, &t.cookie, list, &json!({})).await;
+            shortly(|| rows()[0].len() > stayed.get()).await
+        })
+        .await;
+        whole().await;
+
+        let m = t.model(&made).unwrap();
+        let mut second = tables::ModelVersion {
+            id: id(),
+            create_time: Utc::now(),
+            model_id: m.id.clone(),
+            number: 2,
+            source: 2,
+            size_bytes: 7,
+            sha256: "cd".repeat(32),
+            input_shape: vec![],
+            labels: vec![],
+            features: vec![],
+            columns: json!([]),
+            job_id: String::new(),
+            accuracy: 0.0,
+            note: String::new(),
+        };
+        second.insert(&t.db).unwrap();
+        std::fs::write(versions.join(format!("{}.mim", second.id)), b"seconds").unwrap();
+        let live = || t.model(&m.id).unwrap().version_id;
+        let agree = || {
+            let version = format!("models/versions/{}.mim", live());
+            read(format!("models/{}.mim", m.id)) == read(version)
+        };
+        let using = async |version: &str| {
+            let ask = json!({"modelId": m.id, "versionId": version});
+            answered(&front, &t.cookie, "ModelService/UseModelVersion", &ask).await;
+        };
+        leave_everywhere(
+            async || using(&second.id).await,
+            async || {
+                assert!(soon(agree).await, "answers with {}", live());
+                let switched = live() == second.id;
+                using(&m.version_id).await;
+                switched
+            },
+        )
+        .await;
+        assert_eq!(live(), second.id);
+        assert!(agree());
+
+        let one = RefCell::new(made);
+        let delete = async || {
+            let one = json!({"id": *one.borrow()});
+            answered(&front, &t.cookie, "ModelService/DeleteModel", &one).await;
+        };
+        leave_everywhere(delete, async || {
+            let left = one.replace(make().await);
+            shortly(|| t.model(&left).is_none()).await
+        })
+        .await;
+        whole().await;
+    });
+    std::fs::remove_dir_all(&data).unwrap();
 }

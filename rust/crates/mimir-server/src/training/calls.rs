@@ -33,12 +33,16 @@ use crate::files;
 use crate::log;
 use crate::models::archs::{Registry, WRITTEN};
 use crate::models::event::emit;
-use crate::models::jobs::{check_repeat, upload_schedule, TrainingService};
+use crate::models::jobs::{check_repeat, no_run, upload_schedule, TrainingService};
 use crate::models::proto::{is_language, job_proto};
 use crate::models::service::{caller, clean_description, invalid, precondition};
 use crate::models::{store, Models};
 use crate::scorings::models::endpoint;
 use crate::workers::Workers;
+
+/// How often a run is looked at to stop it. Once will do, unless the queue
+/// begins it or ends it just then.
+const LOOKS: usize = 5;
 
 /// The calls beside the queue of runs.
 #[derive(Clone)]
@@ -296,7 +300,36 @@ impl Training {
         })
     }
 
-    /// A run that waits is over at once, one that runs stops at its next step.
+    /// Stops a run for a person: one that waits is over at once, one that runs
+    /// stops at its next step. `j` is what its row said. The queue may have
+    /// begun or ended it since, so the row is only written while it still says
+    /// so, and else read again.
+    pub async fn stop(&self, db: &AsyncPgDb, j: &tables::TrainingJob) -> Result<()> {
+        let teacher = &self.shared.teacher;
+        let mut status = rows::status_of(j.status);
+        for _ in 0..LOOKS {
+            if rows::is_over(status) {
+                return Err(precondition("This run is already over."));
+            }
+            if status == JobStatus::Running && teacher.cancel(&j.id) {
+                return Ok(());
+            }
+            // It waits, or was interrupted: it is marked running and isn't.
+            let read = [status];
+            let stopped = rows::move_on(db, &j.id, &read, JobStatus::Cancelled);
+            if stopped.await.map_err(broke("cancel a run"))? {
+                // Or it has begun just now, before it could see that.
+                teacher.cancel(&j.id);
+                return Ok(());
+            }
+            let now = store::job(db, &j.id).await?.ok_or_else(no_run)?;
+            status = rows::status_of(now.status);
+        }
+        Err(precondition(
+            "This run is just starting or ending. Try again in a moment.",
+        ))
+    }
+
     async fn cancel_job(
         &self,
         ctx: Ctx,
@@ -305,18 +338,7 @@ impl Training {
         let p = caller(&ctx)?;
         let db = self.models.db().await?;
         let j = self.models.job(&db, p, &req.id).await?;
-        let stopping = match rows::status_of(j.status) {
-            JobStatus::Queued => false,
-            // One that isn't running in this process was interrupted.
-            JobStatus::Running => self.shared.teacher.cancel(&j.id),
-            _ => return Err(precondition("This run is already over.")),
-        };
-        if !stopping {
-            let (cancelled, none) = (JobStatus::Cancelled, String::new);
-            rows::set_status(&db, &j.id, cancelled, none(), none())
-                .await
-                .map_err(broke("cancel a run"))?;
-        }
+        self.stop(&db, &j).await?;
         self.audit(p, "training.cancel", &j.name, "").await;
         Ok(pb::CancelJobResponse {
             job: Some(self.now(&db, &j.id).await?),

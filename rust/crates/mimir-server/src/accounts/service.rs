@@ -1524,11 +1524,11 @@ pub fn valid_id(id: &str) -> bool {
         s.bytes().all(|b| b.is_ascii_hexdigit())
     }
     fn dashed(s: &str) -> bool {
-        let b = s.as_bytes();
-        s.len() == 36
-            && [8, 13, 18, 23].iter().all(|&i| b.get(i) == Some(&b'-'))
-            && s.split('-').map(str::len).eq([8, 4, 4, 4, 12])
-            && hex(&s.replace('-', ""))
+        let fits = |(i, b): (usize, u8)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        };
+        s.len() == 36 && s.bytes().enumerate().all(fits)
     }
     match id.len() {
         32 => hex(id),

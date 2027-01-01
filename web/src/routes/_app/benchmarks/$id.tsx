@@ -14,7 +14,7 @@ import { AnchorLink, ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { StatTile } from "../../../components/ui";
 import { RunReport } from "../../../components/RunReport";
-import { behind, headlineText, medal, metricHint, metricTitle } from "../../../lib/benchmark";
+import { behind, headlineText, howItDid, medal, metricHint, metricTitle, sameRows } from "../../../lib/benchmark";
 import { ago } from "../../../lib/format";
 import { t } from "../../../i18n";
 
@@ -29,6 +29,8 @@ export const Route = createFileRoute("/_app/benchmarks/$id")({
 });
 
 const waiting = (s: BenchmarkScore) => s.status === JobStatus.QUEUED || s.status === JobStatus.RUNNING;
+
+const sawRows = t("It saw some of these rows while learning, so it likely does worse on new ones. Teach it again for a fair score.");
 
 function Leaderboard() {
   const { id } = Route.useParams();
@@ -49,6 +51,7 @@ function Leaderboard() {
     onSuccess: async () => { await navigate({ to: "/benchmarks" }); await refresh(); notifications.show({ message: t("Benchmark deleted.") }); },
   });
   const shown = data.scores.find((s) => s.modelId === open);
+  const report = shown && howItDid(shown);
 
   return (
     <Page
@@ -68,12 +71,12 @@ function Leaderboard() {
         <SimpleGrid cols={{ base: 1, sm: 3 }}>
           <StatTile value={headlineText(b, data.scores.find((s) => s.rank === 1)!.headline)} label={t("{modelName}, the best so far", { modelName: data.scores.find((s) => s.rank === 1)!.modelName })} />
           <StatTile value={String(data.scores.length)} label={data.scores.length === 1 ? t("model scored") : t("models scored")} />
-          <StatTile value={b.rows.toLocaleString()} label={t("rows in the test")} hint={t("Kept out of training")} />
+          <StatTile value={b.rows.toLocaleString()} label={t("rows in the test")} hint={t("Training leaves them out")} />
         </SimpleGrid>
       )}
       <section>
         <Title order={2}>{t("Leaderboard")}</Title>
-        <Text size="sm" c="dimmed" mb="sm">{metricHint(b)}{" "}{t("Every model answers the same rows, none of which it learned from.")}</Text>
+        <Text size="sm" c="dimmed" mb="sm">{metricHint(b)}{" "}{sameRows(data.scores)}</Text>
         <Card withBorder padding={data.scores.length === 0 ? "lg" : 0}>
         {data.scores.length === 0 ? (
           <Text size="sm">{t("No model has taken this test yet. Score one, or teach a new model from")}{" "}{b.datasetName || t("these examples")}{" "}{t("and it is scored on its own.")}</Text>
@@ -94,9 +97,10 @@ function Leaderboard() {
                   <Table.Tr key={s.modelId}>
                     <Table.Td>{s.rank > 0 ? <>{medal(s.rank)} {s.rank}</> : "—"}</Table.Td>
                     <Table.Td>
-                      <Group gap="xs" wrap="nowrap">
+                      <Group gap="xs">
                         <AnchorLink truncate fw={600} to="/models/$id" params={{ id: s.modelId }} c="inherit">{s.modelName}</AnchorLink>
                         {s.stale && <Badge color="yellow" variant="light" title={t("It has learned more since this score")}>{t("Learned since")}</Badge>}
+                        {s.learned && <Badge color="yellow" variant="light" title={sawRows}>{t("Saw some of these rows")}</Badge>}
                       </Group>
                       <Text size="xs" c="dimmed">{s.architecture}</Text>
                     </Table.Td>
@@ -124,14 +128,16 @@ function Leaderboard() {
               <div className="min-w-0">
                 <Text fw={600} truncate>{c.modelName}</Text>
                 <Text size="xs" c="dimmed">{c.architecture}</Text>
+                {c.learned && <Text size="xs" c="dimmed">{t("It saw some of these rows while learning, so it won't get a place. Teach it again first for a fair score.")}</Text>}
               </div>
-              <Button size="compact-sm" loading={score.isPending} onClick={() => score.mutate({ benchmarkId: id, modelIds: [c.modelId] })}>{t("Score it")}</Button>
+              <Button size="compact-sm" className="shrink-0" loading={score.isPending} onClick={() => score.mutate({ benchmarkId: id, modelIds: [c.modelId] })}>{t("Score it")}</Button>
             </Group>
           ))}
         </Stack>
       </Modal>
       <Modal opened={shown !== undefined} onClose={() => setOpen(undefined)} title={shown ? t("How {modelName} did", { modelName: shown.modelName }) : ""} radius="lg" size="lg" centered>
-        {shown?.report && <RunReport report={shown.report} />}
+        {shown?.learned && <Alert color="yellow" icon={<IconAlertCircle />} mb="md">{sawRows}</Alert>}
+        {report && <RunReport report={report} />}
       </Modal>
       <Text size="sm" c="dimmed">{t("Teaching a new model from")}{" "}{b.datasetName || t("these examples")}{" "}{t("scores it here on its own.")}{" "}<ButtonLink variant="subtle" size="compact-sm" to="/training">{t("Go to training")}</ButtonLink>
       </Text>

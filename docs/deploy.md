@@ -90,7 +90,7 @@ anyone who can reach the port unless `MIMIR_METRICS_TOKEN` is set. For a
 quick look from your own computer without opening the port, tunnel it:
 `ssh -L 8080:127.0.0.1:8080 you@server`, then open `http://localhost:8080`.
 
-A Cloudflare tunnel needs none of this: `cloudflared` on the same machine
+For the web app, a Cloudflare tunnel needs none of this: `cloudflared` on the same machine
 connects to `http://localhost:8080`, so keep the default and keep the port
 closed. `MIMIR_TRUSTED_PROXIES=127.0.0.1,::1` already makes the console
 believe the address and https it forwards. First-run setup is then public
@@ -104,6 +104,31 @@ First-run setup's Server step sets both of these in the browser, saved in
 address, point the tunnel at this machine's LAN address, and let only the
 proxy reach the port, for example
 `ufw allow from <proxy-ip> to any port 8080 proto tcp` then `ufw deny 8080`.
+
+Workers link through the tunnel too. Cloudflare passes requests on to
+the console over HTTP/1.1, and the worker's usual link needs HTTP/2, so
+the console turns it down (`HTTP status 505 HTTP Version Not Supported`)
+and the worker links with a WebSocket instead, which Cloudflare passes.
+The worker's log says so once: `linking with a WebSocket`. Nothing needs
+setting, but the console and the worker both have to be of this version
+or later.
+
+A worker or console of an older version keeps reconnecting with that 505.
+Update both, or have the worker reach the console without going through
+Cloudflare:
+
+- **On the same private network:** start the console with
+  `MIMIR_ADDR=0.0.0.0:8080` and `-allow-plain-workers` (add it to the
+  service's `ExecStart` line), and the worker with
+  `-server http://<console's address>:8080 -insecure`. Let only your own
+  machines reach the port.
+- **Anywhere else:** start the console with `MIMIR_ADDR=0.0.0.0:8080`
+  and `-tls-auto` (or your own `-tls-cert` and `-tls-key`), make a new
+  token under **Settings → Workers** (it now carries the console's
+  fingerprint), and start the worker with
+  `-server https://<console's address>:8080`. Point the tunnel at
+  `https://localhost:8080` with **No TLS Verify** on, since the console's
+  own certificate isn't one Cloudflare knows.
 
 ## 2. Make the database
 
@@ -275,12 +300,14 @@ and starts when one connects, and a worker that stops hands its runs
 back to the queue. A network or a fine-tune goes on from its last
 checkpoint when the same worker takes it again. Checkpoints stay on the
 disk of the machine that wrote them, so on another one the run starts
-from the beginning, as do the types that keep none, such as trees. A run
-that loses its worker three times fails and says so, rather than starting
-over for ever. Each worker's page under **Settings → Workers** says what
-it takes (*Teaches only*, *Answers only*, or *Teaches and answers*); the
-teach wizard only offers workers that train, and a model's **Runs on**
-choice only offers workers that answer.
+from the beginning, as do the types that keep none, such as trees. A
+worker lets go of them once the console has stored the model, and of
+those of a run that didn't come back for 30 days. A run that loses its
+worker three times fails and says so, rather than starting over for
+ever. Each worker's page under **Settings → Workers** says what it takes
+(*Teaches only*, *Answers only*, or *Teaches and answers*); the teach
+wizard only offers workers that train, and a model's **Runs on** choice
+only offers workers that answer.
 
 Language models (chat) are the exception: they run on the console
 itself, not on workers, so a console that serves them needs memory for
@@ -486,9 +513,9 @@ hours, pick a faster GPU, or learn from fewer rows or in fewer passes.
 Whatever the reason, a run that loses its worker three times fails rather
 than going round for ever.
 
-Each machine is named `mimir-worker-` and the start of the worker's id at
-the provider (on Modal, it runs under the app `mimir-worker`), where its
-logs and spending are.
+Each machine is named `mimir-worker-` and the worker's id at the provider
+(on Modal, it runs under the app `mimir-worker`), where its logs and
+spending are.
 
 ## 7. Backups
 

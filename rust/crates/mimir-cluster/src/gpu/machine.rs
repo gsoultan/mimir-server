@@ -281,10 +281,28 @@ fn count(config: &Config) -> u32 {
 }
 
 /// What the provider shows for a worker's machine; the providers without
-/// tags find it by this name.
+/// tags find it by this name. It has the whole id, as that of workers made
+/// at the same time starts alike. A UUID gives 49 lower-case letters, digits
+/// and dashes, of which Google Cloud takes 63.
 pub(super) fn machine_name(worker_id: &str) -> String {
+    format!("mimir-worker-{}", worker_id.to_lowercase())
+}
+
+/// What it was before, with only the start of the id. Machines that an
+/// earlier version rented still have it, and those of several workers may
+/// have the same.
+pub(super) fn old_name(worker_id: &str) -> String {
     let start: String = worker_id.chars().take(8).collect();
-    format!("mimir-worker-{}", start.to_lowercase())
+    machine_name(&start)
+}
+
+/// The names a worker's machine may have, and whether another worker's may
+/// have it too: its own first.
+pub(super) fn names(worker_id: &str) -> [(String, bool); 2] {
+    [
+        (machine_name(worker_id), false),
+        (old_name(worker_id), true),
+    ]
 }
 
 /// The name the machine's worker gives itself, such as modal-l4 or

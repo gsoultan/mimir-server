@@ -221,7 +221,8 @@ pub fn fit(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
         (teach(t, &l, follow, None)?, learner.is_none())
     };
     if let Some(r) = &mut out.report {
-        r.left = l.left;
+        (r.left, r.last_ticket) = (l.left, l.last_ticket());
+        r.kept_by.clone_from(&l.held_out_by);
     }
     if learns_all(t, &l) {
         out = learn_all(t, network, out, follow)?;

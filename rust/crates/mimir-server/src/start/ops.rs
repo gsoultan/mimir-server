@@ -222,7 +222,8 @@ fn run_backup(args: &[String]) -> Result<()> {
 /// Writes a backup into its new folder, the manifest last.
 fn fill(dir: &str, manifest: &Manifest, target: &Target, out: &str) -> Result<()> {
     // The databases first, then the files: a model file written after the
-    // dump is harmless, one missing from the archive is not.
+    // dump is harmless, as each version has one of its own and the row says
+    // which answers. One missing from the archive is not.
     let url = &target.file.database_url;
     pgtools::dump(url, &join(dir, backup::MAIN_DUMP), stop::interrupted)
         .map_err(|e| e.to_string())?;

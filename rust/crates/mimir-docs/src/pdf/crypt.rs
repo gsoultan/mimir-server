@@ -7,8 +7,6 @@
 //! PDFs that open without a password but are encrypted all the same, as
 //! those that forbid printing are. A PDF that needs one stays closed.
 
-use std::collections::HashMap;
-
 use aes::cipher::generic_array::GenericArray;
 use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit};
 use aes::{Aes128, Aes256};
@@ -134,16 +132,36 @@ fn hash6(salt: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+/// What a file of version 4 or 5 encrypts its streams with, by what `get`
+/// gives of its Encrypt dictionary. Of each value only what is needed is
+/// there while the next is followed.
+fn cipher_of(get: impl Fn(&str) -> Obj, follow: impl Fn(&Obj) -> Obj) -> Option<Cipher> {
+    let how = get("StmF");
+    let filter = get("CF").dict()?.named(how.name()).cloned();
+    let method = filter.and_then(|v| Some(follow(&v).dict()?.get("CFM").clone()));
+    let method = method.map(|v| follow(&v));
+    match method.as_ref().map_or(&b"Identity"[..], Obj::name) {
+        b"V2" => Some(Cipher::Rc4),
+        b"AESV2" => Some(Cipher::Aes128),
+        b"AESV3" => Some(Cipher::Aes256),
+        b"None" | b"Identity" => Some(Cipher::None),
+        _ => None,
+    }
+}
+
 impl Key {
-    /// The key of a file that opens without a password, from its Encrypt
-    /// dictionary and its id. None when it needs one, or is encrypted in a
-    /// way that isn't known.
+    /// The key of a file that opens without a password, from its id and what
+    /// `get` gives of its Encrypt dictionary. None when it needs one, or is
+    /// encrypted in a way that isn't known.
+    ///
+    /// Only what the key is made of is asked for, and only when it is needed:
+    /// the dictionary may have thousands of other values, and each of them
+    /// may be as large as a file can make one.
     pub fn without_password(
-        e: &HashMap<Vec<u8>, Obj>,
+        get: impl Fn(&str) -> Obj,
         id: &[u8],
         follow: impl Fn(&Obj) -> Obj,
     ) -> Option<Key> {
-        let get = |k: &str| e.get(k.as_bytes()).unwrap_or(&Obj::Null);
         if get("Filter").name() != b"Standard" {
             return None;
         }
@@ -151,26 +169,11 @@ impl Key {
         let revision = get("R").size()?;
         let cipher = match version {
             1 | 2 => Cipher::Rc4,
-            4 | 5 => {
-                let filters = get("CF").dict()?;
-                let how = get("StmF").name();
-                let named = filters.iter().find(|(n, _)| *n == how);
-                let cf = named.map(|(_, v)| follow(v));
-                let method = cf
-                    .as_ref()
-                    .and_then(Obj::dict)
-                    .map(|d| follow(d.get("CFM")));
-                match method.as_ref().map_or(&b"Identity"[..], Obj::name) {
-                    b"V2" => Cipher::Rc4,
-                    b"AESV2" => Cipher::Aes128,
-                    b"AESV3" => Cipher::Aes256,
-                    b"None" | b"Identity" => Cipher::None,
-                    _ => return None,
-                }
-            }
+            4 | 5 => cipher_of(&get, follow)?,
             _ => return None,
         };
-        let (o, u) = (get("O").bytes(), get("U").bytes());
+        let (o, u) = (get("O"), get("U"));
+        let (o, u) = (o.bytes(), u.bytes());
         if revision >= 5 {
             let hash = |salt: &[u8]| match revision {
                 5 => Some(Sha256::digest(salt).to_vec()),
@@ -179,7 +182,8 @@ impl Key {
             if hash(u.get(32..40)?)? != u.get(..32)? {
                 return None;
             }
-            let sealed = get("UE").bytes().get(..32)?;
+            let sealed = get("UE");
+            let sealed = sealed.bytes().get(..32)?;
             let key = cbc_open::<Aes256>(&hash(u.get(40..48)?)?, [0; 16], sealed)?;
             return Some(Key { key, cipher });
         }
@@ -193,7 +197,7 @@ impl Key {
         // unsigned.
         let p = get("P").num()?;
         let p = (p as i64 as u32).to_le_bytes();
-        let open = revision >= 4 && *get("EncryptMetadata") == Obj::Bool(false);
+        let open = revision >= 4 && get("EncryptMetadata") == Obj::Bool(false);
         let more: &[u8] = if open { &[0xff; 4] } else { &[] };
         let mut key = md5(&[&PAD, o.get(..32)?, &p, id, more]);
         if revision >= 3 {
@@ -231,5 +235,40 @@ impl Key {
             Cipher::Aes128 => unpadded::<Aes128>(&own(b"sAlT")?, b),
             Cipher::Aes256 => unpadded::<Aes256>(&self.key, b),
         }
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    /// The Encrypt dictionary of a file with this id that opens without a
+    /// password, and its key: RC4 with 128 bits.
+    pub fn sealed(id: &[u8]) -> (String, Key) {
+        let owner = [7; 32];
+        let mut key = md5(&[&PAD, &owner, &(-4i32).to_le_bytes(), id]);
+        for _ in 0..50 {
+            key = md5(&[&key]);
+        }
+        let mut user = rc4(&key, &md5(&[&PAD, id]));
+        for i in 1..20u8 {
+            let k: Vec<u8> = key.iter().map(|c| c ^ i).collect();
+            user = rc4(&k, &user);
+        }
+        user.resize(32, 0);
+        let hex = |b: &[u8]| b.iter().map(|c| format!("{c:02x}")).collect::<String>();
+        let how = format!(
+            "<</Filter/Standard/V 2/R 3/Length 128/P -4/O<{}>/U<{}>>>",
+            hex(&owner),
+            hex(&user)
+        );
+        let key = key.to_vec();
+        (
+            how,
+            Key {
+                key,
+                cipher: Cipher::Rc4,
+            },
+        )
     }
 }

@@ -16,19 +16,20 @@ use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
-use stormbreaker::prelude::*;
 
 use super::archs;
 use super::cleanup::{self, Fix, Match, Picker};
 use super::gotime;
-use super::keep;
+use super::keep::{self, Rows};
 use super::schema::Column;
 use super::service::{caller, page, Datasets, MOST_CELLS};
 use super::store;
 use super::table::{self, Described};
+use crate::again::Turn;
 use crate::auth::{failed_precondition, internal};
 use crate::csv;
 use crate::files;
+use crate::models::weights::Spare;
 
 /// How many fixes one dataset keeps.
 const MAX_FIXES: usize = 50;
@@ -104,6 +105,12 @@ const TEMP_PREFIX: &str = ".upload-";
 /// B written to a new file beside path, synced, then put in its place, so a
 /// reader sees all of it or the old file.
 pub fn write_file_atomic(path: &Path, b: &[u8]) -> std::io::Result<()> {
+    let new = write_beside(path, b)?;
+    std::fs::rename(new.path(), path)
+}
+
+/// B written to a new file beside path and synced, to be put in its place.
+pub fn write_beside(path: &Path, b: &[u8]) -> std::io::Result<Spare> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let mut tries = 0;
@@ -121,24 +128,16 @@ pub fn write_file_atomic(path: &Path, b: &[u8]) -> std::io::Result<()> {
             Err(e) => return Err(e),
         }
     };
-    let done = f.write_all(b).and_then(|()| f.sync_all()).and_then(|()| {
-        drop(f);
-        std::fs::rename(&tmp, path)
-    });
-    if done.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    done
+    // Removed again unless it is moved.
+    let new = Spare::at(tmp);
+    f.write_all(b)?;
+    f.sync_all()?;
+    Ok(new)
 }
 
 impl Datasets {
     pub(super) fn dataset_dir(&self) -> PathBuf {
         PathBuf::from(&self.data).join("datasets")
-    }
-
-    /// A table's rows as they came, before its fixes.
-    fn raw_path(&self, id: &str) -> PathBuf {
-        self.dataset_dir().join(format!("{id}.before-fixes.csv"))
     }
 
     /// Its CSV.
@@ -151,66 +150,57 @@ impl Datasets {
         keep::file_path(&self.data, d)
     }
 
-    /// A table's rows before its fixes, when it has fixes and they are kept,
-    /// else its file.
+    /// A table's rows as they came, before any fixes. Whether there is a file
+    /// of them decides, not what the row says: where a change was broken off
+    /// the dataset's own file may have fixes that its row knows nothing of.
     pub(crate) async fn read_raw(&self, d: &tables::Dataset) -> std::io::Result<Vec<u8>> {
-        if !cleanup::fixes_of(&d.fixes).is_empty() {
-            match files::read(self.raw_path(&d.id)).await {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                other => return other,
+        match files::read(keep::raw_path(&self.data, &d.id)).await {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                files::read(self.file_path(d)).await
             }
+            read => read,
         }
-        files::read(self.file_path(d)).await
     }
 
-    /// Raw kept as the rows before d's fixes, or let go when d has none.
-    pub async fn keep_raw(&self, id: &str, fixes: &[Fix], raw: Vec<u8>) -> std::io::Result<()> {
-        let (dir, path, none) = (self.dataset_dir(), self.raw_path(id), fixes.is_empty());
+    /// Keeps `raw` as the rows a dataset had before `fixes`, just before those
+    /// it has with them are kept ([`keep::refresh`]). Without fixes they are
+    /// the same.
+    pub async fn keep_raw(&self, id: &str, fixes: &[Fix], raw: Vec<u8>) -> Result<()> {
+        if fixes.is_empty() {
+            return Ok(());
+        }
+        let turn = keep::turn(id).await?;
+        let path = keep::raw_path(&self.data, id);
         files::aside(move || {
-            if none {
-                return match std::fs::remove_file(path) {
-                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                    _ => Ok(()),
-                };
-            }
-            mimir_os::files::group_folder(&dir)?;
+            let _turn = turn;
             write_file_atomic(&path, &raw)
         })
         .await
+        .map_err(|e| internal("keep rows before fixes", e))
     }
 
-    /// File stored as `d`'s examples, and `d`'s description, fixes and size
-    /// kept with it.
+    /// `rows` stored as `d`'s examples, and `d`'s description, fixes and size
+    /// kept with them. `turn` is this dataset's ([`keep::turn`]).
     pub(crate) async fn renew(
         &self,
         db: &AsyncPgDb,
         d: &mut tables::Dataset,
-        file: Vec<u8>,
+        rows: Rows,
+        turn: Turn,
     ) -> Result<()> {
-        d.size_bytes = i64::try_from(file.len()).unwrap_or(i64::MAX);
-        let path = self.file_path(d);
-        files::aside(move || write_file_atomic(&path, &file))
-            .await
-            .map_err(|e| internal("write dataset", e))?;
-        let changed = tables::Dataset::query()
-            .filter(tables::Dataset::ID.eq(d.id.clone()))
-            .update_async(
-                db,
-                vec![
-                    tables::Dataset::ROWS.set(d.rows),
-                    tables::Dataset::FEATURES.set(d.features.clone()),
-                    tables::Dataset::LABELS.set(d.labels.clone()),
-                    tables::Dataset::INPUT_SHAPE.set(d.input_shape.clone()),
-                    tables::Dataset::SIZE_BYTES.set(d.size_bytes),
-                    tables::Dataset::COLUMNS.set(d.columns.clone()),
-                    tables::Dataset::NUMBER_TARGET.set(d.number_target),
-                    tables::Dataset::SKIPPED.set(d.skipped),
-                    tables::Dataset::FIXES.set(d.fixes.clone()),
-                ],
-            )
-            .await
-            .map_err(|e| internal("renew dataset", e))?;
-        if changed == 0 {
+        d.size_bytes = i64::try_from(rows.file.len()).unwrap_or(i64::MAX);
+        let set = vec![
+            tables::Dataset::ROWS.set(d.rows),
+            tables::Dataset::FEATURES.set(d.features.clone()),
+            tables::Dataset::LABELS.set(d.labels.clone()),
+            tables::Dataset::INPUT_SHAPE.set(d.input_shape.clone()),
+            tables::Dataset::SIZE_BYTES.set(d.size_bytes),
+            tables::Dataset::COLUMNS.set(d.columns.clone()),
+            tables::Dataset::NUMBER_TARGET.set(d.number_target),
+            tables::Dataset::SKIPPED.set(d.skipped),
+            tables::Dataset::FIXES.set(d.fixes.clone()),
+        ];
+        if !keep::replace(db, &self.data, d, rows, set, turn).await? {
             return Err(internal("renew dataset", "store: model not found"));
         }
         Ok(())
@@ -225,6 +215,8 @@ impl Datasets {
     ) -> Result<pb::FixDatasetResponse> {
         let p = caller(&ctx)?;
         let db = self.db().await?;
+        // Its rows stay as they are read here until they are put right.
+        let turn = keep::turn(&req.id).await?;
         let d = self.owned(&db, p, &req.id).await?;
         if d.kind != archs::TABLE {
             return Err(invalid("Only the rows of a table can be fixed here."));
@@ -254,21 +246,18 @@ impl Datasets {
             .map_err(|e| internal("read dataset", e))?;
         let known = columns(&d.columns);
         let target = d.target.clone();
-        let (raw, fixed, done, described) = files::work(raw.len(), move || {
+        let (rows, done, described) = files::work(raw.len(), move || {
             let (header, _, _) = page(&raw, 0, 0);
             cleanup::check(&fixes, &header, &target).map_err(|e| bad_fix(&e))?;
-            let (fixed, done) = cleanup::apply(&raw, &fixes).map_err(|e| bad_fix(&e))?;
-            let t = table::read_table(&fixed, &target, &hints(&known), &known).map_err(invalid)?;
-            Ok::<_, Error>((raw, fixed, done, t.describe()))
+            let (file, done) = cleanup::apply(&raw, &fixes).map_err(|e| bad_fix(&e))?;
+            let t = table::read_table(&file, &target, &hints(&known), &known).map_err(invalid)?;
+            Ok::<_, Error>((Rows::fixed(file, raw, &done), done, t.describe()))
         })
         .await?;
         let mut nd = d.clone();
         describe(&mut nd, &described);
         nd.fixes = cleanup::fixes_json(&done);
-        self.keep_raw(&nd.id, &done, raw)
-            .await
-            .map_err(|e| internal("keep rows before fixes", e))?;
-        self.renew(&db, &mut nd, fixed).await?;
+        self.renew(&db, &mut nd, rows, turn).await?;
         let what = if done.is_empty() {
             "every fix taken back".to_owned()
         } else {

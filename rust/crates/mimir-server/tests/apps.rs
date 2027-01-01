@@ -110,9 +110,9 @@ impl Bench {
             labels: Vec::new(),
             features: Vec::new(),
             columns: json!([]),
-            ..model(&self.team.id, name, "", "")
+            ..model(&self.team.id, name, "", &id())
         };
-        put(&m.id, weights);
+        put(&m, weights);
         m.insert(&self.db).unwrap();
         m
     }
@@ -722,6 +722,51 @@ fn an_ai_assistant_uses_the_tools() {
         assert_eq!(got.status, 401, "{}", got.text());
         assert!(got.header("www-authenticate").starts_with("Bearer"));
     }
+}
+
+/// Apps and assistants call a model by its name. That is looked for among the
+/// names of the team's models: the values that the columns of the others may
+/// have can take a hundred kilobytes each.
+#[test]
+fn a_model_is_called_by_name_without_reading_the_others() {
+    let Some((mut b, writer)) = a_tiny_chat() else {
+        return;
+    };
+    let t = taught::taught(&b.db, &b.team.id, "table-boost").unwrap();
+    let mut row = t.row.clone();
+    row.name = "Which team".into();
+    row.update(&b.db).unwrap();
+    let (_, rows) = tickets(&b, &t);
+    b.allow(&[&writer, &row]);
+    let mut wide = tables::MlModel {
+        columns: unreadable(),
+        ..model(&b.team.id, "Wide", "", "")
+    };
+    wide.insert(&b.db).unwrap();
+
+    let list = b.send(Get, "/v1/models", "");
+    let ask = json!({"model": "tiny-llama", "max_tokens": 1, "messages": hello()});
+    let wrote = b.post(CHAT, &ask);
+    let args = json!({"model": "which-team", "fields": rows[0].0});
+    let params = json!({"name": "predict", "arguments": args});
+    let use_ = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params});
+    let used = b.post("/mcp", &use_);
+    // One that can't be read isn't left behind for other tests.
+    wide.delete(&b.db).unwrap();
+
+    assert_eq!(list.status, 200, "{}", list.text());
+    let list = json(list.text());
+    let ids: Vec<&Value> = list["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| &m["id"])
+        .collect();
+    assert_eq!(ids, ["tiny-llama"], "{list}");
+    assert_eq!(wrote.0, 200, "{}", wrote.1);
+    assert_eq!(wrote.1["usage"]["completion_tokens"], 1, "{}", wrote.1);
+    let label = &used.1["result"]["structuredContent"]["label"];
+    assert_eq!(*label, rows[0].1.as_str(), "{}", used.1);
 }
 
 #[test]

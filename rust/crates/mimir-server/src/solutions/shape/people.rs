@@ -206,7 +206,7 @@ fn typed_and_listed(r: &Settings, lists: &Lists) -> Result<(Vec<Person>, Vec<Str
 
 fn read_list(r: &Settings, l: &List, people: &mut Vec<Person>) -> Result<(), String> {
     let find =
-        |set: &str, names: &[&str], what: &str| column(l, or(set, guess(&l.header, names)), what);
+        |set: &str, names: &[&str], what: &str| column(l, or(set, guess(l.header(), names)), what);
     let name = find(
         &r.people_name,
         &["name", "salesperson", "person", "employee"],
@@ -239,8 +239,7 @@ fn read_list(r: &Settings, l: &List, people: &mut Vec<Person>) -> Result<(), Str
         &["limit", "most", "max", "maxvisits"],
         "the most they take",
     )?;
-    for row in &l.rows {
-        let row = row.as_slice();
+    for row in l.rows() {
         let name = row.cell(Some(name));
         if name.is_empty() {
             continue;
@@ -295,7 +294,7 @@ fn days_off(
                 go_quote(&r.days_off_list)
             )
         })?;
-        let find = |set: &str, names: &[&str]| l.col(or(set, guess(&l.header, names)));
+        let find = |set: &str, names: &[&str]| l.col(or(set, guess(l.header(), names)));
         let date = find(
             &r.days_off_date,
             &["date", "dayoff", "startdate", "from", "leavedate"],
@@ -359,8 +358,7 @@ fn add_days_off(
     people: &mut [Person],
     unknown: &mut dyn FnMut(&str),
 ) {
-    for row in &l.rows {
-        let row = row.as_slice();
+    for row in l.rows() {
         let Some(from) = parse_date(row.cell(at.date)) else {
             continue;
         };

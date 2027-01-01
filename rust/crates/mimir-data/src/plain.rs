@@ -6,6 +6,13 @@
 
 //! Cells as people write them: numbers with thousands apart, money and percent
 //! signs, and yes-or-no words.
+//!
+//! Every cell of a table goes through here on its way to a model, most of them
+//! written as a program writes them. Those make nothing on the way.
+
+use std::borrow::Cow;
+
+use crate::schema::go_lower;
 
 /// The money signs a number may carry, before it or after it.
 const MONEY: [&str; 19] = [
@@ -13,15 +20,31 @@ const MONEY: [&str; 19] = [
     "$", "€", "£", "¥", "₹",
 ];
 
+/// The longest cell put in lower case without making a string.
+const SHORT: usize = 12;
+
+/// A short ASCII cell in lower case, written in `room`; `None` for any other.
+fn lowered<'r>(v: &str, room: &'r mut [u8; SHORT]) -> Option<&'r str> {
+    let low = room.get_mut(..v.len()).filter(|_| v.is_ascii())?;
+    low.copy_from_slice(v.as_bytes());
+    low.make_ascii_lowercase();
+    std::str::from_utf8(low).ok()
+}
+
 /// Yes/no words as true or false.
 pub fn yes_no(v: &str) -> Option<bool> {
     if v.len() > 12 {
         return None;
     }
-    match v.trim().to_lowercase().as_str() {
+    let v = v.trim();
+    let said = |v: &str| match v {
         "yes" | "y" | "true" | "t" | "1" | "ya" | "iya" | "benar" => Some(true),
         "no" | "n" | "false" | "f" | "0" | "tidak" | "tdk" | "nggak" | "salah" => Some(false),
         _ => None,
+    };
+    match lowered(v, &mut [0; SHORT]) {
+        Some(low) => said(low),
+        None => said(&v.to_lowercase()),
     }
 }
 
@@ -100,7 +123,7 @@ fn hex_float(s: &str) -> Option<f64> {
 
 /// A number people wrote, as a program writes it. `comma` is the style with
 /// the comma before the decimals.
-pub fn number(v: &str, comma: bool) -> Option<String> {
+pub fn number(v: &str, comma: bool) -> Option<Cow<'_, str>> {
     number_mark(v, comma).map(|(out, _)| out)
 }
 
@@ -119,14 +142,36 @@ pub enum Mark {
     EitherComma = 4,
 }
 
+/// The mark of a number that stays as it is: digits, with a dot among them
+/// and a minus before them at most. `None` for any other cell, and for one
+/// whose dot is between thousands.
+fn stays(v: &str, comma: bool) -> Option<Mark> {
+    let body = v.strip_prefix('-').unwrap_or(v);
+    let (mut digits, mut dots) = (0usize, 0usize);
+    for b in body.bytes() {
+        match b {
+            b'0'..=b'9' => digits += 1,
+            b'.' => dots += 1,
+            _ => return None,
+        }
+    }
+    match dots {
+        _ if digits == 0 => None,
+        0 => Some(Mark::None),
+        1 if !grouped(body, '.') => Some(Mark::Commas),
+        1 if !comma => Some(Mark::EitherDot),
+        _ => None,
+    }
+}
+
 /// Go's `plain.Number` with the mark it gives.
-pub fn number_mark(v: &str, comma: bool) -> Option<(String, Mark)> {
+pub fn number_mark(v: &str, comma: bool) -> Option<(Cow<'_, str>, Mark)> {
     let v = v.trim();
     if v.is_empty() {
         return None;
     }
-    if digits(v) {
-        return Some((v.to_owned(), Mark::None));
+    if let Some(mark) = stays(v, comma) {
+        return Some((Cow::Borrowed(v), mark));
     }
     let (mut body, neg, mut touched) = strip(v);
     if body.is_empty() {
@@ -143,7 +188,7 @@ pub fn number_mark(v: &str, comma: bool) -> Option<(String, Mark)> {
                 if !touched {
                     if let Some(f) = go_parse_float(v) {
                         if f.is_finite() && !v.contains(['x', 'X']) {
-                            return Some((v.to_owned(), Mark::None));
+                            return Some((Cow::Borrowed(v), Mark::None));
                         }
                     }
                 }
@@ -228,44 +273,58 @@ pub fn number_mark(v: &str, comma: bool) -> Option<(String, Mark)> {
     Some((write(&body, neg, touched, v), mark))
 }
 
+/// Whether `v` in lower case is one of some `words`, all shorter than
+/// [`SHORT`].
+fn one_of(v: &str, words: impl Fn(&str) -> bool) -> bool {
+    match lowered(v, &mut [0; SHORT]) {
+        Some(low) => words(low),
+        // Too long, unless letters like the Kelvin sign shrink in lower case.
+        None => !v.is_ascii() && words(&go_lower(v)),
+    }
+}
+
 /// A cell that says nothing is known.
 pub fn empty(v: &str) -> bool {
     let v = v.trim();
-    if v.len() > 9 {
+    if v.len() > 9 || v.starts_with(|c: char| c.is_ascii_digit()) {
         return false;
     }
-    matches!(
-        crate::schema::go_lower(v).as_str(),
-        "" | "-"
-            | "--"
-            | "---"
-            | "\u{2014}"
-            | "\u{2013}"
-            | "null"
-            | "(null)"
-            | "<null>"
-            | "\\n"
-            | "n/a"
-            | "#n/a"
-            | "<na>"
-            | "nan"
-            | "nat"
-            | "#null!"
-            | "#value!"
-            | "#ref!"
-            | "#div/0!"
-            | "#num!"
-            | "#name?"
-    )
+    one_of(v, |low| {
+        matches!(
+            low,
+            "" | "-"
+                | "--"
+                | "---"
+                | "\u{2014}"
+                | "\u{2013}"
+                | "null"
+                | "(null)"
+                | "<null>"
+                | "\\n"
+                | "n/a"
+                | "#n/a"
+                | "<na>"
+                | "nan"
+                | "nat"
+                | "#null!"
+                | "#value!"
+                | "#ref!"
+                | "#div/0!"
+                | "#num!"
+                | "#name?"
+        )
+    })
 }
 
 /// A word that says nothing is known in a column of numbers, dates or yes and
 /// no.
 pub fn empty_word(v: &str) -> bool {
-    matches!(
-        crate::schema::go_lower(v.trim()).as_str(),
-        "none" | "na" | "nil" | "n.a." | "kosong" | "tidak ada" | "unknown" | "?"
-    )
+    one_of(v.trim(), |low| {
+        matches!(
+            low,
+            "none" | "na" | "nil" | "n.a." | "kosong" | "tidak ada" | "unknown" | "?"
+        )
+    })
 }
 
 /// V without the spaces tables pick up at its ends.
@@ -301,18 +360,17 @@ pub fn valid(body: &str) -> bool {
 /// those before it; the first one to three digits, not starting with 0.
 /// Without a sep, any digits will do.
 pub fn grouped(v: &str, sep: char) -> bool {
-    let parts: Vec<&str> = v.split(sep).collect();
-    if parts.len() == 1 {
+    if !v.contains(sep) {
         return digits(v);
     }
-    let last = parts.len() - 1;
-    for (i, p) in parts.iter().enumerate() {
-        let n = p.len();
-        if !digits(p)
-            || (i == 0 && (n > 3 || p.starts_with('0')))
-            || (i == last && n != 3)
-            || (i > 0 && i < last && n != 3 && n != 2)
-        {
+    let mut parts = v.split(sep).enumerate().peekable();
+    while let Some((i, p)) = parts.next() {
+        let fits = match (i, parts.peek().is_none()) {
+            (0, _) => p.len() <= 3 && !p.starts_with('0'),
+            (_, true) => p.len() == 3,
+            (_, false) => p.len() == 3 || p.len() == 2,
+        };
+        if !fits || !digits(p) {
             return false;
         }
     }
@@ -320,9 +378,9 @@ pub fn grouped(v: &str, sep: char) -> bool {
 }
 
 /// Body with its sign. An untouched cell stays as written.
-pub fn write(body: &str, neg: bool, touched: bool, was: &str) -> String {
+pub fn write<'a>(body: &str, neg: bool, touched: bool, was: &'a str) -> Cow<'a, str> {
     if !touched {
-        return was.to_owned();
+        return Cow::Borrowed(was);
     }
     let mut b = if body.starts_with('.') {
         format!("0{body}")
@@ -337,10 +395,9 @@ pub fn write(body: &str, neg: bool, touched: bool, was: &str) -> String {
         b.push('0');
     }
     if neg {
-        format!("-{b}")
-    } else {
-        b
+        b.insert(0, '-');
     }
+    Cow::Owned(b)
 }
 
 /// The sign, the money and the percent sign taken off a number. touched is

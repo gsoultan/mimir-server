@@ -50,7 +50,10 @@ use setting::{Kept, Setting};
 use side::{Side, SOON};
 
 /// How long the queue is given to stop with the server, as Go's shutdown
-/// is. A run stops at its next step.
+/// is. A run stops at its next step, and one that has learned all it will
+/// first stores what it made. One that takes longer runs again at the next
+/// start, from its last checkpoint: the worker it was taught on keeps that
+/// until it hears that the model is stored.
 pub const LEAVE: Duration = Duration::from_secs(15);
 
 /// How often a stop looks whether the queue has ended.
@@ -273,7 +276,7 @@ impl Stop {
 impl Teaching {
     /// What tells the queue to end, and the thread that then ends, for
     /// whoever ends it with other loops.
-    pub fn parts(mut self) -> Option<(impl FnOnce() + Send + 'static, JoinHandle<()>)> {
+    pub fn parts(mut self) -> Option<(impl Fn() + Clone + Send + 'static, JoinHandle<()>)> {
         let stop = self.stop.clone();
         let thread = self.thread.take()?;
         Some((move || stop.tell(), thread))

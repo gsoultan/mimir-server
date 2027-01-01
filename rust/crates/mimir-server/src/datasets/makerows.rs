@@ -13,12 +13,13 @@ use kakarot::{Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_runtime::Cancel;
 use mimir_store as tables;
-use mimir_training::holdout::without;
+use mimir_training::frozen::without_tests;
 use mimir_visits::synth::{Model, MIN_ROWS};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::archs;
 use super::check::describe_table;
+use super::cleanup::{fixes_of, Fix};
 use super::fixes::{columns, describe};
 use super::keep::{self, blank};
 use super::schema::{Column, CATEGORY, NUMBER};
@@ -41,6 +42,8 @@ const WORK: u64 = 4_000_000_000;
 /// What rows are made up from: a table, and what the server knows of it.
 struct Like {
     csv: Vec<u8>,
+    /// Those that were made on its rows.
+    fixes: Vec<Fix>,
     /// What the table's benchmarks froze, which nothing may learn from, or
     /// models taught on the made-up rows would have seen the test.
     frozen: Vec<Vec<u8>>,
@@ -83,6 +86,7 @@ impl Like {
         }
         Like {
             csv,
+            fixes: fixes_of(&d.fixes),
             frozen,
             target: d.target.clone(),
             columns,
@@ -93,7 +97,7 @@ impl Like {
     /// Makes up `n` rows, unless whoever asked is gone first.
     fn make(self, n: usize, seed: u64, stop: &Cancel) -> Result<Made> {
         let broken = |e: mimir_training::Error| internal("make rows", e);
-        let (table, _) = without(self.csv, &self.frozen).map_err(broken)?;
+        let (table, _) = without_tests(self.csv, &self.frozen, &self.fixes).map_err(broken)?;
         let (header, rows) = read_csv(&table)
             .map_err(|e| invalid(&format!("The dataset's table can't be read: {e}")))?;
         let each = (header.len() as u64).pow(2).max(1);
@@ -209,6 +213,7 @@ mod tests {
     fn like(csv: &str, frozen: &[&str]) -> Like {
         Like {
             csv: csv.into(),
+            fixes: Vec::new(),
             frozen: frozen.iter().map(|f| f.as_bytes().to_vec()).collect(),
             target: "late".into(),
             columns: Vec::new(),

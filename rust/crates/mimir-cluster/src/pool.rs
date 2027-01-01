@@ -15,12 +15,16 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use kinetio::sync::mpsc::{self, Receiver, Sender, TrySendError};
+use kinetio::time::sleep_until;
 use mimir_api::mimir::v1 as pb;
 use pb::link_request::Body as Reply;
 use pb::link_response::Body as Order;
 
+use crate::ahead::Ahead;
 use crate::error::Error;
 use crate::event::{lock, Bell, Stop, Why};
+use crate::parcel::{Parcel, LARGE};
+use crate::room::{Memory, Need, Promise, Room, LOOK};
 
 /// How long a link may stay silent before its worker is taken for dead:
 /// three missed heartbeats.
@@ -31,6 +35,11 @@ pub(crate) const ORDERS: usize = 16;
 
 /// How many of a task's replies wait for its caller before the link does.
 const REPLIES: usize = 16;
+
+/// How long something large is held up by what its worker was sent before,
+/// at most. That has long left by then, though the worker says nothing of
+/// it.
+const HELD_UP: Duration = Duration::from_secs(600);
 
 /// Memory pressure as a worker reports it in its stats.
 const PRESSURE_HIGH: i32 = 1;
@@ -134,6 +143,8 @@ pub struct Pool(pub(crate) Arc<Shared>);
 
 pub(crate) struct Shared {
     pub options: Options,
+    /// Lets in what is large and goes to workers.
+    room: Arc<Room>,
     state: Mutex<State>,
     /// Rings whenever a slot may have come free or a worker changed.
     freed: Bell,
@@ -175,11 +186,13 @@ struct Link {
     hello: Arc<pb::Hello>,
     since: DateTime<Utc>,
     /// To the task that writes the stream.
-    orders: Sender<pb::LinkResponse>,
+    orders: Sender<Parcel>,
     /// Messages that found `orders` full and whose sender can't wait,
     /// such as a cancel from a caller that is gone. At most one for each
-    /// task and model the link has.
-    late: Vec<pb::LinkResponse>,
+    /// task, model and unsettled run the link has.
+    late: Vec<Parcel>,
+    /// What it was sent and may not have read yet.
+    ahead: Ahead,
     /// Told when the worker is deleted.
     deleted: Stop,
     /// Its machine is about to be removed: it gets no more work.
@@ -192,6 +205,9 @@ struct Link {
     loading: HashMap<String, String>,
     waiting: HashMap<u64, Sender<Reply>>,
     tasks: HashMap<u64, Task>,
+    /// The runs whose result came and isn't stored yet, by job, and the
+    /// task each was. The worker can make it again until it is told.
+    unsettled: HashMap<String, u64>,
     reads: usize,
     stats: Option<pb::Stats>,
     sampled: Option<Instant>,
@@ -347,10 +363,21 @@ impl Default for Pool {
 }
 
 impl Pool {
-    /// A pool without workers.
+    /// A pool without workers. What it sends them may take any memory.
     pub fn new(options: Options) -> Pool {
+        Pool::with(options, Room::default())
+    }
+
+    /// A pool without workers that makes what is large, such as a run or a
+    /// model for one of them, only when `memory` has room for it.
+    pub fn within(options: Options, memory: Arc<dyn Memory>) -> Pool {
+        Pool::with(options, Room::within(memory))
+    }
+
+    fn with(options: Options, room: Room) -> Pool {
         Pool(Arc::new(Shared {
             options,
+            room: Arc::new(room),
             state: Mutex::default(),
             freed: Bell::default(),
             closing: Stop::new(),
@@ -374,6 +401,11 @@ impl Pool {
     /// Told when the pool closes.
     pub(crate) fn closing(&self) -> &Stop {
         &self.0.closing
+    }
+
+    /// Where to ask for the memory of something large.
+    pub(crate) fn room(&self) -> &Arc<Room> {
+        &self.0.room
     }
 
     fn read<T>(&self, f: impl FnOnce(&State) -> T) -> T {
@@ -524,18 +556,14 @@ impl Pool {
     }
 
     /// Adds a link whose worker was told welcome.
-    pub(crate) fn join(
-        &self,
-        join: Join,
-        hello: pb::Hello,
-        orders: Sender<pb::LinkResponse>,
-    ) -> Seat {
+    pub(crate) fn join(&self, join: Join, hello: pb::Hello, orders: Sender<Parcel>) -> Seat {
         let deleted = Stop::new();
         let mut link = Link {
             join,
             since: Utc::now(),
             orders,
             late: Vec::new(),
+            ahead: Ahead::default(),
             deleted: deleted.clone(),
             retired: false,
             busy: 0,
@@ -544,6 +572,7 @@ impl Pool {
             loading: HashMap::new(),
             waiting: HashMap::new(),
             tasks: HashMap::new(),
+            unsettled: HashMap::new(),
             reads: 0,
             stats: None,
             sampled: None,
@@ -631,6 +660,15 @@ impl Pool {
         }
     }
 
+    /// Whether [`Pool::reserve_group`] would find workers now, and how many
+    /// connected ones could take the run, free or not.
+    pub(crate) fn can_group(&self, architecture: &str, least: usize) -> (bool, usize) {
+        self.read(|s| {
+            let (free, could) = group(s, architecture, least);
+            (!free.is_empty(), could)
+        })
+    }
+
     /// Takes a slot on up to `most` workers that train `architecture` in
     /// groups, the least busy first, one link for each worker, when at
     /// least `least` of them are free, or every one connected that could
@@ -645,26 +683,10 @@ impl Pool {
         work: &Work,
     ) -> (Vec<Slot>, usize) {
         self.change(|s| {
-            let mut seen: Vec<&str> = Vec::new();
-            let mut free: Vec<(usize, &str, u64)> = Vec::new();
-            for (&id, link) in s.links.iter().filter(|(_, l)| in_groups(l, architecture)) {
-                let worker = &link.join.worker;
-                if seen.contains(&worker.id.as_str()) {
-                    continue;
-                }
-                seen.push(&worker.id);
-                if link.busy < link.capacity() && link.pressure() < PRESSURE_HIGH {
-                    free.push((link.busy, &worker.name, id));
-                }
-            }
-            let could = seen.len();
-            if free.len() < 2 || free.len() < least.min(could) {
-                return (Vec::new(), could);
-            }
-            free.sort_unstable();
-            let ids: Vec<u64> = free.iter().take(most).map(|(_, _, id)| *id).collect();
-            let slots = ids
+            let (free, could) = group(s, architecture, least);
+            let slots = free
                 .into_iter()
+                .take(most)
                 .filter_map(|id| Some(self.open((id, s.links.get_mut(&id)?), work.clone())))
                 .collect();
             (slots, could)
@@ -751,6 +773,28 @@ impl Pool {
         });
     }
 
+    /// Says what became of the result of a run that [`Pool::train`] brought:
+    /// whether it is `stored`, or not wanted any more. Until then its worker
+    /// keeps what it would make the result from again, should this server go
+    /// down before it has stored it. One that isn't told, as its link ended
+    /// or the result was lost, goes on from there when it gets the run again.
+    pub fn settle(&self, job_id: &str, stored: bool) {
+        self.change(|s| {
+            for (&id, link) in &mut s.links {
+                let Some(task) = link.unsettled.remove(job_id) else {
+                    continue;
+                };
+                if stored {
+                    let done = pb::CancelTask {
+                        task_id: task_id(id, task),
+                        received: true,
+                    };
+                    post(link, Order::Cancel(done));
+                }
+            }
+        });
+    }
+
     /// The link to read through: of the workers named, the connected ones
     /// that can read data, are told to and weren't tried yet, the one with
     /// the fewest reads running, earlier names first on a tie. With none
@@ -795,15 +839,50 @@ impl Pool {
     }
 }
 
-/// Whether a link trains `architecture` together with others.
+/// How a task is named on the wire.
+fn task_id(link: u64, task: u64) -> String {
+    format!("{link}-{task}")
+}
+
+/// Whether a link trains `architecture` together with others. A worker of
+/// the Go version doesn't: it goes through the examples in another order and
+/// averages other numbers, so what the two made together would be a model of
+/// neither. Only workers of this version say that they check versions, which
+/// is how one is told from the other.
 fn in_groups(link: &Link, architecture: &str) -> bool {
     link.trains()
+        && link.hello.checks_version
         && link.runs(architecture)
         && link
             .hello
             .group_architectures
             .iter()
             .any(|a| a == architecture)
+}
+
+/// The free links to teach `architecture` over together, the least busy
+/// first and one for each worker, if they are as many as
+/// [`Pool::reserve_group`] wants. The number is how many workers could.
+fn group(state: &State, architecture: &str, least: usize) -> (Vec<u64>, usize) {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut free: Vec<(usize, &str, u64)> = Vec::new();
+    let links = state.links.iter();
+    for (&id, link) in links.filter(|(_, l)| in_groups(l, architecture)) {
+        let worker = &link.join.worker;
+        if seen.contains(&worker.id.as_str()) {
+            continue;
+        }
+        seen.push(&worker.id);
+        if link.busy < link.capacity() && link.pressure() < PRESSURE_HIGH {
+            free.push((link.busy, &worker.name, id));
+        }
+    }
+    let could = seen.len();
+    if free.len() < 2 || free.len() < least.min(could) {
+        return (Vec::new(), could);
+    }
+    free.sort_unstable();
+    (free.into_iter().map(|(_, _, id)| id).collect(), could)
 }
 
 fn status(link: &Link) -> Status {
@@ -830,12 +909,11 @@ fn status(link: &Link) -> Status {
 /// Hands a link a message without waiting: into its queue, or beside it
 /// when that is full, where the writer looks after every message.
 fn post(link: &mut Link, order: Order) {
-    let message = pb::LinkResponse { body: Some(order) };
-    if let Err(TrySendError::Full(message)) = link.orders.try_send(message) {
-        link.late.push(message);
+    if let Err(TrySendError::Full(parcel)) = link.orders.try_send(order.into()) {
+        link.late.push(parcel);
         // The writer may have emptied the queue since: an empty message
         // has it look. A queue still full has it look anyway.
-        let _ = link.orders.try_send(pb::LinkResponse::default());
+        let _ = link.orders.try_send(Parcel::default());
     }
 }
 
@@ -885,11 +963,15 @@ impl Seat {
             .change(|s| note(s.links.get_mut(&self.id)?, Some(stats?)))
     }
 
-    /// Who waits for the reply to the task named, if anyone still does.
-    pub fn waiting(&self, task_id: &str) -> Option<Sender<Reply>> {
+    /// Notes that the worker said something of the task named, which it has
+    /// read then. Returns who waits for that, if anyone still does.
+    pub fn replied(&self, task_id: &str) -> Option<Sender<Reply>> {
         let task = self.task(task_id)?;
-        self.pool
-            .read(|s| s.links.get(&self.id)?.waiting.get(&task).cloned())
+        self.pool.change(|s| {
+            let link = s.links.get_mut(&self.id)?;
+            link.ahead.read(task);
+            link.waiting.get(&task).cloned()
+        })
     }
 
     fn task(&self, task_id: &str) -> Option<u64> {
@@ -900,21 +982,60 @@ impl Seat {
     }
 
     /// Whether a message is still worth sending: a task nobody waits for
-    /// any more isn't, nor is a message with nothing in it.
-    pub fn wanted(&self, message: &pb::LinkResponse) -> bool {
-        let task_id = match &message.body {
-            None => return false,
-            Some(Order::Predict(t)) => &t.task_id,
-            Some(Order::Train(t)) => &t.task_id,
-            Some(Order::Load(t)) => &t.task_id,
-            Some(Order::Read(t)) => &t.task_id,
-            Some(_) => return true,
+    /// any more isn't, nor is a message with nothing in it. One that is
+    /// counts as sent.
+    pub fn sends(&self, parcel: &Parcel) -> bool {
+        let Some(task_id) = parcel.task() else {
+            return !parcel.is_empty();
         };
-        self.waiting(task_id).is_some()
+        let Some(task) = self.task(task_id) else {
+            return false;
+        };
+        self.pool.change(|s| {
+            let link = s.links.get_mut(&self.id);
+            let Some(link) = link.filter(|l| l.waiting.contains_key(&task)) else {
+                return false;
+            };
+            link.ahead.sent(task, parcel.size());
+            true
+        })
+    }
+
+    /// Whether someone still waits for the task of a message, and it would
+    /// be sent behind something that may not have left yet.
+    fn held_up(&self, parcel: &Parcel) -> bool {
+        let Some(task) = parcel.task().and_then(|id| self.task(id)) else {
+            return false;
+        };
+        self.pool.read(|s| {
+            let link = s.links.get(&self.id);
+            link.is_some_and(|l| l.ahead.waits() && l.waiting.contains_key(&task))
+        })
+    }
+
+    /// Waits until a large message can be sent as it is. Behind what hasn't
+    /// left yet it would be copied, so it goes once that has, or once there
+    /// is memory for the copy: keep what this returns until it was sent.
+    /// What comes after it on this link waits with it, [`HELD_UP`] at most.
+    pub async fn turn(&self, parcel: &Parcel) -> Option<Promise> {
+        let size = parcel.size();
+        let until = Instant::now() + HELD_UP;
+        while size >= LARGE && self.held_up(parcel) {
+            let look = Instant::now() + LOOK;
+            if look > until {
+                break;
+            }
+            if let Ok(copy) = self.pool.room().wait(size, Need::Now, look).await {
+                return Some(copy);
+            }
+            // One that there can never be memory for is refused at once.
+            sleep_until(look).await;
+        }
+        None
     }
 
     /// The messages that didn't fit the queue.
-    pub fn late(&self) -> Vec<pb::LinkResponse> {
+    pub fn late(&self) -> Vec<Parcel> {
         self.pool.change(|s| {
             s.links
                 .get_mut(&self.id)
@@ -1000,30 +1121,56 @@ pub(crate) struct Slot {
     task: u64,
     /// The worker's name.
     pub worker: String,
-    orders: Sender<pb::LinkResponse>,
+    orders: Sender<Parcel>,
     replies: Receiver<Reply>,
     holds: Holds,
     /// Whether the worker has work of ours that nobody would wait for.
     tell: bool,
 }
 
+/// Where a task's messages to its worker go in, for one who sends them while
+/// another waits for the replies.
+pub(crate) struct Inlet {
+    pub task_id: String,
+    orders: Sender<Parcel>,
+}
+
+impl Inlet {
+    /// Sends the worker a message, waiting while the link is behind. Why a
+    /// link has ended is for whoever waits for the replies to hear.
+    pub async fn send(&self, parcel: Parcel) -> Result<(), Error> {
+        let sent = self.orders.send(parcel).await;
+        sent.map_err(|_| Error::LinkLost)
+    }
+}
+
 impl Slot {
     /// The task's id on the wire.
     pub fn id(&self) -> String {
-        format!("{}-{}", self.link, self.task)
+        task_id(self.link, self.task)
     }
 
     /// Sends the worker the task itself, waiting while the link is
     /// behind. From now on hanging up tells the worker to stop.
-    pub async fn start(&mut self, order: Order) -> Result<(), Error> {
-        self.tell = !matches!(self.holds, Holds::Loading(_));
-        self.send(order).await
+    pub async fn start(&mut self, task: impl Into<Parcel>) -> Result<(), Error> {
+        self.begin();
+        let sent = self.orders.send(task.into()).await;
+        sent.map_err(|_| self.ended())
     }
 
-    /// Sends the worker a message, waiting while the link is behind.
-    pub async fn send(&self, order: Order) -> Result<(), Error> {
-        let message = pb::LinkResponse { body: Some(order) };
-        self.orders.send(message).await.map_err(|_| self.ended())
+    /// Notes that the task is about to be sent.
+    fn begin(&mut self) {
+        self.tell = !matches!(self.holds, Holds::Loading(_));
+    }
+
+    /// Where to send the task and what follows it. From now on hanging up
+    /// tells the worker to stop.
+    pub fn inlet(&mut self) -> Inlet {
+        self.begin();
+        Inlet {
+            task_id: self.id(),
+            orders: self.orders.clone(),
+        }
     }
 
     /// The next reply. The link's end is the only way it ends without
@@ -1051,21 +1198,24 @@ impl Slot {
         why.unwrap_or(Error::LinkLost)
     }
 
+    /// Notes that the job this task was has its result, which its worker can
+    /// make again until [`Pool::settle`] says what became of it.
+    pub fn made(&mut self, job_id: String) {
+        self.done();
+        self.pool.change(|s| {
+            if let Some(link) = s.links.get_mut(&self.link) {
+                link.unsettled.insert(job_id, self.task);
+            }
+        });
+    }
+
     /// Asks the worker to stop the task; it still answers.
     pub fn cancel(&mut self) {
-        self.let_go(false);
-    }
-
-    /// Tells the worker that the run's result is here, so that it needn't
-    /// keep what it would make it from again.
-    pub fn received(&mut self) {
-        self.let_go(true);
-    }
-
-    fn let_go(&mut self, received: bool) {
         self.tell = false;
-        let task_id = self.id();
-        let cancel = pb::CancelTask { task_id, received };
+        let cancel = pb::CancelTask {
+            task_id: self.id(),
+            received: false,
+        };
         self.pool.change(|s| {
             if let Some(link) = s.links.get_mut(&self.link) {
                 post(link, Order::Cancel(cancel));

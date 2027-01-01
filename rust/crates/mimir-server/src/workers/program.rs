@@ -9,23 +9,23 @@
 //!
 //! The file goes out in pieces, so a download holds one piece in memory
 //! however large the program is. It is always sent whole: the machines
-//! fetch it with curl, which asks for no parts.
+//! fetch it with curl, which asks for no parts. curl is told its size and
+//! tries again when less than that arrives.
 
-use crate::log;
 use std::io;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use kinetio::fs::File;
-use kinetio::time::timeout;
 use kinetio_http::stream::{BodyReader, ResponseWriter};
 use kinetio_http::{HeaderList, Method, Request, Response, Service, StatusCode};
 use mimir_cluster::gpu::PROGRAM_PATH;
 
 use super::gpu::{SERVES_PROGRAM, STATIC};
+use super::link::is_link_socket;
 use super::{shown_token, store, Workers};
 use crate::auth::hash_token;
+use crate::downloads::reply::{Body, Reply};
 
 /// The program this process runs, on Linux, where alone it is handed out.
 /// An upgrade puts another file in the program's place while this process
@@ -33,20 +33,33 @@ use crate::auth::hash_token;
 /// machine has to have.
 const OWN: &str = "/proc/self/exe";
 
-/// How much of the file is read and sent at a time.
-const PIECE: usize = 256 << 10;
-
-/// How long one piece may take to be sent before the machine is taken to
-/// be gone.
-const PATIENCE: Duration = Duration::from_secs(60);
-
 /// Why a request isn't answered with the program.
 struct Refused(StatusCode, &'static str);
 
-/// The program, open for reading, and when it was last changed.
+/// The program, open for reading, its size and when it was last changed.
 struct Program {
     file: File,
+    size: u64,
     changed: Option<DateTime<Utc>>,
+}
+
+impl From<Program> for Reply {
+    fn from(program: Program) -> Reply {
+        let mut headers = vec![("content-type", "application/octet-stream".to_owned())];
+        if let Some(t) = program.changed {
+            let t = t.format("%a, %d %b %Y %H:%M:%S GMT");
+            headers.push(("last-modified", t.to_string()));
+        }
+        Reply {
+            status: StatusCode::OK,
+            headers,
+            body: Body::File {
+                file: program.file,
+                from: 0,
+                len: program.size,
+            },
+        }
+    }
 }
 
 impl Workers {
@@ -111,35 +124,18 @@ impl<L> Before<L> {
         let about = file.metadata().await.map_err(unread)?;
         Ok(Program {
             file,
+            size: about.len(),
             changed: about.modified().ok().map(DateTime::from),
         })
     }
 
-    async fn answer(&self, req: &Request<'_>, mut to: ResponseWriter) {
-        let program = match self.open(req).await {
-            Ok(program) => program,
-            Err(Refused(status, why)) => return refuse(to, status, why).await,
-        };
-        let mut headers = HeaderList::new();
-        // Valid headers, so inserting them can't fail.
-        let _ = headers.insert("content-type", "application/octet-stream");
-        if let Some(t) = program.changed {
-            let _ = headers.insert(
-                "last-modified",
-                t.format("%a, %d %b %Y %H:%M:%S GMT").to_string(),
-            );
-        }
-        to.send_head(StatusCode::OK, headers);
-        if req.method() == Method::Head {
-            return to.finish(None);
-        }
-        match send(&program.file, &mut to).await {
-            Ok(()) => to.finish(None),
-            // Left unfinished, so the machine sees that it isn't whole.
-            Err(why) => log::warn(
-                "workers: handing out the program",
-                &[("error", why.to_string().into())],
-            ),
+    async fn answer(&self, req: &Request<'_>, to: ResponseWriter) {
+        match self.open(req).await {
+            Ok(program) => {
+                let log = "workers: handing out the program";
+                Reply::from(program).send(req, to, log).await;
+            }
+            Err(Refused(status, why)) => refuse(to, status, why).await,
         }
     }
 }
@@ -167,27 +163,6 @@ async fn refuse(mut to: ResponseWriter, status: StatusCode, why: &str) {
     to.finish(None);
 }
 
-async fn send(file: &File, to: &mut ResponseWriter) -> io::Result<()> {
-    let gone = || io::Error::from(io::ErrorKind::ConnectionReset);
-    let mut at = 0u64;
-    let mut piece = Vec::new();
-    loop {
-        piece.clear();
-        piece.reserve(PIECE);
-        let (read, mut full) = file.read_at(piece, at).await;
-        let n = read?;
-        if n == 0 {
-            return Ok(());
-        }
-        at += n as u64;
-        timeout(PATIENCE, to.write_vec(&mut full))
-            .await
-            .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
-            .map_err(|_| gone())?;
-        piece = full;
-    }
-}
-
 fn is_program(req: &Request<'_>) -> bool {
     req.path() == PROGRAM_PATH
 }
@@ -204,6 +179,9 @@ impl<L: Service> Service for Before<L> {
     }
 
     fn is_stream(&self, req: &Request<'_>) -> bool {
+        if is_link_socket(req) {
+            return true;
+        }
         if is_program(req) {
             matches!(req.method(), Method::Get | Method::Head)
         } else {
@@ -212,7 +190,10 @@ impl<L: Service> Service for Before<L> {
     }
 
     async fn call_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
-        if is_program(&req) {
+        if is_link_socket(&req) {
+            // Boxed: it is large, and every other call would make room for it.
+            Box::pin(self.workers.link_socket(req, body, response)).await;
+        } else if is_program(&req) {
             Box::pin(self.answer(&req, response)).await;
         } else {
             self.rest.call_stream(req, body, response).await;

@@ -27,6 +27,7 @@ use super::cond::{eq_fold, go_lower, is_digit, is_letter, Condition, Group};
 use super::join::Lookup;
 use super::lists::Lists;
 use super::math;
+use super::shared::Call;
 use super::step::Step;
 use super::steps::{arr, s};
 use crate::asking::{RowAsker, Shelved};
@@ -293,6 +294,8 @@ pub struct Source {
     /// The lists of each solution, by its id, or why they can't be read;
     /// those of the one being run or tried are what it was given.
     pub lists: HashMap<String, Result<Arc<Lists>, String>>,
+    /// Who has the lists read.
+    pub(super) call: Call,
     /// How many questions per row asking a solution comes to, all levels down,
     /// by its id.
     reached: RefCell<HashMap<String, usize>>,
@@ -304,6 +307,16 @@ impl Source {
         Source {
             team: team.to_owned(),
             ..Source::default()
+        }
+    }
+
+    /// The same for work that nobody waits for and that may go on for hours:
+    /// it reads queries as they are now, and holds up no call that reads a
+    /// large list.
+    pub fn of_run(team: &str) -> Source {
+        Source {
+            call: Call::run(),
+            ..Source::new(team)
         }
     }
 
@@ -1036,8 +1049,13 @@ mod tests {
             retrain_on_alert: false,
         };
         let kind = mimir_arch::lookup(arch).unwrap();
-        let ready = Some(Rc::new(Ready::live("", &row, kind)));
-        Some(Rc::new(Shelved { row, ready }))
+        let weights = std::path::PathBuf::from(format!("{id}.mim"));
+        let ready = Some(Rc::new(Ready::with(weights.clone(), &row, kind)));
+        Some(Rc::new(Shelved {
+            row,
+            weights,
+            ready,
+        }))
     }
 
     fn sol(id: &str, steps: Value) -> Rc<Sol> {

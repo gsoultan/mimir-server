@@ -90,14 +90,6 @@ fn date_only(s: &str) -> Option<i64> {
     Some(gotime::days_from_civil(t.year, t.month, t.day))
 }
 
-/// One salesperson of a plan, as `planResults` reads them.
-pub struct Person {
-    pub id: String,
-    pub name: String,
-    /// The row's detail: Go's `SalespersonDetail` as JSON.
-    pub detail: Value,
-}
-
 fn arr(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
@@ -108,6 +100,63 @@ fn text(v: &Value, k: &str) -> String {
 
 fn float(v: &Value, k: &str) -> f64 {
     v[k].as_f64().unwrap_or(0.0)
+}
+
+/// One salesperson of a plan, as `planResults` reads them: a few words and
+/// numbers of each visit, where the row they come from has about a kilobyte
+/// on each.
+#[derive(Debug, PartialEq)]
+pub struct Person {
+    id: String,
+    name: String,
+    days: Vec<Day>,
+    /// The customers the plan left out.
+    left: Vec<Left>,
+}
+
+#[derive(Debug, PartialEq)]
+struct Day {
+    /// None when its date can't be read.
+    day: Option<i64>,
+    visits: Vec<Visit>,
+}
+
+#[derive(Debug, PartialEq)]
+struct Visit {
+    id: String,
+    priority: f64,
+}
+
+#[derive(Debug, PartialEq)]
+struct Left {
+    id: String,
+    name: String,
+    priority: f64,
+}
+
+impl Person {
+    /// `detail` is their row's: Go's `SalespersonDetail` as JSON.
+    pub fn new(id: String, name: String, detail: &Value) -> Person {
+        let visit = |v: &Value| Visit {
+            id: text(v, "id"),
+            priority: float(v, "priority"),
+        };
+        let day = |d: &Value| Day {
+            day: date_only(&text(d, "date")),
+            visits: arr(&d["visits"]).iter().map(visit).collect(),
+        };
+        let left = |c: &Value| Left {
+            id: text(c, "id"),
+            name: text(c, "name"),
+            priority: float(c, "priority"),
+        };
+        Person {
+            id,
+            name,
+            days: arr(&detail["days"]).iter().map(day).collect(),
+            left: arr(&detail["left"]).iter().map(left).collect(),
+        }
+    }
 }
 
 /// The planned visits on days whose orders are in, against the orders in h. A
@@ -124,13 +173,9 @@ pub fn plan(
     let after = delay.max(1);
     res.order_days = after as i32;
     let (mut first, mut last) = (i64::MAX, i64::MIN);
-    for sp in people {
-        for d in arr(&sp.detail["days"]) {
-            if let Some(day) = date_only(&text(d, "date")) {
-                first = first.min(day);
-                last = last.max(day);
-            }
-        }
+    for day in people.iter().flat_map(|sp| &sp.days).filter_map(|d| d.day) {
+        first = first.min(day);
+        last = last.max(day);
     }
     if first == i64::MAX {
         res.problem = "The plan has no days of visits.".into();
@@ -164,17 +209,13 @@ pub fn plan(
         found
     };
 
-    let mut planned: HashSet<String> = HashSet::new();
-    let mut visited: HashSet<String> = HashSet::new();
-    for sp in people {
-        for d in arr(&sp.detail["days"]) {
-            let day = date_only(&text(d, "date"));
-            for v in arr(&d["visits"]) {
-                let id = text(v, "id");
-                planned.insert(id.clone());
-                if day.is_some_and(|day| day <= through) {
-                    visited.insert(id);
-                }
+    let mut planned: HashSet<&str> = HashSet::new();
+    let mut visited: HashSet<&str> = HashSet::new();
+    for d in people.iter().flat_map(|sp| &sp.days) {
+        for v in &d.visits {
+            planned.insert(&v.id);
+            if d.day.is_some_and(|day| day <= through) {
+                visited.insert(&v.id);
             }
         }
     }
@@ -184,31 +225,30 @@ pub fn plan(
             name: sp.name.clone(),
             ..pb::ResultSalesperson::default()
         };
-        for d in arr(&sp.detail["days"]) {
-            let Some(day) = date_only(&text(d, "date")).filter(|&day| day <= through) else {
+        for d in &sp.days {
+            let Some(day) = d.day.filter(|&day| day <= through) else {
                 continue;
             };
-            for v in arr(&d["visits"]) {
+            for v in &d.visits {
                 r.planned += 1;
-                r.expected += go_clamp01(float(v, "priority"));
-                if let Some((_, amount)) = first_order(&text(v, "id"), day, day + after) {
+                r.expected += go_clamp01(v.priority);
+                if let Some((_, amount)) = first_order(&v.id, day, day + after) {
                     r.ordered += 1;
                     r.sales += amount;
                 }
             }
         }
-        for c in arr(&sp.detail["left"]) {
-            let id = text(c, "id");
-            if planned.contains(&id) {
+        for c in &sp.left {
+            if planned.contains(c.id.as_str()) {
                 continue;
             }
-            if let Some((day, amount)) = first_order(&id, first, through + after) {
+            if let Some((day, amount)) = first_order(&c.id, first, through + after) {
                 r.missed.push(pb::ResultCustomer {
-                    id,
-                    name: text(c, "name"),
+                    id: c.id.clone(),
+                    name: c.name.clone(),
                     date: date(day),
                     amount,
-                    chance: float(c, "priority"),
+                    chance: c.priority,
                 });
             }
         }
@@ -223,14 +263,14 @@ pub fn plan(
         res.salespeople.push(r);
     }
     res.expected = (res.expected * 10.0).round() / 10.0;
-    for id in &visited {
+    for &id in &visited {
         res.visited += 1;
         if first_order(id, first, through + after).is_some() {
             res.visited_ordered += 1;
         }
     }
     for id in h.customers.keys() {
-        if planned.contains(id) {
+        if planned.contains(id.as_str()) {
             continue;
         }
         res.others += 1;

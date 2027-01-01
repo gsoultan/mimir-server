@@ -507,17 +507,15 @@ fn from_orders(settings: &Value, header: &[&str], rows: &[&[&str]], orders: List
 
 #[test]
 fn says_why_nothing_came_out() {
-    let orders = List {
-        name: "Orders".into(),
-        header: strings(&["customer_id", "product"]),
-        rows: table(&[
-            &["C1", "flour"],
-            &["C2", "flour"],
-            &["C2", "yeast"],
-            &["C3", "flour"],
-            &["C3", "sugar"],
-        ]),
-    };
+    let columns = strings(&["customer_id", "product", "country"]);
+    let lines = table(&[
+        &["C1", "flour"],
+        &["C2", "flour"],
+        &["C2", "yeast"],
+        &["C3", "flour"],
+        &["C3", "sugar"],
+    ]);
+    let orders = List::made("Orders", columns[..2].to_vec(), &lines);
     let header = ["customer_id", "country"];
     let country = json!({"same": "country"});
     // Matching on a country the order lines don't have: C1, asked on its
@@ -533,11 +531,11 @@ fn says_why_nothing_came_out() {
     has(&got, "1 of 1 had no one with the same country in Orders");
 
     // With the country in the order lines, C1 is compared with C2 and C3.
-    let mut in_country = orders.clone();
-    in_country.header.push("country".into());
-    for row in &mut in_country.rows {
+    let mut in_country = lines.clone();
+    for row in &mut in_country {
         row.push("UK".into());
     }
+    let in_country = List::made("Orders", columns.clone(), &in_country);
     let got = from_orders(&country, &header, &[&["C1", "UK"]], in_country);
     assert_eq!(got.rows.len(), 2, "yeast and sugar");
     assert!(got.warnings().is_empty(), "{:?}", got.warnings());
@@ -552,9 +550,10 @@ fn says_why_nothing_came_out() {
     );
 
     // C4 has all the others have, so it gets nothing new.
-    let mut all = orders.clone();
+    let mut all = lines.clone();
     let more = table(&[&["C4", "flour"], &["C4", "yeast"], &["C4", "sugar"]]);
-    all.rows.extend(more);
+    all.extend(more);
+    let all = List::made("Orders", columns[..2].to_vec(), &all);
     let got = from_orders(&json!({}), &header[..1], &[&["C4"]], all);
     assert!(got.rows.is_empty());
     has(&got, "1 of 1 already have everything");

@@ -12,19 +12,19 @@
 //! tree models as ferrostat's tables, which walk the trees, and a session
 //! of ferrostat records its steps by itself.
 
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
 
 use ferrostat::map::Map;
 use ferrostat::model::{Dim, Feed, Model, Session, ValueInfo};
 use ferrostat::StatError;
 use mim::interp::{Program, Until};
-use mim::{DType, SectionKind, TensorRef, ValueRef};
+use mim::{DType, SectionKind, TensorRef, ValueKind, ValueRef};
 use mimir_arch::{Architecture, Module, Spec};
 
 use crate::batch::Rows;
-use crate::budget::Share;
+use crate::budget::{self, Idle, Share};
 use crate::cancel::lock;
 use crate::error::{bad_input, bad_weights, Error, Result};
 
@@ -33,8 +33,15 @@ use crate::error::{bad_input, bad_weights, Error, Result};
 pub const LABELS_KEY: &str = "mimir.labels";
 
 /// The most sessions a file keeps between runs; each holds the memory its
-/// runs work in.
+/// runs work in, until someone else needs that more.
 const IDLE_SESSIONS: usize = 4;
+
+/// How often a question is asked again because it found too little room, at
+/// most.
+const MOST_TRIES: usize = 8;
+
+/// The most bytes ferrostat lets one variable take.
+const LARGEST_VARIABLE: usize = 4 << 30;
 
 /// Loads weights, a Mimir Model file of the parameters, into a model of
 /// architecture a shaped by spec. Fails with [`Error::BadWeights`] when the
@@ -76,18 +83,112 @@ pub struct ModelFile {
     /// fixed.
     batch: usize,
     spec: Spec,
+    /// The most memory that was too little for one question.
+    too_little: AtomicUsize,
 }
 
 /// What runs a file.
 enum Engine {
-    Sessions {
-        model: Model,
-        /// Runs change its variables, which every question must find as
-        /// the file has them.
-        variables: bool,
-        idle: Mutex<Vec<(Session, Share)>>,
-    },
+    Sessions(Arc<Sessions>),
     Interpreter,
+}
+
+/// The sessions of a file, one for each question answered at once.
+struct Sessions {
+    model: Model,
+    /// The bytes a session holds from its start.
+    starts: usize,
+    /// Runs change its variables, which every question must find as the
+    /// file has them.
+    variables: bool,
+    idle: Mutex<Vec<Spare>>,
+}
+
+/// A session between two runs.
+struct Spare {
+    /// When it ran last; see [`budget::tick`].
+    used: u64,
+    session: Session,
+    share: Share,
+}
+
+impl Sessions {
+    /// Those of a model, of which one is made at once, to see that it can be.
+    fn open(model: Model, starts: usize, variables: bool) -> Result<Arc<Sessions>> {
+        let sessions = Sessions {
+            model,
+            starts,
+            variables,
+            idle: Mutex::default(),
+        };
+        let first = sessions.start()?;
+        lock(&sessions.idle).push(first);
+        let sessions = Arc::new(sessions);
+        let me: Weak<Sessions> = Arc::downgrade(&sessions);
+        budget::keeper(me);
+        Ok(sessions)
+    }
+
+    /// A new session, once there is room for its variables.
+    fn start(&self) -> Result<Spare> {
+        let mut share = match self.starts {
+            0 => Share::default(),
+            n => budget::take(n).ok_or(StatError::MemoryBudget)?,
+        };
+        let session = self.model.session()?;
+        share.holds(session.memory());
+        Ok(Spare {
+            used: budget::tick(),
+            session,
+            share,
+        })
+    }
+
+    /// Runs x of the given shape through an idle session or a new one, and
+    /// puts in had how much memory that may take.
+    fn run(
+        &self,
+        (input, output): (&str, &str),
+        x: &[f32],
+        shape: &[usize],
+        had: &mut Option<usize>,
+    ) -> Result<Vec<f32>> {
+        let kept = lock(&self.idle).pop();
+        // A session that fails is thrown away, not kept.
+        let mut s = kept.map_or_else(|| self.start(), Ok)?;
+        let limit = s.share.limit();
+        *had = Some(limit);
+        s.session.set_memory_limit(limit);
+        s.session.run(&[(input, Feed::Floats(x, shape))])?;
+        let out = s.session.floats(output)?.to_vec();
+        if self.variables {
+            s.session.reset()?;
+        }
+        s.share.holds(s.session.memory());
+        s.used = budget::tick();
+        let mut idle = lock(&self.idle);
+        if idle.len() < IDLE_SESSIONS {
+            idle.push(s);
+            drop(idle);
+            budget::changed();
+        }
+        Ok(out)
+    }
+}
+
+impl Idle for Sessions {
+    fn kept(&self) -> Vec<(u64, usize)> {
+        let idle = lock(&self.idle);
+        idle.iter().map(|s| (s.used, s.share.bytes())).collect()
+    }
+
+    fn let_go(&self, used: u64) {
+        let mut idle = lock(&self.idle);
+        let at = idle.iter().position(|s| s.used == used);
+        let gone = at.map(|at| idle.remove(at));
+        drop(idle);
+        drop(gone);
+    }
 }
 
 impl ModelFile {
@@ -113,15 +214,14 @@ impl ModelFile {
             [1, rest @ ..] if !rest.is_empty() => rest.to_vec(),
             all => all.to_vec(),
         };
-        let engine = match Model::from_map(map.clone()).and_then(|m| Ok((m.session()?, m))) {
-            Ok((session, model)) => Engine::Sessions {
-                model,
-                variables,
-                idle: Mutex::new(vec![(session, Share::default())]),
-            },
+        let starts = variables_size(&file).map_err(Error::of_weights)?;
+        let engine = match Model::from_map(map.clone()) {
+            Ok(model) => {
+                let sessions = Sessions::open(model, starts, variables);
+                Engine::Sessions(sessions.map_err(Error::of_weights)?)
+            }
             Err(StatError::Unsupported(_)) if Program::load(&file).is_ok() => Engine::Interpreter,
-            Err(StatError::MemoryBudget) => return Err(StatError::MemoryBudget.into()),
-            Err(e) => return bad_weights(e),
+            Err(e) => return Err(Error::from(e).of_weights()),
         };
         Ok(ModelFile {
             engine,
@@ -135,6 +235,7 @@ impl ModelFile {
                 ..Spec::default()
             },
             map,
+            too_little: AtomicUsize::new(0),
         })
     }
 
@@ -148,7 +249,7 @@ impl ModelFile {
     /// Names what runs the file: "interpreter" or "mimir".
     pub fn engine(&self) -> &'static str {
         match self.engine {
-            Engine::Sessions { .. } => "mimir",
+            Engine::Sessions(_) => "mimir",
             Engine::Interpreter => "interpreter",
         }
     }
@@ -176,41 +277,49 @@ impl ModelFile {
         if x.len() != want {
             return bad_input(format!("got {} values, want {want}", x.len()));
         }
-        match &self.engine {
-            Engine::Sessions {
-                model,
-                variables,
-                idle,
-            } => {
-                let kept = lock(idle).pop();
-                let (mut session, mut share) = match kept {
-                    Some(s) => s,
-                    None => (model.session()?, Share::default()),
-                };
-                session.set_memory_limit(share.limit());
-                // A session that fails is thrown away, not kept.
-                session.run(&[(&self.input.name, Feed::Floats(x, &shape))])?;
-                let out = session.floats(&self.output)?.to_vec();
-                if *variables {
-                    session.reset()?;
-                }
-                share.holds(session.memory());
-                let mut idle = lock(idle);
-                if idle.len() < IDLE_SESSIONS {
-                    idle.push((session, share));
-                }
-                Ok(out)
+        let names = (self.input.name.as_str(), self.output.as_str());
+        let mut tries = 1..MOST_TRIES;
+        loop {
+            let mut had = None;
+            let got = match &self.engine {
+                Engine::Sessions(s) => s.run(names, x, &shape, &mut had),
+                Engine::Interpreter => self.interpret(x, &shape, stop, &mut had),
+            };
+            // The questions of a batch that is too much are asked one by
+            // one, so nothing has to go for it.
+            let again = matches!(got, Err(Error::MemoryBudget(_))) && n == 1;
+            if !again || !self.finds_more(had) || tries.next().is_none() {
+                return got;
             }
-            Engine::Interpreter => self.interpret(x, &shape, stop),
         }
+    }
+
+    /// Whether a question that had too little memory can have more now:
+    /// what is kept for later goes for it, unless all of that still gives
+    /// no more than was too little before. `None` stands for a question
+    /// that more wouldn't help.
+    fn finds_more(&self, had: Option<usize>) -> bool {
+        had.is_some_and(|had| {
+            let before = self.too_little.fetch_max(had, Ordering::Relaxed);
+            budget::make_room(before.max(had).saturating_add(1))
+        })
     }
 
     /// Runs the file on the interpreter, which has to read its graph again
     /// each time: it borrows the file, so it can't be kept beside it.
-    fn interpret(&self, x: &[f32], shape: &[usize], stop: &AtomicBool) -> Result<Vec<f32>> {
+    fn interpret(
+        &self,
+        x: &[f32],
+        shape: &[usize],
+        stop: &AtomicBool,
+        had: &mut Option<usize>,
+    ) -> Result<Vec<f32>> {
+        /// The most it may ever take.
+        const MOST: usize = mim::interp::DEFAULT_MAX_BYTES;
         let file = mim::File::parse(self.map.bytes())?;
-        let limit = Share::default().limit().min(mim::interp::DEFAULT_MAX_BYTES);
-        let program = Program::load(&file)?.max_bytes(limit);
+        let limit = Share::default().limit();
+        *had = Some(limit).filter(|l| *l < MOST);
+        let program = Program::load(&file)?.max_bytes(limit.min(MOST));
         let of = self.input.dtype;
         let data: Vec<u8> = match of {
             DType::F64 => x.iter().flat_map(|&v| f64::from(v).to_le_bytes()).collect(),
@@ -315,6 +424,34 @@ pub(crate) fn values(file: &mim::File<'_>) -> Result<(Vec<ValueInfo>, Vec<ValueI
     };
     let variables = graph.updates().next().is_some();
     Ok((inputs, outputs, variables))
+}
+
+/// The bytes that a session of a file's graph holds from its start: those of
+/// its variables, which a run changes and so can't read in the file. For a
+/// language model these are its key-value caches.
+///
+/// It fails with [`Error::MemoryBudget`] where making the session would, for
+/// a variable that is larger than any may be.
+pub(crate) fn variables_size(file: &mim::File<'_>) -> Result<usize> {
+    if file.section(SectionKind::GRAPH).is_none() {
+        return Ok(0);
+    }
+    let mut all = 0usize;
+    for v in file.graph()?.values() {
+        if v.kind != ValueKind::Variable {
+            continue;
+        }
+        // Whatever isn't a half is held in 32 bits.
+        let half = matches!(v.dtype, DType::F16 | DType::BF16);
+        let each = if half { 2usize } else { 4 };
+        let mut dims = v.shape.iter().map(|d| usize::try_from(d).ok());
+        let size = dims.try_fold(each, |n, d| n.checked_mul(d?));
+        let size = size.filter(|n| *n <= LARGEST_VARIABLE);
+        all = size
+            .and_then(|n| all.checked_add(n))
+            .ok_or(StatError::MemoryBudget)?;
+    }
+    Ok(all)
 }
 
 /// The shape of a question to a file and the most questions it takes at

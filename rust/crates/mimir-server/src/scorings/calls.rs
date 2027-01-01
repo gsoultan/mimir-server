@@ -246,18 +246,22 @@ impl Queued {
         };
         let data = &self.scorings.data;
         let (dir, path) = (store::dir(data), store::input_path(data, &id));
-        let input = path.clone();
-        files::aside(move || {
-            std::fs::create_dir_all(dir)?;
-            write_file_atomic(&input, &csv)
+        let db = db.clone();
+        files::to_its_end(csv.len(), async move {
+            let input = path.clone();
+            files::aside(move || {
+                std::fs::create_dir_all(dir)?;
+                write_file_atomic(&input, &csv)
+            })
+            .await
+            .map_err(|e| internal("write scoring rows", e))?;
+            if let Err(e) = row.insert_async(&db).await {
+                crate::background::runs::remove(&path).await;
+                return Err(internal("insert scoring", e));
+            }
+            Ok(id)
         })
         .await
-        .map_err(|e| internal("write scoring rows", e))?;
-        if let Err(e) = row.insert_async(db).await {
-            crate::background::runs::remove(&path).await;
-            return Err(internal("insert scoring", e));
-        }
-        Ok(id)
     }
 
     /// Queues it to be answered again.

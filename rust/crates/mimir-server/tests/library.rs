@@ -21,6 +21,8 @@
 mod common;
 mod taught;
 
+use std::sync::Mutex;
+
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use common::*;
 #[cfg(target_os = "linux")]
@@ -29,7 +31,10 @@ use mimir_runtime::convert;
 use mimir_server::background::start::{Loops, FINISH};
 #[cfg(target_os = "linux")]
 use mimir_server::background::Stop;
+use mimir_server::documents::index::Index;
 use mimir_server::documents::reader;
+#[cfg(target_os = "linux")]
+use mimir_server::memguard::Guard;
 use serde_json::{json, Map, Value};
 use taught::{put, signed, sum};
 
@@ -46,6 +51,20 @@ impl Reader {
         let mut loops = Loops::default();
         let shared = shared(url.to_owned());
         loops.own("documents", &shared, reader::serve).unwrap();
+        Reader(Some(loops))
+    }
+
+    /// One that looks at the queue this often, with something about its
+    /// server changed.
+    fn looking(url: &str, every: Duration, change: impl FnOnce(&mut Shared)) -> Reader {
+        let mut loops = Loops::default();
+        let mut shared = shared(url.to_owned());
+        change(&mut shared);
+        let read = move |shared, stop| async move {
+            let reading = reader::Reading::new(&Core::new(&shared));
+            reader::run(reading, stop, every).await;
+        };
+        loops.own("documents", &shared, read).unwrap();
         Reader(Some(loops))
     }
 }
@@ -157,9 +176,9 @@ impl Bench {
             labels: Vec::new(),
             features: Vec::new(),
             columns: json!([]),
-            ..model(&self.team.id, name, "", "")
+            ..model(&self.team.id, name, "", &id())
         };
-        put(&m.id, weights);
+        put(&m, weights);
         m.insert(&self.db).unwrap();
         m
     }
@@ -201,6 +220,21 @@ impl Bench {
         self.collection(json!({"name": "Shop", "embeddingModelId": m.id}))
     }
 
+    /// A collection with a model made to find passages, and another one of
+    /// these models.
+    fn library(&self, other: &str, model: &str) -> String {
+        let name = |what: &str| format!("{what} {}", id());
+        let embed = test_file("tiny-embed.mim");
+        let embed = self.model(&name("Embedder"), "text-embedding", &embed);
+        let lm = self.model(&name("Llama"), "language-model", &llama(4096));
+        let mut made = json!({"name": name("Library"), "embeddingModelId": embed.id,
+            "languageModelId": lm.id});
+        if !other.is_empty() {
+            made[other] = model.into();
+        }
+        self.collection(made)
+    }
+
     fn add(&self, collection: &str, name: &str, data: &[u8]) -> String {
         let data = BASE64_STANDARD.encode(data);
         let body = json!({"collectionId": collection, "name": name, "data": data});
@@ -220,6 +254,22 @@ impl Bench {
             assert!(began.elapsed() < Duration::from_secs(60), "still {status}");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// The names of the documents that a search on a server finds in a
+    /// collection of few passages.
+    fn found(&self, server: SocketAddr, collection: &str) -> Vec<String> {
+        let method = format!("{SERVICE}/Search");
+        let body = json!({"collectionId": collection, "query": "a zebra", "limit": 20});
+        let (status, said) = call(server, &method, &body.to_string(), &signed(&self.who));
+        assert_eq!(status.as_u16(), 200, "{said}");
+        let said: Value = serde_json::from_str(&said).unwrap();
+        let found = said["passages"].as_array().into_iter().flatten();
+        let name = |p: &Value| p["documentName"].as_str().unwrap().to_owned();
+        let mut names: Vec<String> = found.map(name).collect();
+        names.sort();
+        names.dedup();
+        names
     }
 
     /// The embeddings kept of a collection's passages, by document and
@@ -944,14 +994,19 @@ impl Pipe {
         Pipe(file)
     }
 
-    /// The other end, once someone reads. They wait until it is dropped.
-    async fn other_end(&self) -> std::fs::File {
+    /// The other end, if someone reads.
+    fn end(&self) -> Option<std::fs::File> {
         use std::os::unix::fs::OpenOptionsExt;
         let mut open = std::fs::OpenOptions::new();
         // O_NONBLOCK: an error rather than a wait while nobody reads.
         open.write(true).custom_flags(0o4000);
+        open.open(&self.0).ok()
+    }
+
+    /// The other end, once someone reads. They wait until it is dropped.
+    async fn other_end(&self) -> std::fs::File {
         for _ in 0..12_000 {
-            if let Ok(end) = open.open(&self.0) {
+            if let Some(end) = self.end() {
                 return end;
             }
             kinetio::time::sleep(Duration::from_millis(5)).await;
@@ -959,16 +1014,32 @@ impl Pipe {
         panic!("nobody reads it");
     }
 
+    /// Waits until those who read, whose other end was dropped, are done, so
+    /// that the next who does isn't taken for one of them.
+    fn is_left(&self) {
+        for _ in 0..12_000 {
+            if self.end().is_none() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("someone still reads it");
+    }
+
     /// Reads documents until this one is being read, and is gone then, as a
     /// server is that is killed.
     fn read_by_a_server_that_goes_down(&self, url: &str) {
         let shared = shared(url.to_owned());
-        kinetio::Runtime::new().unwrap().block_on(async {
+        let read = kinetio::Runtime::new().unwrap().block_on(async {
             let reading = reader::Reading::new(&Core::new(&shared));
             let reading = std::pin::pin!(reader::run(reading, Stop::new(), FINISH));
             let read = std::pin::pin!(self.other_end());
-            assert!(matches!(select(read, reading).await, Either::Left(_)));
+            select(read, reading).await
         });
+        // Its thread waits for this end, longer than the server is there.
+        assert!(matches!(read, Either::Left(_)));
+        drop(read);
+        self.is_left();
     }
 
     /// What is noted of the tries to read it.
@@ -1040,6 +1111,7 @@ fn stopping_the_server_is_not_held_against_a_document() {
         assert_eq!(status(&b, &hours), "JOB_STATUS_RUNNING");
         assert_eq!(pipe.tries(), None);
         drop(end);
+        pipe.is_left();
     }
     std::fs::remove_file(&pipe.0).unwrap();
     std::fs::write(&pipe.0, HOURS).unwrap();
@@ -1084,6 +1156,276 @@ fn a_document_is_read_once_the_database_answers() {
     );
     let _reader = Reader::start(&b.url);
     assert_eq!(b.read(&hours)["document"]["status"], "JOB_STATUS_SUCCEEDED");
+}
+
+/// What a server that is low on memory says when it is to load a model.
+fn low() -> mimir_runtime::Error {
+    mimir_runtime::Error::LowMemory(" (7.9 GiB of 8.0 GiB in use)".into())
+}
+
+/// Where the tries to read a document are noted.
+fn tries_of(collection: &str, document: &str) -> std::path::PathBuf {
+    let folder = test_data().join("documents").join(collection);
+    folder.join(format!("{document}.tries"))
+}
+
+/// While no model can be loaded, as memory is low, documents stay in the
+/// queue, whatever they are, and it isn't held against them.
+#[test]
+fn documents_wait_for_a_model_that_cannot_be_loaded_now() {
+    let Some(b) = bench() else { return };
+    let _one = serial();
+    let speech = converted(test_file("tiny-whisper.zip"));
+    let speech = b.model("Whisper", "speech-to-text", &speech);
+    let clip = converted(test_file("tiny-clip.zip"));
+    let clip = b.model("Clip", "photo-search", &clip);
+    let shop = b.library("speechModelId", &speech.id);
+    let photos =
+        b.collection(json!({"name": "Photos", "kind": "photos", "embeddingModelId": clip.id}));
+    let red = photo([200, 30, 30], 64, 48);
+    let mut all = Vec::new();
+    for (c, name, data) in [
+        (&shop, "guide.md", GUIDE.as_bytes()),
+        (&shop, "call.wav", &tone(1.0, 16000)),
+        (&photos, "red.png", &red),
+    ] {
+        let id = b.add(c, name, data);
+        // A server went down with each of them once.
+        std::fs::write(tries_of(c, &id), "1").unwrap();
+        all.push((id.clone(), tries_of(c, &id)));
+    }
+
+    // Three times in a row there is no memory for a model.
+    let noted: Vec<_> = all.iter().map(|(_, at)| at.clone()).collect();
+    let refused = Arc::new(Mutex::new(Vec::new()));
+    let (asked, seen) = (AtomicU64::new(0), refused.clone());
+    let reader = Reader::looking(&b.url, Duration::from_millis(5), |s| {
+        s.engine.cache().set_gate(Arc::new(move || {
+            if asked.fetch_add(1, Ordering::SeqCst) % 4 == 3 {
+                return Ok(());
+            }
+            let tries = noted.iter().map(|at| std::fs::read_to_string(at).ok());
+            seen.lock().unwrap().push(tries.collect::<Vec<_>>());
+            Err(low())
+        }));
+    });
+    for (id, _) in &all {
+        let read = b.read(id);
+        let said = (&read["document"]["status"], &read["document"]["error"]);
+        assert_eq!(said, (&json!("JOB_STATUS_SUCCEEDED"), &Value::Null));
+    }
+    drop(reader);
+    // The one that was tried had this try beside the one before, every time.
+    let some = |n: &str| Some(n.to_owned());
+    let mut want = vec![vec![some("2"), some("1"), some("1")]; 3];
+    want.extend(vec![vec![None, some("2"), some("1")]; 3]);
+    want.extend(vec![vec![None, None, some("2")]; 3]);
+    assert_eq!(*refused.lock().unwrap(), want);
+    assert!(all.iter().all(|(_, at)| !at.exists()));
+}
+
+/// One that there is no memory for in an hour of looks would keep the
+/// others waiting for good. One look tries it once, whatever is added.
+#[test]
+fn a_document_waits_for_so_many_looks() {
+    let Some(b) = bench() else { return };
+    let _one = serial();
+    let c = b.library("", "");
+    let guide = b.add(&c, "guide.md", GUIDE.as_bytes());
+    let refused = Arc::new(AtomicU64::new(0));
+    let looking = |every| {
+        let refused = refused.clone();
+        Reader::looking(&b.url, every, |s| {
+            s.engine.cache().set_gate(Arc::new(move || {
+                refused.fetch_add(1, Ordering::SeqCst);
+                Err(low())
+            }));
+        })
+    };
+    let reader = looking(Duration::from_secs(60 * 60));
+    let began = std::time::Instant::now();
+    while refused.load(Ordering::SeqCst) == 0 {
+        assert!(began.elapsed() < Duration::from_secs(20), "nobody reads it");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let more: Vec<String> = (0..5)
+        .map(|i| b.add(&c, &format!("{i}.txt"), b"One more."))
+        .collect();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(refused.load(Ordering::SeqCst), 1, "it was tried again");
+    assert_eq!(status(&b, &guide), "JOB_STATUS_QUEUED");
+    drop(reader);
+    for id in more {
+        b.told("DeleteDocument", json!({ "id": id }));
+    }
+
+    refused.store(0, Ordering::SeqCst);
+    let _reader = looking(Duration::from_millis(1));
+    let left = b.read(&guide);
+    assert_eq!(left["document"]["status"], "JOB_STATUS_FAILED");
+    assert_eq!(
+        left["document"]["error"],
+        "Its passages couldn't be embedded: The server is low on memory right now and isn't loading more models. Models already loaded keep answering; try this one again in a minute."
+    );
+    assert_eq!(refused.load(Ordering::SeqCst), 121);
+}
+
+/// Reading a document takes memory, so none is begun while it is nearly
+/// spent.
+#[cfg(target_os = "linux")]
+#[test]
+fn no_document_is_read_while_memory_is_critical() {
+    let Some(b) = bench() else { return };
+    let _one = serial();
+    let c = b.shop();
+    let guide = b.add(&c, "guide.md", GUIDE.as_bytes());
+    let reader = Reader::looking(&b.url, Duration::from_millis(5), |s| {
+        s.memory = Guard::new(1, "test");
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(status(&b, &guide), "JOB_STATUS_QUEUED");
+    drop(reader);
+    let _reader = Reader::start(&b.url);
+    assert_eq!(b.read(&guide)["document"]["status"], "JOB_STATUS_SUCCEEDED");
+}
+
+/// What one server reads or deletes is found or gone at once there, and
+/// soon on another one with the same database.
+#[test]
+fn servers_keep_up_with_one_another() {
+    let Some(b) = bench() else { return };
+    let _one = serial();
+    let other = server_with(b.url.clone(), |s| s.documents = Default::default());
+    let c = b.library("", "");
+    let _reader = Reader::start(&b.url);
+    let guide = b.add(&c, "guide.md", GUIDE.as_bytes());
+    b.read(&guide);
+    for server in [b.addr, other.addr] {
+        assert_eq!(b.found(server, &c), ["guide.md"]);
+    }
+    let hours = b.add(&c, "hours.html", HOURS.as_bytes());
+    b.read(&hours);
+    assert_eq!(b.found(b.addr, &c), ["guide.md", "hours.html"]);
+    b.told("DeleteDocument", json!({ "id": guide }));
+    assert_eq!(b.found(b.addr, &c), ["hours.html"]);
+    let began = std::time::Instant::now();
+    while b.found(other.addr, &c) != ["hours.html"] {
+        assert!(began.elapsed() < Duration::from_secs(10), "it isn't seen");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Of a collection in memory only what is new is read, and nothing when a
+/// document couldn't be.
+#[test]
+fn what_is_in_memory_stays_there_as_documents_come() {
+    let Some(b) = bench() else { return };
+    let _one = serial();
+    let c = b.library("", "");
+    let _reader = Reader::start(&b.url);
+    b.read(&b.add(&c, "guide.md", GUIDE.as_bytes()));
+    assert_eq!(b.found(b.addr, &c), ["guide.md"]);
+    let held = || DOCUMENTS.indexes.held(&c).expect("it isn't in memory");
+    let before = held();
+    let broken = b.read(&b.add(&c, "scan.pdf", b"%PDF-1.4 not really"));
+    assert_eq!(broken["document"]["status"], "JOB_STATUS_FAILED");
+    assert_eq!(b.found(b.addr, &c), ["guide.md"]);
+    assert!(Arc::ptr_eq(&held(), &before), "it was made anew");
+
+    b.read(&b.add(&c, "hours.html", HOURS.as_bytes()));
+    assert_eq!(b.found(b.addr, &c), ["guide.md", "hours.html"]);
+    let text = |index: &Index| {
+        let mut all = (0..).map_while(|at| index.get(at));
+        let guide = all.find(|(_, d)| &*d.name == "guide.md");
+        guide.unwrap().0.text.clone()
+    };
+    assert!(Arc::ptr_eq(&text(&held()), &text(&before)), "read again");
+}
+
+/// A document deleted while a model reads the question is in no answer:
+/// whoever deleted it was told that it is gone.
+#[test]
+fn what_is_deleted_during_a_search_is_not_found() {
+    let Some(b) = bench() else { return };
+    let _one = serial();
+    // The server stops each time it is to load a model.
+    let (loads, loading) = mpsc::channel();
+    let (go_on, may) = mpsc::channel::<()>();
+    let gate = Mutex::new((loads, may));
+    let slow = server_with(b.url.clone(), |s| {
+        s.engine.cache().set_gate(Arc::new(move || {
+            let gate = gate.lock().unwrap();
+            let _ = gate.0.send(());
+            let _ = gate.1.recv_timeout(Duration::from_secs(10));
+            Ok(())
+        }));
+    });
+    // What a search finds that loads so many models, when a document is
+    // deleted while it loads the last one.
+    let search = |method: &str, body: Value, models: usize, deleted: &str| -> Value {
+        let (addr, who, method) = (slow.addr, b.who.clone(), format!("{SERVICE}/{method}"));
+        let asked =
+            std::thread::spawn(move || call(addr, &method, &body.to_string(), &signed(&who)));
+        for left in (0..models).rev() {
+            let loads = loading.recv_timeout(Duration::from_secs(20));
+            loads.expect("no model is loaded");
+            if left == 0 {
+                b.told("DeleteDocument", json!({ "id": deleted }));
+                if models > 1 {
+                    // Nor when the collection had to go from memory.
+                    DOCUMENTS.indexes.let_go(true);
+                }
+            }
+            go_on.send(()).unwrap();
+        }
+        let (status, said) = asked.join().unwrap();
+        assert_eq!(status.as_u16(), 200, "{said}");
+        serde_json::from_str(&said).unwrap()
+    };
+    let names = |found: &Value| -> Vec<String> {
+        let found = found.as_array().into_iter().flatten();
+        let name = |p: &Value| p["documentName"].as_str().unwrap().to_owned();
+        found.map(name).collect()
+    };
+
+    let _reader = Reader::start(&b.url);
+    let rank = b.model("Ranker", "reranker", &test_file("tiny-rerank.mim"));
+    for (c, models) in [
+        (b.library("", ""), 1),
+        (b.library("rerankModelId", &rank.id), 2),
+    ] {
+        let guide = b.add(&c, "guide.md", GUIDE.as_bytes());
+        let hours = b.add(&c, "hours.html", HOURS.as_bytes());
+        for id in [&guide, &hours] {
+            assert_eq!(b.read(id)["document"]["status"], "JOB_STATUS_SUCCEEDED");
+        }
+        let body = json!({"collectionId": c, "query": "a zebra", "limit": 20});
+        let found = search("Search", body, models, &guide);
+        assert_eq!(names(&found["passages"]), ["hours.html"]);
+    }
+
+    let clip = converted(test_file("tiny-clip.zip"));
+    for (method, asked, found) in [
+        ("Search", json!({"query": "a dress"}), "passages"),
+        (
+            "SortPhotos",
+            json!({"labels": ["a dress", "a hat"]}),
+            "photos",
+        ),
+    ] {
+        let clip = b.model(method, "photo-search", &clip);
+        let c = json!({"name": method, "kind": "photos", "embeddingModelId": clip.id});
+        let c = b.collection(c);
+        let red = b.add(&c, "red.png", &photo([200, 30, 30], 64, 48));
+        let blue = b.add(&c, "blue.png", &photo([30, 30, 200], 40, 60));
+        for id in [&red, &blue] {
+            assert_eq!(b.read(id)["document"]["status"], "JOB_STATUS_SUCCEEDED");
+        }
+        let mut body = asked;
+        body["collectionId"] = c.into();
+        let left = search(method, body, 1, &red);
+        assert_eq!(names(&left[found]), ["blue.png"], "{method}");
+    }
 }
 
 #[test]

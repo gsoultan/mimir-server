@@ -508,6 +508,11 @@ fn a_model_reads_its_database_again() {
 
 /// An answer of model `m` that a person checked.
 fn checked(d: &Desk, m: &tables::MlModel, width: &str, truth: &str) {
+    checked_about(d, m, json!({ "width": width }), truth);
+}
+
+/// The same for a question with these fields.
+fn checked_about(d: &Desk, m: &tables::MlModel, fields: Value, truth: &str) {
     tables::Answer {
         id: id(),
         create_time: Utc::now(),
@@ -516,7 +521,7 @@ fn checked(d: &Desk, m: &tables::MlModel, width: &str, truth: &str) {
         label: "apple".into(),
         value: 0.0,
         confidence: 0.8,
-        fields: json!({ "width": width }),
+        fields,
         feedback_time: Some(Utc::now()),
         truth_label: truth.into(),
         truth_value: 0.0,
@@ -567,6 +572,145 @@ fn checked_answers_join_the_examples() {
         "{why}"
     );
     assert_eq!(teach(&d.viewer).unwrap_err()["code"], "permission_denied");
+}
+
+/// Has a model taught its checked answers, as an editor asks for it.
+fn teach_checked(d: &Desk, m: &tables::MlModel) -> Result<Value, Value> {
+    let req = json!({"modelId": m.id});
+    d.call_as(&d.editor, "DatasetService/TeachCheckedAnswers", &req)
+}
+
+/// The fixes are made once, on the examples as they came with the checked
+/// answers after them: no example comes in again because a fix changed it,
+/// and nobody misses a column that a fix left out.
+#[test]
+fn checked_answers_join_examples_that_have_fixes() {
+    let _one = serial();
+    let Some(d) = Desk::new("Checked and fixed") else {
+        return;
+    };
+    // Every fifth fruit came without its width, and each in a crate.
+    let mut came = "width,crate,kind\n".to_owned();
+    for i in 0..20 {
+        let width = match i % 5 {
+            0 => String::new(),
+            _ => format!("{}.5", i * 3),
+        };
+        came.push_str(&format!("{width},c{i},{}\n", ["apple", "pear"][i % 2]));
+    }
+    let table = d.table("fruit", &came);
+    let dataset = text(&table["id"]);
+    let fixed = d.ask(
+        "DatasetService/FixDataset",
+        json!({"id": dataset, "fixes": [
+            {"kind": "fill", "column": "width"}, {"kind": "drop", "column": "crate"}]}),
+    );
+    let (m, _) = d.taught("fruit", &fixed["dataset"]);
+    let rows = d.kept(dataset);
+    assert!(
+        rows.starts_with("width,kind\n30.5,apple\n3.5,pear\n"),
+        "{rows}"
+    );
+    // One is new. The others are about rows it has: one that no fix changed,
+    // and one that came without its width.
+    checked(&d, &m, "900.5", "pear");
+    checked(&d, &m, "3.5", "pear");
+    checked(&d, &m, "", "apple");
+
+    let got = teach_checked(&d, &m).unwrap();
+    assert_eq!(
+        (&got["answers"], &got["addedRows"]),
+        (&json!("3"), &json!("1")),
+        "{got}"
+    );
+    assert_eq!(got["job"]["trainedRows"], "21", "{got}");
+    assert!(got.get("ownCopy").is_none(), "{got}");
+    let before = d.kept(&format!("{dataset}.before-fixes"));
+    assert_eq!(before, came + "900.5,,pear\n");
+    // The usual width is found again, now that there is one more.
+    let rows = d.kept(dataset);
+    assert_eq!(rows.lines().count(), 1 + 21, "{rows}");
+    assert!(
+        rows.starts_with("width,kind\n33.5,apple\n3.5,pear\n"),
+        "{rows}"
+    );
+    assert!(rows.ends_with("900.5,pear\n"), "{rows}");
+    let why = teach_checked(&d, &m).unwrap_err();
+    assert!(
+        text(&why["message"]).starts_with("Every checked answer is already"),
+        "{why}"
+    );
+}
+
+/// Checked answers are written as the examples are, in plain form: one about
+/// an example, asked as people there write it, is no new one. And how they
+/// write each column stays known, for the questions that come.
+#[test]
+fn checked_answers_join_numbers_and_dates_as_people_write_them() {
+    let _one = serial();
+    let Some(d) = Desk::new("Checked commas") else {
+        return;
+    };
+    let mut came = "width;picked date;kind\n".to_owned();
+    for i in 0..20 {
+        let (part, kind) = [("5", "apple"), ("141", "pear")][i % 2];
+        came.push_str(&format!("{i},{part};{};{kind}\n", 45292 + i));
+    }
+    let table = d.table("fruit", &came);
+    let dataset = text(&table["id"]);
+    let (m, _) = d.taught("fruit", &table);
+    let rows = d.kept(dataset);
+    assert!(
+        rows.starts_with("width,picked date,kind\n0.5,2024-01-01,apple\n1.1410,2024-01-02,pear\n"),
+        "{rows}"
+    );
+    let written = || {
+        let key = tables::Dataset::ID.eq(dataset.to_owned());
+        let found = tables::Dataset::query().filter(key).first(&d.db);
+        let columns = found.unwrap().unwrap().columns;
+        ["comma", "serial"] == [&columns[0]["reads"], &columns[1]["reads"]]
+    };
+    assert!(written());
+    for (width, picked) in [("7,25", "45400"), ("3,141", "45295")] {
+        let asked = json!({"width": width, "picked date": picked});
+        checked_about(&d, &m, asked, "pear");
+    }
+    let got = teach_checked(&d, &m).unwrap();
+    assert_eq!(got["addedRows"], "1", "{got}");
+    assert_eq!(d.kept(dataset), rows + "7.25,2024-04-18,pear\n");
+    assert!(written());
+}
+
+/// Answers that wait while a newer file replaces the examples join the rows
+/// of that file, and bring none of the ones it replaced back.
+#[test]
+fn checked_answers_join_what_the_examples_are_by_then() {
+    let _one = serial();
+    let Some(d) = Desk::new("Checked meanwhile") else {
+        return;
+    };
+    let table = d.table("fruit", &rows(0, 20));
+    let (m, _) = d.taught("fruit", &table);
+    checked(&d, &m, "900.5", "pear");
+    let (shared, newer) = (shared(d.url.clone()), rows(100, 30));
+    let run = || kinetio::Runtime::new().unwrap();
+    let turn = run().block_on(shared.turns.take(&m.id, Duration::from_secs(20)));
+    let taught = std::thread::scope(|s| {
+        let taught = s.spawn(|| {
+            run().block_on(async {
+                let again = Again::new(&Core::new(&shared));
+                again.relearn(&m, "").await.map(|r| r.from)
+            })
+        });
+        // Long enough for it to come to where it waits; when it isn't, it
+        // finds the newer rows all the same.
+        std::thread::sleep(Duration::from_millis(300));
+        d.renew(&m.id, newer.as_bytes()).unwrap();
+        drop(turn.unwrap());
+        taught.join().unwrap()
+    });
+    assert_eq!(taught.unwrap(), LearnsFrom::Checked(1));
+    assert_eq!(d.kept(text(&table["id"])), newer + "900.5,pear\n");
 }
 
 #[test]
@@ -630,6 +774,38 @@ fn an_alert_teaches_a_model_again() {
         format!("Taught again on its own, from the rows fetched just now: {why}")
     );
     assert!(third.unwrap_err().message.contains("is learning already"));
+}
+
+/// An alert adds the checked answers the same way: to the rows as they came.
+#[test]
+fn an_alert_adds_nothing_twice_to_examples_that_have_fixes() {
+    let _one = serial();
+    let Some(d) = Desk::new("Alerted and fixed") else {
+        return;
+    };
+    let mut came = rows(0, 20);
+    for width in ["3.5", "12.5", "30.5"] {
+        came = came.replace(&format!("\n{width},"), "\n,");
+    }
+    let table = d.table("fruit", &came);
+    let dataset = text(&table["id"]);
+    let fixes = json!([{"kind": "fill", "column": "width"}]);
+    let req = json!({"id": dataset, "fixes": fixes});
+    let fixed = d.ask("DatasetService/FixDataset", req);
+    assert_eq!(fixed["dataset"]["fixes"][0]["changed"], "3", "{fixed}");
+    let (m, _) = d.taught("fruit", &fixed["dataset"]);
+    checked(&d, &m, "900.5", "pear");
+    let shared = shared(d.url.clone());
+    let taught = kinetio::Runtime::new().unwrap().block_on(async {
+        let again = Again::new(&Core::new(&shared));
+        again.relearn(&m, "it was right 6 times in 10").await
+    });
+    let taught = taught.unwrap();
+    assert_eq!(taught.from, LearnsFrom::Checked(1));
+    assert_eq!(d.run(&taught.job).trained_rows, 21);
+    let before = d.kept(&format!("{dataset}.before-fixes"));
+    assert_eq!(before, came + "900.5,pear\n");
+    assert_eq!(d.kept(dataset).lines().count(), 1 + 21);
 }
 
 #[test]

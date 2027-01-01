@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::json::{self, empty, or_empty};
+use crate::settings::Settings;
 
 /// How many steps of chance a [`Curve`] counts in: 1% each.
 pub const CURVE_STEPS: usize = 100;
@@ -51,6 +52,10 @@ pub struct Report {
     /// The rows a benchmark of the dataset tests on, which no model learns from.
     #[serde(skip_serializing_if = "empty")]
     pub benchmark: usize,
+    /// The benchmarks there were when the run read its rows, by id: whatever it
+    /// had of their rows was left out.
+    #[serde(skip_serializing_if = "empty")]
+    pub benchmarks: Vec<String>,
     /// The real rows in the share it learned from.
     #[serde(skip_serializing_if = "empty")]
     pub taught_rows: usize,
@@ -67,6 +72,17 @@ pub struct Report {
     /// on the rows kept aside.
     #[serde(skip_serializing_if = "empty")]
     pub learned_all: bool,
+    /// The highest ticket of an example kept aside (see `tickets.rs`). The model
+    /// learned from none with one as low, so the rows it never saw can still be
+    /// told when others have come. 0 when the latest were kept aside, or none,
+    /// and for a run from before there were tickets, when how many examples
+    /// there were said which.
+    #[serde(skip_serializing_if = "empty")]
+    pub last_ticket: u64,
+    /// The date column whose latest rows were kept aside. Empty when they were
+    /// picked at random, and for a run from before there were tickets.
+    #[serde(skip_serializing_if = "empty")]
+    pub kept_by: String,
     /// How many workers each learned a model from a share of the rows, merged
     /// into this one; 0 when one learned it all.
     #[serde(skip_serializing_if = "empty")]
@@ -563,6 +579,23 @@ impl Report {
         serde_json::from_str(b)
             .ok()
             .filter(|r: &Report| !r.kind.is_empty())
+    }
+
+    /// Whether the model of a run with this report and settings s learned from
+    /// every example in the end, those kept aside too. Of a run that left no
+    /// report, that it was asked to is all there is to go by.
+    pub fn knows_all(&self, s: &Settings) -> bool {
+        self.learned_all || (self.kind.is_empty() && s.learn_all)
+    }
+
+    /// The date column whose latest rows the run kept aside, "" when it picked
+    /// them at random. None when it doesn't say: of a run from before there were
+    /// tickets only the story does, and not every kind has one.
+    pub fn latest_by(&self) -> Option<&str> {
+        if self.last_ticket > 0 || !self.kept_by.is_empty() {
+            return Some(&self.kept_by);
+        }
+        self.story.as_ref().map(|s| s.kept_by.as_str())
     }
 
     /// The report with the parts a kind made itself put in, each by its

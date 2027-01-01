@@ -142,15 +142,7 @@ impl Column {
 
     /// A question's cell as the examples hold it.
     fn plain<'a>(&self, v: &'a str) -> Cow<'a, str> {
-        if self.reads.is_empty() {
-            return Cow::Borrowed(v);
-        }
-        let c = schema::Column {
-            kind: self.kind.clone(),
-            reads: self.reads.clone(),
-            ..schema::Column::default()
-        };
-        Cow::Owned(c.plain(v))
+        schema::plain_cell(&self.kind, &self.reads, v)
     }
 }
 

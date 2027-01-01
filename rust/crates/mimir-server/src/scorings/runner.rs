@@ -22,7 +22,7 @@ use crate::app::{Core, Shared};
 use crate::asking::{problem, Engine, RowAsker};
 use crate::background::insist::{end, insist};
 use crate::background::runs::{remove, Ended, Runs, BROKE, CHECK, PAGE};
-use crate::background::{caught, Every, Queue, Stop};
+use crate::background::{caught, tries, Every, Queue, Stop};
 use crate::connections::fetch::{self, Most, NoCsv};
 use crate::models::event::Json;
 use crate::rows::{Held, Out};
@@ -135,8 +135,14 @@ async fn run_one(runs: &Rc<Runs>, queue: &Queue, stop: &Stop, row: tables::Scori
     // Listed until its end is kept, so that it isn't started again before.
     let going = queue.list(&id);
     let what = format!("scoring {id}");
-    let work = caught(&what, score(runs, row));
-    let Some(done) = stop.or(going.unless_cut(work)).await.flatten() else {
+    let tries = store::tries_path(&runs.data, &id);
+    let work = caught(&what, async {
+        tries::another(&tries).await?;
+        score(runs, row).await
+    });
+    let done = stop.or(going.unless_cut(work)).await.flatten();
+    tries::end(tries).await;
+    let Some(done) = done else {
         // Cancelled, or the server is stopping.
         remove(&temp).await;
         return;

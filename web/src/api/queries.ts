@@ -17,7 +17,11 @@ import { TemplateService } from "./gen/mimir/v1/template_pb";
 import { WorkerService } from "./gen/mimir/v1/worker_pb";
 import { transport } from "./client";
 
-export const listModels = createQueryOptions(ModelService.method.listModels, {}, { transport });
+// The lists of models and of runs leave out what can take long to read and
+// only the page of one of them shows: getModel and getJob have it.
+export const listModels = createQueryOptions(ModelService.method.listModels, { brief: true }, { transport });
+// For a page that looks at what every model reads.
+export const listModelColumns = createQueryOptions(ModelService.method.listModels, {}, { transport });
 export const listArchitectures = createQueryOptions(ModelService.method.listArchitectures, {}, { transport });
 export const getModel = (id: string) => createQueryOptions(ModelService.method.getModel, { id }, { transport });
 export const modelQuality = (modelId: string) => createQueryOptions(ModelService.method.getModelQuality, { modelId }, { transport });
@@ -57,7 +61,7 @@ export const datasetRows = (id: string, offset: number, limit: number, match?: {
 export const listModelData = createQueryOptions(DatasetService.method.listModelData, {}, { transport });
 export const profileDataset = (id: string) => createQueryOptions(DatasetService.method.profileDataset, { id }, { transport });
 export const exampleFiles = (modelId: string) => createQueryOptions(DatasetService.method.listExampleFiles, { modelId }, { transport });
-export const listJobs = createQueryOptions(TrainingService.method.listJobs, {}, { transport });
+export const listJobs = createQueryOptions(TrainingService.method.listJobs, { brief: true }, { transport });
 export const getJob = (id: string) => createQueryOptions(TrainingService.method.getJob, { id }, { transport });
 export const compareJobs = (ids: string[]) => createQueryOptions(TrainingService.method.compareJobs, { ids }, { transport });
 export const getStudy = (jobId: string) => createQueryOptions(TrainingService.method.getStudy, { jobId }, { transport });
