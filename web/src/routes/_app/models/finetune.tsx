@@ -2,7 +2,7 @@ import { useMutation } from "@connectrpc/connect-query";
 import { Alert, Button, Card, Code, Group, SegmentedControl, Select, Stack, Text, TextInput } from "@mantine/core";
 import { Dropzone, type FileWithPath } from "@mantine/dropzone";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconCheck } from "@tabler/icons-react";
+import { IconAlertCircle, IconCheck, IconListSearch } from "@tabler/icons-react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -18,7 +18,7 @@ import { count } from "../../../lib/templates";
 import { t } from "../../../i18n";
 
 export const Route = createFileRoute("/_app/models/finetune")({
-  validateSearch: z.object({ model: z.string().optional() }),
+  validateSearch: z.object({ model: z.string().optional(), dataset: z.string().optional() }),
   loader: ({ context }) => Promise.all([
     context.queryClient.ensureQueryData(listModels),
     context.queryClient.ensureQueryData(listDatasets),
@@ -66,10 +66,11 @@ function FineTune() {
   const [base, setBase] = useState(search.model && languageModels.some((m) => m.id === search.model) ? search.model : languageModels[0]?.id ?? "");
   const scratch = base === "";
   const from = languageModels.find((m) => m.id === base);
-  const [source, setSource] = useState<"upload" | "existing">("upload");
+  const given = writings.find((d) => d.id === search.dataset)?.id;
+  const [source, setSource] = useState<"upload" | "existing">(given ? "existing" : "upload");
   const [upload, setUpload] = useState<Upload>();
   const [fileError, setFileError] = useState("");
-  const [existing, setExisting] = useState(writings[0]?.id ?? "");
+  const [existing, setExisting] = useState(given ?? writings[0]?.id ?? "");
   const [name, setName] = useState("");
   const [epochs, setEpochs] = useState("3");
   const [runOn, setRunOn] = useState("");
@@ -93,10 +94,16 @@ function FineTune() {
       await navigate({ to: "/training/$id", params: { id: res.job!.id } });
     },
   });
+  // checking is set when the writing is to be looked through before a model
+  // learns from it.
+  const [checking, setChecking] = useState(false);
+  const check = (id: string) => navigate({ to: "/datasets/$id", params: { id } });
   const createDataset = useMutation(DatasetService.method.createDataset, {
     onSuccess: async (res) => {
       await queryClient.invalidateQueries({ queryKey: allDatasetQueries });
-      if (res.dataset) teach(res.dataset.id);
+      if (!res.dataset) return;
+      if (checking) await check(res.dataset.id);
+      else teach(res.dataset.id);
     },
   });
   const modelName = name.trim() || (scratch ? t("My language model") : t("{n1} (your writing)", { n1: from?.name ?? t("Model") }));
@@ -105,10 +112,12 @@ function FineTune() {
     name: modelName, architecture: "language-model", datasetId, baseModelId: base, workerId: runOn,
     settings: { epochs: Number(epochs), batchSize: 0, learningRate: 0, holdOut: 0 },
   });
-  const start = () => {
-    if (source === "existing") teach(existing);
+  const start = (first: "check" | "teach") => {
+    setChecking(first === "check");
+    if (source === "existing") (first === "check" ? check : teach)(existing);
     else if (upload) createDataset.mutate({ name: upload.name, kind: DatasetKind.TEXT, text: upload.bytes });
   };
+  const ready = source === "upload" ? Boolean(upload) : Boolean(existing);
   const busy = createDataset.isPending || createJob.isPending;
   const error = createDataset.error ?? createJob.error;
 
@@ -183,7 +192,8 @@ function FineTune() {
             )}
             {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
             <Group justify="flex-end">
-              <Button loading={busy} disabled={source === "upload" ? !upload : !existing} onClick={start}>{scratch ? t("Start teaching") : t("Start fine-tuning")}</Button>
+              <Button variant="default" loading={busy && checking} disabled={!ready || (busy && !checking)} leftSection={<IconListSearch size={18} />} onClick={() => start("check")}>{t("Check the writing first")}</Button>
+              <Button loading={busy && !checking} disabled={!ready || (busy && checking)} onClick={() => start("teach")}>{scratch ? t("Start teaching") : t("Start fine-tuning")}</Button>
             </Group>
           </Stack>
         </Card>

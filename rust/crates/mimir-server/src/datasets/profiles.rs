@@ -18,7 +18,7 @@ use super::reads::{profile_decide, sample_proto};
 use super::sample::By;
 use super::service::{caller, Datasets};
 use super::table::MAX_TABLE_BYTES;
-use super::tidy;
+use super::{texts, tidy};
 use crate::auth::{self, failed_precondition};
 use crate::files;
 
@@ -29,8 +29,8 @@ fn now() -> i64 {
 }
 
 impl Datasets {
-    /// A table dataset described. Photos, sounds and text have no table, so
-    /// their profile is empty.
+    /// A table dataset or a text one described. Photos and sounds have
+    /// neither rows nor writing, so their profile is empty.
     pub(super) async fn profile_dataset(
         &self,
         ctx: Ctx,
@@ -40,7 +40,7 @@ impl Datasets {
         let db = self.db().await?;
         let d = self.owned(&db, p, &req.id).await?;
         let mut res = pb::ProfileDatasetResponse::default();
-        if !matches!(d.kind, archs::TABLE | archs::PHOTO_TABLE) {
+        if !matches!(d.kind, archs::TABLE | archs::PHOTO_TABLE | archs::TEXT) {
             return Ok(res);
         }
         let Some(b) = self.rows_of(&d).await? else {
@@ -49,6 +49,11 @@ impl Datasets {
                 format!("The rows of {} are missing from the server.", d.name),
             ));
         };
+        if d.kind == archs::TEXT {
+            let w = self.writing(&d, b).await?;
+            res.profile = Some(files::work(w.bytes(), move || texts::profile(&w)).await?);
+            return Ok(res);
+        }
         let answer = d.target;
         let profiled = files::work(b.len(), move || {
             let o = Options {

@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 
 import { message } from "../api/client";
-import { DataShape, type AnswerLink, type ColumnProfile, type DataProfile as Profile, type ProfileFinding, type TimeProfile } from "../api/gen/mimir/v1/profile_pb";
+import { DataShape, type AnswerLink, type ColumnProfile, type DataProfile as Profile, type ProfileFinding, type TextProfile, type TimeProfile } from "../api/gen/mimir/v1/profile_pb";
 import type { DatasetFix, RowMatch } from "../api/gen/mimir/v1/training_pb";
 import { profileDataset } from "../api/queries";
 import { locale, t } from "../i18n";
@@ -58,7 +58,7 @@ const weekdayLong = (i: number) => new Date(2024, 0, 1 + i).toLocaleDateString(l
 
 // DataProfile shows what is in a table dataset: a few numbers, what's
 // worth a look, how its rows move over time, what goes with its answer
-// and each column.
+// and each column. Of a text dataset it has the numbers and what's worth a look.
 export function DataProfile({ datasetId, tools }: { datasetId: string; tools?: FixTools }) {
   const q = useQuery(profileDataset(datasetId));
   if (q.error) return <Alert color="red" icon={<IconAlertCircle />}>{message(q.error)}</Alert>;
@@ -87,11 +87,20 @@ export type FixTools = {
 // that isn't saved yet; intro replaces the line saying how mimir read it.
 export function ProfileView({ p, intro, tools }: { p?: Profile; intro?: ReactNode; tools?: FixTools }) {
   if (!p || p.rows === 0n) return <Card padding="lg"><Text size="sm" c="dimmed">{t("It has no rows to describe.")}</Text></Card>;
+  if (p.text) {
+    return (
+      <Stack gap="md">
+        {tools && tools.fixes.length > 0 && <Fixes tools={tools} p={p} />}
+        <TextFacts p={p} tx={p.text} />
+        <Findings p={p} tools={tools} />
+      </Stack>
+    );
+  }
   return (
     <Stack gap="md">
       {intro ?? <Text size="sm" c="dimmed">{readAs(p)}</Text>}
       {p.sample && sampled(p.sample) && <SampleCard s={p.sample} />}
-      {tools && tools.fixes.length > 0 && <Fixes tools={tools} />}
+      {tools && tools.fixes.length > 0 && <Fixes tools={tools} p={p} />}
       <Facts p={p} />
       <Findings p={p} tools={tools} />
       {p.shape === DataShape.HISTORY && p.time && p.time.gapDays > 0 && <Cycle p={p} tp={p.time} />}
@@ -144,6 +153,26 @@ function Facts({ p }: { p: Profile }) {
   return <Card padding="lg"><SimpleGrid cols={{ base: 2, md: shown.length }} spacing="lg">{shown}</SimpleGrid></Card>;
 }
 
+// TextFacts are the figures of a text dataset.
+function TextFacts({ p, tx }: { p: Profile; tx: TextProfile }) {
+  const one = p.rows === 1n;
+  const what = tx.plain ? (one ? t("paragraph") : t("paragraphs"))
+    : tx.chats === p.rows ? (one ? t("chat") : t("chats"))
+    : tx.prompts === p.rows ? (one ? t("question with its answer") : t("questions with an answer"))
+    : one ? t("example") : t("examples");
+  const passages = tx.passages === p.rows;
+  return (
+    <Card padding="lg">
+      <SimpleGrid cols={{ base: 2, md: 4 }} spacing="lg">
+        <Fact value={n(p.rows)} label={what} />
+        <Fact value={short(Number(tx.words))} label={t("words in all")} />
+        <Fact value={n(tx.usualWords)} label={tx.plain ? t("words in a usual paragraph") : passages ? t("words in a usual one") : t("words in a usual answer")} />
+        <Fact value={n(tx.longestWords)} label={t("words in the longest")} />
+      </SimpleGrid>
+    </Card>
+  );
+}
+
 const marks = {
   ok: { sign: "✓", cls: "bg-[var(--mantine-color-teal-light)] text-[var(--mantine-color-teal-8)]" },
   warn: { sign: "!", cls: "bg-[var(--mantine-color-orange-light)] text-[var(--mantine-color-orange-9)]" },
@@ -152,14 +181,20 @@ const marks = {
 };
 
 function Findings({ p, tools }: { p: Profile; tools?: FixTools }) {
-  const looks = p.findings.filter((f) => f.level === "warn" || f.level === "bad").length;
+  const odd = p.findings.filter((f) => f.level === "warn" || f.level === "bad");
+  const looks = odd.length;
+  // Each thing wrong with a text has one fix, so all of them can be made at once.
+  const fixes = tools && p.text ? odd.flatMap((f) => openFixes(f, tools)).map((o) => o.fix) : [];
   return (
     <Card padding="lg">
       <Group justify="space-between" mb="sm">
-        <Title order={3} fz="lg">{t("Worth a look")}</Title>
-        {looks > 0
-          ? <Badge variant="light" color="orange" radius="xl">{looks === 1 ? t("1 to look at") : t("{n} to look at", { n: looks })}</Badge>
-          : <Badge variant="light" color="teal" radius="xl">{t("Nothing odd")}</Badge>}
+        <Group gap="xs">
+          <Title order={3} fz="lg">{t("Worth a look")}</Title>
+          {looks > 0
+            ? <Badge variant="light" color="orange" radius="xl">{looks === 1 ? t("1 to look at") : t("{n} to look at", { n: looks })}</Badge>
+            : <Badge variant="light" color="teal" radius="xl">{t("Nothing odd")}</Badge>}
+        </Group>
+        {fixes.length > 1 && <Button size="compact-sm" leftSection={<IconWand size={15} />} loading={tools!.busy} onClick={() => tools!.onFix([...tools!.fixes, ...fixes])}>{t("Fix them all")}</Button>}
       </Group>
       <Stack gap="sm">
         {p.findings.map((f, i) => {
@@ -180,8 +215,20 @@ function Findings({ p, tools }: { p: Profile; tools?: FixTools }) {
   );
 }
 
-// shows are the findings whose rows can be shown.
-const shows = new Set(["duplicates", "empty", "code", "variants", "future"]);
+// shows are the findings whose rows can be shown, and ofText those of a text
+// dataset, which have no column.
+const ofText = new Set(["private", "clashes", "repeats", "blank", "cut", "own"]);
+const shows = new Set(["duplicates", "empty", "code", "variants", "future", ...ofText]);
+
+// textFix says what the button that fixes a finding in a text does.
+const textFix = {
+  private: t("Hide them"),
+  clashes: t("Keep one answer each"),
+  repeats: t("Keep one of each"),
+  blank: t("Leave them out"),
+  cut: t("Leave them out"),
+  own: t("Hide them too"),
+};
 
 // fixesFor are the fixes that deal with a finding, with what their
 // button says; the first is the one to suggest.
@@ -199,13 +246,24 @@ function fixesFor(f: ProfileFinding, answer: string): { fix: NewFix; label: stri
     case "gives_away":
     case "same":
       return f.column === answer ? [] : [drop];
+    case "private":
+    case "clashes":
+    case "repeats":
+    case "blank":
+    case "cut":
+    case "own":
+      return [{ fix: { kind: f.code, column: "", values: [] }, label: textFix[f.code] }];
   }
   return [];
 }
 
+// openFixes are those that aren't made yet.
+const openFixes = (f: ProfileFinding, tools: FixTools) =>
+  fixesFor(f, tools.answer).filter((o) => !tools.fixes.some((x) => x.kind === o.fix.kind && x.column === o.fix.column));
+
 function FindingActions({ f, title, tools }: { f: ProfileFinding; title: string; tools: FixTools }) {
-  const options = fixesFor(f, tools.answer).filter((o) => !tools.fixes.some((x) => x.kind === o.fix.kind && x.column === o.fix.column));
-  const show = shows.has(f.code) && (f.code === "duplicates" || f.column !== "");
+  const options = openFixes(f, tools);
+  const show = shows.has(f.code) && (f.code === "duplicates" || ofText.has(f.code) || f.column !== "");
   if (!show && options.length === 0) return null;
   const add = (fix: NewFix) => tools.onFix([...tools.fixes, fix]);
   return (
@@ -225,16 +283,20 @@ function FindingActions({ f, title, tools }: { f: ProfileFinding; title: string;
       )}
       {show && (
         <Button size="compact-xs" variant="subtle" color="gray" leftSection={<IconListSearch size={13} />} onClick={() => tools.onShow({ finding: f.code, column: f.code === "duplicates" ? "" : f.column, values: f.code === "code" ? f.values : [] }, title)}>
-          {t("Show the rows")}
+          {ofText.has(f.code) ? t("Show them") : t("Show the rows")}
         </Button>
       )}
     </Group>
   );
 }
 
+// some names the first few things of a list.
+const some = (values: string[]) => values.length > 3 ? t("{names} and {n} more", { names: values.slice(0, 3).join(", "), n: n(values.length - 3) }) : values.join(", ");
+
 // fixSays puts a fix that was made into a title and what it changed.
-export function fixSays(f: DatasetFix): [string, string] {
+function fixSays(f: DatasetFix, all: DatasetFix[], p: Profile): [string, string] {
   const c = Number(f.changed);
+  const leftOut = t("{n} left out.", { n: pieces(p, c) }), changed = t("{n} changed.", { n: pieces(p, c) });
   switch (f.kind) {
     case "spellings":
       return [t("{column}: each value is written one way.", { column: f.column }), c === 1 ? t("1 cell changed.") : t("{n} cells changed.", { n: n(c) })];
@@ -246,23 +308,37 @@ export function fixSays(f: DatasetFix): [string, string] {
       return [t("{column}: empty cells get the usual value.", { column: f.column }), c === 1 ? t("1 cell filled in.") : t("{n} cells filled in.", { n: n(c) })];
     case "drop":
       return [t("{column} is left out.", { column: f.column }), t("Models don't learn from it.")];
+    case "private": {
+      const stays = f.values.length > 0 && !all.some((o) => o.kind === "own");
+      return [t("Private details are hidden."), stays ? `${changed} ${t("What looks like your own stays: {details}.", { details: some(f.values) })}` : changed];
+    }
+    case "own":
+      return [t("Your own details are hidden: {details}.", { details: some(f.values) }), changed];
+    case "clashes":
+      return [t("Each question has one answer."), leftOut];
+    case "repeats":
+      return [t("Repeats are left out."), leftOut];
+    case "blank":
+      return [t("Answers with nothing in them are left out."), leftOut];
+    case "cut":
+      return [t("Answers that stop halfway are left out."), leftOut];
   }
   return [f.kind, ""];
 }
 
-// Fixes lists the fixes made on a dataset's rows, each with a way to take
-// it back.
-function Fixes({ tools }: { tools: FixTools }) {
+// Fixes lists the fixes made on a dataset's rows, or its text, each with a
+// way to take it back.
+function Fixes({ tools, p }: { tools: FixTools; p: Profile }) {
   return (
     <Card padding="lg">
       <Group justify="space-between" mb={4}>
         <Title order={3} fz="lg">{t("Fixes made")}</Title>
         {tools.fixes.length > 1 && <Button size="compact-xs" variant="subtle" color="gray" loading={tools.busy} onClick={() => tools.onFix([])}>{t("Take them all back")}</Button>}
       </Group>
-      <Text size="sm" c="dimmed" mb="sm">{t("mimir makes these again each time the rows are read anew, so refreshed or newer rows come out the same. The rows as they came are kept, so you can take a fix back.")}</Text>
+      <Text size="sm" c="dimmed" mb="sm">{p.text ? t("Models learn from it with these fixes. It is also kept as it came, so you can take a fix back.") : t("mimir makes these again each time the rows are read anew, so refreshed or newer rows come out the same. The rows as they came are kept, so you can take a fix back.")}</Text>
       <Stack gap="xs">
         {tools.fixes.map((f, i) => {
-          const [title, body] = fixSays(f);
+          const [title, body] = fixSays(f, tools.fixes, p);
           return (
             <Group key={`${f.kind}-${f.column}`} wrap="nowrap" align="flex-start" gap="sm">
               <span aria-hidden="true" className={`flex size-6 shrink-0 items-center justify-center rounded-full text-sm font-extrabold ${marks.ok.cls}`}>{marks.ok.sign}</span>
@@ -276,6 +352,14 @@ function Fixes({ tools }: { tools: FixTools }) {
     </Card>
   );
 }
+
+// pieces says how many examples of a text there are, or paragraphs.
+const pieces = (p: Profile, n: number | bigint) => count(n, p.text?.plain ? "paragraph" : "example");
+
+// details names the kinds of private details.
+const details: Record<string, string> = { email: t("email addresses"), phone: t("phone numbers"), card: t("card numbers"), id: t("identity numbers") };
+
+const list = (names: string[]) => new Intl.ListFormat(locale, { type: "conjunction" }).format(names);
 
 // says puts a finding into a title and a sentence.
 export function says(f: ProfileFinding, p: Profile): [string, string] {
@@ -320,7 +404,25 @@ export function says(f: ProfileFinding, p: Profile): [string, string] {
       return [t("No rows on {day}.", { day: weekdayLong(Number(f.count)) }), t("Not once, so it looks like a day off.")];
     case "future":
       return [f.count === 1n ? t("1 row is dated in the future.") : t("{n} rows are dated in the future.", { n: n(f.count) }), t("Check the dates in {column}.", { column: f.column })];
+    case "private":
+      return [f.count === 1n ? t("{n} has private details.", { n: pieces(p, 1) }) : t("{n} have private details.", { n: pieces(p, f.count) }),
+        t("There are {kinds}. A language model can repeat what it learned to anyone who asks.", { kinds: list(f.values.map((v) => details[v] ?? v)) })];
+    case "clashes":
+      return [f.count === 1n ? t("1 question has different answers.") : t("{n} questions have different answers.", { n: n(f.count) }),
+        t("The model would learn all of them and could give any. Keeping one picks the answer most examples give, or else the last in the file, and leaves out {n}.", { n: count(f.a, "example") })];
+    case "repeats":
+      return [f.count === 1n ? t("{n} is the same as an earlier one.", { n: pieces(p, 1) }) : t("{n} are the same as an earlier one.", { n: pieces(p, f.count) }),
+        t("What comes more often weighs more when the model learns, so one of each is enough.")];
+    case "blank":
+      return [f.count === 1n ? t("1 answer has nothing in it.") : t("{n} answers have nothing in them.", { n: n(f.count) }), t("They would teach the model not to answer.")];
+    case "cut":
+      return [f.count === 1n ? t("1 answer stops halfway.") : t("{n} answers stop halfway.", { n: n(f.count) }), t("They end in the middle of a sentence, and the model would learn to stop there too.")];
+    case "own":
+      return [t("Probably your own: {details}.", { details: some(f.values) }), t("In {n}. This stays when private details are hidden.", { n: pieces(p, f.count) })];
     case "ok":
+      if (p.text) {
+        return [t("Nothing odd came up."), p.text.plain ? t("Nothing is there twice, and there are no private details.") : t("No repeats, no question with different answers, no answer cut off and no private details.")];
+      }
       return [t("Nothing odd came up."), t("No repeated rows, no gaps and no values that look out of place.")];
   }
   return [f.code, ""];

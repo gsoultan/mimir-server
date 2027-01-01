@@ -111,6 +111,23 @@ fn wrong(c: char, context: &str) -> String {
     format!("invalid character '{quoted}' {context}")
 }
 
+/// Writes a string as JSON.
+pub(crate) fn quote(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c < ' ' => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
 /// A place in a JSON text.
 pub(crate) struct Cursor<'a> {
     s: &'a str,

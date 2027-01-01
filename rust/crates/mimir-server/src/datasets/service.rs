@@ -25,6 +25,7 @@ use super::sample::memory;
 use super::sources;
 use super::store::{self, Use, ORIGIN_FORECAST};
 use super::table::MAX_FEATURES;
+use super::texts;
 use crate::accounts::service::{timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal, MODELS_WRITE};
 use crate::connections::service::Connections;
@@ -359,9 +360,15 @@ impl Datasets {
             ));
         };
         if d.kind == archs::TEXT {
-            let (text, cut) = preview_text(&b);
-            res.text = text;
-            res.text_cut = cut;
+            let picked = req.r#match;
+            let w = self.writing(&d, b).await?;
+            let (page, start) = files::work(w.bytes(), move || {
+                let page = texts::examples(&w, picked.as_ref(), offset, limit)?;
+                Ok::<_, Error>((page, preview_text(&w.file)))
+            })
+            .await?;
+            (res.examples, res.total) = page;
+            (res.text, res.text_cut) = start;
             return Ok(res);
         }
         let picked = req.r#match.filter(|m| !m.finding.is_empty());

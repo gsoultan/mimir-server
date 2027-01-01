@@ -1,10 +1,10 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Anchor, Badge, Button, Card, Code, CopyButton, Group, List, Loader, Menu, Modal, Pagination, ScrollArea, SimpleGrid, Stack, Table, Text, ThemeIcon, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Code, CopyButton, Group, List, Loader, Menu, Modal, Pagination, SimpleGrid, Stack, Table, Text, ThemeIcon, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconBox, IconCheck, IconChevronDown, IconCopy, IconHistory, IconLayoutGrid, IconListCheck, IconListSearch, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { keepPreviousData, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { message } from "../../../api/client";
 import { DatasetKind, DatasetService, type Dataset, type DatasetUse, type SourceQuery } from "../../../api/gen/mimir/v1/training_pb";
@@ -13,6 +13,7 @@ import type { RowMatch } from "../../../api/gen/mimir/v1/training_pb";
 import { DataProfile, ProfileTabs, type FixTools, type NewFix } from "../../../components/DataProfile";
 import { fromSource, kindText, madeByMimir, OriginBadge, refreshable, rowsText, UseLink, useKinds } from "../../../components/Datasets";
 import { AnchorLink, ButtonLink } from "../../../components/links";
+import { TextExamples } from "../../../components/TextExamples";
 import { MediaFolders } from "../../../components/MediaFolders";
 import { Page } from "../../../components/Page";
 import { SampleNote, sampled } from "../../../components/SampleCard";
@@ -48,6 +49,7 @@ function DatasetPage() {
   const uses = [...data.uses, ...data.versionUses.filter((u) => !data.uses.some((o) => o.kind === u.kind && o.id === u.id))];
   const facts = [kindText[d.kind], rowsText(d), d.sizeBytes > 0n ? bytes(d.sizeBytes) : ""].filter(Boolean).join(" · ");
   const table = d.kind === DatasetKind.TABLE && !d.versionOf;
+  const text = d.kind === DatasetKind.TEXT && !d.versionOf;
   const teach = d.versionOf ? undefined : d.kind === DatasetKind.PHOTOS ? "photos" : d.kind === DatasetKind.SOUNDS ? "sounds" : undefined;
 
   return (
@@ -56,7 +58,7 @@ function DatasetPage() {
       crumbs={[{ label: t("Datasets"), to: "/datasets" }, { label: d.name }]}
       badge={<OriginBadge d={d} />}
       intro={refreshable(d) ? t("{facts} · refreshed {when}", { facts, when: ago(d.refreshTime ?? d.createTime) }) : t("{facts} · saved {when}", { facts, when: ago(d.createTime) })}
-      actions={(refreshable(d) || table || teach) && (
+      actions={(refreshable(d) || table || text || teach) && (
         <Group gap="xs" wrap="wrap">
           {refreshable(d) && (
             <Button variant="default" leftSection={<IconRefresh size={18} />} loading={refresh.isPending} onClick={() => refresh.mutate({ id: d.id })}>
@@ -64,6 +66,7 @@ function DatasetPage() {
             </Button>
           )}
           {table && <UseIt d={d} />}
+          {text && <ButtonLink to="/models/finetune" search={{ dataset: d.id }} leftSection={<IconBox size={18} />}>{t("Teach a language model with it")}</ButtonLink>}
           {teach && <ButtonLink to="/models/teach" search={{ data: teach, dataset: d.id }} leftSection={<IconBox size={18} />}>{t("Teach a new model with it")}</ButtonLink>}
         </Group>
       )}
@@ -216,6 +219,7 @@ function Source({ d, madeFrom, madeFromDriver, modelId, modelName }: { d: Datase
     : d.origin === "built_in" ? t("A set that comes with mimir.")
     : d.kind === DatasetKind.PHOTOS ? t("Uploaded from a file. Nothing in that file is lost: each photo you move or leave out below can be put back.")
     : d.kind === DatasetKind.SOUNDS ? t("Uploaded from a file. Nothing in that file is lost: each sound you move or leave out below can be put back.")
+    : d.kind === DatasetKind.TEXT ? t("Uploaded from a file. Nothing in that file is lost: whatever you fix below can be taken back.")
     : t("Uploaded from a file. These rows stay as they are until someone adds more.");
   return (
     <Card withBorder radius="lg" padding="lg">
@@ -298,7 +302,7 @@ function UsedBy({ d, uses }: { d: Dataset; uses: DatasetUse[] }) {
     <Card withBorder radius="lg" padding="lg">
       <Text fw={700}>{t("What uses it")}</Text>
       <Text size="sm" c="dimmed" mb={uses.length ? "sm" : 0}>{uses.length === 0
-        ? (madeByMimir(d) ? t("Nothing uses it any more, so it can go.") : t("Nothing uses it yet. Pick it when you teach a model, build a solution or score a list."))
+        ? (madeByMimir(d) ? t("Nothing uses it any more, so it can go.") : d.kind === DatasetKind.TEXT ? t("Nothing uses it yet. Pick it when you teach a language model.") : t("Nothing uses it yet. Pick it when you teach a model, build a solution or score a list."))
         : t("These read it now, or learned from it.")}</Text>
       <Stack gap="md">
         {kinds.map(([kind, k]) => (
@@ -337,28 +341,38 @@ function Inside({ d }: { d: Dataset }) {
   const [view, setView] = useState("rows");
   // match picks the rows behind something the profile found.
   const [match, setMatch] = useState<{ match: Pick<RowMatch, "finding" | "column" | "values">; title: string }>();
+  const examples = useRef<HTMLDivElement>(null);
   const queryClient = useQueryClient();
   const table = d.kind === DatasetKind.TABLE || d.kind === DatasetKind.PHOTO_TABLE;
-  const readable = table || d.kind === DatasetKind.TEXT;
+  const text = d.kind === DatasetKind.TEXT;
   const folders = d.kind === DatasetKind.PHOTOS || d.kind === DatasetKind.SOUNDS;
-  const rows = useQuery({ ...datasetRows(d.id, (page - 1) * perPage, perPage, match?.match), enabled: readable, placeholderData: keepPreviousData });
+  const rows = useQuery({ ...datasetRows(d.id, (page - 1) * perPage, perPage, match?.match), enabled: table, placeholderData: keepPreviousData });
   const fix = useMutation(DatasetService.method.fixDataset, {
     onSuccess: async (res, req) => {
       setMatch(undefined);
       await queryClient.invalidateQueries({ queryKey: allDatasetQueries });
       const nd = res.dataset ?? d;
-      notifications.show({ color: "teal", message: (req.fixes?.length ?? 0) < d.fixes.length
+      const back = (req.fixes?.length ?? 0) < d.fixes.length;
+      // Hiding private details in a text leaves it as many examples.
+      if (text && nd.rows === d.rows) notifications.show({ color: "teal", message: back ? t("Fix taken back.") : t("Fixed.") });
+      else notifications.show({ color: "teal", message: back
         ? t("Fix taken back. {name} now holds {rows}.", { name: d.name, rows: rowsText(nd) })
         : t("Fixed. {name} now holds {rows}.", { name: d.name, rows: rowsText(nd) }) });
     },
   });
-  // Only a table of its own can be fixed: not a version, nor rows mimir
-  // builds from a history.
-  const fixable = d.kind === DatasetKind.TABLE && !d.versionOf && d.origin !== "history";
+  // Only a table or a text of its own can be fixed: not a version, nor rows
+  // mimir builds from a history.
+  const fixable = (d.kind === DatasetKind.TABLE || text) && !d.versionOf && d.origin !== "history";
   const tools: FixTools | undefined = fixable ? {
     fixes: d.fixes, answer: d.target, busy: fix.isPending,
     onFix: (fixes: NewFix[]) => fix.mutate({ id: d.id, fixes: fixes.map((f) => ({ kind: f.kind, column: f.column, values: f.values })) }),
-    onShow: (m, title) => { setMatch({ match: m, title }); setPage(1); setView("rows"); },
+    onShow: (m, title) => {
+      setMatch({ match: m, title });
+      setPage(1);
+      setView("rows");
+      // A text shows its examples below what was found in them.
+      examples.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    },
   } : undefined;
   const total = Number(rows.data?.total ?? 0);
   const pages = Math.max(1, Math.ceil(total / perPage));
@@ -373,20 +387,27 @@ function Inside({ d }: { d: Dataset }) {
       <Text size="sm" c="dimmed" mb="sm">
         {table && view === "profile" ? t("A profile of every row: what's in each column, what's odd, and how the rows move over time.")
           : table ? t("Its columns and rows, as saved. The answer column is the one models learn to answer.")
-          : d.kind === DatasetKind.TEXT ? t("The start of the writing a language model learns from.")
+          : text ? t("The writing a language model learns from, and what's worth fixing in it first.")
           : folders && d.versionOf ? t("Each folder is an answer. They are kept as they were when the run learned from them.")
           : d.kind === DatasetKind.PHOTOS ? t("Each folder is an answer. Is a photo in the wrong one? Tap it, then pick where it belongs.")
           : d.kind === DatasetKind.SOUNDS ? t("Each folder is an answer. Is a sound in the wrong one? Tick it, then pick where it belongs.")
           : t("Photos and sounds aren't shown here. These are the answers they are sorted into.")}
       </Text>
       {fix.error && <Alert color="red" icon={<IconAlertCircle />} mb="sm" withCloseButton onClose={() => fix.reset()}>{message(fix.error)}</Alert>}
-      {match && view === "rows" && (
+      {match && table && view === "rows" && (
         <Alert color="blue" variant="light" icon={<IconListSearch />} mb="sm">
           {t("Only the rows behind “{title}”", { title: match.title })}{" "}
           <Anchor component="button" type="button" size="sm" fw={650} onClick={() => { setMatch(undefined); setPage(1); }}>{t("Show every row")}</Anchor>
         </Alert>
       )}
-      {table && view === "profile" ? <DataProfile datasetId={d.id} tools={tools} /> : folders ? <MediaFolders d={d} /> : !readable ? (
+      {table && view === "profile" ? <DataProfile datasetId={d.id} tools={tools} /> : folders ? <MediaFolders d={d} /> : text ? (
+        <Stack gap="md">
+          <DataProfile datasetId={d.id} tools={tools} />
+          <div ref={examples} className="scroll-mt-20">
+            <TextExamples key={match?.match.finding ?? ""} d={d} finding={match?.match.finding ?? ""} title={match?.title ?? ""} onAll={() => setMatch(undefined)} />
+          </div>
+        </Stack>
+      ) : !table ? (
         <Card withBorder radius="lg" padding="lg">
           {d.labels.length === 0 ? <Text size="sm" c="dimmed">{t("No answers are listed for it.")}</Text>
             : <Group gap={6}>{d.labels.map((l) => <Badge key={l} variant="light" color="gray">{l}</Badge>)}</Group>}
@@ -395,11 +416,6 @@ function Inside({ d }: { d: Dataset }) {
         <Alert color="red" icon={<IconAlertCircle />}>{message(rows.error)}</Alert>
       ) : !rows.data ? (
         <Card withBorder radius="lg" padding="lg"><Group gap="xs"><Loader size="sm" /><Text size="sm" c="dimmed">{t("Reading the rows…")}</Text></Group></Card>
-      ) : d.kind === DatasetKind.TEXT ? (
-        <Card withBorder radius="lg" padding="lg">
-          <ScrollArea.Autosize mah={420}><Text size="sm" className="whitespace-pre-wrap break-words" ff="monospace">{rows.data.text}</Text></ScrollArea.Autosize>
-          {rows.data.textCut && <Text size="xs" c="dimmed" mt="sm">{t("Only the start is shown.")}</Text>}
-        </Card>
       ) : (
         <Card withBorder radius="lg" padding={0}>
           <Table.ScrollContainer minWidth={Math.min(1200, Math.max(320, rows.data.columns.length * 130))}>

@@ -23,5 +23,6 @@ pub mod plain;
 pub mod schema;
 pub mod table;
 pub mod text;
+pub mod texts;
 pub mod tidy;
 mod unicode;
