@@ -179,6 +179,12 @@ pub fn read_photo(b: &[u8]) -> Option<Photo> {
     alone(b, || shrunk(b))
 }
 
+/// The same for a photo made as small as `side` dots each way, as models that
+/// learn from photos see it ([`photo_of`](mimir_arch::media::photo_of)).
+pub(crate) fn shrink_photo(b: &[u8], side: usize) -> Option<Vec<u8>> {
+    alone(b, || mimir_arch::media::photo_of(b, side).ok())
+}
+
 /// What [`read_photo`] does with a photo whose turn it is.
 fn shrunk(b: &[u8]) -> Option<Photo> {
     let img = mimir_arch::media::decode(b).ok()?.into_rgb8();

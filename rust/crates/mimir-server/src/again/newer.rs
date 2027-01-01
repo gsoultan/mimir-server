@@ -15,13 +15,14 @@ use std::collections::HashMap;
 use kakarot::{Code, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
+use mimir_training::archive::Archive;
 use mimir_training::renew::{add_rows, compare_tables, Added, TableChange};
 use sha2::{Digest, Sha256};
 
 use crate::auth::{failed_precondition, hex};
 use crate::csv;
 use crate::datasets::archives::{bad_table, is_archive, Upload};
-use crate::datasets::check::check_table;
+use crate::datasets::check::{check_table, INFO};
 use crate::datasets::fixes::{bad_fix, columns, describe, hints};
 use crate::datasets::reads::tidied;
 use crate::datasets::schema::Column;
@@ -66,6 +67,38 @@ pub struct Checked {
     pub added: i64,
     /// The hash of the file as it was sent.
     pub sum: String,
+}
+
+/// A newer ZIP with what people moved in the one before moved the same way,
+/// and how many files those are. An older one that can't be read has none.
+fn moved_as_before(
+    new: &[u8],
+    old: &[u8],
+) -> Result<Option<(Vec<u8>, usize)>, mimir_training::Error> {
+    match Archive::open(old) {
+        Ok(old) => Archive::open(new)?.moved_as_in(&old),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Says that files of a newer ZIP stay where people moved them before.
+fn as_moved(n: usize) -> pb::CheckNote {
+    let (title, body) = if n == 1 {
+        (
+            "1 file is where you moved it before.".to_owned(),
+            "It is the same as in the last ZIP, so it keeps the answer you gave it.",
+        )
+    } else {
+        (
+            format!("{n} files are where you moved them before."),
+            "They are the same as in the last ZIP, so they keep the answers you gave them.",
+        )
+    };
+    pb::CheckNote {
+        level: INFO.into(),
+        title,
+        body: body.into(),
+    }
 }
 
 impl Newer {
@@ -127,7 +160,17 @@ impl Newer {
             upload.known = was;
             upload.tidy()?;
         }
-        let (d, looked) = upload.describe()?;
+        let moved = self.old.as_deref().map_or(Ok(None), |old| {
+            moved_as_before(&upload.file, old).map_err(bad_table)
+        })?;
+        let mut kept = 0;
+        if let Some((file, n)) = moved {
+            (upload.file, kept) = (file, n);
+        }
+        let (d, mut looked) = upload.describe()?;
+        if kept > 0 {
+            looked.notes.push(as_moved(kept));
+        }
         let mut data = self.data;
         let before = Before::of(&data);
         // Photos in one folder teach only a model that spots odd ones, so

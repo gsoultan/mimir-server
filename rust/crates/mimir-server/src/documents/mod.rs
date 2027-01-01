@@ -13,7 +13,7 @@ mod lexemes;
 pub mod library;
 pub mod listing;
 pub mod mime;
-mod photos;
+pub(crate) mod photos;
 pub mod reader;
 mod search;
 pub mod service;

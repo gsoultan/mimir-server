@@ -110,6 +110,9 @@ impl Datasets {
         svc.unary("TestBucket", endpoint(&s, Datasets::test_bucket));
         svc.unary("ListModelData", endpoint(&s, Datasets::list_model_data));
         svc.unary("FixDataset", endpoint(&s, Datasets::fix_dataset));
+        svc.unary("ListMedia", endpoint(&s, Datasets::list_media));
+        svc.unary("MoveMedia", endpoint(&s, Datasets::move_media));
+        svc.unary("FindAlike", endpoint(&s, Datasets::find_alike));
         svc.unary("ProfileDataset", endpoint(&s, Datasets::profile_dataset));
         svc.unary("ProfileData", endpoint(&s, Datasets::profile_data));
         svc.unary("CreateDataset", endpoint(&s, Datasets::create_dataset));

@@ -7,7 +7,7 @@
 //! An uploaded ZIP: photos or sounds sorted into one folder per answer, or a
 //! data.csv with the photos it names.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use mimir_arch::media;
 use mimir_data::schema::{ext, is_photo_name, Column};
@@ -16,7 +16,7 @@ use mimir_data::{csv, tidy};
 use crate::error::{Error, Result};
 use crate::paths;
 use crate::refresh::keep_picks;
-use crate::zip::{self, Bad, Entry};
+use crate::zip::{self, Bad, Change, Entry};
 
 /// The most files a ZIP may hold, the most photos and sounds one dataset
 /// may, and the largest ZIP.
@@ -32,11 +32,38 @@ const MAX_MEDIA: usize = 20 << 20;
 /// The files of each folder, by its name.
 pub type Folders = BTreeMap<String, Vec<String>>;
 
+/// The folder of what people left out. It is hidden, so nothing learns from
+/// it, here or on a worker of an earlier version.
+const LEFT_OUT: &str = ".left-out";
+
+/// What the comment of a moved file says before the path it came with.
+const CAME_AS: &str = "mimir: came as ";
+
+/// The most letters in the name of a folder.
+const MAX_FOLDER: usize = 100;
+
+/// Where files of a ZIP are put.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place<'a> {
+    /// Under this answer.
+    Folder(&'a str),
+    /// Out of what is learned from, but kept.
+    LeftOut,
+    /// Where they were when the ZIP came.
+    Back,
+}
+
 /// An uploaded ZIP and what is in it.
 pub struct Archive<'a> {
     zip: &'a [u8],
     /// The files by path, without a folder every file shares.
     files: BTreeMap<String, Entry>,
+    /// The files people left out, by path, the same way.
+    left_out: BTreeMap<String, Entry>,
+    /// The folder every file shares, with a slash after it, or nothing.
+    top: String,
+    /// The paths that moved files came with, by the paths they have now.
+    came: BTreeMap<String, String>,
 }
 
 fn not_zip() -> Error {
@@ -56,21 +83,188 @@ impl<'a> Archive<'a> {
             Bad::TooMany => Error::Table(format!("at most {MAX_ARCHIVE_FILES} files in one ZIP")),
             _ => not_zip(),
         })?;
-        let mut files: BTreeMap<String, Entry> = list
-            .into_iter()
-            .filter(|e| !e.folder)
-            .map(|e| (paths::clean(&e.name.replace('\\', "/")), e))
-            .filter(|(name, _)| !hidden(name))
-            .collect();
+        let (mut files, mut aside) = (BTreeMap::new(), Vec::new());
+        for e in list.into_iter().filter(|e| !e.folder) {
+            let name = paths::clean(&e.name.replace('\\', "/"));
+            if !hidden(&name) {
+                files.insert(name, e);
+            } else if !e.comment.is_empty() {
+                aside.push((name, e));
+            }
+        }
         // Zipping a folder puts everything under that folder's name; drop
         // it.
-        while let Some(top) = shared_folder(&files) {
+        let mut top = String::new();
+        while let Some(shared) = shared_folder(&files) {
             files = files
                 .into_iter()
-                .map(|(name, e)| (name.get(top.len() + 1..).unwrap_or_default().to_owned(), e))
+                .map(|(name, e)| {
+                    let rest = name.get(shared.len() + 1..).unwrap_or_default();
+                    (rest.to_owned(), e)
+                })
                 .collect();
+            top.push_str(&shared);
+            top.push('/');
         }
-        Ok(Archive { zip: b, files })
+        let left_out = aside
+            .into_iter()
+            .filter_map(|(name, e)| {
+                let name = name.strip_prefix(&top)?;
+                let inside = name.strip_prefix(LEFT_OUT)?.starts_with('/');
+                (inside && noted(&e).is_some()).then(|| (name.to_owned(), e))
+            })
+            .collect();
+        let mut a = Archive {
+            zip: b,
+            files,
+            left_out,
+            top,
+            came: BTreeMap::new(),
+        };
+        a.came = a.moves();
+        Ok(a)
+    }
+
+    /// Where moved files came from, as their comments say, of those that can
+    /// go back there.
+    fn moves(&self) -> BTreeMap<String, String> {
+        let mut taken: HashSet<&str> = self.names().collect();
+        self.files
+            .iter()
+            .chain(&self.left_out)
+            .filter_map(|(name, e)| {
+                let came = noted(e).filter(|came| *came != name && taken.insert(came))?;
+                Some((name.clone(), came.to_owned()))
+            })
+            .collect()
+    }
+
+    /// The path that file `name` came with, when it was moved since.
+    pub fn came_as(&self, name: &str) -> Option<&str> {
+        self.came.get(name).map(String::as_str)
+    }
+
+    /// The paths of the files that were moved since the ZIP came, without
+    /// those that were left out.
+    pub fn moved(&self) -> impl Iterator<Item = &str> {
+        let moved = self.came.keys();
+        moved
+            .filter(|name| !self.left_out.contains_key(*name))
+            .map(String::as_str)
+    }
+
+    /// Whether the file at this path was left out.
+    pub fn is_left_out(&self, name: &str) -> bool {
+        self.left_out.contains_key(name)
+    }
+
+    /// The size and the checksum of a file, which two that hold the same share.
+    pub fn stamp(&self, name: &str) -> Option<(u64, u32)> {
+        self.entry(name).ok().map(Entry::stamp)
+    }
+
+    /// The paths of the files that were left out.
+    pub fn left_out(&self) -> impl Iterator<Item = &str> {
+        self.left_out.keys().map(String::as_str)
+    }
+
+    /// The ZIP with files `names` put at `to`, and the paths they have there,
+    /// in the same order. They keep a note of where they came from, so they
+    /// can go back.
+    pub fn with_moved(&self, names: &[String], to: Place<'_>) -> Result<(Vec<u8>, Vec<String>)> {
+        let all: Vec<(&str, Place)> = names.iter().map(|name| (name.as_str(), to)).collect();
+        self.with_places(&all)
+    }
+
+    /// This ZIP with the files that people moved or left out in `old`, an
+    /// older one, moved as they were there, and how many those are. Only a
+    /// file that is the same in both is, and that came by the same path.
+    pub fn moved_as_in(&self, old: &Archive) -> Result<Option<(Vec<u8>, usize)>> {
+        let same = |name: &str, was: &str| {
+            let (now, was) = (self.files.get(name)?, old.entry(was).ok()?);
+            (now.is_like(was) && self.came_as(name).is_none()).then_some(())
+        };
+        let moves: Vec<(&str, Place)> = old
+            .came
+            .iter()
+            .filter_map(|(was, came)| {
+                same(came, was)?;
+                let to = match folder(was) {
+                    Some(LEFT_OUT) => Place::LeftOut,
+                    Some(dir) => Place::Folder(dir),
+                    None => return None,
+                };
+                Some((came.as_str(), to))
+            })
+            .collect();
+        if moves.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some((self.with_places(&moves)?.0, moves.len())))
+    }
+
+    fn with_places(&self, moves: &[(&str, Place<'_>)]) -> Result<(Vec<u8>, Vec<String>)> {
+        // Nobody takes the path a file may want to go back to.
+        let mut taken: HashSet<String> = self.names().map(str::to_owned).collect();
+        taken.extend(self.left_out().map(str::to_owned));
+        taken.extend(self.came.values().cloned());
+        let mut now = Vec::with_capacity(moves.len());
+        // By the names in the ZIP: the new name, and the note.
+        let mut new: HashMap<&str, (String, String)> = HashMap::with_capacity(moves.len());
+        for &(name, to) in moves {
+            let e = self.entry(name)?;
+            let came = self.came_as(name).unwrap_or(name);
+            let path = match to {
+                Place::Back => came.to_owned(),
+                Place::LeftOut if self.left_out.contains_key(name) => name.to_owned(),
+                Place::LeftOut => {
+                    let dir = folder(came).map_or(LEFT_OUT.into(), |f| format!("{LEFT_OUT}/{f}"));
+                    free(&taken, &dir, paths::base(came))
+                }
+                Place::Folder(f) if folder(came) == Some(f) => came.to_owned(),
+                Place::Folder(f) if folder(name) == Some(f) => name.to_owned(),
+                Place::Folder(f) => free(&taken, f, paths::base(came)),
+            };
+            now.push(path.clone());
+            if path == name {
+                continue;
+            }
+            let note = if path == came {
+                String::new()
+            } else {
+                format!("{CAME_AS}{came}")
+            };
+            taken.insert(path.clone());
+            new.insert(&e.name, (format!("{}{path}", self.top), note));
+        }
+        let zip = zip::rewrite(self.zip, |e| match new.get(e.name.as_str()) {
+            Some((name, note)) => Change {
+                name: Some(name),
+                comment: Some(note),
+                body: None,
+            },
+            None => Change::default(),
+        });
+        let zip = zip.map_err(|e| match e {
+            Bad::TooBig => Error::table("the ZIP has too many files to move some"),
+            _ => not_zip(),
+        })?;
+        // What is in the last folder left may look like a folder of folders.
+        let a = Archive::open(&zip)?;
+        if a.top != self.top || now.iter().any(|name| a.entry(name).is_err()) {
+            return Err(Error::table(
+                "that would leave everything in one folder, with nothing to tell apart",
+            ));
+        }
+        Ok((zip, now))
+    }
+
+    /// A file, one that was left out too.
+    fn entry(&self, name: &str) -> Result<&Entry> {
+        self.files
+            .get(name)
+            .or_else(|| self.left_out.get(name))
+            .ok_or_else(|| Error::Table(format!("{name} is missing from the ZIP")))
     }
 
     /// The photos in each top folder, and how many photos sit outside any
@@ -160,11 +354,7 @@ impl<'a> Archive<'a> {
 
     /// A file's bytes, refusing more than limit.
     pub fn read(&self, name: &str, limit: usize) -> Result<Vec<u8>> {
-        let e = self
-            .files
-            .get(name)
-            .ok_or_else(|| Error::Table(format!("{name} is missing from the ZIP")))?;
-        zip::read(self.zip, e, limit).map_err(|e| match e {
+        zip::read(self.zip, self.entry(name)?, limit).map_err(|e| match e {
             Bad::TooBig => Error::Table(format!("{name} is too big")),
             e => Error::Table(format!("{name} can't be read: {e}")),
         })
@@ -188,6 +378,47 @@ fn shared_folder(files: &BTreeMap<String, Entry>) -> Option<String> {
         useful |= rest.contains('/') || is_csv(rest);
     }
     useful.then(|| top.to_owned())
+}
+
+/// The top folder a path is in: the answer of a photo or a sound.
+pub fn folder(path: &str) -> Option<&str> {
+    path.split_once('/').map(|(dir, _)| dir)
+}
+
+/// A folder's name as a person wrote it, trimmed; or why it can't be one.
+pub fn folder_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    let why = if name.is_empty() {
+        "give the folder a name"
+    } else if name.chars().count() > MAX_FOLDER {
+        "that name is too long for a folder"
+    } else if name.contains(['/', '\\']) || name.chars().any(char::is_control) || hidden(name) {
+        "a folder's name can't start with a dot or have a slash in it"
+    } else {
+        return Ok(name);
+    };
+    Err(Error::table(why))
+}
+
+/// The path a moved file came with, as its comment says, when it is one that a
+/// file can have.
+fn noted(e: &Entry) -> Option<&str> {
+    let came = e.comment.strip_prefix(CAME_AS)?;
+    let fits = !came.starts_with('/') && !hidden(came) && paths::clean(came) == came;
+    fits.then_some(came)
+}
+
+/// A path in folder `dir` for a file called `base` that nothing has yet.
+fn free(taken: &HashSet<String>, dir: &str, base: &str) -> String {
+    let first = format!("{dir}/{base}");
+    if !taken.contains(&first) {
+        return first;
+    }
+    let (stem, end) = base.split_at(base.len() - ext(base).len());
+    (2..)
+        .map(|n: u64| format!("{dir}/{stem} ({n}){end}"))
+        .find(|path| !taken.contains(path))
+        .unwrap_or(first)
 }
 
 /// Files a computer adds to a ZIP by itself.
@@ -343,6 +574,174 @@ mod tests {
             Archive::open(b"id,answer").err().unwrap().to_string(),
             "training: bad table: that isn't a ZIP file"
         );
+    }
+
+    fn paths(a: &Archive) -> Vec<String> {
+        a.names().map(str::to_owned).collect()
+    }
+
+    fn list(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| (*n).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_photo_is_moved_and_goes_back() {
+        let z = zip(&[
+            ("shop/cat/1.png", b"cat 1"),
+            ("shop/cat/old/2.png", b"cat 2"),
+            ("shop/dog/1.png", b"dog 1"),
+            ("shop/.DS_Store", b"x"),
+        ]);
+        let a = Archive::open(&z).unwrap();
+        let before = paths(&a);
+        let both = list(&["cat/1.png", "cat/old/2.png"]);
+        // A name that is there already gets a number.
+        let (moved, now) = a.with_moved(&both, Place::Folder("dog")).unwrap();
+        assert_eq!(now, ["dog/1 (2).png", "dog/2.png"]);
+        let b = Archive::open(&moved).unwrap();
+        assert_eq!(paths(&b), ["dog/1 (2).png", "dog/1.png", "dog/2.png"]);
+        assert_eq!(b.read("dog/1 (2).png", 10).unwrap(), b"cat 1");
+        assert_eq!(b.came_as("dog/1 (2).png"), Some("cat/1.png"));
+        assert_eq!(b.came_as("dog/1.png"), None);
+        assert_eq!(b.moved().count(), 2);
+
+        // Moved on, it still knows where it came from, and takes the name it
+        // had there again.
+        let (third, now) = b.with_moved(&now[..1], Place::Folder("bird")).unwrap();
+        assert_eq!(now, ["bird/1.png"]);
+        let c = Archive::open(&third).unwrap();
+        let (fourth, now) = c.with_moved(&now, Place::Folder("cat")).unwrap();
+        assert_eq!(now, ["cat/1.png"]);
+        let d = Archive::open(&fourth).unwrap();
+        assert_eq!(d.moved().collect::<Vec<_>>(), ["dog/2.png"]);
+
+        let all: Vec<String> = d.moved().map(str::to_owned).collect();
+        let (last, _) = d.with_moved(&all, Place::Back).unwrap();
+        let e = Archive::open(&last).unwrap();
+        assert_eq!((paths(&e), e.moved().count()), (before, 0));
+        assert_eq!(e.read("cat/old/2.png", 10).unwrap(), b"cat 2");
+
+        let gone = a.with_moved(&list(&["cat/9.png"]), Place::Back);
+        assert_eq!(
+            gone.unwrap_err().to_string(),
+            "training: bad table: cat/9.png is missing from the ZIP"
+        );
+    }
+
+    #[test]
+    fn a_photo_is_left_out_and_kept() {
+        let z = zip(&[
+            ("cat/1.png", b"cat"),
+            ("dog/1.png", b"dog"),
+            ("loose.png", b"?"),
+        ]);
+        let a = Archive::open(&z).unwrap();
+        let two = list(&["cat/1.png", "loose.png"]);
+        let (out, now) = a.with_moved(&two, Place::LeftOut).unwrap();
+        assert_eq!(now, [".left-out/cat/1.png", ".left-out/loose.png"]);
+        let b = Archive::open(&out).unwrap();
+        assert_eq!(paths(&b), ["dog/1.png"]);
+        assert_eq!(b.left_out().collect::<Vec<_>>(), now);
+        assert_eq!(b.read(&now[0], 10).unwrap(), b"cat");
+        // Left out again, it stays as it is.
+        let (again, same) = b.with_moved(&now, Place::LeftOut).unwrap();
+        assert_eq!((again == out, same == now), (true, true));
+        // One in no folder can be given one.
+        let (given, now) = b.with_moved(&now[1..], Place::Folder("cat")).unwrap();
+        assert_eq!(now, ["cat/loose.png"]);
+        let c = Archive::open(&given).unwrap();
+        assert_eq!(c.came_as("cat/loose.png"), Some("loose.png"));
+        assert_eq!(c.moved().collect::<Vec<_>>(), now);
+        let all: Vec<String> = c.moved().chain(c.left_out()).map(str::to_owned).collect();
+        let (back, _) = c.with_moved(&all, Place::Back).unwrap();
+        let d = Archive::open(&back).unwrap();
+        assert_eq!(paths(&d), ["cat/1.png", "dog/1.png", "loose.png"]);
+    }
+
+    #[test]
+    fn a_newer_zip_is_moved_as_the_one_before() {
+        let old = [
+            ("cat/1.png", b"cat".as_slice()),
+            ("cat/2.png", b"dog"),
+            ("cat/3.png", b"blur"),
+            ("dog/1.png", b"dogs"),
+        ];
+        let z = zip(&old);
+        let a = Archive::open(&z).unwrap();
+        let (z, _) = a
+            .with_moved(&list(&["cat/2.png"]), Place::Folder("dog"))
+            .unwrap();
+        let a = Archive::open(&z).unwrap();
+        let (z, _) = a.with_moved(&list(&["cat/3.png"]), Place::LeftOut).unwrap();
+        let old = Archive::open(&z).unwrap();
+
+        // A new photo, and another photo under a name there was.
+        let z = zip(&[
+            ("all/cat/1.png", b"cat"),
+            ("all/cat/2.png", b"dog"),
+            ("all/cat/3.png", b"good"),
+            ("all/cat/4.png", b"new"),
+            ("all/dog/1.png", b"dogs"),
+        ]);
+        let new = Archive::open(&z).unwrap();
+        let (moved, n) = new.moved_as_in(&old).unwrap().unwrap();
+        let b = Archive::open(&moved).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(
+            paths(&b),
+            [
+                "cat/1.png",
+                "cat/3.png",
+                "cat/4.png",
+                "dog/1.png",
+                "dog/2.png"
+            ]
+        );
+        assert_eq!(new.moved_as_in(&new).unwrap(), None);
+    }
+
+    /// The comments of a ZIP are whoever made it's to write, so one that
+    /// names a path another file has is not gone by.
+    #[test]
+    fn a_note_that_cant_be_true_is_passed_over() {
+        let z = zip(&[("a/1.png", b"1"), ("b/1.png", b"2"), ("b/2.png", b"3")]);
+        for (note, want) in [
+            ("a/1.png", None),
+            ("../1.png", None),
+            ("/a/3.png", None),
+            (".left-out/1.png", None),
+            ("", None),
+            ("a/3.png", Some("a/3.png")),
+        ] {
+            let note = format!("{CAME_AS}{note}");
+            let noted = zip::rewrite(&z, |e| Change {
+                comment: (e.name == "b/1.png").then_some(&note),
+                ..Change::default()
+            });
+            let noted = noted.unwrap();
+            let a = Archive::open(&noted).unwrap();
+            assert_eq!(a.came_as("b/1.png"), want, "{note}");
+            let (back, _) = a.with_moved(&list(&["b/1.png"]), Place::Back).unwrap();
+            assert_eq!(Archive::open(&back).unwrap().names().count(), 3, "{note}");
+        }
+    }
+
+    #[test]
+    fn a_move_that_hides_the_folders_is_refused() {
+        let z = zip(&[("a/x/1.png", b"1"), ("a/x/2.png", b"2"), ("b/1.png", b"3")]);
+        let a = Archive::open(&z).unwrap();
+        let e = a.with_moved(&list(&["b/1.png"]), Place::LeftOut);
+        assert!(e.unwrap_err().to_string().contains("nothing to tell apart"));
+    }
+
+    #[test]
+    fn a_folder_has_a_plain_name() {
+        assert_eq!(folder_name("  Golden cat ").unwrap(), "Golden cat");
+        assert_eq!(folder_name("kucing \u{1f408}").unwrap(), "kucing \u{1f408}");
+        for bad in ["", "  ", "a/b", r"a\b", "..", ".cat", "__MACOSX", "a\nb"] {
+            assert!(folder_name(bad).is_err(), "{bad:?}");
+        }
+        assert!(folder_name(&"x".repeat(101)).is_err());
     }
 
     #[test]

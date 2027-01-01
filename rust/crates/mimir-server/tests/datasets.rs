@@ -928,6 +928,336 @@ fn zips_are_created_shown_and_checked() {
     clean_up(&db, &home);
 }
 
+/// A photo of one colour.
+fn photo(rgb: [u8; 3]) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(64, 48, image::Rgb(rgb))
+        .write_to(&mut out, image::ImageFormat::Png)
+        .unwrap();
+    out.into_inner()
+}
+
+/// A photo of a few soft spots, others for each `seed`, and `light` as bright.
+fn spots(seed: u32, light: f32, size: u32) -> Vec<u8> {
+    let mut n = seed.wrapping_mul(2_654_435_761).max(1);
+    let mut next = || {
+        n ^= n << 13;
+        n ^= n >> 17;
+        n ^= n << 5;
+        (n % 1000) as f32 / 1000.0
+    };
+    let spots: Vec<[f32; 4]> = (0..14)
+        .map(|_| [next(), next(), 0.05 + next() * 0.1, next() * 180.0 - 90.0])
+        .collect();
+    let dot = |x: u32, y: u32| {
+        let (x, y) = (x as f32 / size as f32, y as f32 / size as f32);
+        let of = |[sx, sy, wide, much]: &[f32; 4]| {
+            much * (-((x - sx).powi(2) + (y - sy).powi(2)) / (wide * wide)).exp()
+        };
+        let v = (120.0 + spots.iter().map(of).sum::<f32>()) * light;
+        image::Rgb([v.clamp(0.0, 255.0) as u8; 3])
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_fn(size, size, dot)
+        .write_to(&mut out, image::ImageFormat::Png)
+        .unwrap();
+    out.into_inner()
+}
+
+/// A photo saved twice, or smaller, or darker, is found, and the best of each
+/// is kept when the copies are left out.
+#[test]
+fn photos_that_look_the_same_are_found() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let home = Passing::new(&db, "Alike");
+    let admin = user(&db, &home.id, &format!("al-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let rust = server(url.clone());
+    let as_admin = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let send = |what: &str, req: Value| -> (StatusCode, Value) {
+        let path = format!("DatasetService/{what}");
+        let (status, body) = call(rust.addr, &path, &req.to_string(), &as_admin);
+        (status, serde_json::from_str(&body).unwrap())
+    };
+    let ask = |what: &str, req: Value| -> Value {
+        let (status, body) = send(what, req);
+        assert_eq!(status, StatusCode::OK, "{what}: {body}");
+        body
+    };
+    use base64::Engine;
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+
+    let mut zip = mimir_server::templates::zip::Writer::new();
+    let mut add = |name: &str, body: &[u8]| zip.add(name, 0, body, body);
+    for i in 0..20 {
+        add(&format!("cat/{i:02}.png"), &spots(i + 1, 1.0, 96));
+        add(&format!("dog/{i:02}.png"), &spots(i + 101, 1.0, 96));
+    }
+    add("cat/again.png", &spots(3, 1.0, 96));
+    add("cat/small.png", &spots(3, 1.0, 48));
+    add("dog/dark.png", &spots(104, 0.8, 64));
+    // One that is a cat there and a dog here.
+    add("dog/who.png", &spots(7, 0.9, 64));
+    add("dog/broken.jpg", b"not a photo");
+    let made = ask(
+        "CreateDataset",
+        json!({ "name": "pets", "kind": "DATASET_KIND_PHOTOS", "archive": b64(&zip.finish()) }),
+    );
+    let pets = made["dataset"]["id"].as_str().unwrap().to_owned();
+
+    let found = ask("FindAlike", json!({ "id": pets }));
+    assert_eq!(
+        [
+            &found["total"],
+            &found["apart"],
+            &found["copies"],
+            &found["photos"]
+        ],
+        [&json!("3"), &json!("1"), &json!("3"), &json!("45")],
+        "{found}"
+    );
+    let names = |group: &Value| -> Vec<String> {
+        let media = group["media"].as_array().unwrap().iter();
+        media
+            .map(|m| m["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let groups = found["groups"].as_array().unwrap();
+    // The one under two answers comes first, and the largest file of each.
+    assert_eq!(names(&groups[0]), ["cat/06.png", "dog/who.png"]);
+    assert_eq!(
+        (&groups[0]["apart"], &groups[1]["apart"]),
+        (&json!(true), &Value::Null)
+    );
+    assert_eq!(
+        names(&groups[1]),
+        ["cat/02.png", "cat/again.png", "cat/small.png"]
+    );
+    assert_eq!(names(&groups[2]), ["dog/03.png", "dog/dark.png"]);
+    assert!(groups[2]["media"][1]["preview"]
+        .as_str()
+        .unwrap()
+        .starts_with("/9j/"));
+    let second = ask("FindAlike", json!({ "id": pets, "offset": 1, "limit": 1 }));
+    assert_eq!(second["groups"].as_array().unwrap().len(), 1);
+    assert_eq!(second["groups"][0]["count"], "3");
+
+    // The copies under one answer go; the one under two is for people to say.
+    let out = ask(
+        "MoveMedia",
+        json!({ "id": pets, "copies": true, "leaveOut": true }),
+    );
+    assert_eq!(out["folders"], json!(["cat", "cat", "dog"]), "{out}");
+    assert_eq!(out["dataset"]["rows"], "42", "{out}");
+    let left = ask("FindAlike", json!({ "id": pets }));
+    assert_eq!(
+        (&left["total"], &left["copies"]),
+        (&json!("1"), &Value::Null)
+    );
+    let (status, body) = send(
+        "MoveMedia",
+        json!({ "id": pets, "copies": true, "leaveOut": true }),
+    );
+    assert_ne!(status, StatusCode::OK);
+    assert_eq!(body["message"], "Pick at least one photo.");
+    ask(
+        "MoveMedia",
+        json!({ "id": pets, "names": out["names"], "putBack": true }),
+    );
+    assert_eq!(ask("FindAlike", json!({ "id": pets }))["copies"], "3");
+    ask("DeleteDataset", json!({ "id": pets }));
+}
+
+/// Photos in the wrong folder are moved, left out and put back, and the
+/// dataset teaches what its folders hold then.
+#[test]
+fn photos_are_shown_and_moved() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let home = Passing::new(&db, "Folders");
+    let admin = user(&db, &home.id, &format!("fo-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let rust = server(url.clone());
+    let as_admin = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let send = |what: &str, req: Value| -> (StatusCode, Value) {
+        let path = format!("DatasetService/{what}");
+        let (status, body) = call(rust.addr, &path, &req.to_string(), &as_admin);
+        (status, serde_json::from_str(&body).unwrap())
+    };
+    let ask = |what: &str, req: Value| -> Value {
+        let (status, body) = send(what, req);
+        assert_eq!(status, StatusCode::OK, "{what}: {body}");
+        body
+    };
+    use base64::Engine;
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+
+    let mut zip = mimir_server::templates::zip::Writer::new();
+    let mut add = |name: &str, body: &[u8]| zip.add(name, 0, body, body);
+    for i in 0..30u8 {
+        add(&format!("pets/cat/{i:02}.png"), &photo([200, i, 0]));
+        add(&format!("pets/dog/{i:02}.png"), &photo([0, i, 200]));
+    }
+    add("pets/dog/broken.jpg", b"not a photo");
+    add("pets/loose.png", &photo([9, 9, 9]));
+    let made = ask(
+        "CreateDataset",
+        json!({ "name": "pets", "kind": "DATASET_KIND_PHOTOS", "archive": b64(&zip.finish()) }),
+    );
+    let pets = made["dataset"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(made["dataset"]["rows"], "61", "{made}");
+
+    // The first folder is shown when none is asked for.
+    let first = ask("ListMedia", json!({ "id": pets }));
+    assert_eq!(
+        first["folders"],
+        json!([{ "name": "cat", "count": "30" }, { "name": "dog", "count": "31" }])
+    );
+    assert_eq!(
+        (&first["folder"], &first["total"]),
+        (&json!("cat"), &json!("30"))
+    );
+    assert_eq!(first["loose"], "1");
+    let media = first["media"].as_array().unwrap();
+    assert_eq!(media.len(), 24);
+    assert_eq!(media[0]["name"], "cat/00.png");
+    // A JPG, and a photo that can't be read has none.
+    assert!(media[0]["preview"].as_str().unwrap().starts_with("/9j/"));
+    let last = ask(
+        "ListMedia",
+        json!({ "id": pets, "folder": "dog", "offset": 30, "limit": 5 }),
+    );
+    assert_eq!(
+        last["media"],
+        json!([{ "name": "dog/broken.jpg", "folder": "dog" }])
+    );
+
+    // One is moved to where another has its name.
+    let moved = ask(
+        "MoveMedia",
+        json!({ "id": pets, "names": ["cat/03.png", "cat/04.png"], "folder": "dog" }),
+    );
+    let now = moved["names"].clone();
+    assert_eq!(now, json!(["dog/03 (2).png", "dog/04 (2).png"]));
+    assert_eq!(moved["dataset"]["rows"], "61", "{moved}");
+    let seen = ask(
+        "ListMedia",
+        json!({ "id": pets, "view": "MEDIA_VIEW_MOVED", "limit": 1 }),
+    );
+    assert_eq!((&seen["moved"], &seen["total"]), (&json!("2"), &json!("2")));
+    let one = &seen["media"][0];
+    assert_eq!(
+        [
+            &one["name"],
+            &one["folder"],
+            &one["cameFrom"],
+            &one["moved"]
+        ],
+        [
+            &json!("dog/03 (2).png"),
+            &json!("dog"),
+            &json!("cat"),
+            &json!(true)
+        ]
+    );
+    // And back, as an undo does.
+    let back = ask(
+        "MoveMedia",
+        json!({ "id": pets, "names": now, "folder": "cat" }),
+    );
+    assert_eq!(back["names"], json!(["cat/03.png", "cat/04.png"]));
+
+    // Left out, they teach nothing any more, and are kept.
+    let out = ask(
+        "MoveMedia",
+        json!({ "id": pets, "names": ["dog/broken.jpg"], "leaveOut": true }),
+    );
+    assert_eq!(out["dataset"]["rows"], "60", "{out}");
+    let seen = ask(
+        "ListMedia",
+        json!({ "id": pets, "view": "MEDIA_VIEW_LEFT_OUT" }),
+    );
+    assert_eq!(seen["leftOut"], "1");
+    assert_eq!(
+        seen["media"],
+        json!([{ "name": ".left-out/dog/broken.jpg", "cameFrom": "dog" }])
+    );
+
+    // One that is in no folder is given a new one, and a whole folder moves.
+    let new = ask(
+        "MoveMedia",
+        json!({ "id": pets, "names": ["loose.png"], "folder": " Bird " }),
+    );
+    assert_eq!(
+        new["dataset"]["labels"],
+        json!(["Bird", "cat", "dog"]),
+        "{new}"
+    );
+    let all = ask(
+        "MoveMedia",
+        json!({ "id": pets, "from": "dog", "folder": "cat" }),
+    );
+    assert_eq!(all["names"].as_array().unwrap().len(), 30);
+    assert_eq!(all["dataset"]["labels"], json!(["Bird", "cat"]), "{all}");
+    let kept = ask("GetDataset", json!({ "id": pets }));
+    assert_eq!(kept["dataset"]["labels"], json!(["Bird", "cat"]), "{kept}");
+    let check = ask("CheckDataset", json!({ "datasetId": pets }));
+    assert_eq!(check["check"]["rows"], "61", "{check}");
+
+    for (req, why) in [
+        (
+            json!({ "names": ["dog/01.png"], "folder": "cat" }),
+            "Some of those were moved meanwhile. Look at the folder again.",
+        ),
+        (
+            json!({ "names": ["cat/01.png"] }),
+            "Pick where they belong.",
+        ),
+        (json!({ "folder": "cat" }), "Pick at least one photo."),
+        (
+            json!({ "names": ["cat/01.png"], "folder": "a/b" }),
+            "A folder's name can't start with a dot or have a slash in it.",
+        ),
+    ] {
+        let mut req = req;
+        req["id"] = json!(pets);
+        let (status, body) = send("MoveMedia", req);
+        assert_ne!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["message"], why);
+    }
+
+    let end = ask("MoveMedia", json!({ "id": pets, "putBack": true }));
+    assert_eq!(end["dataset"]["labels"], json!(["cat", "dog"]), "{end}");
+    assert_eq!(end["dataset"]["rows"], "61", "{end}");
+    let first = ask("ListMedia", json!({ "id": pets, "limit": 1 }));
+    assert_eq!(first["loose"], "1");
+    assert_eq!(
+        (&first["moved"], &first["leftOut"]),
+        (&Value::Null, &Value::Null)
+    );
+    // Nothing is left to put back.
+    let (status, _) = send("MoveMedia", json!({ "id": pets, "putBack": true }));
+    assert_ne!(status, StatusCode::OK);
+
+    let events = audit_of(&db, &home.id, "dataset.fix");
+    assert!(
+        events.iter().any(|e| e.detail == "2 photos moved to dog"),
+        "{events:?}"
+    );
+    ask("DeleteDataset", json!({ "id": pets }));
+}
+
 #[test]
 fn what_reads_a_dataset_and_its_versions_is_listed() {
     let url = url_of_test();

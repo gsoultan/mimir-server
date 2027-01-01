@@ -32,6 +32,7 @@
 //! it.
 
 pub mod advise;
+pub mod alike;
 pub mod archive;
 pub mod balance;
 pub mod baseline;

@@ -347,11 +347,19 @@ fn check_folders(
     c.finish()
 }
 
-/// Says so when the answer with the fewest examples has too few.
+/// How many times as many examples one answer may have as another before it is
+/// said. A network that sees one answer that much more often leans towards it.
+const LOPSIDED: usize = 5;
+
+/// Says so when the answer with the fewest examples has too few, or far fewer
+/// than the one with the most.
 fn fewest(c: &mut Check, t: Option<&Template>, folders: &Folders, one: &str, many: &str) {
     let need = t.map_or(20, |t| t.rows_min);
-    let low = folders.iter().map(|(name, files)| (files.len(), name));
-    let Some((n, name)) = low.min_by_key(|(n, _)| *n) else {
+    let sizes = || folders.iter().map(|(name, files)| (files.len(), name));
+    let low = sizes().min_by_key(|(n, _)| *n);
+    // Of equal ones the first, as above.
+    let high = sizes().rev().max_by_key(|(n, _)| *n);
+    let (Some((n, name)), Some((most, commonest))) = (low, high) else {
         return;
     };
     if count(n) < need {
@@ -360,6 +368,15 @@ fn fewest(c: &mut Check, t: Option<&Template>, folders: &Folders, one: &str, man
             format!("{name} has only {}.", plural(count(n), one, many)),
             format!(
                 "Aim for {need} or more in every folder, or that answer will be guessed poorly.{}",
+                balance(t)
+            ),
+        );
+    } else if most >= n.saturating_mul(LOPSIDED) {
+        c.note(
+            WARN,
+            format!("{commonest} has {} times as many {many} as {name}.", most / n.max(1)),
+            format!(
+                "A model leans towards the answer it sees most. Add more {many} of {name}, or use fewer of {commonest}.{}",
                 balance(t)
             ),
         );

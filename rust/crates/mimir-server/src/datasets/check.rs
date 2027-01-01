@@ -24,7 +24,7 @@ use crate::text::go_quote;
 
 pub(super) const BAD: &str = "bad";
 pub(super) const WARN: &str = "warn";
-pub(super) const INFO: &str = "info";
+pub(crate) const INFO: &str = "info";
 
 pub const MAX_MISSING_PHOTOS: usize = 1000;
 
