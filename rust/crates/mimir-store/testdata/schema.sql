@@ -1,4 +1,4 @@
--- schema 54
+-- schema 55
 CREATE TABLE "teams" (
     "id" text PRIMARY KEY,
     "name" text NOT NULL,
@@ -179,6 +179,7 @@ CREATE TABLE "models" (
     "cutoff_percent" integer NOT NULL DEFAULT 0,
     "review_below" integer NOT NULL DEFAULT 0,
     "retrain_on_alert" boolean NOT NULL DEFAULT false,
+    "piece" bigint NOT NULL DEFAULT 0,
     CONSTRAINT "fk_models_team_id" FOREIGN KEY ("team_id") REFERENCES "teams" ("id"),
     CONSTRAINT "ck_models_architecture" CHECK ((architecture <> ''::text)),
     CONSTRAINT "ck_models_cutoff_label_and_cutoff_percent_0_or_cutoff__3cf15796" CHECK ((((cutoff_label = ''::text) AND (cutoff_percent = 0)) OR ((cutoff_label <> ''::text) AND (cutoff_percent >= 1) AND (cutoff_percent <= 99)))),
@@ -361,6 +362,7 @@ CREATE TABLE "model_versions" (
     "job_id" text NOT NULL DEFAULT ''::text,
     "accuracy" double precision NOT NULL DEFAULT 0,
     "note" text NOT NULL DEFAULT ''::text,
+    "piece" bigint NOT NULL DEFAULT 0,
     CONSTRAINT "fk_model_versions_model_id" FOREIGN KEY ("model_id") REFERENCES "models" ("id") ON DELETE CASCADE,
     CONSTRAINT "ck_model_versions_length_note_500" CHECK ((length(note) <= 500)),
     CONSTRAINT "ck_model_versions_length_sha256_64" CHECK ((length(sha256) = 64)),
@@ -575,6 +577,7 @@ CREATE TABLE "training_jobs" (
     "fresh" boolean NOT NULL DEFAULT false,
     "forecast_id" text NOT NULL DEFAULT ''::text,
     "learn_all" boolean NOT NULL DEFAULT false,
+    "look_closely" bigint NOT NULL DEFAULT 0,
     CONSTRAINT "fk_training_jobs_dataset_id" FOREIGN KEY ("dataset_id") REFERENCES "datasets" ("id") ON DELETE RESTRICT,
     CONSTRAINT "fk_training_jobs_team_id" FOREIGN KEY ("team_id") REFERENCES "teams" ("id"),
     CONSTRAINT "ck_training_jobs_groups_0_or_groups_between_2_and_8" CHECK (((groups = 0) OR ((groups >= 2) AND (groups <= 8)))),

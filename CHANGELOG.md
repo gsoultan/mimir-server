@@ -28,6 +28,28 @@ shrunk to 48 by 48 pixels, where a scratch a few pixels wide disappears.
 - The API: `TrainingSettings.look_closely`, and `PredictResponse.boxes`
   for such a model.
 
+### Learn from good photos only
+
+A new model type, **Spot the odd photo** (`odd-photo`), learns what good
+looks like from good photos alone and says whether a new one is normal or
+odd: a scratch, a stain or a missing part it has never seen. Flaws are
+often too rare to collect, and this needs none.
+
+- **One folder of good photos is enough.** A photos ZIP with a single
+  folder can now be uploaded; only this model type learns from it. Folders
+  of bad photos beside one named `normal` or `good` are optional: they are
+  never learned from, only used to check the model and to pick where odd
+  begins.
+- **How it works.** A small convolutional autoencoder, trained from
+  scratch, squeezes each photo through a narrow middle and draws it again.
+  It draws good photos well and anything else badly. A photo's oddness is
+  its worst 8 by 8 window of error, so a small flaw counts as much as a big
+  one. Good photos kept aside set where odd begins.
+- **With Look closely, or on photos with boxes,** it works piece by piece
+  and the answer boxes the pieces least like the good photos.
+- Answers are the chance of `normal` and of `odd`, so they read like any
+  picture classifier's.
+
 ### The server is written in Rust
 
 The console, its workers, `mimir-one` and the browser runtime are now one

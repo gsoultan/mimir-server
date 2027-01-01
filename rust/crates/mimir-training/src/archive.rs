@@ -228,6 +228,21 @@ pub fn photo_labels(folders: &Folders) -> Result<Vec<String>> {
     labels(folders, "photos", MAX_PHOTOS)
 }
 
+/// The folders holding photos, sorted, for a model that learns from good
+/// photos: one folder of them will do.
+pub fn good_photo_labels(folders: &Folders) -> Result<Vec<String>> {
+    let full: Vec<(&String, usize)> = folders
+        .iter()
+        .filter(|(_, files)| !files.is_empty())
+        .map(|(name, files)| (name, files.len()))
+        .collect();
+    match full.as_slice() {
+        [(_, n)] if *n > MAX_PHOTOS => Err(Error::Table(format!("at most {MAX_PHOTOS} photos"))),
+        [(name, _)] => Ok(vec![(*name).clone()]),
+        _ => photo_labels(folders),
+    }
+}
+
 /// The folders holding any of what, sorted.
 fn labels(folders: &Folders, what: &str, most: usize) -> Result<Vec<String>> {
     use mimir_data::table::MAX_CLASSES;

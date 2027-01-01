@@ -1,7 +1,7 @@
 import { Badge, Card, Group, Text, ThemeIcon } from "@mantine/core";
 import {
   IconArrowRight, IconBooks, IconBrandRust, IconCategory, IconChartDots3, IconChartLine, IconFileUpload, IconHeartHandshake, IconListNumbers,
-  IconMessageChatbot, IconRoute, IconScan, IconTable, IconToggleRight, IconTargetArrow, IconZoomExclamation, IconUserDollar, IconActivity, IconAdjustmentsHorizontal, IconSortDescending, IconMap2, IconMessages, IconTextScan2, IconPolygon, type Icon,
+  IconMessageChatbot, IconRoute, IconScan, IconTable, IconToggleRight, IconTargetArrow, IconZoomExclamation, IconUserDollar, IconActivity, IconAdjustmentsHorizontal, IconSortDescending, IconMap2, IconMessages, IconTextScan2, IconPolygon, IconPhotoExclamation, type Icon,
 } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 
@@ -28,6 +28,7 @@ export const goalIcons: Record<GoalId, Icon> = {
   unusual_days: IconActivity,
   find_in_photo: IconScan,
   outline_photo: IconPolygon,
+  odd_photo: IconPhotoExclamation,
 };
 
 export function ReadyBadge({ ready }: { ready: Ready }) {

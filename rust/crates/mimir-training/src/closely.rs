@@ -21,10 +21,10 @@ use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::table::MIN_ROWS;
 use mimir_teach::boxes::{read_boxes, BoxTable, RawBox};
 
-use crate::archive::{photo_labels, Archive};
+use crate::archive::{good_photo_labels, photo_labels, Archive};
 use crate::error::{Error, Result};
 use crate::examples::{fnv1a, split, Answers, Inputs, Pool};
-use crate::load::{go_on, parting, Loaded, Source};
+use crate::load::{go_on, good_or_odd, parting, Loaded, Source};
 use crate::settings::Settings;
 use crate::tickets;
 
@@ -36,6 +36,9 @@ pub const PER_PHOTO: usize = 64;
 const LEAST_PER_PHOTO: usize = 8;
 /// The most pieces in all, about a gigabyte.
 const MOST_PIECES: usize = 150_000;
+/// The same for a model that learns from good photos alone, which holds
+/// every piece it learns from as numbers at once: about 330 MB.
+const MOST_GOOD_PIECES: usize = 12_000;
 /// The largest photo file.
 const MAX_FILE: usize = 20 << 20;
 /// How much of a box a piece must hold to show its thing: of the piece
@@ -53,18 +56,22 @@ pub(crate) fn from_folders(
     src: &Source,
     s: &Settings,
     seed: u64,
+    good: bool,
     watch: &dyn Watch,
 ) -> Result<Loaded> {
     let piece = side(s.look_closely)?;
     let zip = Archive::open(&src.file)?;
     let (folders, _) = zip.folders();
-    let labels = photo_labels(&folders)?;
+    let labels = match good {
+        true => good_photo_labels(&folders)?,
+        false => photo_labels(&folders)?,
+    };
     let files = labels
         .iter()
         .enumerate()
         .flat_map(|(c, l)| folders.get(l).into_iter().flatten().map(move |n| (n, c)));
     let files: Vec<(&String, usize)> = files.collect();
-    let mut cut = Cut::new(seed, files.len());
+    let mut cut = Cut::new(seed, files.len(), good);
     for (name, c) in files {
         go_on(watch)?;
         match read(&zip, name, piece) {
@@ -72,7 +79,7 @@ pub(crate) fn from_folders(
             None => cut.skipped += 1,
         }
     }
-    cut.into_loaded(labels, piece, s, seed)
+    cut.into_loaded(labels, piece, s, seed, good)
 }
 
 /// Reads a ZIP of photos and a boxes.csv, each photo cut into pieces of
@@ -84,6 +91,7 @@ pub(crate) fn from_boxes(
     src: &Source,
     s: &Settings,
     seed: u64,
+    good: bool,
     watch: &dyn Watch,
 ) -> Result<Loaded> {
     let zip = Archive::open(&src.file)?;
@@ -100,7 +108,7 @@ pub(crate) fn from_boxes(
     let mut labels = t.labels.clone();
     labels.push(NORMAL.to_owned());
     let normal = t.labels.len();
-    let mut cut = Cut::new(seed, t.photos.len());
+    let mut cut = Cut::new(seed, t.photos.len(), good);
     for (name, boxes) in t.photos.iter().zip(&t.boxes) {
         go_on(watch)?;
         let Some((file, p)) = read(&zip, name, piece) else {
@@ -114,7 +122,7 @@ pub(crate) fn from_boxes(
             .collect();
         cut.add(&file, &p, &marks, Some(normal));
     }
-    cut.into_loaded(labels, piece, s, seed)
+    cut.into_loaded(labels, piece, s, seed, good)
 }
 
 /// A model's file with a note of the size of the pieces it looks at, which
@@ -240,13 +248,14 @@ struct Cut {
 }
 
 impl Cut {
-    fn new(seed: u64, photos: usize) -> Cut {
+    fn new(seed: u64, photos: usize, good: bool) -> Cut {
+        let most = if good { MOST_GOOD_PIECES } else { MOST_PIECES };
         Cut {
             pixels: Vec::new(),
             classes: Vec::new(),
             photos: Vec::new(),
             counts: Vec::new(),
-            per: (MOST_PIECES / photos.max(1)).clamp(LEAST_PER_PHOTO, PER_PHOTO),
+            per: (most / photos.max(1)).clamp(LEAST_PER_PHOTO, PER_PHOTO),
             skipped: 0,
             rng: Rand::new(Pcg::new(seed, 0x7069_6563)),
         }
@@ -290,6 +299,7 @@ impl Cut {
         piece: usize,
         s: &Settings,
         seed: u64,
+        good: bool,
     ) -> Result<Loaded> {
         if self.counts.len() < MIN_ROWS {
             return Err(Error::Table(format!(
@@ -297,6 +307,10 @@ impl Cut {
                 self.counts.len()
             )));
         }
+        let (labels, classes) = match good {
+            true => good_or_odd(&labels, &self.classes)?,
+            false => (labels, self.classes),
+        };
         let tickets = tickets::of_pieces(&self.photos, &self.counts, s, seed);
         let s = &whole_photos(s, &tickets, &self.counts);
         let pool = Pool {
@@ -306,7 +320,7 @@ impl Cut {
                 x: Vec::new(),
                 width: 0,
             },
-            answers: Answers::Labels(self.classes),
+            answers: Answers::Labels(classes),
         };
         let shape = vec![3, PHOTO_SIZE, PHOTO_SIZE];
         let (train, test) = split(pool, shape.clone(), &parting(s, seed, &tickets))?;
@@ -444,7 +458,7 @@ mod tests {
 
     #[test]
     fn photos_with_boxes_teach_pieces_of_things_and_normal_ones() {
-        let l = from_boxes(&with_boxes(), &settings(0), 3, &Never).unwrap();
+        let l = from_boxes(&with_boxes(), &settings(0), 3, false, &Never).unwrap();
         assert_eq!(l.spec.labels, ["scratch", "normal"]);
         // Boxes 20 a side make pieces of the least size.
         assert_eq!(l.piece, FIT_LEAST);
@@ -470,14 +484,14 @@ mod tests {
 
     #[test]
     fn a_size_is_checked_and_normal_is_no_box() {
-        let e = from_boxes(&with_boxes(), &settings(8), 3, &Never).unwrap_err();
+        let e = from_boxes(&with_boxes(), &settings(8), 3, false, &Never).unwrap_err();
         assert!(e.to_string().contains("16 to 4096"), "{e}");
-        let l = from_boxes(&with_boxes(), &settings(160), 3, &Never).unwrap();
+        let l = from_boxes(&with_boxes(), &settings(160), 3, false, &Never).unwrap();
         assert_eq!(l.piece, 160);
         let mut named = with_boxes();
         let csv = b"photo,what,left,top,width,height\np0.png,normal,1,1,5,5\n";
         named.file = zip(&[("p0.png", &photo(0, 0)), ("boxes.csv", csv)]);
-        let e = from_boxes(&named, &settings(0), 3, &Never).unwrap_err();
+        let e = from_boxes(&named, &settings(0), 3, false, &Never).unwrap_err();
         assert!(e.to_string().contains("no box can say normal"), "{e}");
     }
 
@@ -497,13 +511,13 @@ mod tests {
             file: zip(&named),
             ..Source::default()
         };
-        let l = from_folders(&src, &settings(240), 3, &Never).unwrap();
+        let l = from_folders(&src, &settings(240), 3, false, &Never).unwrap();
         assert_eq!(l.spec.labels, ["bad", "ok"]);
         // 480 cut into 240 makes 48-dot pieces of a photo shrunk to 96: 3
         // by 3.
         let all = l.train.len() + l.test.as_ref().map_or(0, |t| t.len());
         assert_eq!(all, 12 * 9);
-        let e = from_folders(&src, &settings(0), 3, &Never).unwrap_err();
+        let e = from_folders(&src, &settings(0), 3, false, &Never).unwrap_err();
         assert!(e.to_string().contains("not 0"), "{e}");
     }
 

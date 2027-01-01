@@ -25,6 +25,7 @@ pub mod labels;
 pub mod maprows;
 pub mod nearby;
 pub mod network;
+pub mod oddphoto;
 pub mod order;
 pub mod outline;
 pub mod plan;
@@ -60,6 +61,7 @@ pub fn learner(name: &str) -> Option<&'static Learner> {
         "find-groups" => &groups::GROUPS,
         "odd-one" => &groups::ODD_ONE,
         "odd-one-local" => &groups::ODD_LOCAL,
+        "odd-photo" => &oddphoto::ODD_PHOTO,
         "look-alike" => &alike::LOOK_ALIKE,
         "multi-label" => &labels::MULTI_LABEL,
         "several-numbers" => &labels::SEVERAL_NUMBERS,

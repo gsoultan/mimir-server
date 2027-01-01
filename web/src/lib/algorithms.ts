@@ -147,6 +147,7 @@ export function idea(arch: string): { idea: string; like: string } | undefined {
     case "goes-together": return { idea: t("Finds items that are chosen together more often than chance."), like: t("Bread and butter in the same basket.") };
     case "text-topics": return { idea: t("Finds the themes that run through many texts."), like: t("Sorting complaints into \"delivery\", \"price\" and \"quality\".") };
     case "map-rows": return { idea: t("Squeezes many columns into a map where similar rows sit close together."), like: t("A city map: many details, flattened onto one page.") };
+    case "odd-photo": return { idea: t("Learns to draw good photos again from a small summary of each, so it draws anything it has never seen badly, and that is where the flaw is."), like: t("A proofreader who knows the page so well that any smudge jumps out.") };
     case "find-things":
     case "outline-things": return { idea: t("Finds where things are in a photo, as a box or as an exact outline."), like: t("Drawing a box around every car in a car park photo.") };
     case "language-model": return { idea: t("Writes one word at a time, each picked from everything before it."), like: t("Your phone's next-word suggestion, but far better.") };

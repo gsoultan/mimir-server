@@ -6,7 +6,7 @@ import { t } from "../i18n";
 // elsewhere, or with a developer's own code on a worker.
 export type Ready = "ready" | "file" | "code";
 
-export type GoalId = "yes_no" | "group" | "number" | "several_numbers" | "put_in_order" | "segments" | "map_rows" | "text_topics" | "pull_details" | "write" | "recommend" | "forecast" | "odd_one" | "best_action" | "next_step" | "who_to_target" | "unusual_days" | "find_in_photo" | "outline_photo";
+export type GoalId = "yes_no" | "group" | "number" | "several_numbers" | "put_in_order" | "segments" | "map_rows" | "text_topics" | "pull_details" | "write" | "recommend" | "forecast" | "odd_one" | "best_action" | "next_step" | "who_to_target" | "unusual_days" | "find_in_photo" | "outline_photo" | "odd_photo";
 
 export type Goal = {
   id: GoalId;
@@ -22,6 +22,9 @@ export type Goal = {
   // answer reads like.
   learn?: { amount: string; time: string; answer: string; data: string };
   sample?: { name: string; columns: string[]; rows: string[][] };
+  // For a goal that learns from a ZIP of photo folders in place of a
+  // table: a few of its files, to show how it is laid out.
+  files?: { path: string; note?: string }[];
   arch?: string;
   // data is what a ready goal learns from, a table unless set.
   data?: DataType;
@@ -115,6 +118,12 @@ export const goals: Goal[] = [
     intro: t("The model finds things in a photo and says where each one is, with a box around it."),
     learn: { amount: t("300 photos or more, 50 boxes of each kind"), time: t("5 to 15 minutes to teach"), answer: t("“Scratch, 0.91, here” with a box"), data: t("Upload one ZIP of the photos and a boxes.csv with one row per thing: the photo, what it is, and its box in pixels (left, top, width, height). A photo with nothing in it gets a row with what left empty.") },
     sample: { name: "boxes.csv", columns: ["photo", "what", "left", "top", "width", "height"], rows: [["photos/0001.jpg", "scratch", "112", "40", "64", "18"], ["photos/0002.jpg", "dent", "300", "210", "48", "44"], ["photos/0002.jpg", "scratch", "20", "88", "90", "12"]] },
+  },
+  {
+    id: "odd_photo", title: t("Spot the odd photo"), example: t("Is anything wrong with this part?"), ready: "ready", arch: "odd-photo", data: "photos",
+    intro: t("The model learns what good looks like from good photos alone, then says whether a new photo is normal or odd: a scratch, a stain or a missing part it has never seen."),
+    learn: { amount: t("50 good photos or more"), time: t("1 to 10 minutes to teach"), answer: t("“odd, sure about 93 of 100” with a box where"), data: t("Upload one ZIP with a folder of good photos. You can add folders of bad ones to check it, if you name the good folder normal or good. Turn on Look closely for small flaws in big photos.") },
+    files: [{ path: "good/plate-001.jpg" }, { path: "good/plate-002.jpg" }, { path: "good/…" }, { path: "scratch/plate-107.jpg", note: t("optional, to check it") }],
   },
   {
     id: "outline_photo", title: t("Outline it in a photo"), example: t("How much of the wall is damp?"), ready: "ready", arch: "outline-things", data: "boxes",

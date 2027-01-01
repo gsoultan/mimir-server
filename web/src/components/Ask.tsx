@@ -392,7 +392,7 @@ export function Ask({ model, arch, answer, where, explainable, sample }: { model
                     />
                   ))}
                 </div>
-                <Text size="sm" c="dimmed" mt={4}>{predict.data.boxes!.length === 1 ? t("The box is the piece of the photo where it is surest something is there.") : t("The boxes are the {n} pieces of the photo where it is surest something is there.", { n: predict.data.boxes!.length })}</Text>
+                <Text size="sm" c="dimmed" mt={4}>{arch?.name === "odd-photo" ? (predict.data.boxes!.length === 1 ? t("The box is the piece of the photo least like the good photos it learned from.") : t("The boxes are the {n} pieces of the photo least like the good photos it learned from.", { n: predict.data.boxes!.length })) : predict.data.boxes!.length === 1 ? t("The box is the piece of the photo where it is surest something is there.") : t("The boxes are the {n} pieces of the photo where it is surest something is there.", { n: predict.data.boxes!.length })}</Text>
               </>
             )}
             <Stack gap="xs" mt="lg">

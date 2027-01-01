@@ -489,7 +489,9 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const uploadHint = {
     table: t("A .csv file with a header row, exported from Excel, Google Sheets or your app. One column holds the answer."),
     text: t("A .csv file with a header row. Each text sits in one cell, next to its answer."),
-    photos: t("A ZIP file, or drop the top folder with one folder per answer inside."),
+    photos: search.arch === "odd-photo"
+      ? t("A ZIP file, or drop the folder of good photos. Bad ones in their own folders are optional; then name the good folder normal or good.")
+      : t("A ZIP file, or drop the top folder with one folder per answer inside."),
     photo_table: t("The table as data.csv and a photos folder, zipped together. Or drop the folder that holds both."),
     sounds: t("A ZIP file of WAV recordings, or drop the top folder with one folder per answer inside."),
     boxes: search.arch === "outline-things"
