@@ -31,6 +31,7 @@ import { RunEstimate } from "../../../components/RunEstimate";
 import { RunWorkers } from "../../../components/RunWorkers";
 import { ScoredOn } from "../../../components/ScoredOn";
 import { StartsFrom } from "../../../components/StartsFrom";
+import { fewPhotos, usual } from "../../../lib/algorithms";
 import { answer, guess, parse, profile, roleOf, type Role, type Shape } from "../../../lib/csv";
 import { goalOf, goals } from "../../../lib/goals";
 import { handoffOf } from "../../../lib/handoff";
@@ -264,6 +265,14 @@ function Wizard({ data: dataType }: { data: DataType }) {
     },
   });
 
+  // ownKind is the kind the template teaches, if it settles that. For photos
+  // it names the quick one, which suits its example; few photos of someone's
+  // own do better with another, so they pick from the list.
+  function ownKind(d: Dataset) {
+    if (!tpl || !d.architectures.includes(tpl.architecture)) return undefined;
+    return tpl.architecture === "photo-cnn" && source !== "example" && fewPhotos(d) ? undefined : tpl.architecture;
+  }
+
   // Keeps the examples picked. With a check to read, it stays on this
   // step; otherwise it moves on.
   function chose(d: Dataset, c?: Check) {
@@ -276,11 +285,11 @@ function Wizard({ data: dataType }: { data: DataType }) {
     setAlso((tpl?.also ?? []).filter((c) => names.includes(c)));
     const allowed = archs.architectures.filter((a) => d.architectures.includes(a.name) && (role ? a.name === search.arch : !a.target));
     setArch((cur) => {
-      if (tpl && d.architectures.includes(tpl.architecture)) return tpl.architecture;
+      const own = ownKind(d);
+      if (own) return own;
       if (search.arch && d.architectures.includes(search.arch)) return search.arch;
-      if (allowed.some((a) => a.name === cur)) return cur;
-      // Trying several and keeping the best is the safest first choice.
-      return (allowed.find((a) => a.name.endsWith("-auto")) ?? allowed[0])?.name ?? "";
+      if (allowed.some((a) => a.name === cur) && (touched || d.kind !== DatasetKind.PHOTOS)) return cur;
+      return usual(d, allowed);
     });
     if (!name) setName(d.kind === DatasetKind.MNIST ? t("My digits model") : t("{n1} model", { n1: d.name.replace(/\.(csv|zip)$/i, "") }));
     if (d.kind === DatasetKind.MNIST) setBatch(64);
@@ -407,8 +416,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   // Models that read the answer column as something else are offered
   // only when asked for.
   const allowed = archs.architectures.filter((a) => dataset?.architectures.includes(a.name) && (role ? a.name === search.arch : !a.target));
-  // The kind to suggest, first in the list: trying several and keeping
-  // the best, else what the server offers first.
+  // The kind to suggest comes first in the list.
   // For a table taught from scratch, the kind the data and the goal
   // point to, settled by a quick test when one was run.
   const advisable = dataset?.kind === DatasetKind.TABLE && !tpl && !role && allowed.some((a) => /^(table|number)-(boost|forest|linear|svm|knn|bayes)$/.test(a.name));
@@ -423,11 +431,12 @@ function Wizard({ data: dataType }: { data: DataType }) {
   useEffect(() => {
     if (advised && !touched) setArch(advised.architecture);
   }, [advised?.architecture, touched]); // eslint-disable-line react-hooks/exhaustive-deps
-  const suggested = advised?.architecture ?? (allowed.find((a) => a.name.endsWith("-auto")) ?? allowed[0])?.name ?? "";
+  const suggested = advised?.architecture ?? usual(dataset, allowed);
   const ordered = [...allowed].sort((a, b) => Number(b.name === suggested) - Number(a.name === suggested));
   const why = (a: typeof allowed[number]) => a.name !== suggested ? undefined
     : advised && advised.reasons[0] ? reasonText(advised.reasons[0], !!dataset?.numberTarget)
     : a.name.endsWith("-auto") ? t("Tries several kinds on your rows and keeps the one that scores best. The safe choice when you're not sure; it takes a little longer.")
+    : a.startsFrom ? t("You have few photos of each answer. This one already knows how things look, so it needs far fewer than the others.")
     : allowed.length > 1 ? t("The usual choice for this kind of data.") : undefined;
   const chosenArch = archs.architectures.find((a) => a.name === arch);
   // A network that starts from a ready-made one forgets it in big steps.
@@ -437,7 +446,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const plan = useRPC(TrainingService.method.estimateJob, { architecture: arch, datasetId: dataset?.id ?? "", epochs: 0 }, { enabled: !!arch && !!dataset?.id, retry: false });
   const keep = plan.data?.memory?.keep ?? 0n;
   const earlier = models.models.filter((m) => m.architecture === arch);
-  const picked = !!tpl && !!dataset && dataset.architectures.includes(tpl.architecture);
+  const picked = !!dataset && !!ownKind(dataset);
   const busy = createDataset.isPending || checkDataset.isPending;
   const ready0 = !!dataset
     ? check?.verdict !== "bad"
@@ -687,7 +696,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
                 <KindAdvice datasetId={dataset.id} number={!!dataset.numberTarget} goal={goal} onGoal={(g) => { setGoal(g); setTouched(false); }} advice={advice} chosen={arch}
                   onUse={(a) => { setArch(a); setTouched(true); }} />
               )}
-              <Radio.Group value={arch} onChange={(v) => { setArch(v); setTouched(true); }} label={advisable ? t("The kind it will learn with") : t("What kind of model?")} description={advisable ? t("Change it here if you like. Best of several tries every kind while it teaches, and takes longer.") : allowed.length > 1 ? t("The recommended one suits most tables. The others are for when you know what you want, or want to see why it answers as it does.") : undefined} mt="md">
+              <Radio.Group value={arch} onChange={(v) => { setArch(v); setTouched(true); }} label={advisable ? t("The kind it will learn with") : t("What kind of model?")} description={advisable ? t("Change it here if you like. Best of several tries every kind while it teaches, and takes longer.") : allowed.length > 1 && dataset?.kind === DatasetKind.PHOTOS ? t("The recommended one is a good first choice for your photos. The others are for when you know what you want.") : allowed.length > 1 ? t("The recommended one suits most tables. The others are for when you know what you want, or want to see why it answers as it does.") : undefined} mt="md">
                 <Stack gap="sm" mt="sm">
                   {ordered.filter((a) => moreKinds || allowed.length <= 2 || a.name === suggested || a.name === arch || a.startsFrom).map((a) => (
                     <Radio.Card key={a.name} value={a.name} radius="md" p="md">

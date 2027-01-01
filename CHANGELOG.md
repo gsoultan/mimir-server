@@ -18,6 +18,8 @@ run saw, taught with the usual settings:
 It teaches about as fast as the ResNet: a minute for the 300 flowers on 4
 processors.
 
+- **Recommended for few photos.** With fewer than 300 photos of each answer
+  the teach page picks it first; the other kinds are one click away.
 - **It is downloaded on first use,** not shipped with mimir: 47 MB from
   huggingface.co, by the machine that teaches, which checks its SHA-256
   and keeps it. A machine without internet says where to put the file.

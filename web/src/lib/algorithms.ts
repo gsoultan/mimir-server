@@ -1,3 +1,5 @@
+import type { Architecture } from "../api/gen/mimir/v1/model_pb";
+import { DatasetKind, type Dataset } from "../api/gen/mimir/v1/training_pb";
 import { t } from "../i18n";
 
 // The kinds of model a table can learn with, in plain words, for people
@@ -153,6 +155,20 @@ export function idea(arch: string): { idea: string; like: string } | undefined {
     case "language-model": return { idea: t("Writes one word at a time, each picked from everything before it."), like: t("Your phone's next-word suggestion, but far better.") };
   }
   return undefined;
+}
+
+// fewPhotos says whether a dataset is photos, with few of each answer. A kind
+// that starts from a ready-made network then does far better than one that
+// starts from nothing. With more it may still do, but takes minutes where the
+// usual one takes seconds.
+export const fewPhotos = (d: Pick<Dataset, "kind" | "rows" | "labels">): boolean => d.kind === DatasetKind.PHOTOS && Number(d.rows) < 300 * d.labels.length;
+
+// usual is the kind to suggest for a dataset when nothing is known of its
+// rows: one that starts from a ready-made network for few photos, else trying
+// several and keeping the best, else what the server offers first.
+export function usual(d: Pick<Dataset, "kind" | "rows" | "labels"> | undefined, allowed: Architecture[]): string {
+  const ready = d && fewPhotos(d) ? allowed.find((a) => a.startsFrom) : undefined;
+  return (ready ?? allowed.find((a) => isAuto(a.name)) ?? allowed[0])?.name ?? "";
 }
 
 // learnsWith names the kind of model an architecture learns with, for
