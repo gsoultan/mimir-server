@@ -229,6 +229,7 @@ pub fn model_proto(m: &tables::MlModel, reg: &Registry) -> pb::Model {
         name: m.name.clone(),
         description: m.description.clone(),
         architecture: m.architecture.clone(),
+        piece: i32::try_from(m.piece).unwrap_or(0),
         status: pb::ModelStatus::Ready,
         size_bytes: m.size_bytes,
         create_time: Some(timestamp(m.create_time)),

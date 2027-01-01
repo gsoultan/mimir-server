@@ -6741,4 +6741,7 @@ export const id: Record<string, string> = {
   "A proofreader who knows the page so well that any smudge jumps out.": "Seorang pemeriksa naskah yang begitu hafal halamannya sehingga noda sekecil apa pun langsung terlihat.",
   "A ZIP file, or drop the folder of good photos. Bad ones in their own folders are optional; then name the good folder normal or good.": "Sebuah file ZIP, atau letakkan folder foto yang bagus. Foto yang buruk di foldernya sendiri boleh ditambahkan; kalau begitu, namai folder yang bagus normal atau good.",
   "A ZIP laid out like this": "ZIP yang isinya tersusun seperti ini",
+  "It looks at the whole photo closely, in pieces of {n} by {n} pixels.": "Model melihat seluruh foto dengan teliti, per bagian berukuran {n} kali {n} piksel.",
+  "It sees only the middle square, shrunk to 48 by 48 pixels: the dark ends, {n}% of the photo, are cut off. Crop the photo around the part if something is there.": "Model hanya melihat persegi di tengah, diperkecil menjadi 48 kali 48 piksel: ujung yang gelap, {n}% dari foto, terpotong. Potong foto di sekitar komponennya jika ada sesuatu di sana.",
+  "It sees the whole photo, shrunk to 48 by 48 pixels.": "Model melihat seluruh foto, diperkecil menjadi 48 kali 48 piksel.",
 };

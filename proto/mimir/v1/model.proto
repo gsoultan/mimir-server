@@ -971,6 +971,10 @@ message Model {
   // retrain_on_alert says it is taught again on its own when an alert
   // about it fires (SetRetrainOnAlert).
   bool retrain_on_alert = 28;
+  // piece, above 0, is the size in a photo's own pixels of the pieces a
+  // photo model that looks closely cuts each photo into; 0 when it reads
+  // the middle square of the whole photo, shrunk to 48 by 48 pixels.
+  int32 piece = 29;
 }
 
 // FileUse says how a newer file's rows join a model's examples.

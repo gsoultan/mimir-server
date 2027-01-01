@@ -68,6 +68,41 @@ pub fn decode(b: &[u8]) -> Result<DynamicImage, Unreadable> {
     Ok(img)
 }
 
+/// A photo's size, the right way up, and whether the camera's note turned
+/// it a quarter round to be so, read from its first bytes alone.
+pub fn upright_size(b: &[u8]) -> Result<Upright, Unreadable> {
+    let not = || Unreadable(NOT_PHOTO.into());
+    let mut decoder = ImageReader::new(Cursor::new(b))
+        .with_guessed_format()
+        .map_err(|_| not())?
+        .into_decoder()
+        .map_err(|_| not())?;
+    let (w, h) = decoder.dimensions();
+    let turned = swaps_sides(turn_of(&mut decoder));
+    let (w, h) = (w as usize, h as usize);
+    Ok(match turned {
+        true => Upright {
+            width: h,
+            height: w,
+            turned,
+        },
+        false => Upright {
+            width: w,
+            height: h,
+            turned,
+        },
+    })
+}
+
+/// What [`upright_size`] reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Upright {
+    pub width: usize,
+    pub height: usize,
+    /// The camera saved it on its side and noted the turn.
+    pub turned: bool,
+}
+
 /// How a photo is to be turned to be the right way up, from the camera's
 /// note (EXIF) of how it was held. Phones save a photo as the sensor saw it
 /// and only note the turn, which every viewer makes; a note that can't be
