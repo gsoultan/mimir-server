@@ -1,5 +1,6 @@
 import { JobStatus, type Job } from "../api/gen/mimir/v1/training_pb";
 import { t } from "../i18n";
+import { ago } from "./format";
 
 export const statusWord: Record<JobStatus, string> = {
   [JobStatus.UNSPECIFIED]: t("Unknown"),
@@ -45,6 +46,38 @@ export function progress(j: Job) {
 // itself the same way (times_over in settings.rs).
 export function timesOver(passes: number, n: number) {
   return n > 0 ? Math.round(passes * Math.min(4, Math.max(1, 600 / n))) : passes;
+}
+
+// When a run was done and after how many passes, for its page. A table's network
+// stops once some rows held back from it say that more of them don't help. Model
+// types that learn from texts say how all their passes went at once.
+export function finishedWord(j: Job) {
+  const when = ago(j.endTime);
+  const of = j.settings?.epochs ?? 0;
+  const told = j.history.length;
+  if (told > 1 && told < of) return t("Finished {when} after {n} of {of} passes, when it stopped getting better.", { when, n: told, of });
+  const n = Math.max(told, of);
+  return n === 1 ? t("Finished {when} after 1 pass.", { when }) : t("Finished {when} after {n} passes.", { when, n });
+}
+
+// The share right to show for a run: of the model it made once it's done, which
+// may not be its last pass's, and of its last pass until then.
+export function rightOf(j: Job) {
+  return j.status === JobStatus.SUCCEEDED ? j.accuracy : (j.history.at(-1)?.accuracy ?? 0);
+}
+
+// How far off the numbers of a run's model usually are, or 0 when it doesn't say.
+export function offBy(j: Job) {
+  return (j.report?.kind === "number" && j.report.mae) || (j.history.at(-1)?.typicalError ?? 0);
+}
+
+// Why a run failed, without which part of the server says so: "training: bad
+// table: at most 30000 photos" is "At most 30000 photos."
+export function whyFailed(error: string) {
+  const why = error.replace(/^(cluster: the worker couldn't do it: )?(training: )?(bad table: )?/, "").trim();
+  // A file or column at its start keeps its name as it is.
+  const capital = /^[a-z][a-z']*[\s,]/.test(why) ? why.charAt(0).toUpperCase() + why.slice(1) : why;
+  return /[\p{L}\p{N})"']$/u.test(capital) ? `${capital}.` : capital;
 }
 
 // "gets 98 of 100 right". A number model can't be exactly right, so it

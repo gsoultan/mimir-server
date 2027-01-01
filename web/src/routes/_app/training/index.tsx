@@ -20,7 +20,7 @@ import { maxCompare } from "../../../lib/compare";
 import { ago, percent } from "../../../lib/format";
 import { forecastState, forecastTone, fromOrders } from "../../../lib/forecasts";
 import { busy, groupRuns, latestDone, repeats, sameNames, type RunGroup } from "../../../lib/runGroups";
-import { active, jobTone, progress, repeatWord, score, statusWord } from "../../../lib/training";
+import { active, jobTone, progress, repeatWord, score, statusWord, whyFailed } from "../../../lib/training";
 import { forecastKey, useKind, useUsedBy, type Use } from "../../../lib/usedby";
 import { repeatText } from "../../../lib/visits";
 
@@ -361,7 +361,7 @@ function RunLine({ j, first, group, numbers, compare, onStop, onResume, onDelete
       <Group gap={6} wrap="wrap" className="col-start-2 sm:col-start-auto">
         <Text size="sm" c="dimmed">{bits.join(" · ")}</Text>
         {j.status !== JobStatus.SUCCEEDED && <StatusPill tone={jobTone[j.status]}>{statusWord[j.status]}</StatusPill>}
-        {j.status === JobStatus.FAILED && j.error && <Text size="xs" c="red" className="w-full">{j.error}</Text>}
+        {j.status === JobStatus.FAILED && j.error && <Text size="xs" c="red" className="w-full">{whyFailed(j.error)}</Text>}
       </Group>
       <Group gap={4} wrap="nowrap" className="col-start-2 sm:col-start-auto sm:justify-end">
         {active(j) && <Button size="compact-xs" variant="default" onClick={() => onStop(j)}>{t("Stop")}</Button>}

@@ -619,7 +619,8 @@ fn runs_are_listed_without_their_reports() {
         fresh: true,
         forecast_id: "f1".into(),
         learn_all: true,
-        keep_together: String::new(),
+        keep_together: "customer".into(),
+        accuracy: Some(0.9),
         ..run_on(&team.id, &churn.id, 3)
     };
     run.insert(&db).unwrap();
@@ -641,13 +642,16 @@ fn runs_are_listed_without_their_reports() {
     });
     let rust = server(url);
     let who = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
-    let (status, body) = call(rust.addr, "TrainingService/ListJobs", "{}", &who);
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let v = json(&body);
-    assert_eq!(v["jobs"].as_array().map(Vec::len), Some(1));
-    assert_eq!(v["jobs"][0]["datasetName"], "churn");
-    assert_eq!(v["jobs"][0]["accuracy"], 0.8);
-    assert_eq!(v["jobs"][0]["history"].as_array().map(Vec::len), Some(1));
+    for (asked, passes) in [("{}", Some(1)), (r#"{"brief": true}"#, None)] {
+        let (status, body) = call(rust.addr, "TrainingService/ListJobs", asked, &who);
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let v = json(&body);
+        assert_eq!(v["jobs"].as_array().map(Vec::len), Some(1));
+        assert_eq!(v["jobs"][0]["datasetName"], "churn");
+        // That of the model it made, not of its last pass.
+        assert_eq!(v["jobs"][0]["accuracy"], 0.9);
+        assert_eq!(v["jobs"][0]["history"].as_array().map(Vec::len), passes);
+    }
 }
 
 /// What a list answers, and its entries: those of `what`.

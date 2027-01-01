@@ -857,6 +857,7 @@ light! {
         learn_all: bool,
         look_closely: i64,
         keep_together: String,
+        accuracy: Option<f64>,
     } without {
         history: Value::Null,
         report: Value::Null,

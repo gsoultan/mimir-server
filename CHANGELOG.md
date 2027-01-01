@@ -224,7 +224,7 @@ There is no Go left.
   large table or a large photo network could take it down before. The last step
   of teaching says how many rows that is and which types would learn from all of
   them, and when a server is too small for a type of photo model at all. The run
-  says how many it left out.
+  says how many it left out, and why it failed when it did, in a plain sentence.
 - **Files from Excel.** "CSV UTF-8" files and tables with semicolons are read
   everywhere a table is taken, also in ZIPs of photos. A fix to a column works
   when its name in the file has a space beside it. Workers of 0.7.1 and before
@@ -361,7 +361,8 @@ them learned from.
 - **A network keeps its best pass.** When a network starts to
   overfit, the model kept is the one from the pass with the lowest loss
   on the rows kept aside, not the last one. The chart still shows every
-  pass. On credit-g the table network's log loss went from 1.36 to 0.51.
+  pass, and the run's score is that of the one kept. On credit-g the table
+  network's log loss went from 1.36 to 0.51.
 - **Text is read into 1,024 numbers per column instead of 128**, so
   fewer words share a number (up to 2,048 across all text columns).
   On the SMS spam set, accuracy rose from about 94-95% to about 97-98%.

@@ -441,6 +441,7 @@ pub fn run_on(team: &str, dataset: &str, status: i32) -> tables::TrainingJob {
         learn_all: false,
         look_closely: 0,
         keep_together: String::new(),
+        accuracy: None,
     }
 }
 

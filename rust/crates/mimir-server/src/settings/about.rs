@@ -226,7 +226,7 @@ source = "registry"
     fn this_build() {
         let about = about();
         assert_eq!(about.version, version());
-        assert_eq!(about.schema_version, 57);
+        assert_eq!(about.schema_version, 58);
         assert!(about.started.is_some());
         assert!(
             about.built_with.starts_with("Rust 1."),

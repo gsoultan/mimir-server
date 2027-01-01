@@ -1,4 +1,4 @@
--- schema 57
+-- schema 58
 CREATE TABLE "teams" (
     "id" text PRIMARY KEY,
     "name" text NOT NULL,
@@ -580,6 +580,7 @@ CREATE TABLE "training_jobs" (
     "learn_all" boolean NOT NULL DEFAULT false,
     "look_closely" bigint NOT NULL DEFAULT 0,
     "keep_together" text NOT NULL DEFAULT ''::text,
+    "accuracy" double precision,
     CONSTRAINT "fk_training_jobs_dataset_id" FOREIGN KEY ("dataset_id") REFERENCES "datasets" ("id") ON DELETE RESTRICT,
     CONSTRAINT "fk_training_jobs_team_id" FOREIGN KEY ("team_id") REFERENCES "teams" ("id"),
     CONSTRAINT "ck_training_jobs_groups_0_or_groups_between_2_and_8" CHECK (((groups = 0) OR ((groups >= 2) AND (groups <= 8)))),

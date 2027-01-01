@@ -13,7 +13,7 @@ import { Row, RowList, StatusPill } from "../../components/ui";
 import { isSeen, isUnsure, saysChange } from "../../lib/changes";
 import { ago } from "../../lib/format";
 import { answerWord, rightWord } from "../../lib/models";
-import { active, progress } from "../../lib/training";
+import { active, progress, whyFailed } from "../../lib/training";
 import { locale, t } from "../../i18n";
 
 export const Route = createFileRoute("/_app/")({
@@ -101,7 +101,7 @@ function Home() {
       );
     } else if (j.status === JobStatus.FAILED && recent(j.endTime ?? j.createTime)) {
       attention.push(
-        <Row key={j.id} tone="bad" icon={<IconX size={20} />} title={t("{name} didn't finish", { name: j.name })} detail={j.error || t("It stopped with an error.")}>
+        <Row key={j.id} tone="bad" icon={<IconX size={20} />} title={t("{name} didn't finish", { name: j.name })} detail={j.error ? whyFailed(j.error) : t("It stopped with an error.")}>
           <ButtonLink size="xs" variant="default" to="/training/$id" params={{ id: j.id }}>{t("See why")}</ButtonLink>
         </Row>,
       );

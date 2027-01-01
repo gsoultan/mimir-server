@@ -565,13 +565,25 @@ fn numbers_words_and_photos_are_taught_and_asked() {
         assert_eq!(said["guesses"][0]["label"], liked, "{said}");
     }
 
+    // Where there are photos enough to hold some back, a network keeps the pass
+    // that did best on those, and its run's row says how good that one is. Else
+    // it keeps the last. Either way the run's score is the model's.
     let few = json!({"epochs": 2, "batchSize": 8});
-    let run = school.queue(&school.colours(24), "photo-cnn", few).unwrap();
-    let j = school.finished(&run);
-    let model = j["modelId"].as_str().unwrap();
+    let [model, _] = [30, 12].map(|each| {
+        let photos = school.colours(each);
+        let run = school.queue(&photos, "photo-cnn", few.clone()).unwrap();
+        let j = school.finished(&run);
+        let model = j["modelId"].as_str().unwrap().to_owned();
+        let made = tables::MlModel::find(&school.db, model.clone());
+        let made = made.unwrap().unwrap().accuracy;
+        assert_eq!(j["accuracy"], made, "{j}");
+        let row = tables::TrainingJob::find(&school.db, run).unwrap().unwrap();
+        assert_eq!(row.accuracy, (each == 30).then_some(made), "{j}");
+        model
+    });
     for (name, of) in [("red", RED), ("blue", BLUE)] {
         let photo = base64::engine::general_purpose::STANDARD.encode(photo(of, 99));
-        let said = asked(&school, model, json!({ "photo": photo }));
+        let said = asked(&school, &model, json!({ "photo": photo }));
         assert_eq!(said["guesses"][0]["label"], name, "{said}");
     }
 }

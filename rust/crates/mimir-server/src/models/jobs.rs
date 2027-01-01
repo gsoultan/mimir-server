@@ -95,10 +95,14 @@ impl Models {
             .map(|j| job_proto(j, names.get(&j.dataset_id).map_or("", String::as_str)))
             .collect();
         if req.brief {
-            let runs: Vec<Run<'_>> = js.iter().map(|j| (j.id.as_str(), j.end_time)).collect();
+            // Those whose passes say how well they did.
+            let by_passes = || js.iter().filter(|j| j.accuracy.is_none());
+            let runs: Vec<Run<'_>> = by_passes().map(|j| (j.id.as_str(), j.end_time)).collect();
             let passes = self.passes(&db, &runs).await?;
-            for j in &mut jobs {
-                j.accuracy = passes.get(&j.id).map_or(0.0, |p| p.accuracy);
+            for (j, row) in jobs.iter_mut().zip(&js) {
+                if row.accuracy.is_none() {
+                    j.accuracy = passes.get(&j.id).map_or(0.0, |p| p.accuracy);
+                }
             }
         }
         // The histories of a thousand runs are a million small pieces.
@@ -438,6 +442,7 @@ mod tests {
             learn_all: false,
             look_closely: 0,
             keep_together: String::new(),
+            accuracy: None,
         }
     }
 
@@ -458,6 +463,10 @@ mod tests {
         let mut d = run("d", JOB_SUCCEEDED, 0.0);
         d.history = json!([]);
         assert_eq!(best(&[d]), "d");
+        // The model it made did better than its last pass.
+        let mut e = run("e", JOB_SUCCEEDED, 0.7);
+        e.accuracy = Some(0.95);
+        assert_eq!(best(&[a, b, e]), "e");
     }
 
     #[test]

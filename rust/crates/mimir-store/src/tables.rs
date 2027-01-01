@@ -1734,6 +1734,9 @@ pub struct TrainingJob {
     pub look_closely: i64,
     #[storm(default = "''::text")]
     pub keep_together: String,
+    /// The share right of the model a run made, where its passes don't say: a
+    /// network keeps the one that did best, and may go on from there.
+    pub accuracy: Option<f64>,
 }
 
 /// The `usage` table.

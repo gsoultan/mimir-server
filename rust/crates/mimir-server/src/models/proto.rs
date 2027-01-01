@@ -456,9 +456,9 @@ pub fn history(v: &Value) -> Vec<pb::EpochResult> {
         .collect()
 }
 
-/// The last epoch's.
+/// That of the model the run made, or of its last pass while there is none.
 pub fn accuracy(j: &tables::TrainingJob) -> f64 {
-    last_accuracy(&j.history)
+    j.accuracy.unwrap_or_else(|| last_accuracy(&j.history))
 }
 
 pub fn last_accuracy(history: &Value) -> f64 {
