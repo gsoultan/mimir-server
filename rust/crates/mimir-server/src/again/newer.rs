@@ -130,6 +130,16 @@ impl Newer {
         let (d, looked) = upload.describe()?;
         let mut data = self.data;
         let before = Before::of(&data);
+        // Photos in one folder teach only a model that spots odd ones, so
+        // they can't stand in for photos of a few answers.
+        if let [only] = d.labels.as_slice() {
+            if before.answers.len() > 1 {
+                return Err(invalid(format!(
+                    "all photos are in one folder, {}, so there is nothing to tell apart. Add a folder for each other answer",
+                    mimir_data::text::go_quote(only)
+                )));
+            }
+        }
         let target = data.target.clone();
         describe(&mut data, &d);
         data.target = target;
