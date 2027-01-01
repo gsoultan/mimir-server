@@ -51,11 +51,19 @@ impl Header {
     }
 
     /// The first column called `name`, case and the space around it aside.
+    ///
+    /// The server before this one left the quote marks around the first name of
+    /// a file that began with a byte order mark, and solutions made then name
+    /// their column so.
     pub fn place(&self, name: &str) -> Option<usize> {
+        let find = |name: &str| {
+            let called = |i: &usize| self.names.get(*i).is_some_and(|n| eq_fold(n, name));
+            let same = self.same.get(&one_case(name))?;
+            same.iter().copied().find(called)
+        };
         let name = name.trim();
-        let called = |i: &usize| self.names.get(*i).is_some_and(|n| eq_fold(n, name));
-        let mut same = self.same.get(&one_case(name))?.iter().copied();
-        same.find(called)
+        let bare = || name.strip_prefix('"')?.strip_suffix('"');
+        find(name).or_else(|| find(bare()?.trim()))
     }
 
     /// That, or else the first with the same letters and digits.
@@ -100,6 +108,10 @@ mod tests {
             ("Last  name", None, Some(2)),
             ("++", None, Some(4)),
             ("city", None, None),
+            ("\"name\"", Some(0), Some(0)),
+            (" \"Last name \" ", Some(2), Some(2)),
+            ("\"", None, Some(4)),
+            ("\"city\"", None, None),
         ] {
             assert_eq!(h.place(name), place, "{name}");
             assert_eq!(h.like(name), like, "{name}");

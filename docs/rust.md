@@ -101,8 +101,9 @@ older server won't start on a newer database.
   short. These calls and the line above are the only `unsafe` ones in the
   server's own code.
 - Request messages are read up to a limit for each service (`limits.rs`): 256
-  MiB for the ones that take files, 80 MiB for documents, 16 MiB for the rest
-  and for every call that carries no file, 64 KiB for those anyone may make.
+  MiB for the ones that take files, 128 MiB for recordings and photos, 80 MiB
+  for documents, 16 MiB for the rest and for every call that carries no file,
+  64 KiB for those anyone may make.
   Past 64 KiB the server first looks at whether the caller may make the call.
   Past 1 MiB there has to be room at the gate (`uploads.rs`), which counts what
   is under way by its size: `-max-uploads` times 256 MiB, and 64 MiB more
@@ -168,6 +169,14 @@ a backup before you update; going back to a Go version means restoring it.
 - Checkpoints of runs the Go server left half done aren't read. Those runs
   start from the beginning.
 - Scores measured again may differ a little from the ones stored.
+- A network that keeps learning starts from scratch when the version before
+  knows some of the rows that the new one is scored or tested on. The Go server
+  went on from it all the same, and the score came out too good. An older
+  worker still does, so its pass is kept but not put live: update the workers
+  together with the server.
+- A fix that fills in the empty cells of a column keeps the value it put there.
+  The Go server worked it out again whenever more rows came, which changed the
+  rows there were.
 - Go and Rust workers can both link to the server, but can't share one run
   that is split between workers. The server splits a run between Rust workers
   only, and gives it to a single worker when too few of those are free.
@@ -209,9 +218,9 @@ do instead.
 | Taking the text out of one document | 2 minutes, and 160 MB of memory for a PDF |
 | Writing down what is said in one recording | 12 hours |
 | Making 16 passages of a document, or one photo, searchable | 30 minutes |
-| A document whose model can't be loaded for lack of memory | It waits for up to an hour |
-| Going down with the same document twice | The document is left out |
-| Going down with the same training run, scoring, visit plan or run of a solution twice | It fails rather than taking the server down at every start. It can be started again |
+| A document whose model can't be loaded for lack of memory | It is tried again for an hour, while the others are read |
+| Going down with the same training run twice, or with the same scoring, visit plan or run of a solution three times | It fails rather than taking the server down at every start. It can be started again |
+| Going down with the same document three times | The document is left out |
 | Losing the worker of the same training run 3 times | The run fails |
 | One batch of MCP messages | 100 messages, and 16 MB of answers |
 | What a web API answers | Objects more than 32 deep stay as JSON text in one column |

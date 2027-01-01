@@ -1068,6 +1068,10 @@ fn stored(school: &School, run: &str) -> Value {
     // How it parted its rows. Version 0.7 went by how many there are.
     let ticket = report.remove("last_ticket");
     assert!(ticket.is_some_and(|t| t.is_u64()), "{report:?}");
+    // Whether a network had learned from none of what it is scored on, which
+    // version 0.7 didn't say.
+    let new_to_it = report.remove("new_to_it") == Some(json!(true));
+    assert_eq!(new_to_it, j.architecture.ends_with("-mlp"), "{report:?}");
     json!({
         "job": {
             "name": j.name, "description": j.description, "architecture": j.architecture,

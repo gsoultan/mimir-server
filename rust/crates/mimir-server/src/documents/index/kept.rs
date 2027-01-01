@@ -348,6 +348,13 @@ impl Indexes {
         let gone = kept.ready.drain(..go);
         gone.map(|r| r.index.work()).sum()
     }
+
+    /// How many bytes all but the one searched last take.
+    pub fn beside_the_last(&self) -> usize {
+        let kept = self.lock();
+        let all = kept.ready.iter().rev().skip(1);
+        all.map(|r| r.index.work()).sum()
+    }
 }
 
 /// Said to whoever waited long enough for a collection to be read.

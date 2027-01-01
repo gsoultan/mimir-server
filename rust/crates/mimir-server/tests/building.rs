@@ -681,7 +681,7 @@ fn a_run_is_stopped_while_it_waits() {
     clear(&h.db);
 }
 
-/// The server went down twice while it did this run, and would again.
+/// The server went down three times while it did this run, and would again.
 #[test]
 fn a_run_the_server_keeps_going_down_with_fails() {
     let _one = serial();
@@ -699,14 +699,14 @@ fn a_run_the_server_keeps_going_down_with_fails() {
     let data = test_data().display().to_string();
     let tries = store::dir(&data, &id).join(format!("{run}.tries"));
     std::fs::create_dir_all(store::dir(&data, &id)).unwrap();
-    std::fs::write(&tries, "2").unwrap();
+    std::fs::write(&tries, "3").unwrap();
     let started = shared(url_of_test());
     let loops = h.loops.as_mut().unwrap();
     loops.own("solutions", &started, runner::serve).unwrap();
     let last = latest(&h);
     assert_eq!(last["status"], "JOB_STATUS_FAILED", "{last}");
     let why = last["error"].as_str().unwrap();
-    let says = "The server stopped twice during this, so it wasn't tried again.";
+    let says = "The server stopped three times during this, so it wasn't tried again.";
     assert!(why.starts_with(says), "{why}");
     assert!(!tries.exists());
     // A run of its own is tried as often as any.

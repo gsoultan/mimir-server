@@ -325,6 +325,27 @@ fn bytes_in(all: &[Kept]) -> usize {
     all.iter().fold(0, |n, k| n.saturating_add(k.bytes))
 }
 
+/// How many bytes are only kept for the models' next uses, such as the
+/// caches of chats that have ended.
+pub fn kept_for_later() -> u64 {
+    bytes_in(&kept()) as u64
+}
+
+/// Lets go of so many bytes of what is only kept, or a little more, and says
+/// how many: the least recently used first. For memory that others need,
+/// which the models' own budget knows nothing of.
+pub fn let_go_of_kept(bytes: u64) -> u64 {
+    let mut freed = 0u64;
+    for k in kept() {
+        if freed >= bytes {
+            break;
+        }
+        k.let_go();
+        freed = freed.saturating_add(k.bytes as u64);
+    }
+    freed
+}
+
 /// What of all that is kept has to go for bytes more: the least recently
 /// used, and no more of it than that takes. None when even all of it
 /// wouldn't do.
@@ -436,11 +457,26 @@ pub(crate) enum Room<T> {
 }
 
 impl Place {
-    /// Waits while someone before it has waited for so long that nobody may
-    /// go before it any more, not even one that finds its bytes ready.
+    /// Waits while someone before it goes first: one that fits in what is
+    /// free or only kept for later, or one that has waited for so long that
+    /// nobody may go before it any more. That holds even for an asker that
+    /// finds its bytes ready, since these are what the other waits for.
     pub fn turn(&self, cancel: &Cancel) -> Result<()> {
-        let free = |b: &mut Budget| (!b.is_held_up(self.place, Instant::now())).then_some(());
-        BUDGET.wait(cancel, free)
+        if BUDGET.lock().before(self.place).next().is_none() {
+            return Ok(());
+        }
+        let _hook = BUDGET.ring_on(cancel);
+        loop {
+            cancel.check()?;
+            // Whatever changes from here on has it look again.
+            let seen = BUDGET.lock().changes;
+            let kept = bytes_in(&kept());
+            let b = BUDGET.lock();
+            if b.is_turn(self.place, kept, Instant::now()) {
+                return Ok(());
+            }
+            until_changed(b, seen, cancel, None)?;
+        }
     }
 
     /// Waits until its bytes fit beside what is in use, and gives them. What
@@ -496,19 +532,30 @@ impl Place {
             if patience.is_some_and(|until| now >= until) {
                 return Err(Error::LowMemory(String::new()));
             }
-            let b = BUDGET.lock();
-            // Looked at under the lock, which whoever says stop takes too
-            // before the bell rings.
-            cancel.check()?;
-            if b.changes == seen {
-                let until = [patience, cancel.deadline()].into_iter().flatten().min();
-                drop(BUDGET.sleep(b, until));
-            } else {
-                drop(b);
-            }
-            std::thread::sleep(LOOKS);
+            until_changed(BUDGET.lock(), seen, cancel, patience)?;
         }
     }
+}
+
+/// Sleeps until something has changed since it was last seen, cancel says
+/// stop or the time is up, and a moment longer, for what else changes.
+fn until_changed(
+    b: MutexGuard<'_, Budget>,
+    seen: u64,
+    cancel: &Cancel,
+    until: Option<Instant>,
+) -> Result<()> {
+    // Looked at under the lock, which whoever says stop takes too before the
+    // bell rings.
+    cancel.check()?;
+    if b.changes == seen {
+        let until = [until, cancel.deadline()].into_iter().flatten().min();
+        drop(BUDGET.sleep(b, until));
+    } else {
+        drop(b);
+    }
+    std::thread::sleep(LOOKS);
+    Ok(())
 }
 
 #[cfg(test)]

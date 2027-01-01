@@ -12,7 +12,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use chrono::{SecondsFormat, Utc};
-use mimir_store::schema;
+use mimir_store::{schema, Setting};
+use stormbreaker::prelude::*;
 
 use super::database::{self, Plan as OpenPlan};
 use super::setup::{self, find_key, KeySource, Owner, Plan};
@@ -22,7 +23,8 @@ use crate::config_file::{self, join, File};
 use crate::dburl::{self, redact};
 use crate::flags::{Error as FlagError, Flags};
 use crate::secret::{self, SecretBox, KEY_SIZE};
-use crate::settings::{Retention, DEFAULT_RETENTION};
+use crate::settings::{store as settings, Retention, DEFAULT_RETENTION};
+use crate::workers::gpu;
 use crate::{accounts, log, stop, text};
 
 /// Holds the first owner's password, for `setup`.
@@ -303,6 +305,10 @@ fn run_restore(args: &[String]) -> Result<()> {
             &[("database", redact(db.url).into())],
         );
     }
+    let rented = rent_nothing(&target).unwrap_or_else(|e| {
+        log::warn("restore: renting GPUs", &[("error", e.into())]);
+        false
+    });
     if manifest.files && !f.on("no-files") {
         let n = files::extract(&join(from, backup::FILES), &target.data, replace)
             .map_err(|e| format!("the databases are restored, but the data folder isn't: {e}"))?;
@@ -321,7 +327,33 @@ fn run_restore(args: &[String]) -> Result<()> {
         manifest.version,
         manifest.created.to_rfc3339_opts(SecondsFormat::Secs, true),
     );
+    if rented {
+        eprintln!("It rents no GPUs now: a machine may still be working for the console the backup is of, and would be taken from it. Once that console is gone, turn renting on again under Settings → Workers.");
+    }
     Ok(())
+}
+
+/// Turns renting GPUs off in the main database that was restored, and says
+/// whether it was on.
+fn rent_nothing(target: &Target) -> Result<bool> {
+    let secrets = target.key.as_ref().map(SecretBox::new);
+    let said = |e: kakarot::Error| e.message;
+    let db = database::connect(&target.file.database_url)?;
+    let turn_off = || {
+        let row = Setting::query().filter(Setting::KEY.eq(gpu::SETTING.to_owned()));
+        let row = row.first(&db).map_err(|e| e.to_string())?;
+        let Some(mut row) = row.filter(|row| !row.value.is_empty()) else {
+            return Ok(false);
+        };
+        let raw = settings::open(secrets.as_ref(), gpu::SETTING, row.value).map_err(said)?;
+        let (raw, rented) = gpu::copied(&raw).map_err(|e| e.to_string())?;
+        row.value = settings::seal(secrets.as_ref(), gpu::SETTING, &raw).map_err(said)?;
+        row.update(&db).map_err(|e| e.to_string())?;
+        Ok(rented)
+    };
+    let rented = turn_off();
+    db.close();
+    rented
 }
 
 /// Refuses a key other than the one the backup was made with.

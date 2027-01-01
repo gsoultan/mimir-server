@@ -6,7 +6,7 @@
 
 //! How many times the server went down while it read a document, counted in
 //! a small file beside the document's own, `<document>.tries`. One it went
-//! down with twice is left out.
+//! down with too often is left out.
 
 use std::path::PathBuf;
 
@@ -14,7 +14,7 @@ use super::store::document_dir;
 pub use crate::background::tries::{begin, end, so_far, take_back, MOST};
 
 /// Said of a document it went down with so often.
-pub const LEFT_OUT: &str = "The server stopped twice while reading it. Make it smaller or save it in another format, then add it again.";
+pub const LEFT_OUT: &str = "The server stopped three times while reading it. Make it smaller or save it in another format, then add it again.";
 
 /// Where a document's number is kept.
 pub fn path(data: &str, collection: &str, id: &str) -> PathBuf {

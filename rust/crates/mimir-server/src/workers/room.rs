@@ -35,14 +35,38 @@ impl Memory for Budget {
             most: bytes(most),
         }
     }
+
+    /// What the server only keeps for later, such as the caches of chats
+    /// that have ended, stays below the high level for ever otherwise.
+    fn ease(&self, need: Need, bytes: u64) {
+        let missing = bytes.saturating_sub(self.spare(need).free);
+        if missing > 0 {
+            self.0.lacks(missing);
+        }
+    }
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use std::sync::atomic::{AtomicI64, Ordering};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     use super::*;
+
+    #[test]
+    fn what_is_missing_is_asked_for() {
+        let guard = Guard::reading(1000, || 700);
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let heard = asked.clone();
+        guard.on_lack(move |bytes| heard.lock().unwrap().push(bytes));
+        let budget = Budget(guard);
+        budget.ease(Need::Later, 100);
+        budget.ease(Need::Later, 130);
+        budget.ease(Need::Now, 220);
+        budget.ease(Need::Now, 230);
+        assert_eq!(*asked.lock().unwrap(), [30, 10]);
+    }
 
     #[test]
     fn what_is_sent_keeps_within_the_budget() {

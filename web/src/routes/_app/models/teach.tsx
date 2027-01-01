@@ -799,7 +799,10 @@ function Wizard({ data: dataType }: { data: DataType }) {
                 checked={learnAll}
                 onChange={(e) => setLearnAll(e.currentTarget.checked)}
                 label={t("Learn from every row at the end")}
-                description={t("Once it is scored on the rows kept aside, it learns once more from all the rows, those too, so none go unused. The scores stay the ones from before. It takes about twice as long, and isn't done when the run is split between workers.")}
+                description={<>
+                  {t("Once it is scored on the rows kept aside, it learns once more from all the rows, those too, so none go unused. The scores stay the ones from before. It takes about twice as long, and isn't done when the run is split between workers.")}
+                  {!chosenArch?.learned && <>{" "}{t("When it keeps learning, each pass then starts from scratch, as the version before knows the rows it is scored on.")}</>}
+                </>}
               />
             )}
             <UnstyledButton mt="md" onClick={toggle} className="text-sm text-[var(--mantine-color-teal-7)] underline">{expert ? t("Hide expert settings") : t("Expert settings")}</UnstyledButton>

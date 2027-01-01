@@ -18,8 +18,9 @@ use std::time::{Duration, Instant};
 
 use common::{answers, converted, map, tiny_llama, tiny_llama_of};
 use mimir_runtime::{
-    compute_budget, compute_in_use, memory_short, set_compute_budget, set_compute_budget_at,
-    set_memory_short, Cache, Cancel, Error, Generation, LanguageModel, ModelFile, Sampling,
+    compute_budget, compute_in_use, kept_for_later, let_go_of_kept, memory_short,
+    set_compute_budget, set_compute_budget_at, set_memory_short, Cache, Cancel, Error, Generation,
+    LanguageModel, ModelFile, Sampling,
 };
 
 /// Longer than anything here takes, for what would otherwise wait for ever.
@@ -198,6 +199,29 @@ fn caches_of_ended_chats_go_for_others_the_least_used_first() {
     assert_eq!(compute_in_use(), 2 * each);
 }
 
+/// They go for memory that something else than a model needs, too, though
+/// the budget has room for all of them. A chat under way keeps its own.
+#[test]
+fn caches_of_ended_chats_go_for_what_isnt_a_model() {
+    let _turn = alone();
+    start_with(0);
+    let [a, b, c] = [0; 3].map(llama);
+    let each = takes(&a);
+    assert_eq!([&b, &c].map(cached), [0; 2]);
+    assert_eq!(kept_for_later(), 3 * each);
+    during(&a, PROMPT, || {
+        assert_eq!(kept_for_later(), 2 * each);
+        assert_eq!(let_go_of_kept(0), 0);
+        assert_eq!(let_go_of_kept(1), each, "b's");
+        assert_eq!(kept_for_later(), each);
+        assert_eq!(let_go_of_kept(u64::MAX), each, "c's");
+        assert_eq!((kept_for_later(), compute_in_use()), (0, each));
+    })
+    .unwrap();
+    assert!(cached(&a) > 0);
+    assert_eq!([&b, &c].map(cached), [0; 2]);
+}
+
 /// What a chat takes is worked out before it starts, and it takes no more:
 /// however long its prompt is, and with another model's guesses to check.
 #[test]
@@ -247,9 +271,14 @@ fn a_chat_that_never_fits_is_refused_at_once() {
     let shorter = "Convert it again with a shorter context (mim-import -graph -ctx 4096)";
     assert_eq!(refused, Some(Err(why(100, shorter))));
     // With less, even that wouldn't be enough.
-    set_compute_budget(80 << 20);
-    let got = long.generate(&Cancel::new(), PROMPT, upto(4));
-    assert_eq!(got, Err(why(80, "Use a smaller model")));
+    set_compute_budget(0);
+    let short = takes(&llama(4096));
+    let ask = || long.generate(&Cancel::new(), PROMPT, upto(4));
+    set_compute_budget(short);
+    assert_eq!(ask(), Err(why(short >> 20, shorter)));
+    set_compute_budget(short - 1);
+    let mb = (short - 1) >> 20;
+    assert_eq!(ask(), Err(why(mb, "Use a smaller model")));
 
     // A file made for four at once would do if it were for one.
     set_compute_budget(0);
@@ -257,9 +286,19 @@ fn a_chat_that_never_fits_is_refused_at_once() {
     let (one, four) = (takes(&open(1)), open(4));
     set_compute_budget((one + takes(&four)) / 2);
     let why = four.generate(&Cancel::new(), PROMPT, upto(4)).unwrap_err();
-    let what = "Convert it again for one chat at a time (mim-import -graph -slots 1), or";
+    let what = "Convert it again for one chat at a time (mim-import -graph -ctx 4096 -slots 1), or";
     assert!(why.to_string().contains(what), "{why}");
     write(&open(1), PROMPT);
+
+    // One made for four at once and with a long memory would do with a
+    // shorter one, which mim-import makes for one chat at a time.
+    set_compute_budget(0);
+    let open = |context, slots| LanguageModel::open(map(&tiny_llama_of(context, slots))).unwrap();
+    let (short, long) = (takes(&open(4096, 1)), takes(&open(40_960, 1)));
+    let four = open(40_960, 4);
+    set_compute_budget((short + long) / 2);
+    let why = four.generate(&Cancel::new(), PROMPT, upto(4)).unwrap_err();
+    assert!(why.to_string().contains(shorter), "{why}");
 }
 
 /// The most this process had mapped at once.
@@ -342,6 +381,41 @@ fn those_who_fit_pass_one_who_waits() {
         waiting.unwrap().join().unwrap();
     });
     assert_eq!(compute_in_use(), much);
+}
+
+/// Chats of one model that wait for memory go in the order they came, also
+/// when a later one gets the slot of the one that ends, with the cache in it.
+#[test]
+fn chats_that_wait_for_room_keep_their_order() {
+    let _turn = alone();
+    let lm = llama(0);
+    let each = takes(&lm);
+    start_with(each + each / 2);
+    let order = Mutex::new(Vec::new());
+    thread::scope(|s| {
+        during(&lm, PROMPT, || {
+            // Three take the other slots and wait for room, and the last
+            // waits for a slot.
+            for i in 0..4 {
+                let (lm, order) = (&lm, &order);
+                s.spawn(move || {
+                    let mut told = false;
+                    let mut listen = |_: &str| {
+                        if !std::mem::replace(&mut told, true) {
+                            order.lock().unwrap().push(i);
+                        }
+                        Ok(())
+                    };
+                    let mut asked = upto(4);
+                    asked.on_text = Some(&mut listen);
+                    lm.generate(&Cancel::new(), PROMPT, asked).unwrap();
+                });
+                thread::sleep(Duration::from_millis(50));
+            }
+        })
+        .unwrap();
+    });
+    assert_eq!(order.into_inner().unwrap(), [0, 1, 2, 3]);
 }
 
 /// A model that answers rows and one that chats leave room to each other

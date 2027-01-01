@@ -83,20 +83,11 @@ impl fmt::Display for Format {
 /// chat written at once.
 pub const CONTEXT: usize = 4096;
 
-/// How many conversations a converted language model's key-value cache holds
-/// at once on a GPU, each up to [`CONTEXT`] tokens long. The server then
-/// writes the answers of that many chats in one run per token, which a GPU
-/// does in about the time of one. On processors, where a run of several
-/// answers costs about as much as running them one after another, a model
-/// has one slot and the server gives each chat a cache of its own instead
-/// (see [`language_slots`]).
-pub const SLOTS: usize = 4;
-
-/// The number of slots a language model converted here gets: 1, as
-/// ferrostat runs on processors.
-pub fn language_slots() -> usize {
-    1
-}
+/// How many conversations the key-value cache of a language model converted
+/// here holds at once. A run for several of them costs a processor about as
+/// much as running them one after another, so there is one, and each chat gets
+/// a cache of its own.
+const SLOTS: u64 = 1;
 
 /// The error of a file that is not a model this module converts, with why,
 /// in words fit to show the person who uploaded it.
@@ -284,7 +275,7 @@ fn build_language(source: &mut Source<'_>, arch: &str) -> Result<()> {
         context: config.max_context.min(CONTEXT as u64),
         a8: true,
         f16_cache: true,
-        slots: language_slots() as u64,
+        slots: SLOTS,
     };
     build_llama(source, &options)
         .map(|_| ())

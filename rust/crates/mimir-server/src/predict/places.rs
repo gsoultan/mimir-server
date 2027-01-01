@@ -123,9 +123,20 @@ impl Places {
                 room: Some(self.0.clone()),
                 size,
             },
-            // A sender is only dropped by sending, so this never fails; if
-            // it did, the call would go ahead without a place.
-            Some(rx) => rx.await.unwrap_or(Place { room: None, size }),
+            Some(rx) => {
+                // Whoever leaves before their turn hands on as one who gives
+                // places back does: there may be room for those behind where
+                // there was none for them. It is dropped after `rx`, and so
+                // once they are out of the line.
+                let _leaving = Place {
+                    room: Some(self.0.clone()),
+                    size: 0,
+                };
+                // A sender is only dropped by sending, so this never fails;
+                // if it did, the call would go ahead without a place.
+                let given = rx.await;
+                given.unwrap_or(Place { room: None, size })
+            }
         }
     }
 }
@@ -199,6 +210,16 @@ mod tests {
             // Whoever left is in nobody's way.
             assert!(timeout(SOON, places.take_many(4)).await.is_err());
             drop(timeout(SOON, places.take_many(3)).await.unwrap());
+            // Nor in that of those who came while they waited.
+            let leaves = {
+                let places = places.clone();
+                kinetio::spawn(async move { timeout(SOON * 3, places.take_many(4)).await })
+            };
+            sleep(SOON).await;
+            let mut behind = there(1);
+            assert!(timeout(SOON, &mut behind).await.is_err());
+            drop(timeout(SOON * 100, behind).await.unwrap());
+            assert!(leaves.await.unwrap().is_err());
             drop(late);
             assert_eq!(lock(&places.0).free, 4);
         });

@@ -13,15 +13,20 @@
 //!
 //! What a row takes is measured once, before the first step, on a row of
 //! the largest size a run has: a part is as many rows as fit the room
-//! there is then. Should a part still not fit, it is halved and the step
-//! taken again. While memory is short the room is less than the run may
-//! use; a row that doesn't fit then is given all the run may use, and one
-//! that doesn't fit even so ends the run with [`TOO_BIG`].
+//! there is then. The tape is given that room as its limit, so a part that
+//! would take more fails rather than takes it, and the step is taken again:
 //!
-//! The tape is given the limit of each step, so a part that would take
-//! more fails rather than takes it, and a step tries smaller parts at most
-//! as many times as halving its rows takes, and once more with all the run
-//! may use.
+//!  1. with the tape emptied before each part. It keeps the buffers of the
+//!     parts before for the next, and gives a small value a large one of
+//!     these when no other is left, so those can take the room of a part
+//!     that fits by itself;
+//!  2. with parts of half as many rows, and half of that again;
+//!  3. for a single row, with all the run may use. While memory is short
+//!     the room is less than that.
+//!
+//! What a step came to holds for those after it until the room changes. A
+//! single row that doesn't fit what the run may use ends it with
+//! [`TOO_BIG`].
 //!
 //! [`TOO_BIG`]: crate::error::TOO_BIG
 
@@ -43,17 +48,25 @@ pub(crate) const ROWS: usize = 0;
 pub(crate) const FIRST: usize = 1;
 pub(crate) const SECOND: usize = 2;
 
+/// The rows of a batch whose rows all meet, taken whole. Once that doesn't
+/// fit it is taken by the embeddings of its parts.
+const WHOLE: usize = usize::MAX;
+
 /// What a run's steps may take, and how many rows fit a part.
 pub(crate) struct Memory<'a> {
     watch: &'a dyn Watch,
     /// The most bytes the tape may take, its weights and their gradients
     /// included; None for no limit.
     most: Option<usize>,
-    /// The limit the step under way keeps to.
-    now: Option<usize>,
-    /// The limit the rows of a part were worked out for; None while they
-    /// weren't.
+    /// The room there is now, which the rows of a part were worked out for;
+    /// None while they weren't.
     planned: Option<Option<usize>>,
+    /// Whether the tape is emptied before each part, as what others left
+    /// there was in the way of one.
+    emptied: bool,
+    /// Whether a part may take all the run may use rather than the room
+    /// there is, as a single row didn't fit that.
+    stretched: bool,
     /// The bytes of the weights, and as many of their gradients.
     weights: usize,
     /// What a row of the largest size takes on the tape, with its
@@ -122,8 +135,9 @@ impl<'a> Memory<'a> {
         Ok(Memory {
             watch,
             most,
-            now: None,
             planned: None,
+            emptied: false,
+            stretched: false,
             weights,
             unit: [0; 3],
             rows: [usize::MAX; 3],
@@ -162,85 +176,99 @@ impl<'a> Memory<'a> {
         }
         tape.trim();
         tape.set_memory_budget(self.most);
-        let before = tape.memory();
         let done = one(tape).and_then(|l| Ok(tape.backward(l)?));
-        let after = tape.memory();
+        let all = tape.memory();
         tape.reset();
+        tape.trim();
+        // The gradients are still there, of the weights this row has any
+        // for: other rows are added to them.
+        let weights = tape.memory();
         tape.clear_grads();
         tape.trim();
         tape.set_memory_budget(None);
-        self.now = None;
         self.planned = None;
         done?;
-        let row = after.saturating_sub(before).saturating_sub(self.weights);
         if let Some(unit) = self.unit.get_mut(kind) {
-            *unit = row.max(1);
+            *unit = all.saturating_sub(weights).max(1);
         }
         Ok(())
     }
 
-    /// Sets the tape's limit for a step, with the room there is now: how
-    /// many rows fit a part is worked out again when it changed.
+    /// Sets the tape's limit for a try at a step, with the room there is
+    /// now: how many rows fit a part is worked out again when it changed.
     fn begin(&mut self, tape: &mut Tape<f32>, room: Option<usize>) {
         let now = match (self.most, room) {
             (Some(most), Some(room)) => Some(most.min(room)),
             (most, room) => most.or(room),
         };
-        if self.planned == Some(now) {
+        if self.planned != Some(now) {
+            self.planned = Some(now);
+            (self.emptied, self.stretched) = (false, false);
+            for kind in [ROWS, FIRST, SECOND] {
+                let fit = self.fit(kind, now).min(most_rows());
+                if let Some(rows) = self.rows.get_mut(kind) {
+                    *rows = fit;
+                }
+            }
+        }
+        let limit = if self.stretched { self.most } else { now };
+        let had = tape.memory_budget();
+        if limit == had {
             return;
         }
-        if now.is_some() && (self.now.is_none() || now < self.now) {
+        if limit.is_some_and(|limit| had.is_none_or(|had| limit < had)) {
             // What the tape keeps aside for later counts against its limit.
             tape.trim();
         }
-        tape.set_memory_budget(now);
-        self.now = now;
-        self.planned = Some(now);
-        for kind in [ROWS, FIRST, SECOND] {
-            let fit = self.fit(kind).min(most_rows());
-            if let Some(rows) = self.rows.get_mut(kind) {
-                *rows = fit;
-            }
-        }
+        tape.set_memory_budget(limit);
     }
 
-    /// How many rows of a kind fit a part now.
-    fn fit(&self, kind: usize) -> usize {
+    /// How many rows of a kind fit a part that may take so many bytes.
+    fn fit(&self, kind: usize, room: Option<usize>) -> usize {
         let unit = self.unit.get(kind).copied().unwrap_or(0);
-        match self.now {
-            Some(now) if unit > 0 => {
+        match room {
+            Some(room) if unit > 0 => {
                 let free =
-                    ((now as f64 * FILL) as usize).saturating_sub(self.weights.saturating_mul(2));
+                    ((room as f64 * FILL) as usize).saturating_sub(self.weights.saturating_mul(2));
                 (free / unit).max(1)
             }
             _ => usize::MAX,
         }
     }
 
-    /// After a part of so many rows of a kind didn't fit: smaller parts, or
-    /// the most the run may use for a single row, which is stretched.
-    fn shrink(
-        &mut self,
-        tape: &mut Tape<f32>,
-        (kind, rows): (usize, usize),
-        stretched: &mut bool,
-    ) -> Result<()> {
+    /// What the next try does differently after a part of so many rows of a
+    /// kind didn't fit, as the module says; it fails with
+    /// [`TOO_BIG`](crate::error::TOO_BIG) when that leaves nothing to try.
+    fn shrink(&mut self, tape: &mut Tape<f32>, (kind, rows): (usize, usize)) -> Result<()> {
         tape.reset();
         tape.clear_grads();
         tape.trim();
+        if !self.emptied {
+            self.emptied = true;
+            return Ok(());
+        }
         if rows > 1 {
             if let Some(r) = self.rows.get_mut(kind) {
-                *r = rows / 2;
+                *r = if rows == WHOLE { 0 } else { rows / 2 };
             }
             return Ok(());
         }
-        // A row only fits when all the run may use is given to it.
-        let squeezed = matches!((self.now, self.most), (Some(now), Some(most)) if now < most);
-        if !*stretched && squeezed {
-            *stretched = true;
+        let squeezed = match (self.planned.flatten(), self.most) {
+            (Some(now), Some(most)) => now < most,
+            (now, _) => now.is_some(),
+        };
+        if squeezed && !self.stretched {
+            self.stretched = true;
             return Ok(());
         }
         Err(too_big())
+    }
+
+    /// Empties the tape for the next part, if it has to be.
+    fn tidy(&self, tape: &mut Tape<f32>) {
+        if self.emptied {
+            tape.trim();
+        }
     }
 
     /// One step of the rows of a batch, each weighing so much in its loss,
@@ -254,16 +282,13 @@ impl<'a> Memory<'a> {
         mut loss: impl FnMut(&mut Tape<f32>, Range<usize>) -> Result<Var>,
     ) -> Result<f32> {
         let room = self.watch.room();
-        let mut stretched = false;
         loop {
-            self.begin(tape, if stretched { None } else { room });
+            self.begin(tape, room);
             let size = self.rows[ROWS].min(weights.len());
             match self.rows_once(tape, weights, size, &mut loss) {
                 Ok(v) => return Ok(v),
                 Err(Halt::Error(e)) => return Err(e),
-                Err(Halt::Over { kind, rows }) => {
-                    self.shrink(tape, (kind, rows), &mut stretched)?;
-                }
+                Err(Halt::Over { kind, rows }) => self.shrink(tape, (kind, rows))?,
             }
         }
     }
@@ -280,6 +305,7 @@ impl<'a> Memory<'a> {
         let mut sum = 0.0;
         for part in parts(n, size) {
             stop(self.watch)?;
+            self.tidy(tape);
             let l = at(loss(tape, part.clone()), ROWS, size)?;
             let v = at(value(tape, l), ROWS, size)?;
             if v.is_nan() {
@@ -320,9 +346,8 @@ impl<'a> Memory<'a> {
         step: &mut dyn Paired,
     ) -> Result<f32> {
         let room = self.watch.room();
-        let mut stretched = false;
         loop {
-            self.begin(tape, if stretched { None } else { room });
+            self.begin(tape, room);
             let tried = match self.whole_fits(sides) {
                 true => self.whole_once(tape, step),
                 false => self.cached_once(tape, sides, step),
@@ -330,17 +355,7 @@ impl<'a> Memory<'a> {
             match tried {
                 Ok(v) => return Ok(v),
                 Err(Halt::Error(e)) => return Err(e),
-                Err(Halt::Over { kind, rows }) if kind == ROWS && rows == usize::MAX => {
-                    // The whole batch doesn't fit: it is taken by its
-                    // embeddings until the room changes.
-                    tape.reset();
-                    tape.clear_grads();
-                    tape.trim();
-                    self.rows[ROWS] = 0;
-                }
-                Err(Halt::Over { kind, rows }) => {
-                    self.shrink(tape, (kind, rows), &mut stretched)?;
-                }
+                Err(Halt::Over { kind, rows }) => self.shrink(tape, (kind, rows))?,
             }
         }
     }
@@ -351,7 +366,7 @@ impl<'a> Memory<'a> {
         if self.rows[ROWS] == 0 || self.rows[FIRST] < first || self.rows[SECOND] < second {
             return false;
         }
-        let Some(now) = self.now else {
+        let Some(now) = self.planned.flatten() else {
             return true;
         };
         let rows = first
@@ -362,11 +377,11 @@ impl<'a> Memory<'a> {
 
     fn whole_once(&self, tape: &mut Tape<f32>, step: &mut dyn Paired) -> Tried<f32> {
         stop(self.watch)?;
-        let whole = usize::MAX;
-        let l = at(step.whole(tape), ROWS, whole)?;
-        let v = at(value(tape, l), ROWS, whole)?;
+        self.tidy(tape);
+        let l = at(step.whole(tape), ROWS, WHOLE)?;
+        let v = at(value(tape, l), ROWS, WHOLE)?;
         if !v.is_nan() {
-            at(tape.backward(l).map_err(Error::from), ROWS, whole)?;
+            at(tape.backward(l).map_err(Error::from), ROWS, WHOLE)?;
         }
         tape.reset();
         Ok(v)
@@ -382,9 +397,10 @@ impl<'a> Memory<'a> {
         let mut seen: [Vec<f32>; 2] = Default::default();
         let mut width = 0;
         for ((side, kind), (n, seen)) in kinds.into_iter().zip(sides.into_iter().zip(&mut seen)) {
-            let size = self.rows_of(kind);
+            let size = self.rows_of(kind).min(n);
             for part in parts(n, size) {
                 stop(self.watch)?;
+                self.tidy(tape);
                 let y = at(step.embed(tape, side, part), kind, size)?;
                 let y = at(tape.value(y).map_err(Error::from), kind, size)?;
                 width = y.dims().get(1).copied().unwrap_or(0);
@@ -397,6 +413,7 @@ impl<'a> Memory<'a> {
             Ok(tape.leaf(at(t, ROWS, 1)?, true))
         };
         let [first, second] = seen;
+        self.tidy(tape);
         let a = leaf(tape, sides[0], first)?;
         let b = leaf(tape, sides[1], second)?;
         let l = at(step.loss(tape, a, b), ROWS, 1)?;
@@ -410,9 +427,10 @@ impl<'a> Memory<'a> {
         let grads = [grad(a), grad(b)];
         tape.reset();
         for ((side, kind), (n, grads)) in kinds.into_iter().zip(sides.into_iter().zip(&grads)) {
-            let size = self.rows_of(kind);
+            let size = self.rows_of(kind).min(n);
             for part in parts(n, size) {
                 stop(self.watch)?;
+                self.tidy(tape);
                 let g = grads.get(part.start.saturating_mul(width)..part.end.saturating_mul(width));
                 let y = at(step.embed(tape, side, part), kind, size)?;
                 let back = tape.backward_with(y, g.unwrap_or_default());
@@ -468,6 +486,8 @@ pub(crate) trait Paired {
 pub(crate) mod tests {
     use super::*;
 
+    use std::sync::Mutex;
+
     /// A run that may use so many bytes.
     pub(crate) struct Budget(pub usize);
 
@@ -508,6 +528,179 @@ pub(crate) mod tests {
         assert_eq!(whole.len(), 1);
         assert_eq!(parts(2, 0).count(), 2);
         assert_eq!(parts(0, 4).count(), 0);
+    }
+
+    /// A run with so many bytes and so much room for now.
+    struct Short {
+        most: usize,
+        room: Mutex<Option<usize>>,
+    }
+
+    impl Watch for Short {
+        fn budget(&self) -> Option<usize> {
+            Some(self.most)
+        }
+
+        fn room(&self) -> Option<usize> {
+            *self.room.lock().unwrap()
+        }
+    }
+
+    /// A weight of one number, and what measures and takes the steps of a run
+    /// that may hold so many numbers beside it.
+    fn run(numbers: usize) -> (Short, Tape<f32>, Var) {
+        let mut tape = Tape::new();
+        let w = tape.param(Tensor::from_vec(&[1], vec![1.0]).unwrap());
+        let watch = Short {
+            // What is left when the weights were taken off, and the share
+            // of it a step doesn't plan for.
+            most: (numbers as f64 * 4.0 / FILL) as usize + 64,
+            room: Mutex::new(None),
+        };
+        (watch, tape, w.unwrap())
+    }
+
+    /// The loss of a row that takes values of these sizes.
+    fn row(tape: &mut Tape<f32>, w: Var, sizes: &[usize]) -> Result<Var> {
+        for &n in sizes {
+            tape.input_fn(&[n], |_| 0.0)?;
+        }
+        Ok(tape.mean_all(w)?)
+    }
+
+    #[test]
+    fn what_earlier_parts_left_is_not_in_the_way() {
+        let (watch, mut tape, w) = run(2_500);
+        let mut mem = Memory::new(&watch, &tape, 0).unwrap();
+        // The second row fits, but not when its small values take the large
+        // buffers of the first.
+        let rows: [&[usize]; 2] = [&[1_000, 1_000], &[10, 10, 1_000, 1_000]];
+        mem.measure(&mut tape, ROWS, |tape| row(tape, w, rows[1]))
+            .unwrap();
+        for tries in [4, 2, 2] {
+            let mut asked = Vec::new();
+            let v = mem.step(&mut tape, &[1.0; 2], |tape, part| {
+                asked.push(part.clone());
+                row(tape, w, rows[part.start])
+            });
+            assert_eq!(v.unwrap(), 1.0);
+            assert_eq!(asked.len(), tries, "{asked:?}");
+            assert!(asked.iter().all(|part| part.len() == 1));
+            assert_eq!(tape.grad(w), Some(&[1.0][..]));
+            tape.zero_grad();
+        }
+    }
+
+    #[test]
+    fn a_row_gets_all_there_is_while_memory_is_short() {
+        let (watch, mut tape, w) = run(4_500);
+        let mut mem = Memory::new(&watch, &tape, 0).unwrap();
+        mem.measure(&mut tape, ROWS, |tape| row(tape, w, &[1_000]))
+            .unwrap();
+        let mut parts = || {
+            let mut asked = Vec::new();
+            let mut held = 0;
+            let v = mem.step(&mut tape, &[1.0; 8], |tape, part| {
+                asked.push(part.len());
+                let l = row(tape, w, &[1_000].repeat(part.len()));
+                held = held.max(tape.memory());
+                l
+            });
+            assert_eq!(v.unwrap(), 1.0);
+            tape.zero_grad();
+            (asked, held)
+        };
+        assert_eq!(parts().0, [4, 4]);
+        // With room for less than a row, each is taken alone: once on what
+        // the others left, once on an empty tape, and then with more room,
+        // which the steps after it have from the start. It holds no more
+        // than one of them.
+        *watch.room.lock().unwrap() = Some(2_000);
+        assert_eq!(parts().0, [1].repeat(2 + 8));
+        let (asked, held) = parts();
+        assert_eq!(asked, [1].repeat(8));
+        assert!(held < 2 * 4_000, "{held}");
+        // Once there is room again, they are taken together again.
+        *watch.room.lock().unwrap() = None;
+        assert_eq!(parts().0, [4, 4]);
+        // A row larger than all there is ends the run.
+        let e = mem.step(&mut tape, &[1.0; 8], |tape, _| row(tape, w, &[9_000]));
+        assert!(over(&e.unwrap_err()));
+    }
+
+    /// Each side of a batch has a weight of its own, as photo search has.
+    struct Sides {
+        weights: [Var; 2],
+        /// How many numbers a row takes.
+        row: usize,
+        asked: Vec<usize>,
+    }
+
+    impl Paired for Sides {
+        fn whole(&mut self, tape: &mut Tape<f32>) -> Result<Var> {
+            self.asked.push(WHOLE);
+            let a = self.embed(tape, 0, 0..8)?;
+            let b = self.embed(tape, 1, 0..8)?;
+            self.loss(tape, a, b)
+        }
+
+        fn embed(&mut self, tape: &mut Tape<f32>, side: usize, rows: Range<usize>) -> Result<Var> {
+            self.asked.push(rows.len());
+            tape.input_fn(&[rows.len(), self.row], |_| 0.0)?;
+            let first = tape.narrow(self.weights[side], 0, 0, 1)?;
+            let same = vec![0; rows.len()];
+            let y = tape.index_select(first, &same)?;
+            Ok(tape.reshape(y, &[rows.len(), 1])?)
+        }
+
+        fn loss(&mut self, tape: &mut Tape<f32>, a: Var, b: Var) -> Result<Var> {
+            let y = tape.mul(a, b)?;
+            Ok(tape.mean_all(y)?)
+        }
+    }
+
+    #[test]
+    fn a_side_is_measured_without_the_weights_of_the_other() {
+        let mut tape = Tape::new();
+        let mut weight = || tape.param(Tensor::from_vec(&[5_000], vec![1.0; 5_000]).unwrap());
+        let weights = [weight().unwrap(), weight().unwrap()];
+        let watch = Budget(230_000);
+        let mut mem = Memory::new(&watch, &tape, 0).unwrap();
+        let mut sides = Sides {
+            weights,
+            row: 2_000,
+            asked: Vec::new(),
+        };
+        for (side, kind) in [(0, FIRST), (1, SECOND)] {
+            mem.measure(&mut tape, kind, |tape| sides.embed(tape, side, 0..1))
+                .unwrap();
+            let unit = mem.unit[kind];
+            assert!((8_000..9_000).contains(&unit), "{unit}");
+        }
+        // Less room than the whole takes: each side goes in parts that fit,
+        // without a try in vain.
+        sides.asked.clear();
+        mem.step_paired(&mut tape, [8; 2], &mut sides).unwrap();
+        assert!(sides.asked.iter().all(|&n| n < 8), "{:?}", sides.asked);
+    }
+
+    #[test]
+    fn parts_get_smaller_from_the_size_of_the_batch() {
+        let (watch, mut tape, a) = run(2_500);
+        let b = tape.param(Tensor::from_vec(&[1], vec![1.0]).unwrap());
+        // Nothing is measured, so how much a row takes isn't known.
+        let mut mem = Memory::new(&watch, &tape, 0).unwrap();
+        let mut sides = Sides {
+            weights: [a, b.unwrap()],
+            row: 1_000,
+            asked: Vec::new(),
+        };
+        let v = mem.step_paired(&mut tape, [8; 2], &mut sides).unwrap();
+        assert_eq!(v, 1.0);
+        let whole = sides.asked.iter().filter(|&&n| n == WHOLE).count();
+        assert_eq!(whole, 2, "{:?}", sides.asked);
+        assert!(sides.asked.len() < 50, "{:?}", sides.asked);
+        assert!(sides.asked.ends_with(&[2; 8]), "{:?}", sides.asked);
     }
 
     #[test]

@@ -75,6 +75,8 @@ struct Found {
     dsn: String,
     query: String,
     connection_id: String,
+    /// How many seconds after a run it is done again; 0 for once.
+    repeat_seconds: i64,
 }
 
 impl Queued {
@@ -92,6 +94,7 @@ impl Queued {
             .map_err(|why| invalid(format!("{} can't score a table: {why}.", m.name)))?;
         let mut found = self.rows_of(&db, p, &mut req).await?;
         check_repeat(req.repeat_seconds, &found.driver)?;
+        found.repeat_seconds = req.repeat_seconds;
         let csv = check_rows(std::mem::take(&mut found.csv), &m)?;
         let name = match req.name.trim() {
             "" => cut(&format!("{} on {}", m.name, found.source)),
@@ -99,9 +102,6 @@ impl Queued {
         };
         let name = clean_name("scoring", &name)?;
         let id = self.insert(&db, p, &m, &name, &found, csv).await?;
-        if req.repeat_seconds > 0 {
-            store::set_repeat(&db, &id, req.repeat_seconds).await?;
-        }
         let detail = format!("{} with {}", found.source, m.name);
         self.scorings
             .record
@@ -216,11 +216,13 @@ impl Queued {
         found: &Found,
         csv: Vec<u8>,
     ) -> Result<String> {
-        let id = new_id();
+        let (id, made) = (new_id(), now());
         let dsn = self.scorings.seal(&found.dsn, &id)?;
+        let seconds = found.repeat_seconds;
+        let next_run = (seconds > 0).then(|| made + chrono::Duration::seconds(seconds));
         let mut row = tables::Scoring {
             id: id.clone(),
-            create_time: now(),
+            create_time: made,
             name: name.to_owned(),
             team_id: Some(p.team().to_owned()),
             model_id: m.id.clone(),
@@ -239,8 +241,8 @@ impl Queued {
             created_by: actor(p),
             start_time: None,
             end_time: None,
-            repeat_seconds: 0,
-            next_run: None,
+            repeat_seconds: seconds,
+            next_run,
             runs: 0,
             connection_id: found.connection_id.clone(),
         };

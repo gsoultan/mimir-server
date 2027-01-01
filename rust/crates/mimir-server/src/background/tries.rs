@@ -11,21 +11,26 @@
 //!
 //! What brings the server down, by needing far more memory than there is,
 //! would do so again at every start, and nobody could use the server any
-//! more. It is tried once more, since something else may have been the
-//! reason, and then left alone.
+//! more. It is tried again, since something else may have been the reason,
+//! and then left alone.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+
+use mimir_training::runner::MAX_SERVER_STOPS;
 
 use crate::datasets::fixes::write_file_atomic;
 use crate::files::{self, aside};
 use crate::log;
 
-/// How many times the server may go down with a piece of work.
-pub const MOST: u32 = 2;
+/// How many times the server may go down with a piece of work: once more than
+/// with a training run. All of it starts again together, so what only ran
+/// beside a run that needs too much would be given up with it. The run goes
+/// first, and the rest is done without it.
+pub const MOST: u32 = MAX_SERVER_STOPS + 1;
 
 /// Said of work it went down with so often.
-const TOO_OFTEN: &str = "The server stopped twice during this, so it wasn't tried again. It may need more memory than there is: try it with fewer rows. If something else stopped the server, run it again.";
+const TOO_OFTEN: &str = "The server stopped three times during this, so it wasn't tried again. It may need more memory than there is: try it with fewer rows. If something else stopped the server, run it again.";
 
 /// The most bytes read of a number.
 const DIGITS: usize = 10;
@@ -33,6 +38,9 @@ const DIGITS: usize = 10;
 /// Counts one more try, before the work starts. The error, for people, says
 /// that there were too many before it: those are forgotten with [`end`], so
 /// that who runs the work again has it tried.
+///
+/// It is quick, and isn't to be cut short when it is time to stop: another
+/// thread would still write the number down, after [`end`] forgot it.
 pub async fn another(at: &Path) -> Result<(), String> {
     if so_far(at).await >= MOST {
         return Err(TOO_OFTEN.to_owned());

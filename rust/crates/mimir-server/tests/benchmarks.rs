@@ -40,6 +40,9 @@ fn parcels(from: usize, n: usize) -> String {
     "id,km,city,late\n".to_owned() + &(from..from + n).map(row).collect::<String>()
 }
 
+/// What sets a run apart from others.
+type Change<'a> = &'a dyn Fn(&mut tables::TrainingJob);
+
 /// A team with an owner, and a server that teaches and scores for it out of a
 /// data folder of its own.
 struct School {
@@ -88,11 +91,15 @@ impl School {
     }
 
     fn ask(&self, method: &str, req: Value) -> Value {
-        let headers = [("cookie", self.cookie.as_str()), ("user-agent", CHROME)];
-        let addr = self.open.as_ref().unwrap().0.addr;
-        let (status, body) = call(addr, method, &req.to_string(), &headers);
+        let (status, body) = self.try_to(method, &req);
         assert_eq!(status, StatusCode::OK, "{method}: {body}");
         json(&body)
+    }
+
+    fn try_to(&self, method: &str, req: &Value) -> (StatusCode, String) {
+        let headers = [("cookie", self.cookie.as_str()), ("user-agent", CHROME)];
+        let addr = self.open.as_ref().unwrap().0.addr;
+        call(addr, method, &req.to_string(), &headers)
     }
 
     fn table(&self, name: &str, csv: &str) -> String {
@@ -133,6 +140,28 @@ impl School {
         m.job_id = run.into();
         m.sha256 = id().replace('-', "").repeat(2);
         m.insert(&self.db).unwrap();
+        m
+    }
+
+    /// A network after some runs, each going on from the one before: when each
+    /// began, counted in minutes from when the benchmark was made, and what else
+    /// there is to it.
+    fn taught<const N: usize>(
+        &self,
+        name: &str,
+        run: &dyn Fn(&tables::MlModel, i64, Change) -> String,
+        runs: [(i64, Change); N],
+    ) -> tables::MlModel {
+        let mut m = self.model(name, "");
+        for (i, (began, change)) in runs.into_iter().enumerate() {
+            m.job_id = run(&m, began, &|r| {
+                if i > 0 {
+                    r.base_model_id = m.id.clone();
+                }
+                change(r);
+            });
+        }
+        m.update(&self.db).unwrap();
         m
     }
 
@@ -642,6 +671,63 @@ fn a_model_is_judged_by_what_its_run_left_out() {
     assert_eq!(s.places(&b), want);
 }
 
+/// A network went on from the version before up to version 0.7.1, and its run
+/// doesn't say what that one knew. The runs of the model do.
+#[test]
+fn a_network_is_judged_by_what_it_went_on_from() {
+    let _one = serial();
+    let Some(s) = School::new("Went on") else {
+        return;
+    };
+    let table = s.table("parcels", &parcels(0, 60));
+    let b = s.bench(&table, "");
+    let run = |m: &tables::MlModel, began: i64, change: Change| {
+        s.run_with(&table, |r| {
+            r.create_time = b.create_time + minutes(began);
+            r.start_time = Some(r.create_time);
+            r.end_time = Some(r.create_time + minutes(1));
+            (r.model_id, r.architecture) = (m.id.clone(), "table-mlp".into());
+            change(r);
+        })
+    };
+    let (before, since) = (s.model("N1", ""), s.model("N2", ""));
+    run(&before, -5, &|_| {});
+    run(&since, 1, &|_| {});
+    let named = || json!({"kind": "class", "benchmarks": [b.id]});
+    let new_to_it = || json!({"kind": "class", "benchmarks": [b.id], "new_to_it": true});
+    let from = |r: &mut tables::TrainingJob, m: &tables::MlModel| r.start_from = m.id.clone();
+    let (same, anew): (Change, Change) = (&|_| {}, &|r| r.fresh = true);
+    let honest = [
+        s.taught("since", &run, [(1, same), (5, same)]),
+        s.taught("told", &run, [(-5, same), (5, &|r| r.report = new_to_it())]),
+        s.taught("anew", &run, [(-5, same), (5, anew)]),
+        s.taught(
+            "trees",
+            &run,
+            [(-5, same), (5, &|r| r.architecture = "table-forest".into())],
+        ),
+        s.taught("from N2", &run, [(5, &|r| from(r, &since))]),
+    ];
+    let learned = [
+        s.taught("before", &run, [(-5, same), (5, same)]),
+        s.taught(
+            "half told",
+            &run,
+            [(-5, same), (5, &|r| r.report = named())],
+        ),
+        s.taught("from N1", &run, [(5, &|r| from(r, &before))]),
+        s.taught("after N1", &run, [(1, &|r| from(r, &before)), (5, same)]),
+    ];
+    let all = honest.iter().chain(&learned).enumerate();
+    all.for_each(|(i, m)| drop(s.score(&b, m, 0.9 - i as f64 / 100.0)));
+    let ranks = honest.iter().enumerate();
+    let mut want: Vec<String> = ranks
+        .map(|(i, m)| format!("{} {}", m.name, i + 1))
+        .collect();
+    want.extend(learned.iter().map(|m| format!("{} learned", m.name)));
+    assert_eq!(s.places(&b), want);
+}
+
 #[test]
 fn a_test_on_rows_of_its_own_marks_nobody() {
     let _one = serial();
@@ -828,6 +914,111 @@ fn a_renewed_copy_leaves_the_test_out_and_makes_the_model_honest() {
     let page = s.scored(&b, |score| score.get("learned").is_none());
     assert_eq!(page["scores"][0]["rank"], 1, "{page}");
     assert_eq!(page["benchmark"]["leaderName"], "Late parcels", "{page}");
+}
+
+/// A model from an uploaded table can be taught its file again when that makes
+/// its score honest, though there is nothing new in it. Once is enough.
+#[test]
+fn the_same_file_makes_a_marked_model_honest() {
+    let _one = serial();
+    let Some(s) = School::new("Same file") else {
+        return;
+    };
+    let table = s.table("parcels", &parcels(0, 60));
+    let run = s.ask(
+        "TrainingService/CreateJob",
+        json!({"name": "Late parcels", "architecture": "table-bayes", "datasetId": table, "settings": {}}),
+    );
+    let run = s.finished(run["job"]["id"].as_str().unwrap());
+    let renew = |check_only: bool| {
+        let ask = json!({"modelId": run.model_id, "fileName": "parcels.csv",
+            "file": b64(&parcels(0, 60)), "checkOnly": check_only});
+        s.try_to("DatasetService/RenewExamples", &ask)
+    };
+    let refused = |when: &str| {
+        let (status, body) = renew(true);
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{when}: {body}");
+        assert!(
+            body.contains("This is the same file as last time"),
+            "{body}"
+        );
+    };
+    refused("nobody tests it");
+    let b = s.bench(&table, "");
+    let (status, body) = renew(true);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let check = &json(&body)["check"];
+    assert_eq!(
+        (&check["rows"], &check["overlapRows"]),
+        (&json!("60"), &json!("60"))
+    );
+
+    // A pass that left the test out and wasn't good enough to go live.
+    let kept = s.run_with(&table, |r| {
+        r.create_time = Utc::now();
+        (r.model_id, r.base_model_id) = (run.model_id.clone(), run.model_id.clone());
+        r.report = json!({"kind": "class", "benchmarks": [b.id]});
+    });
+    refused("it was tried");
+    tables::TrainingJob::find(&s.db, kept)
+        .unwrap()
+        .unwrap()
+        .delete(&s.db)
+        .unwrap();
+
+    let (status, body) = renew(false);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let again = s.finished(json(&body)["job"]["id"].as_str().unwrap());
+    assert_eq!(again.report["benchmarks"], json!([b.id]));
+    let page = s.scored(&b, |score| score.get("learned").is_none());
+    assert_eq!(page["scores"][0]["rank"], 1, "{page}");
+    refused("it is honest");
+}
+
+/// Teaching a network again makes it honest as well, though networks go on from
+/// what the version before learned: this one doesn't, as that one knows answers
+/// of the test.
+#[test]
+fn a_network_taught_again_is_honest() {
+    let _one = serial();
+    let Some(s) = School::new("Networks") else {
+        return;
+    };
+    let rows = "select n as id, n % 9 + n % 2 * 90 as km, case n % 2 when 1 then 'yes' else 'no' end as late from generate_series(1, 60) n";
+    let made = s.ask(
+        "DatasetService/CreateDataset",
+        json!({"name": "parcels", "kind": "DATASET_KIND_TABLE", "target": "late", "query": rows,
+            "connection": {"driver": "postgres", "dsn": with_database(&s.url, "postgres")}}),
+    );
+    let table = made["dataset"]["id"].as_str().unwrap();
+    let run = s.ask(
+        "TrainingService/CreateJob",
+        json!({"name": "Late parcels", "architecture": "table-mlp", "datasetId": table, "settings": {"epochs": 2}}),
+    );
+    let run = s.finished(run["job"]["id"].as_str().unwrap());
+    let b = s.bench(table, "");
+    let again = |fresh: bool| {
+        let ask = json!({"modelId": run.model_id, "fresh": fresh});
+        let asked = s.ask("ModelService/TeachAgain", ask);
+        s.finished(asked["jobId"].as_str().unwrap())
+    };
+    let weights = |run: &tables::TrainingJob| {
+        let of = tables::ModelVersion::JOB_ID.eq(run.id.clone());
+        let found = tables::ModelVersion::query().filter(of).all(&s.db).unwrap();
+        assert_eq!(found.len(), 1);
+        found[0].sha256.clone()
+    };
+    let (second, third, fresh) = (again(false), again(false), again(true));
+    assert_eq!(second.dataset_id, table);
+    assert_eq!(second.report["benchmarks"], json!([b.id]));
+    for run in [&second, &third, &fresh] {
+        assert_eq!(run.report["new_to_it"], true, "{}", run.report);
+    }
+    // The second learned from scratch, and the third goes on from that.
+    assert_eq!(weights(&second), weights(&fresh));
+    assert_ne!(weights(&second), weights(&third));
+    let page = s.scored(&b, |score| score.get("learned").is_none());
+    assert_eq!(page["scores"][0]["rank"], 1, "{page}");
 }
 
 #[test]

@@ -86,8 +86,8 @@ mod turn;
 pub use answer::{found, Answer, Cutoff, Found, Guess};
 pub use batch::{set_default_batching, Batching, Observer, Reply};
 pub use budget::{
-    compute_budget, compute_budget_at, compute_in_use, memory_short, set_compute_budget,
-    set_compute_budget_at, set_memory_short,
+    compute_budget, compute_budget_at, compute_in_use, kept_for_later, let_go_of_kept,
+    memory_short, set_compute_budget, set_compute_budget_at, set_memory_short,
 };
 pub use cache::{in_memory, open_weights, Cache, Gate, Helper, LanguageFiles, Loader};
 pub use cancel::Cancel;

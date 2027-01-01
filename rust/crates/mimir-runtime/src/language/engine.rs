@@ -83,14 +83,13 @@ pub(super) fn inputs(file: &mim::File<'_>) -> Result<Inputs> {
 /// The bytes that a conversation takes.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Takes {
-    /// Its cache, all of it from the start.
-    cache: usize,
-    /// What its runs work in, or a little more: what they take isn't known
-    /// before they run.
-    work: usize,
-    /// For a file that writes several conversations at once, what it would
-    /// take if it wrote one.
-    single: Option<usize>,
+    /// Its cache, all of it from the start, and what its runs work in, or a
+    /// little more: what they take isn't known before they run.
+    bytes: usize,
+    /// What it would take if its file, which has a graph, were made again
+    /// for one conversation at a time: of as many tokens, and of
+    /// [`CONTEXT`] at the most.
+    again: Option<[usize; 2]>,
 }
 
 impl Takes {
@@ -98,39 +97,52 @@ impl Takes {
     /// many conversations in one run.
     pub fn of_graph(file: &mim::File<'_>, together: usize) -> Result<Takes> {
         let graph = file.graph()?;
-        let most = MOST_AT_ONCE.saturating_mul(together);
-        // Its free dimension is the number of tokens a run reads.
-        let size = |v: &mim::graph::Value<'_>| {
-            v.shape.iter().fold(4usize, |n, d| {
-                n.saturating_mul(usize::try_from(d).unwrap_or(most))
-            })
-        };
         // The new caches are written over the old ones.
         let caches: HashSet<u32> = graph.updates().map(|u| u.value).collect();
-        let largest = (0u32..)
+        let values: Vec<_> = (0u32..)
             .zip(graph.values())
             .filter(|(i, v)| v.kind == ValueKind::Intermediate && !caches.contains(i))
-            .map(|(_, v)| size(&v))
-            .max();
+            .map(|(_, v)| v.shape)
+            .collect();
         let logits = graph.values().find(|v| v.kind == ValueKind::Output);
-        let row = logits.map_or(0, |v| size(&v)) / most.max(1);
-        // A session keeps the steps of each number of tokens it has read,
-        // and their logits: of 1, 2, 4 up to the most at once, and of the
-        // guesses of a helper. A repeated run needs those of its own once
-        // more. Between its steps a run has fewer values than this, and
-        // most are smaller.
-        let work = |most: usize, largest: usize| {
-            let rows = most.saturating_mul(3).saturating_add(ANY_NUMBER);
-            let steps = largest.saturating_mul(8);
-            row.saturating_mul(rows).saturating_add(steps)
+        let logits = logits.map(|v| v.shape);
+        // The cache is as long as all its conversations.
+        let (cache, positions) = (variables_size(file)?, inputs(file)?.bound.max(1));
+        // What so many conversations of so many tokens take in one file.
+        let takes = |conversations: usize, context: usize| {
+            let tokens = MOST_AT_ONCE.saturating_mul(conversations);
+            let all = context.saturating_mul(conversations);
+            let size = |shape: mim::graph::Ints<'_>, tokens: usize| {
+                shape.iter().fold(4usize, |bytes, d| {
+                    bytes.saturating_mul(match usize::try_from(d) {
+                        Ok(d) if d == positions => all,
+                        Ok(d) => d,
+                        // Its free dimension is the number of tokens a run
+                        // reads.
+                        Err(_) => tokens,
+                    })
+                })
+            };
+            let largest = values.iter().map(|v| size(*v, tokens)).max().unwrap_or(0);
+            let row = logits.map_or(0, |v| size(v, 1));
+            // A session keeps the steps of each number of tokens it has
+            // read, and their logits: of 1, 2, 4 up to the most at once, and
+            // of the guesses of a helper. A repeated run needs those of its
+            // own once more. Between its steps a run has fewer values than
+            // this, and most are smaller.
+            let rows = tokens.saturating_mul(3).saturating_add(ANY_NUMBER);
+            let work = row
+                .saturating_mul(rows)
+                .saturating_add(largest.saturating_mul(8));
+            let cache = cache as u128 * all as u128 / positions as u128;
+            usize::try_from(cache)
+                .unwrap_or(usize::MAX)
+                .saturating_add(work)
         };
-        let (cache, largest) = (variables_size(file)?, largest.unwrap_or(0));
-        let one = |bytes: usize| bytes / together.max(1);
+        let context = positions / together.max(1);
         Ok(Takes {
-            cache,
-            work: work(most, largest),
-            single: (together > 1)
-                .then(|| one(cache).saturating_add(work(MOST_AT_ONCE, one(largest)))),
+            bytes: takes(together, context),
+            again: Some([takes(1, context), takes(1, context.min(CONTEXT))]),
         })
     }
 
@@ -141,38 +153,38 @@ impl Takes {
         // steps of each number of tokens.
         let widths = n.saturating_add(c.hidden).saturating_add(c.embed);
         let steps = product(&[16, MOST_AT_ONCE, widths]);
+        let work = steps.saturating_add(product(&[2 * ANY_NUMBER, 4, c.vocab]));
+        // Keys and values of 32 bits, for each layer and position.
+        let cache = product(&[2, 4, c.layers, c.kv_heads, c.head_dim, n]);
         Takes {
-            // Keys and values of 32 bits, for each layer and position.
-            cache: product(&[2, 4, c.layers, c.kv_heads, c.head_dim, n]),
-            work: steps.saturating_add(product(&[2 * ANY_NUMBER, 4, c.vocab])),
-            single: None,
+            bytes: cache.saturating_add(work),
+            again: None,
         }
     }
 
     pub fn bytes(self) -> usize {
-        self.cache.saturating_add(self.work)
+        self.bytes
     }
 
     /// Fails if this never fits, not even alone, and says what to do. The
-    /// cache is that of length tokens, which `of_file` says is so in the
-    /// file: that can be made again with a shorter one.
-    pub fn fits(self, length: usize, of_file: bool) -> Result<()> {
+    /// cache is that of length tokens.
+    pub fn fits(self, length: usize) -> Result<()> {
         let most = budget::most();
-        if self.bytes() <= most {
+        if self.bytes <= most {
             return Ok(());
         }
-        let shorter = (self.cache / length.max(1)).saturating_mul(CONTEXT);
-        let enough = length > CONTEXT && shorter.saturating_add(self.work) <= most;
-        let what = if of_file && enough {
-            format!("Convert it again with a shorter context (mim-import -graph -ctx {CONTEXT})")
-        } else if self.single.is_some_and(|bytes| bytes <= most) {
-            "Convert it again for one chat at a time (mim-import -graph -slots 1)".to_owned()
-        } else {
-            "Use a smaller model".to_owned()
+        let again = |how: &str, ctx: usize, rest: &str| {
+            format!("Convert it again {how} (mim-import -graph -ctx {ctx}{rest})")
+        };
+        // A file is made for one chat at a time unless one asks for more.
+        let what = match self.again {
+            Some([one, _]) if one <= most => again("for one chat at a time", length, " -slots 1"),
+            Some([_, short]) if short <= most => again("with a shorter context", CONTEXT, ""),
+            _ => "Use a smaller model".to_owned(),
         };
         Err(Error::MemoryBudget(format!(
             "a chat with it takes {} of memory and this server can give it {}. {what}, or give the server more memory",
-            size(self.bytes(), true),
+            size(self.bytes, true),
             size(most, false)
         )))
     }
@@ -273,11 +285,11 @@ impl Engine {
     /// The bytes a conversation takes with a cache of length tokens. Fails
     /// if it never fits.
     pub fn takes(&self, length: usize) -> Result<usize> {
-        let (takes, of_file) = match self {
-            Engine::Graph(_, takes) => (*takes, true),
-            Engine::Own(own) => (Takes::of_own(own.config(), length), false),
+        let takes = match self {
+            Engine::Graph(_, takes) => *takes,
+            Engine::Own(own) => Takes::of_own(own.config(), length),
         };
-        takes.fits(length, of_file)?;
+        takes.fits(length)?;
         Ok(takes.bytes())
     }
 

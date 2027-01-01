@@ -264,6 +264,13 @@ pub(crate) fn latest_by<'a>(made: &'a Report, dated: &'a str) -> Option<&'a str>
     made.latest_by().or_else(guess)
 }
 
+/// Whether the run with this report kept the same rows aside, of those there
+/// were, as one that keeps the latest by this date column aside, or those with
+/// the lowest tickets when it is "".
+pub(crate) fn parts_alike(made: &Report, by: &str) -> bool {
+    (made.last_ticket > 0) == by.is_empty() && latest_by(made, by) == Some(by)
+}
+
 /// Whether the run with this report can't have read this many rows. One from
 /// before these were counted doesn't say.
 fn other_rows(made: &Report, rows: usize) -> bool {

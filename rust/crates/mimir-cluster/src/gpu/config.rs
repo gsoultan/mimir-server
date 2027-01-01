@@ -69,6 +69,11 @@ pub struct Config {
     /// The workers the machines after the first join as.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub more: Vec<Slot>,
+    /// Whether this came out of a backup, turned off. The machines of these
+    /// workers may teach for the console the backup is of, so none is looked
+    /// for, and removed, until a person turns renting on here.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub copied: bool,
 }
 
 /// The worker one more rented machine joins as.

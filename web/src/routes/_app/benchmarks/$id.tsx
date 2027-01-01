@@ -30,7 +30,7 @@ export const Route = createFileRoute("/_app/benchmarks/$id")({
 
 const waiting = (s: BenchmarkScore) => s.status === JobStatus.QUEUED || s.status === JobStatus.RUNNING;
 
-const sawRows = t("It saw some of these rows while learning, so it likely does worse on new ones. Teach it again for a fair score.");
+const sawRows = t("It saw some of these rows while learning, so it likely does worse on new ones. Teach it again for a fair score. The same examples will do.");
 
 function Leaderboard() {
   const { id } = Route.useParams();
@@ -128,7 +128,7 @@ function Leaderboard() {
               <div className="min-w-0">
                 <Text fw={600} truncate>{c.modelName}</Text>
                 <Text size="xs" c="dimmed">{c.architecture}</Text>
-                {c.learned && <Text size="xs" c="dimmed">{t("It saw some of these rows while learning, so it won't get a place. Teach it again first for a fair score.")}</Text>}
+                {c.learned && <Text size="xs" c="dimmed">{t("It saw some of these rows while learning, so it won't get a place. Teach it again first for a fair score. The same examples will do.")}</Text>}
               </div>
               <Button size="compact-sm" className="shrink-0" loading={score.isPending} onClick={() => score.mutate({ benchmarkId: id, modelIds: [c.modelId] })}>{t("Score it")}</Button>
             </Group>

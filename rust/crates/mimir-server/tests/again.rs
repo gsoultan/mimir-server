@@ -627,11 +627,12 @@ fn checked_answers_join_examples_that_have_fixes() {
     assert!(got.get("ownCopy").is_none(), "{got}");
     let before = d.kept(&format!("{dataset}.before-fixes"));
     assert_eq!(before, came + "900.5,,pear\n");
-    // The usual width is found again, now that there is one more.
+    // What came without its width keeps the one it got, though the usual one is
+    // another now that there is one more.
     let rows = d.kept(dataset);
     assert_eq!(rows.lines().count(), 1 + 21, "{rows}");
     assert!(
-        rows.starts_with("width,kind\n33.5,apple\n3.5,pear\n"),
+        rows.starts_with("width,kind\n30.5,apple\n3.5,pear\n"),
         "{rows}"
     );
     assert!(rows.ends_with("900.5,pear\n"), "{rows}");

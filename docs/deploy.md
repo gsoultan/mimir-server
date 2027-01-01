@@ -5,6 +5,11 @@ for its records, HTTPS from a reverse proxy in front of it, nightly
 backups, and upgrades you can undo. Workers on other machines are optional.
 The files it uses are in [`deploy/`](../deploy).
 
+Run one console for each database. A second one on the same database doesn't
+know what the first is doing: it would teach the same runs again, and remove
+the GPUs that the first has rented. To put more machines to work, connect them
+as workers.
+
 ## What you need
 
 - A Linux machine with systemd (or OpenRC, with the Alpine package). The
@@ -507,9 +512,11 @@ small language models; a larger language model needs a GPU with more
 memory.
 
 **Longest per machine** (6 hours by default, at most 24) caps what one
-machine can cost. A run still going then fails and says so, because
-another machine would have to start it from the beginning: allow more
-hours, pick a faster GPU, or learn from fewer rows or in fewer passes.
+machine can cost. A run that had the machine for three quarters of that
+time or more then fails and says so, because another machine would have to
+start it from the beginning: allow more hours, pick a faster GPU, or learn
+from fewer rows or in fewer passes. One that began later goes back in the
+queue and starts again on the next machine, which costs as much again.
 Whatever the reason, a run that loses its worker three times fails rather
 than going round for ever.
 
@@ -580,13 +587,20 @@ schema on start, as an upgrade would be.
 Try a restore onto a spare machine or database now and then; a backup you
 haven't restored is a guess.
 
+What you restore carries on as the console it came from would: it teaches what
+keeps learning, scores what is scheduled and sends its messages, so stop a
+trial copy once you have looked around in it. The one thing it doesn't do is
+rent GPUs, since a machine that runs now may be working for the other console.
+If this one is to take its place, turn renting on again under **Settings →
+Workers**.
+
 ## 8. Upgrades
 
 The console updates its own database schema when it starts:
 
 - Changes are planned from the model the binary carries and applied **in
   one transaction**: the schema moves to the new version or not at all.
-- An **advisory lock** makes consoles that start together migrate once.
+- An **advisory lock** has only one of them do it, should two start at once.
 - A change that could **lose data** (dropping a table or column, narrowing
   a type) is never applied on its own: the console stops with the change
   it refused instead.

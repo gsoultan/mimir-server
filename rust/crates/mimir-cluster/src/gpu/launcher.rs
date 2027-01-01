@@ -318,9 +318,11 @@ impl Now {
     }
 
     /// Has the provider asked whether a machine runs there that nothing
-    /// here knows of. Without a worker there is nothing to know one by.
+    /// here knows of. Without a worker there is nothing to know one by, and
+    /// with another console's, it isn't ours.
     fn look_at(&mut self, config: &Config) -> Option<&mut Place> {
-        if config.worker_id.is_empty() || provider(&config.provider).is_none() {
+        let known = !config.worker_id.is_empty() && !config.copied;
+        if !known || provider(&config.provider).is_none() {
             return None;
         }
         let at = self.place(config).unwrap_or_else(|| {

@@ -30,6 +30,9 @@ pub const ERR_BAD: &str = "cleanup: bad fix";
 pub struct Fix {
     pub kind: String,
     pub column: String,
+    /// The numbers that stand for no value, or what empty cells are filled in
+    /// with. That was the usual value when the fix was made, and it stays the
+    /// same: otherwise the rows there are would change each time others come.
     pub values: Vec<String>,
     /// The cells (or, for duplicates, the rows) the fix changed the last
     /// time the rows were read.
@@ -152,8 +155,13 @@ const MAX_FIXED_BYTES: usize = 2 * MAX_TABLE_BYTES;
 /// them.
 const MORE_CELLS: usize = 16 << 20;
 
+/// The longest text a fix keeps to fill in empty cells with, in bytes. A
+/// longer one is found again each time.
+const MOST_KEPT: usize = 256;
+
 /// The fixes made on the CSV b, in order, and the fixes with what each
-/// changed. No fixes, or a table that can't be read, gives b back as it is.
+/// changed and filled in. No fixes, or a table that can't be read, gives b back
+/// as it is.
 /// The error says that the fixes would make the table too large.
 ///
 /// It holds the table as a [`Grid`], its text and eight bytes for each cell,
@@ -178,7 +186,12 @@ pub fn apply(b: &[u8], fixes: &[Fix]) -> Result<(Vec<u8>, Vec<Fix>), String> {
             ("duplicates", _) => dedupe(&mut t),
             ("spellings", Some(col)) => spellings(&mut t, col),
             ("code", Some(col)) => codes(&mut t, col, &f.values),
-            ("fill", Some(col)) => fill(&mut t, col, most).ok_or_else(too_large)?,
+            ("fill", Some(col)) => {
+                let known = f.values.first().filter(|v| filled(v)).cloned();
+                let (with, changed) = fill(&mut t, col, known, most).ok_or_else(too_large)?;
+                f.values = with.filter(|v| v.len() <= MOST_KEPT).into_iter().collect();
+                changed
+            }
             ("drop", Some(col)) => {
                 t.drop_column(col);
                 count(rows_of(&t).len())
@@ -335,9 +348,9 @@ pub fn format_f(x: f64) -> String {
     }
 }
 
-/// Fills in the empty cells of a column. None when that would take the table
-/// past `most` cells, for rows too short to have one get those before it too.
-fn fill(t: &mut Grid, col: usize, most: usize) -> Option<i64> {
+/// The usual value of a column: the middle one of its numbers, or what most of
+/// its cells have. None when they are all empty.
+fn usual(t: &Grid, col: usize) -> Option<String> {
     let mut nums = Vec::new();
     let mut counts: HashMap<&str, usize> = HashMap::new();
     let mut numbers = true;
@@ -353,9 +366,9 @@ fn fill(t: &mut Grid, col: usize, most: usize) -> Option<i64> {
         }
     }
     if counts.is_empty() {
-        return Some(0);
+        return None;
     }
-    let usual = if numbers {
+    if numbers {
         nums.sort_by(go_cmp);
         let h = nums.len() / 2;
         let m = if nums.len() % 2 == 0 {
@@ -363,28 +376,41 @@ fn fill(t: &mut Grid, col: usize, most: usize) -> Option<i64> {
         } else {
             nums.get(h).copied().unwrap_or(0.0)
         };
-        format_f(m)
-    } else {
-        let mut usual: Option<(&str, usize)> = None;
-        for (&v, &n) in &counts {
-            if wins(v, n, usual) {
-                usual = Some((v, n));
-            }
+        return Some(format_f(m));
+    }
+    let mut usual: Option<(&str, usize)> = None;
+    for (&v, &n) in &counts {
+        if wins(v, n, usual) {
+            usual = Some((v, n));
         }
-        usual.map_or("", |(v, _)| v).to_owned()
+    }
+    usual.map(|(v, _)| v.to_owned())
+}
+
+/// Fills in the empty cells of a column, with its usual value unless one is
+/// known. Gives that value and how many cells got it, and None when it would
+/// take the table past `most` cells, for rows too short to have one get those
+/// before it too.
+fn fill(
+    t: &mut Grid,
+    col: usize,
+    known: Option<String>,
+    most: usize,
+) -> Option<(Option<String>, i64)> {
+    let Some(with) = known.or_else(|| usual(t, col)) else {
+        return Some((None, 0));
     };
-    drop((counts, nums));
-    let usual = t.add(&usual)?;
+    let at = t.add(&with)?;
     let mut changed = 0;
     for row in rows_of(t) {
         if filled(t.cell(row, col)) {
             continue;
         }
         t.widen(row, col + 1, most)?;
-        t.put(row, col, usual);
+        t.put(row, col, at);
         changed += 1;
     }
-    Some(changed)
+    Some((Some(with), changed))
 }
 
 /// What a profile found, whose rows people want to see.
@@ -532,6 +558,11 @@ mod tests {
     /// of fixes on the tables there.
     #[test]
     fn fixes_are_made() {
+        // Go filled in the usual value anew each time, whatever it was told.
+        let forget = |fixes: &mut [Fix]| {
+            let fills = fixes.iter_mut().filter(|f| f.kind == "fill");
+            fills.for_each(|f| f.values.clear());
+        };
         let all: Value = serde_json::from_str(include_str!("../testdata/tables.json")).unwrap();
         let mut bad = Vec::new();
         for (n, c) in all["fixes"].as_array().unwrap().iter().enumerate() {
@@ -539,7 +570,7 @@ mod tests {
             if spaced(text) {
                 continue;
             }
-            let fs = fixes(&c["Fixes"]);
+            let mut fs = fixes(&c["Fixes"]);
             let header = sample_header(text);
             let got = check(&fs, &header, c["Answer"].as_str().unwrap())
                 .err()
@@ -547,7 +578,9 @@ mod tests {
             if got != c["Check"].as_str().unwrap() {
                 bad.push(format!("#{n}: check {got:?} want {:?}", c["Check"]));
             }
-            let (out, done) = apply(text.as_bytes(), &fs).unwrap();
+            forget(&mut fs);
+            let (out, mut done) = apply(text.as_bytes(), &fs).unwrap();
+            forget(&mut done);
             if hash(&out) != c["OutHash"].as_str().unwrap() {
                 bad.push(format!(
                     "#{n}: out {:?}\n   want {:?}",
@@ -555,7 +588,8 @@ mod tests {
                     c["Out"]
                 ));
             }
-            let want = fixes(&c["Done"]);
+            let mut want = fixes(&c["Done"]);
+            forget(&mut want);
             if done != want {
                 bad.push(format!("#{n}: done {done:?} want {want:?}"));
             }
@@ -623,6 +657,7 @@ mod tests {
         let table = |empty: usize| format!("a,b\n{long},1\n{}", ",2\n".repeat(empty));
         let (out, done) = apply(table(3).as_bytes(), &fill).unwrap();
         assert_eq!((out.len() >> 20, done[0].changed), (4, 3));
+        assert!(done[0].values.is_empty());
         let e = apply(table(150).as_bytes(), &fill).unwrap_err();
         assert_eq!(e, too_large());
     }
@@ -632,8 +667,39 @@ mod tests {
     fn short_rows_get_only_so_many_cells() {
         let table = || Grid::read(csv::Reader::new(b"a,b,c\n1,2,3\n4\n5\n")).unwrap();
         let cells = table().cells();
-        assert_eq!(fill(&mut table(), 2, cells + 6), Some(2));
-        assert_eq!(fill(&mut table(), 2, cells + 5), None);
+        let with = Some("3".to_owned());
+        assert_eq!(fill(&mut table(), 2, None, cells + 6), Some((with, 2)));
+        assert_eq!(fill(&mut table(), 2, None, cells + 5), None);
+    }
+
+    /// Rows that come later move the usual value, but not the rows there are:
+    /// which of them a model learned from is told by what they hold.
+    #[test]
+    fn what_is_filled_in_stays_when_more_rows_come() {
+        let fill = |column: &str| Fix {
+            kind: "fill".into(),
+            column: column.into(),
+            ..Fix::default()
+        };
+        let text = |b: Vec<u8>| String::from_utf8(b).unwrap();
+        let came = "width,kind\n1,pear\n,\n3,pear\n";
+        let more = format!("{came}9,fig\n8,fig\n7,fig\n,\n");
+        let new = [fill("width"), fill("kind")];
+        let (first, made) = apply(came.as_bytes(), &new).unwrap();
+        let first = text(first);
+        assert_eq!(first, "width,kind\n1,pear\n2,pear\n3,pear\n");
+        assert_eq!(
+            (&*made[0].values, &*made[1].values),
+            (&["2".to_owned()][..], &["pear".to_owned()][..])
+        );
+        // As the database keeps them.
+        let kept = fixes_of(&fixes_json(&made));
+        let (then, again) = apply(more.as_bytes(), &kept).unwrap();
+        assert_eq!(text(then), format!("{first}9,fig\n8,fig\n7,fig\n2,pear\n"));
+        assert_eq!((again[0].changed, &again[0].values), (2, &made[0].values));
+        // Made anew, it is the usual value there is now.
+        let (anew, _) = apply(more.as_bytes(), &new).unwrap();
+        assert!(text(anew).contains("\n7,fig\n7,fig\n"));
     }
 
     /// Every row that m picks of these.

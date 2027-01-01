@@ -25,7 +25,7 @@ use mimir_training::refresh::requery;
 use mimir_training::renew::score_base;
 use mimir_training::runner::Fit;
 use mimir_training::settings::TABLE_DEFAULTS;
-use mimir_training::{Base, Epoch, Outcome, Report, Settings};
+use mimir_training::{fit, Base, Epoch, Outcome, Report, Runner, Settings};
 use shelf::{Office, Shelf};
 
 const HOUR: u64 = 60 * 60;
@@ -83,6 +83,10 @@ fn scoring(scores: &[f64]) -> Box<Fit> {
                 accuracy: left.lock().unwrap().remove(0),
                 ..Epoch::default()
             }],
+            report: Some(Report {
+                last_ticket: 1,
+                ..Report::default()
+            }),
             ..Outcome::default()
         })
     })
@@ -387,6 +391,231 @@ fn a_version_that_kept_no_rows_aside_is_scored_on_new_ones() {
         live && note.contains("where the previous version got"),
         "{note}"
     );
+}
+
+/// Whether a run went on from a model, and the file it made.
+type Ran = (bool, Vec<u8>);
+
+/// Networks taught from customers in a store, and what each run was given and
+/// made.
+struct Nets {
+    o: Arc<Office>,
+    r: Runner,
+    runs: Arc<Mutex<Vec<Ran>>>,
+}
+
+impl Nets {
+    /// One taught from this table, and then `between` changes what is kept.
+    fn of(table: String, answer: &str, between: impl FnOnce(&mut Shelf)) -> Nets {
+        let o = Office::with(table, answer, Origin::Upload);
+        let runs: Arc<Mutex<Vec<_>>> = Arc::default();
+        let seen = Arc::clone(&runs);
+        let r = o.taught_by(Box::new(move |t, follow| {
+            let made = fit(t, follow)?;
+            let run = (t.base.is_some(), made.weights.clone());
+            seen.lock().unwrap().push(run);
+            Ok(made)
+        }));
+        let nets = Nets { o, r, runs };
+        nets.learn(|_| {});
+        between(&mut nets.o.shelf());
+        nets
+    }
+
+    /// Teaches another, and gives its job and whether it went on from a model.
+    /// One that didn't made what a run without any makes of the same rows.
+    fn learn(&self, but: impl Fn(&mut Job)) -> (Job, bool) {
+        let run = |fresh| {
+            let id = self.o.queue("table-mlp", |j| {
+                j.settings = quick();
+                but(j);
+                if fresh {
+                    (j.start_from, j.base_model_id) = Default::default();
+                }
+            });
+            self.r.tick();
+            let j = self.o.shelf().jobs.iter().find(|j| j.id == id).cloned();
+            let j = j.unwrap();
+            assert_eq!(j.status, JobStatus::Succeeded, "{}", j.error);
+            (j, self.runs.lock().unwrap().pop().unwrap())
+        };
+        let (j, (went_on, made)) = run(false);
+        let (_, (_, anew)) = run(true);
+        assert_eq!(made != anew, went_on, "{}", j.note);
+        (j, went_on)
+    }
+
+    /// Teaches a pass of the first one's model from more rows, and gives its
+    /// note and its report, whether it went on from that model, and whether it
+    /// went live.
+    fn pass(&self, table: String) -> (String, Report, bool, bool) {
+        self.o.shelf().datasets.get_mut("d").unwrap().1 = table.into_bytes();
+        let (j, went_on) = self.learn(|j| j.base_model_id = "m1".into());
+        let shelf = self.o.shelf();
+        let made = shelf.reports[&j.id].clone();
+        (j.note, made, went_on, shelf.versions[0].1)
+    }
+}
+
+/// A network goes on from what the version before learned, but for rows that one
+/// may know and this pass is scored on. Then it learns from scratch, and is held
+/// to that version's score unless that one's came about the same way.
+#[test]
+fn a_network_never_goes_on_from_one_that_knows_its_rows() {
+    /// How the version before was made.
+    #[derive(Clone, Copy, Debug)]
+    enum Was {
+        Now,
+        /// By a run that went on from another model, and looked into that.
+        GoneOn,
+        /// By one that went on without looking.
+        GoneOnBlindly,
+        /// By one from before rows drew tickets.
+        Old,
+        OldGoneOn,
+        /// By one that learned from every row in the end.
+        All,
+        AllGoneOn,
+    }
+    const LIVE: &str = "This pass learned from scratch, as the version before may know some of the examples it is scored or tested on. It did at least as well and replaced the model.";
+    const KEPT: &str = "Kept the previous version: it got 99% right, this pass ";
+    const APART: &str = "This pass learned from scratch and replaced the model. The version before may have known some of the examples it was scored on, so the two can't be compared.";
+    for (was, accuracy, says) in [
+        (Was::Now, 0.5, ""),
+        (Was::GoneOn, 0.5, ""),
+        (Was::GoneOnBlindly, 0.99, APART),
+        (Was::Old, 0.5, LIVE),
+        (Was::Old, 0.99, KEPT),
+        (Was::OldGoneOn, 0.99, APART),
+        (Was::All, 0.5, LIVE),
+        (Was::All, 0.99, KEPT),
+        (Was::AllGoneOn, 0.99, APART),
+    ] {
+        let nets = Nets::of(customers(600), "left", |shelf| {
+            shelf.models[0].0.accuracy = accuracy;
+            let made = shelf.reports.get_mut("j1").unwrap();
+            assert!(made.new_to_it && made.last_ticket > 0);
+            use Was::{All, AllGoneOn, GoneOn, GoneOnBlindly, Now, Old, OldGoneOn};
+            made.learned_all = matches!(was, All | AllGoneOn);
+            made.new_to_it = matches!(was, Now | GoneOn);
+            if matches!(was, Old | OldGoneOn) {
+                made.last_ticket = 0;
+            }
+            if matches!(was, GoneOn | GoneOnBlindly | OldGoneOn | AllGoneOn) {
+                shelf.jobs[0].base_model_id = "m0".into();
+            }
+        });
+        let (note, made, went_on, live) = nets.pass(customers(700));
+        assert_eq!(went_on, says.is_empty(), "{was:?}: {note}");
+        if !went_on {
+            assert!(note.starts_with(says), "{was:?}: {note}");
+            assert_eq!(live, says != KEPT, "{was:?}");
+        }
+        // The next one can go on from it.
+        assert!(made.new_to_it && made.last_ticket > 0);
+    }
+}
+
+/// Of a table with dates the latest rows are kept aside, which no version before
+/// can know, whenever it was made.
+#[test]
+fn a_network_goes_on_from_an_old_one_that_kept_the_latest_rows() {
+    let visits = |n: usize| -> String {
+        let rows = (0..n).map(|i| {
+            let day = format!("2026-{:02}-{:02}", 1 + i / 28, 1 + i % 28);
+            let x = (i * 37 % 100) as f64 / 100.0;
+            format!("{day},{x:.2},{:.2},{}\n", 1.0 - x * x, x > 0.5)
+        });
+        "date,x,z,big\n".to_owned() + &rows.collect::<String>()
+    };
+    for (gone_on, learned_all) in [(false, false), (true, false), (true, true)] {
+        let nets = Nets::of(visits(250), "big", |shelf| {
+            let made = shelf.reports.get_mut("j1").unwrap();
+            assert_eq!((made.last_ticket, &*made.kept_by), (0, "date"));
+            // As a run up to version 0.7.1 left it.
+            (made.new_to_it, made.learned_all) = (false, learned_all);
+            made.kept_by.clear();
+            if gone_on {
+                shelf.jobs[0].base_model_id = "m0".into();
+            }
+        });
+        let (note, made, went_on, live) = nets.pass(visits(300));
+        assert_eq!((went_on, live), (!learned_all, true), "{note}");
+        assert_eq!((made.new_to_it, &*made.kept_by), (true, "date"));
+    }
+}
+
+/// A benchmark made since then tests on rows that the version before learned
+/// from. One it already left out doesn't.
+#[test]
+fn a_network_never_goes_on_from_one_that_knows_a_test() {
+    for named in [false, true] {
+        let nets = Nets::of(customers(600), "left", |shelf| {
+            let rows: Vec<String> = customers(60).lines().map(String::from).collect();
+            shelf.benchmarks = vec![Benchmark {
+                id: "b1".into(),
+                name: "June".into(),
+                rows: Some(rows.join("\n").into_bytes()),
+            }];
+            if named {
+                let made = shelf.reports.get_mut("j1").unwrap();
+                made.benchmarks.push("b1".into());
+            }
+        });
+        let (note, made, went_on, _) = nets.pass(customers(700));
+        assert_eq!(went_on, named, "{note}");
+        assert_eq!((made.benchmark, made.new_to_it), (60, true));
+    }
+}
+
+/// The same holds for a new model that starts from another one, when both are
+/// taught from the same examples.
+#[test]
+fn a_new_network_never_starts_from_one_that_knows_its_rows() {
+    const KNOWS: &str = "The model to start from may know some of the examples this one is scored or tested on, so this one learned from scratch.";
+    const STARTED: &str = "Started from what the chosen model had learned.";
+    for (old, elsewhere, says) in [
+        (false, false, STARTED),
+        (true, false, KNOWS),
+        (true, true, STARTED),
+    ] {
+        let nets = Nets::of(customers(600), "left", |shelf| {
+            if old {
+                shelf.reports.get_mut("j1").unwrap().last_ticket = 0;
+            }
+            if elsewhere {
+                shelf.jobs[0].dataset_id = "other".into();
+            }
+        });
+        let (j, went_on) = nets.learn(|j| j.start_from = "m1".into());
+        assert_eq!((&*j.note, went_on), (says, says == STARTED));
+    }
+}
+
+/// A worker from before rows drew tickets keeps other ones aside than the
+/// version before did. What it makes of that one knows most of them.
+#[test]
+fn what_an_older_worker_goes_on_with_is_not_put_live() {
+    let o = Office::with(customers(600), "left", Origin::Upload);
+    let r = o.taught_by(Box::new(|t, follow| {
+        let mut made = fit(t, follow)?;
+        if t.base.is_some() {
+            made.report.as_mut().unwrap().last_ticket = 0;
+        }
+        Ok(made)
+    }));
+    for base in ["", "m1", "m1"] {
+        o.queue("table-mlp", |j| {
+            (j.settings, j.base_model_id) = (quick(), base.into());
+        });
+        r.tick();
+    }
+    let shelf = o.shelf();
+    let says = "Kept the previous version: an older worker taught this pass and scored it on examples the model already knew. Update that worker. This pass is version 2.";
+    assert_eq!(shelf.jobs[1].note, says);
+    let live: Vec<bool> = shelf.versions.iter().map(|v| v.1).collect();
+    assert_eq!(live, [false, false]);
+    assert!(!shelf.reports["j2"].new_to_it);
 }
 
 #[test]

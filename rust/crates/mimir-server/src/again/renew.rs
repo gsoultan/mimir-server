@@ -18,7 +18,9 @@ use super::{copy_name, next_pass, store, Again};
 use crate::accounts::service::actor;
 use crate::accounts::store::new_id;
 use crate::auth::{internal, Principal};
+use crate::benchmarks::learned::would_be_honest;
 use crate::datasets::archives::is_archive;
+use crate::datasets::archs::TABLE;
 use crate::datasets::keep::{turn, Rows};
 use crate::models::event::emit_in;
 use crate::models::proto::{file_proto, job_proto};
@@ -167,6 +169,7 @@ impl Again {
         // Go goes on without the last file's name when it can't be read.
         let last = models::example_files(db, &m.id, 1).await;
         let last = last.unwrap_or_default().into_iter().next();
+        let again = d.kind == TABLE && would_be_honest(db, &self.data, m, &d.id).await?;
         let newer = Newer {
             data: d.clone(),
             old,
@@ -175,6 +178,7 @@ impl Again {
             how,
             last: last.map(|f| (f.sha256, f.file_name)),
             first: src.root.dataset_id == d.id,
+            again,
         };
         files::aside(move || newer.check()).await
     }

@@ -15,9 +15,12 @@
 //! read once more at the next start and then left out ([`super::tries`]).
 //!
 //! A document that can't be read now for a reason of the server's own, as its
-//! model can't be loaded for want of memory, goes back in the queue and is
-//! tried again at the next look. Only what is about the document ends it.
+//! model can't be loaded for want of memory, waits for that a while where it
+//! is, then goes back in the queue and is tried again later. The others are
+//! read meanwhile. Only what is about the document ends it, or an hour of
+//! this.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::io::{self, ErrorKind};
 use std::path::PathBuf;
@@ -34,7 +37,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::index::pack;
 use super::service::{MATCHES, TRANSCRIPT};
-use super::store::{self, Read, MAX_PASSAGES};
+use super::store::{self, Later, Read, MAX_PASSAGES};
 use super::{photos, tries, Together};
 use crate::accounts::service::Recorder;
 use crate::app::{Core, Shared};
@@ -66,11 +69,25 @@ const LONGEST_RECORDING: Duration = Duration::from_secs(12 * 60 * 60);
 /// the database answers or memory is free again, and for what another
 /// server's reader left.
 const LOOK: Duration = Duration::from_secs(30);
-/// How many looks in a row a document waits for the server to have what
-/// reading it takes, which comes to an hour. As none is begun while memory is
-/// critical, one it is short for each time takes the memory itself, and would
-/// keep the others waiting for good.
-const MOST_WAITS: u32 = 120;
+/// How often in a row a document is tried while the server is short of what
+/// reading it takes. After the first it waits for one look, then for twice as
+/// many each time, up to [`LONGEST_WAIT`], which comes to an hour. As none is
+/// begun while memory is critical, one it is short for each time takes the
+/// memory itself.
+const MOST_TRIES: u32 = 10;
+const LONGEST_WAIT: u32 = 20;
+/// The most documents that wait beside the others. Once there are more, what
+/// the server is short of is short for all, and a look ends at the next one.
+const MOST_WAITING: usize = 100;
+/// One that wasn't tried for so long since it was to be is gone.
+const FORGET_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How long a document being read waits for a model where it is, at least and
+/// at most: as long as what was made of it until then took, as that would be
+/// lost. What the document's own file took is given back within seconds.
+const PATIENCE: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(60 * 60));
+/// How long it lets go by before it asks for the model again.
+const AGAIN: Duration = Duration::from_secs(1);
 
 /// Said when the server itself failed.
 const BROKE: &str = "Something went wrong on the server; add it again.";
@@ -105,28 +122,24 @@ impl Reading {
 
 /// The reader as the server starts it, on a thread of its own.
 pub async fn serve(shared: Shared, stop: Stop) {
-    run(Reading::new(&Core::new(&shared)), stop, LOOK).await;
+    run(Reading::new(&Core::new(&shared)), stop, LOOK, PATIENCE).await;
 }
 
 /// Reads queued documents until it is time to stop, looking every `every`
-/// and whenever one is added. One cut short when the server stops is read
-/// again at the next start.
-pub async fn run(reading: Reading, stop: Stop, every: Duration) {
-    let mut every = Every::new(every);
+/// and whenever one is added. One that the server is short of a model for
+/// waits for it at least and at most for `patience` before the next is read.
+/// One cut short when the server stops is read again at the next start.
+pub async fn run(reading: Reading, stop: Stop, every: Duration, patience: (Duration, Duration)) {
     let mut reader = Reader {
         with: reading,
         half_read: HalfRead::All,
-        waits: Waits::default(),
-        short: false,
+        waits: Waits::new(every, Instant::now()),
+        patience,
     };
+    let mut every = Every::new(every);
     while reader.work_off(&stop).await {
-        let on = if reader.short {
-            // It is no less short for a document that is added.
-            every.beat(&stop).await
-        } else {
-            every.beat_or(&stop, &reader.with.together.added).await
-        };
-        if !on {
+        let added = &reader.with.together.added;
+        if !every.beat_or(&stop, added).await {
             return;
         }
     }
@@ -145,29 +158,74 @@ struct Reader {
     with: Reading,
     half_read: HalfRead,
     waits: Waits,
-    /// Whether the last look ended as the server was short of something.
-    short: bool,
+    patience: (Duration, Duration),
 }
 
-/// The last document that had to wait, and how many looks in a row it did.
-#[derive(Default)]
+/// The documents that wait for the server to have what reading them takes,
+/// while the others are read.
 struct Waits {
-    document: String,
-    looks: u32,
+    /// When the reader began, and the time from one look to the next. It
+    /// waits by the number of looks there were, not by the clock: a try takes
+    /// its time too, and so would have every wait last a look longer.
+    began: Instant,
+    look: Duration,
+    /// How often each was tried in a row, and the look at which it is to be
+    /// again.
+    documents: HashMap<String, (u32, u32)>,
+    /// The collections they are in, and the look at which others of these
+    /// are to be read. Those need the same models, so there is at most one in
+    /// vain at a look.
+    collections: HashMap<String, u32>,
 }
 
 impl Waits {
-    /// Counts one more for a document, and says whether it may wait once
-    /// more.
-    fn more(&mut self, document: &str) -> bool {
-        if self.document != document {
-            *self = Waits {
-                document: document.to_owned(),
-                looks: 0,
-            };
+    fn new(look: Duration, now: Instant) -> Waits {
+        Waits {
+            began: now,
+            look: look.max(Duration::from_millis(1)),
+            documents: HashMap::new(),
+            collections: HashMap::new(),
         }
-        self.looks = self.looks.saturating_add(1);
-        self.looks <= MOST_WAITS
+    }
+
+    /// How many looks there were. Those someone woke the reader for don't
+    /// count.
+    fn looks(&self, now: Instant) -> u32 {
+        let passed = now.saturating_duration_since(self.began);
+        let looks = passed.as_nanos() / self.look.as_nanos();
+        u32::try_from(looks).unwrap_or(u32::MAX)
+    }
+
+    /// Counts a try in vain of a document, and says whether it may wait once
+    /// more.
+    fn more(&mut self, collection: &str, document: &str, now: Instant) -> bool {
+        let looks = self.looks(now);
+        let others = looks.saturating_add(1);
+        self.collections.insert(collection.to_owned(), others);
+        let found = self.documents.entry(document.to_owned());
+        let (tries, next) = found.or_default();
+        let wait = 2u32.saturating_pow(*tries).min(LONGEST_WAIT);
+        *next = looks.saturating_add(wait);
+        *tries = tries.saturating_add(1);
+        *tries < MOST_TRIES
+    }
+
+    /// The server had what this one takes, or it is given up.
+    fn ended(&mut self, document: &str) {
+        self.documents.remove(document);
+    }
+
+    /// Those whose time hasn't come.
+    fn later(&mut self, now: Instant) -> Later {
+        let (looks, look) = (self.looks(now), self.look);
+        self.collections.retain(|_, next| *next > looks);
+        let all = &mut self.documents;
+        all.retain(|_, (_, next)| look.saturating_mul(looks.saturating_sub(*next)) < FORGET_AFTER);
+        let waiting = all.iter().filter(|(_, (_, next))| *next > looks);
+        Later {
+            documents: waiting.map(|(id, _)| id.clone()).collect(),
+            collections: self.collections.keys().cloned().collect(),
+        }
     }
 }
 
@@ -178,7 +236,10 @@ enum Outcome {
     Ended,
     /// It was read, but how it ended couldn't be written down.
     Unwritten,
-    /// It couldn't be read now, for a reason of the server's own.
+    /// It couldn't be read now, as the server was short of something, which
+    /// others may not need.
+    Short,
+    /// The database failed, which the others need as well.
     NotNow,
 }
 
@@ -198,10 +259,11 @@ impl Reader {
         };
         let db = db?;
         self.half_read = HalfRead::These(Vec::new());
-        self.short = false;
         // Reading one takes memory, and so does loading its model.
         while self.with.memory.level() < Level::Critical {
-            let Some(next) = stop.or(store::claim_document(&db)).await else {
+            let later = self.waits.later(Instant::now());
+            let many = later.documents.len() >= MOST_WAITING;
+            let Some(next) = stop.or(store::claim_document(&db, later)).await else {
                 return Ok(false);
             };
             let Some(d) = next? else { return Ok(true) };
@@ -210,14 +272,19 @@ impl Reader {
             let tries = self.tries_of(&d);
             let before = tries::begin(tries.clone()).await;
             let read = stop.or(self.read(&db, &d)).await;
-            if read == Some(Outcome::NotNow) {
+            if matches!(read, Some(Outcome::NotNow | Outcome::Short)) {
                 tries::take_back(tries, before).await;
             } else {
                 tries::end(tries).await;
             }
             match read {
                 None => return Ok(false),
-                Some(Outcome::Ended) => {}
+                Some(Outcome::Ended) => self.waits.ended(&d.id),
+                Some(Outcome::Short) => {
+                    if !self.put_back(&db, d.id, stop).await || many {
+                        return Ok(true);
+                    }
+                }
                 Some(Outcome::Unwritten | Outcome::NotNow) => {
                     self.put_back(&db, d.id, stop).await;
                     return Ok(true);
@@ -228,13 +295,15 @@ impl Reader {
     }
 
     /// Queues a document again that reads as being read: now or, should the
-    /// database not answer, at the next look.
-    async fn put_back(&mut self, db: &AsyncPgDb, id: String, stop: &Stop) {
+    /// database not answer, at the next look. Whether it is queued.
+    async fn put_back(&mut self, db: &AsyncPgDb, id: String, stop: &Stop) -> bool {
         let id = vec![id];
         let queued = stop.or(store::reset_running_documents(db, Some(&id))).await;
-        if !matches!(queued, Some(Ok(_))) {
+        let queued = matches!(queued, Some(Ok(_)));
+        if !queued {
             self.half_read = HalfRead::These(id);
         }
+        queued
     }
 
     fn tries_of(&self, d: &tables::Document) -> PathBuf {
@@ -271,6 +340,8 @@ impl Reader {
             with: &self.with,
             db,
             d,
+            began,
+            patience: self.patience,
         };
         let done = caught("reading a document", one.passages()).await;
         let id = || ("document_id", (&d.id).into());
@@ -281,12 +352,11 @@ impl Reader {
                 log::error("documents: read", &[id(), ("error", e.message.into())]);
                 return Outcome::NotNow;
             }
-            Some(Err(Unread::Short(why))) if self.waits.more(&d.id) => {
-                if self.waits.looks == 1 {
-                    log::warn("document waits", &[id(), ("error", why.into())]);
-                }
-                self.short = true;
-                return Outcome::NotNow;
+            Some(Err(Unread::Short(why)))
+                if self.waits.more(&d.collection_id, &d.id, Instant::now()) =>
+            {
+                log::warn("document waits", &[id(), ("error", why.into())]);
+                return Outcome::Short;
             }
             Some(Err(Unread::Short(why))) => Err(why),
             None => Err(BROKE.to_owned()),
@@ -367,6 +437,8 @@ struct One<'a> {
     with: &'a Reading,
     db: &'a AsyncPgDb,
     d: &'a tables::Document,
+    began: Instant,
+    patience: (Duration, Duration),
 }
 
 impl One<'_> {
@@ -440,11 +512,11 @@ impl One<'_> {
             if batch.is_empty() {
                 return Ok(out);
             }
-            let texts = batch.iter().map(|s| s.text.clone()).collect();
+            let texts: Vec<String> = batch.iter().map(|s| s.text.clone()).collect();
             let asks = &self.with.asks;
-            let embedding = asks.embed(Asker::Server, model, texts, Purpose::Document);
-            let made = in_time(LONGEST, embedding).await;
-            let made = made.map_err(|e| self.unmade("Its passages couldn't be embedded", &e))?;
+            let embedding = || asks.embed(Asker::Server, model, texts.clone(), Purpose::Document);
+            let what = "Its passages couldn't be embedded";
+            let made = self.made(what, embedding).await?;
             out.extend(batch.into_iter().zip(made.vectors).map(|(s, v)| Read {
                 text: s.text,
                 vector: pack(&v),
@@ -477,9 +549,8 @@ impl One<'_> {
         if store::count_passages(self.db, collection).await? >= MAX_PASSAGES {
             return Err(format!("The collection holds {MAX_PASSAGES} photos, the most it can; make another collection for more.").into());
         }
-        let looking = photos::embed_photo(asks, model, photo);
-        let vector = in_time(LONGEST, looking).await;
-        let vector = vector.map_err(|e| self.unmade("It couldn't be looked at", &e))?;
+        let looking = || photos::embed_photo(asks, model, photo.clone());
+        let vector = self.made("It couldn't be looked at", looking).await?;
         let at = store::thumbnail_path(&self.with.data, collection, &self.d.id);
         if let Err(e) = store::save_thumbnail(at, thumbnail).await {
             let id = ("document_id", (&self.d.id).into());
@@ -493,6 +564,29 @@ impl One<'_> {
             vector: pack(&vector),
             ..Read::default()
         }])
+    }
+
+    /// What a model makes of a part of the document, or else `what`. Should
+    /// the server be short of memory for the model, it is asked again and
+    /// again for as long as this one may wait.
+    async fn made<T, W>(&self, what: &str, work: impl Fn() -> W) -> Result<T, Unread>
+    where
+        W: Future<Output = kakarot::Result<T>>,
+    {
+        let (least, most) = self.patience;
+        let mut until = None;
+        loop {
+            let why = match in_time(LONGEST, work()).await {
+                Ok(made) => return Ok(made),
+                Err(e) => self.unmade(what, &e),
+            };
+            let now = Instant::now();
+            let until = *until.get_or_insert(now + self.began.elapsed().clamp(least, most));
+            if !matches!(why, Unread::Short(_)) || now >= until {
+                return Err(why);
+            }
+            kinetio::time::sleep(AGAIN).await;
+        }
     }
 
     /// Why a model made nothing of the document: `what` couldn't be done,
@@ -665,16 +759,41 @@ mod tests {
     }
 
     #[test]
-    fn a_document_waits_so_often_in_a_row() {
-        let mut waits = Waits::default();
-        for _ in 0..MOST_WAITS {
-            assert!(waits.more("a"));
+    fn a_document_waits_for_an_hour_and_the_others_for_a_look() {
+        let began = Instant::now();
+        let mut waits = Waits::new(LOOK, began);
+        // Each look comes a little late, and a try takes its time.
+        let look = |n: u32| began + LOOK * n + Duration::from_millis(3);
+        let took = Duration::from_secs(20);
+        let mut n = 0;
+        for tries in 1..=MOST_TRIES {
+            let later = waits.later(look(n));
+            assert!(later.documents.is_empty() && later.collections.is_empty());
+            assert_eq!(waits.more("shop", "a", look(n) + took), tries < MOST_TRIES);
+            let later = waits.later(look(n) + took);
+            assert_eq!(
+                (later.documents, later.collections),
+                (vec!["a".into()], vec!["shop".into()])
+            );
+            // The others of its collection are read from the next look on,
+            // and this one after twice as many as the last time.
+            let wait = [1, 2, 4, 8, 16, 20, 20, 20, 20, 20][tries as usize - 1];
+            assert!(waits.later(look(n + 1)).collections.is_empty());
+            if wait > 1 {
+                assert_eq!(waits.later(look(n + wait - 1)).documents, ["a"]);
+            }
+            if tries < MOST_TRIES {
+                n += wait;
+            }
         }
-        assert!(!waits.more("a"));
-        // The next one has as long.
-        for _ in 0..MOST_WAITS {
-            assert!(waits.more("b"));
-        }
-        assert!(!waits.more("b"));
+        let waited = (look(n) - began).as_secs();
+        assert!((55 * 60..=60 * 60).contains(&waited), "{waited} s");
+        // Another one has as long, and so has this one once it was read.
+        assert!(waits.more("shop", "b", look(n)));
+        waits.ended("a");
+        assert!(waits.more("shop", "a", look(n)));
+        // What was deleted while it waited isn't kept in mind for good.
+        waits.later(look(n) + FORGET_AFTER + LOOK * LONGEST_WAIT);
+        assert!(waits.documents.is_empty());
     }
 }

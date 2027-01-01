@@ -146,8 +146,9 @@ impl Visits {
         // Listed until its end is kept, so that it isn't made again before.
         let going = queue.list(&plan.id);
         let tries = store::plan_tries(&self.data, &plan.id);
+        let tried = tries::another(&tries).await;
         let work = going.unless_cut(caught(&what, async {
-            tries::another(&tries).await?;
+            tried?;
             self.make_claimed(&plan).await
         }));
         let made = stop.or(work).await.flatten();

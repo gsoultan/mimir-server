@@ -27,7 +27,7 @@ use base64::prelude::{Engine as _, BASE64_STANDARD};
 use common::*;
 #[cfg(target_os = "linux")]
 use kinetio::future::{select, Either};
-use mimir_runtime::convert;
+use mimir_runtime::{convert, Gate};
 use mimir_server::background::start::{Loops, FINISH};
 #[cfg(target_os = "linux")]
 use mimir_server::background::Stop;
@@ -39,6 +39,9 @@ use serde_json::{json, Map, Value};
 use taught::{put, signed, sum};
 
 const SERVICE: &str = "DocumentService";
+
+/// How long a reader waits for a model where it is, here not at all.
+const NO_PATIENCE: (Duration, Duration) = (Duration::ZERO, Duration::ZERO);
 
 /// Longer than the server keeps the row of a model it answers with.
 const ROWS_KEPT: Duration = Duration::from_millis(2500);
@@ -57,12 +60,22 @@ impl Reader {
     /// One that looks at the queue this often, with something about its
     /// server changed.
     fn looking(url: &str, every: Duration, change: impl FnOnce(&mut Shared)) -> Reader {
+        Reader::patient(url, every, NO_PATIENCE, change)
+    }
+
+    /// The same, which waits for a model where it is for so long.
+    fn patient(
+        url: &str,
+        every: Duration,
+        patience: (Duration, Duration),
+        change: impl FnOnce(&mut Shared),
+    ) -> Reader {
         let mut loops = Loops::default();
         let mut shared = shared(url.to_owned());
         change(&mut shared);
         let read = move |shared, stop| async move {
             let reading = reader::Reading::new(&Core::new(&shared));
-            reader::run(reading, stop, every).await;
+            reader::run(reading, stop, every, patience).await;
         };
         loops.own("documents", &shared, read).unwrap();
         Reader(Some(loops))
@@ -1032,7 +1045,7 @@ impl Pipe {
         let shared = shared(url.to_owned());
         let read = kinetio::Runtime::new().unwrap().block_on(async {
             let reading = reader::Reading::new(&Core::new(&shared));
-            let reading = std::pin::pin!(reader::run(reading, Stop::new(), FINISH));
+            let reading = std::pin::pin!(reader::run(reading, Stop::new(), FINISH, NO_PATIENCE));
             let read = std::pin::pin!(self.other_end());
             select(read, reading).await
         });
@@ -1067,7 +1080,7 @@ fn a_document_that_servers_go_down_with_is_left_out() {
     std::thread::sleep(Duration::from_millis(2));
     let guide = b.add(&c, "guide.md", GUIDE.as_bytes());
     let pipe = Pipe::instead_of(&c, &heavy);
-    for tries in ["1", "2"] {
+    for tries in ["1", "2", "3"] {
         pipe.read_by_a_server_that_goes_down(&b.url);
         assert_eq!(status(&b, &heavy), "JOB_STATUS_RUNNING");
         assert_eq!(pipe.tries().as_deref(), Some(tries));
@@ -1079,7 +1092,7 @@ fn a_document_that_servers_go_down_with_is_left_out() {
     assert_eq!(b.read(&guide)["document"]["status"], "JOB_STATUS_SUCCEEDED");
     let left = b.read(&heavy);
     assert_eq!(left["document"]["status"], "JOB_STATUS_FAILED");
-    let why = "The server stopped twice while reading it. Make it smaller or save it in another format, then add it again.";
+    let why = "The server stopped three times while reading it. Make it smaller or save it in another format, then add it again.";
     assert_eq!(left["document"]["error"], why);
     let told = ("document.failed", "heavy.txt", why);
     let told = |a: &(String, String, String)| (&*a.0, &*a.1, &*a.2) == told;
@@ -1099,9 +1112,11 @@ fn stopping_the_server_is_not_held_against_a_document() {
     let c = b.shop();
     let hours = b.add(&c, "hours.html", HOURS.as_bytes());
     let pipe = Pipe::instead_of(&c, &hours);
-    // A server went down with it once, so it is at its last chance.
-    pipe.read_by_a_server_that_goes_down(&b.url);
-    for tries in ["2", "1", "1"] {
+    // Two servers went down with it, so it is at its last chance.
+    for _ in 0..2 {
+        pipe.read_by_a_server_that_goes_down(&b.url);
+    }
+    for tries in ["3", "1", "1"] {
         let reader = Reader::start(&b.url);
         let end = kinetio::block_on(pipe.other_end());
         assert_eq!(pipe.tries().as_deref(), Some(tries));
@@ -1142,7 +1157,8 @@ fn a_document_is_read_once_the_database_answers() {
         let shared = shared(b.url.clone());
         kinetio::Runtime::new().unwrap().block_on(async {
             let reading = reader::Reading::new(&Core::new(&shared));
-            let reading = reader::run(reading, Stop::new(), Duration::from_millis(20));
+            let every = Duration::from_millis(20);
+            let reading = reader::run(reading, Stop::new(), every, NO_PATIENCE);
             let _ = kinetio::time::timeout(time, reading).await;
         });
     };
@@ -1215,59 +1231,120 @@ fn documents_wait_for_a_model_that_cannot_be_loaded_now() {
         assert_eq!(said, (&json!("JOB_STATUS_SUCCEEDED"), &Value::Null));
     }
     drop(reader);
-    // The one that was tried had this try beside the one before, every time.
-    let some = |n: &str| Some(n.to_owned());
-    let mut want = vec![vec![some("2"), some("1"), some("1")]; 3];
-    want.extend(vec![vec![None, some("2"), some("1")]; 3]);
-    want.extend(vec![vec![None, None, some("2")]; 3]);
-    assert_eq!(*refused.lock().unwrap(), want);
+    // The one that was tried had this try beside the one before, every time,
+    // and the others only that one.
+    let refused = refused.lock().unwrap();
+    assert_eq!(refused.len(), 9, "{refused:?}");
+    for noted in refused.iter() {
+        let count = |n| noted.iter().filter(|t| t.as_deref() == n).count();
+        let others = count(Some("1")) + count(None);
+        assert_eq!((count(Some("2")), others), (1, 2), "{refused:?}");
+    }
     assert!(all.iter().all(|(_, at)| !at.exists()));
 }
 
-/// One that there is no memory for in an hour of looks would keep the
-/// others waiting for good. One look tries it once, whatever is added.
+/// A gate that lets no model be loaded while this document is being read, or
+/// none at all without one. It counts those it turned away.
+fn no_memory(turned_away: &Arc<AtomicU64>, during: Option<std::path::PathBuf>) -> Gate {
+    let turned_away = turned_away.clone();
+    Arc::new(move || {
+        if during.as_ref().is_some_and(|tries| !tries.exists()) {
+            return Ok(());
+        }
+        turned_away.fetch_add(1, Ordering::SeqCst);
+        Err(low())
+    })
+}
+
+/// Waits until so many models were turned away.
+fn until_turned_away(turned_away: &AtomicU64, count: u64) {
+    let began = std::time::Instant::now();
+    while turned_away.load(Ordering::SeqCst) < count {
+        assert!(began.elapsed() < Duration::from_secs(20), "nobody reads it");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// While there is no memory for one document the others are read, also those
+/// that are added then: those of its own collection from the next look on, as
+/// they need the same model, and all the others at once.
 #[test]
-fn a_document_waits_for_so_many_looks() {
+fn the_others_are_read_while_a_document_waits() {
+    let Some(b) = bench() else { return };
+    let _one = serial();
+    let (c, other) = (b.library("", ""), b.library("", ""));
+    let heavy = b.add(&c, "heavy.md", GUIDE.as_bytes());
+    let turned_away = Arc::new(AtomicU64::new(0));
+    let looking = |every| {
+        let gate = no_memory(&turned_away, Some(tries_of(&c, &heavy)));
+        Reader::looking(&b.url, every, |s| s.engine.cache().set_gate(gate))
+    };
+    let reader = looking(Duration::from_secs(60 * 60));
+    until_turned_away(&turned_away, 1);
+    let same = b.add(&c, "same.txt", b"One more.");
+    let another = b.add(&other, "another.txt", b"One more.");
+    let read = |id: &str| b.read(id)["document"]["status"].clone();
+    assert_eq!(read(&another), "JOB_STATUS_SUCCEEDED");
+    assert_eq!(status(&b, &heavy), "JOB_STATUS_QUEUED");
+    assert_eq!(status(&b, &same), "JOB_STATUS_QUEUED");
+    assert_eq!(turned_away.load(Ordering::SeqCst), 1, "it was tried again");
+    drop(reader);
+
+    // It is tried at two looks in a row, and the other at the third. That one
+    // has the model loaded, so there is no more to wait for.
+    let _reader = looking(Duration::from_millis(200));
+    assert_eq!(read(&heavy), "JOB_STATUS_SUCCEEDED");
+    assert_eq!(read(&same), "JOB_STATUS_SUCCEEDED");
+    // A look missed on a busy machine may be one try more.
+    assert!(turned_away.load(Ordering::SeqCst) >= 3);
+}
+
+/// One that there is no memory for in an hour is given up.
+#[test]
+fn a_document_is_tried_so_often() {
     let Some(b) = bench() else { return };
     let _one = serial();
     let c = b.library("", "");
     let guide = b.add(&c, "guide.md", GUIDE.as_bytes());
-    let refused = Arc::new(AtomicU64::new(0));
-    let looking = |every| {
-        let refused = refused.clone();
-        Reader::looking(&b.url, every, |s| {
-            s.engine.cache().set_gate(Arc::new(move || {
-                refused.fetch_add(1, Ordering::SeqCst);
-                Err(low())
-            }));
-        })
-    };
-    let reader = looking(Duration::from_secs(60 * 60));
-    let began = std::time::Instant::now();
-    while refused.load(Ordering::SeqCst) == 0 {
-        assert!(began.elapsed() < Duration::from_secs(20), "nobody reads it");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let more: Vec<String> = (0..5)
-        .map(|i| b.add(&c, &format!("{i}.txt"), b"One more."))
-        .collect();
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(refused.load(Ordering::SeqCst), 1, "it was tried again");
-    assert_eq!(status(&b, &guide), "JOB_STATUS_QUEUED");
-    drop(reader);
-    for id in more {
-        b.told("DeleteDocument", json!({ "id": id }));
-    }
-
-    refused.store(0, Ordering::SeqCst);
-    let _reader = looking(Duration::from_millis(1));
+    let turned_away = Arc::new(AtomicU64::new(0));
+    let gate = no_memory(&turned_away, None);
+    let _reader = Reader::looking(&b.url, Duration::from_millis(1), |s| {
+        s.engine.cache().set_gate(gate);
+    });
     let left = b.read(&guide);
     assert_eq!(left["document"]["status"], "JOB_STATUS_FAILED");
     assert_eq!(
         left["document"]["error"],
         "Its passages couldn't be embedded: The server is low on memory right now and isn't loading more models. Models already loaded keep answering; try this one again in a minute."
     );
-    assert_eq!(refused.load(Ordering::SeqCst), 121);
+    assert_eq!(turned_away.load(Ordering::SeqCst), 10);
+}
+
+/// What was made of a document isn't lost when there is no memory for the
+/// next model: the one look there is here is enough.
+#[test]
+fn a_document_waits_for_a_model_where_it_is() {
+    let Some(b) = bench() else { return };
+    let _one = serial();
+    let speech = converted(test_file("tiny-whisper.zip"));
+    let speech = b.model("Whisper", "speech-to-text", &speech);
+    let c = b.library("speechModelId", &speech.id);
+    let call = b.add(&c, "call.wav", &tone(1.0, 16000));
+    let asked = Arc::new(AtomicU64::new(0));
+    let count = asked.clone();
+    let a_while = (Duration::from_secs(20), Duration::from_secs(20));
+    let _reader = Reader::patient(&b.url, Duration::from_secs(60 * 60), a_while, |s| {
+        s.engine.cache().set_gate(Arc::new(move || {
+            // The first one writes down what is said, and then there is none
+            // for the one that embeds it.
+            match count.fetch_add(1, Ordering::SeqCst) {
+                1 | 2 => Err(low()),
+                _ => Ok(()),
+            }
+        }));
+    });
+    assert_eq!(b.read(&call)["document"]["status"], "JOB_STATUS_SUCCEEDED");
+    assert_eq!(asked.load(Ordering::SeqCst), 4);
 }
 
 /// Reading a document takes memory, so none is begun while it is nearly

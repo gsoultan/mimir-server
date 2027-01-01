@@ -115,27 +115,24 @@ impl Models {
         };
         let mut root = j.clone();
         if !j.parent_id.is_empty() {
-            if let Ok(Some(p)) = store::job(db, &j.parent_id).await {
+            if let Some(p) = store::job(db, &j.parent_id).await? {
                 root = p;
             }
         }
         let mut id = j.dataset_id.clone();
-        if let Ok(files) = store::example_files(db, &m.id, 1).await {
-            if let Some(f) = files.first() {
-                id = f.dataset_id.clone();
-            }
+        if let Some(f) = store::example_files(db, &m.id, 1).await?.first() {
+            id = f.dataset_id.clone();
         }
         let mut d = crate::datasets::store::get(db, &id).await?;
         if d.is_none() && id != j.dataset_id {
             d = crate::datasets::store::get(db, &j.dataset_id).await?;
         }
         if let Some(cur) = d.as_ref().filter(|d| !d.driver.is_empty()) {
-            let latest = store::latest_examples(db, &m.id).await.ok().flatten();
+            let latest = store::latest_examples(db, &m.id).await?;
             if let Some(latest) = latest.filter(|id| *id != cur.id) {
-                if let Ok(Some(nd)) = crate::datasets::store::get(db, &latest).await {
-                    if !nd.driver.is_empty() {
-                        d = Some(nd);
-                    }
+                let newer = crate::datasets::store::get(db, &latest).await?;
+                if let Some(nd) = newer.filter(|d| !d.driver.is_empty()) {
+                    d = Some(nd);
                 }
             }
         }
