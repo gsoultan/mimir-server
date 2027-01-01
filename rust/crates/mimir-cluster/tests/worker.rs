@@ -10,92 +10,34 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod line;
+
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::future::{poll_fn, Future};
-use std::net::{SocketAddr, TcpListener};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
-use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use kinetio::time::{sleep, timeout};
 use kinetio::JoinHandle;
-use kinetio_http::client::{Http2Client, Http2Stream};
-use kinetio_http::grpc::{Call, Code, GrpcService, Routes, Sink, Status, Streaming};
-use kinetio_http::protobuf::Message;
-use kinetio_http::{serve_on, Config as ServerConfig, HeaderList, Shutdown};
+use kinetio_http::grpc::{Call, Code, GrpcService, Sink, Status, Streaming};
+use kinetio_http::Shutdown;
+use line::{framed, serve, within, ByHand, Links};
 use mimir_api::mimir::v1 as pb;
 use mimir_cluster::worker::{
     self, Answers, Config, Crew, Key, Model, Prediction, Progress, ReadDone, ReadFailed, Reading,
     ReadsData, RowsOut, Run, Tasks, Teaches, Unanswered,
 };
-use mimir_cluster::{
-    Error, Failed, Hooks, Join, Options, Pool, Question, Rows, Sample, Source, Split, Stop, Why,
-    Worker, PROOF_CONTEXT,
-};
+use mimir_cluster::{Error, Failed, Options, Pool, Question, Rows, Source, Split, Stop, Why};
 use pb::link_request::Body as Say;
 use pb::link_response::Body as Order;
 
 const MIB: usize = 1 << 20;
-
-async fn within<F: Future>(f: F) -> F::Output {
-    timeout(Duration::from_secs(20), f)
-        .await
-        .expect("still waiting after twenty seconds")
-}
-
-/// The server's side, taking the tokens "one", "two" and "three".
-struct Links(Pool);
-
-struct AnyKey;
-
-impl Hooks for AnyKey {
-    async fn verify(&self, _: &pb::Hello) -> Result<(), Status> {
-        Ok(())
-    }
-    fn linked(&self) {}
-    fn sample(&self, _: Sample) {}
-}
-
-impl GrpcService for Links {
-    const NAME: &'static str = "mimir.v1.WorkerService";
-
-    async fn call(&self, method: &str, call: Call<'_>) -> Result<(), Status> {
-        assert_eq!(method, "Link");
-        let token = call.request().header("authorization").unwrap_or_default();
-        let id = token.strip_prefix("Bearer ").unwrap_or_default().to_owned();
-        if !["one", "two", "three"].contains(&id.as_str()) {
-            return Err(Status::unauthenticated("no such worker"));
-        }
-        let join = Join {
-            worker: Worker {
-                name: id.clone(),
-                id,
-                read_data: true,
-                ..Worker::default()
-            },
-            ..Join::default()
-        };
-        call.bidi(async |requests, sink| self.0.serve(requests, sink, join, &AnyKey).await)
-            .await
-    }
-}
-
-/// Serves `service` on this core, and reads as much of its workers as
-/// mimir-server does.
-fn serve(service: impl GrpcService + 'static, listener: TcpListener, shutdown: Shutdown) {
-    let routes = Routes::new()
-        .max_message_size(worker::MAX_REPLY_BYTES)
-        .add_service(service);
-    let config = ServerConfig::default();
-    kinetio::spawn(async move {
-        let served = serve_on(listener.into(), routes, config, Some(shutdown));
-        served.await.unwrap();
-    });
-}
 
 /// A server on this core.
 struct Server {
@@ -229,6 +171,12 @@ impl Teaches for Slow {
     fn teach(&self, task: pb::TrainTask, run: &Run) -> Result<pb::TrainResult, String> {
         match task.csv.as_slice() {
             b"fail" => return Err("the table is empty".to_owned()),
+            b"large" => {
+                return Ok(pb::TrainResult {
+                    weights: vec![7; LARGE],
+                    ..pb::TrainResult::default()
+                })
+            }
             b"panic" => panic!("a hole in the table"),
             b"huge" => {
                 if let Some(group) = run.group() {
@@ -832,6 +780,79 @@ async fn an_idle_worker_leaves() {
     server.shutdown.shutdown();
 }
 
+/// What takes a slow line about two and a half seconds.
+const LARGE: usize = 1600 << 10;
+
+/// Carries what comes from one side to the other, until it is told to stop
+/// or a side hangs up. A slow line takes 16 KiB every 25 milliseconds.
+fn carry(mut from: TcpStream, mut to: TcpStream, slow: bool) {
+    let mut piece = vec![0; 16 << 10];
+    while let Ok(n @ 1..) = from.read(&mut piece) {
+        if to.write_all(&piece[..n]).is_err() {
+            break;
+        }
+        if slow {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+    let _ = to.shutdown(std::net::Shutdown::Write);
+}
+
+/// A line to `server` that is slow for what goes down to the worker, or for
+/// what goes up from it; where a worker reaches it.
+fn slow_line(server: SocketAddr, down: bool) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (worker, _) = listener.accept().unwrap();
+        let server = TcpStream::connect(server).unwrap();
+        let (from, to) = (worker.try_clone().unwrap(), server.try_clone().unwrap());
+        let up = std::thread::spawn(move || carry(from, to, !down));
+        carry(server, worker, down);
+        up.join().unwrap();
+    });
+    addr
+}
+
+/// Has a worker that leaves after a second without work teach a run over a
+/// slow line, and returns what it made. It leaves all the same after that.
+async fn teach_over_a_slow_line(csv: &[u8], down: bool) -> Vec<u8> {
+    let server = Server::start();
+    let line = slow_line(server.addr, down);
+    let config = Config {
+        server: format!("http://{line}"),
+        exit_when_idle: Some(Duration::from_secs(1)),
+        ..server.config("one")
+    };
+    let joined = server.join_as(config, everyone()).await;
+    let run = pb::TrainTask {
+        csv: csv.to_vec(),
+        ..task("")
+    };
+    let stop = Stop::new();
+    let started = Instant::now();
+    let taught = within(server.pool.train("", run, &stop, |_| {})).await;
+    let taught = taught.unwrap().unwrap();
+    assert!(started.elapsed() > Duration::from_secs(2), "a quick line");
+    assert_eq!(within(joined.done).await.unwrap(), Ok(Why::Idle));
+    server.shutdown.shutdown();
+    taught.result.weights
+}
+
+/// A worker that is still being sent a run isn't idle.
+#[kinetio::test]
+async fn a_worker_stays_while_a_run_is_on_its_way_to_it() {
+    let made = teach_over_a_slow_line(&vec![b'1'; LARGE], true).await;
+    assert_eq!(made.len(), 16);
+}
+
+/// Nor is one whose result is still on its way back.
+#[kinetio::test]
+async fn a_worker_stays_until_what_it_made_has_left() {
+    let made = teach_over_a_slow_line(b"large", false).await;
+    assert!(made == vec![7; LARGE]);
+}
+
 #[kinetio::test]
 async fn a_worker_nobody_knows_keeps_away() {
     let server = Server::start();
@@ -845,30 +866,6 @@ async fn a_worker_nobody_knows_keeps_away() {
     server.shutdown.shutdown();
 }
 
-/// A message as it goes over the line.
-fn framed(body: Say) -> Vec<u8> {
-    let mut frame = vec![0; 5];
-    pb::LinkRequest { body: Some(body) }.encode(&mut frame);
-    let length = u32::try_from(frame.len() - 5).unwrap();
-    frame[1..5].copy_from_slice(&length.to_be_bytes());
-    frame
-}
-
-/// The next thing the server says on a link that is spoken by hand.
-async fn heard(link: &Http2Stream, came: &mut Vec<u8>) -> Order {
-    loop {
-        if let Some((head, rest)) = came.split_at_checked(5) {
-            let length = u32::from_be_bytes(head[1..].try_into().unwrap()) as usize;
-            if let Some(message) = rest.get(..length) {
-                let said = pb::LinkResponse::decode(message).unwrap();
-                came.drain(..5 + length);
-                return said.body.unwrap();
-            }
-        }
-        assert_ne!(within(link.read(came)).await.unwrap(), 0, "it ended");
-    }
-}
-
 /// A large result over a slow line takes longer than a worker may be silent.
 /// It is waited for as long as some of it keeps coming, and no longer.
 #[kinetio::test]
@@ -879,35 +876,7 @@ async fn a_slow_line_is_no_silence() {
         ..Options::default()
     };
     let server = Server::with(TcpListener::bind("127.0.0.1:0").unwrap(), options);
-    let url = format!("http://{}", server.addr);
-    let client = Http2Client::connect_with(&url, None, idle).await.unwrap();
-    let mut headers = HeaderList::new();
-    for (name, value) in [
-        ("content-type", "application/grpc+proto"),
-        ("te", "trailers"),
-        ("authorization", "Bearer one"),
-    ] {
-        headers.insert(name, value).unwrap();
-    }
-    let path = "/mimir.v1.WorkerService/Link";
-    let link = client.request("POST", path, &headers, false).await.unwrap();
-    let key = Ed25519KeyPair::generate().unwrap();
-    let hello = pb::Hello {
-        public_key: key.public_key().as_ref().to_vec(),
-        ..pb::Hello::default()
-    };
-    link.write(&framed(Say::Hello(hello))).await.unwrap();
-    within(link.response()).await.unwrap();
-    let mut came = Vec::new();
-    let Order::Challenge(ask) = heard(&link, &mut came).await else {
-        panic!("no challenge");
-    };
-    let signature = key.sign(&[PROOF_CONTEXT, &ask.nonce].concat());
-    let proof = pb::Proof {
-        signature: signature.as_ref().to_vec(),
-    };
-    link.write(&framed(Say::Proof(proof))).await.unwrap();
-    assert!(matches!(heard(&link, &mut came).await, Order::Welcome(_)));
+    let mut worker = ByHand::join(&server.pool, server.addr, "one", pb::Hello::default()).await;
 
     let result = framed(Say::TrainResult(pb::TrainResult {
         task_id: "nobody waits for it".to_owned(),
@@ -917,7 +886,7 @@ async fn a_slow_line_is_no_silence() {
     let began = Instant::now();
     for piece in result.chunks(result.len() / 15) {
         sleep(idle / 10).await;
-        link.write(piece).await.unwrap();
+        worker.link.write(piece).await.unwrap();
     }
     assert!(began.elapsed() > idle);
     sleep(idle / 10).await;
@@ -925,11 +894,11 @@ async fn a_slow_line_is_no_silence() {
 
     // It falls silent in the middle of the next one.
     let rest = result.get(..100_000).unwrap();
-    link.write(rest).await.unwrap();
+    worker.link.write(rest).await.unwrap();
     let began = Instant::now();
-    while within(link.read(&mut came)).await.unwrap() > 0 {}
+    while within(worker.link.read(&mut worker.came)).await.unwrap() > 0 {}
     assert!(began.elapsed() > idle / 2);
-    let end = Status::from_headers(&link.trailers().unwrap()).unwrap();
+    let end = Status::from_headers(&worker.link.trailers().unwrap()).unwrap();
     assert_eq!(end.code(), Code::DeadlineExceeded);
     assert_eq!(end.message(), "The worker stopped sending heartbeats.");
     assert!(!server.pool.online("one"));

@@ -12,6 +12,7 @@
 //! - [`index`]: finding the nearest of many vectors.
 
 mod docx;
+mod held;
 mod html;
 pub mod index;
 pub mod pdf;

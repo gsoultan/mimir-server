@@ -158,11 +158,14 @@ impl Console {
         self.machines.pool().online(id)
     }
 
-    /// Writes the weights of a model where the server keeps them.
-    pub fn keep_weights(&self, model_id: &str, weights: &[u8]) {
+    /// Writes the weights a model answers with where the server keeps them, and
+    /// others under the model's own name.
+    pub fn keep_weights(&self, m: &tables::MlModel, weights: &[u8]) {
         let models = self.data.join("models");
-        std::fs::create_dir_all(&models).unwrap();
-        std::fs::write(models.join(format!("{model_id}.mim")), weights).unwrap();
+        std::fs::create_dir_all(models.join("versions")).unwrap();
+        std::fs::write(models.join(format!("{}.mim", m.id)), "another's").unwrap();
+        let version = format!("versions/{}.mim", m.version_id);
+        std::fs::write(models.join(version), weights).unwrap();
     }
 }
 
@@ -302,6 +305,8 @@ pub struct Crew {
     pub spec: Option<pb::ModelSpec>,
     /// What each group it was in agreed on.
     pub means: Mutex<Vec<Vec<f32>>>,
+    /// The runs it was told to let go of.
+    pub forgotten: Mutex<Vec<String>>,
 }
 
 impl Crew {
@@ -377,6 +382,10 @@ impl Teaches for Crew {
             ..pb::TrainResult::default()
         })
     }
+
+    fn forget(&self, job_id: &str) {
+        self.forgotten.lock().unwrap().push(job_id.to_owned());
+    }
 }
 
 /// A team with an owner, an editor and a viewer signed in.
@@ -450,7 +459,7 @@ impl People {
             temperature: 0.0,
             max_tokens: 256,
             on_device: false,
-            version_id: String::new(),
+            version_id: id(),
             base_model_id: String::new(),
             trial_version_id: String::new(),
             trial_share: 0,

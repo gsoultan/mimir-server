@@ -61,8 +61,8 @@ regex = "1"
 # Searching a form for its fields.
 memchr = "2"
 # Saved connections reach outside databases through dbio's drivers.
-dbio-postgres = { version = "0.2.0", features = ["kinetio", "tls"] }
-dbio-mysql = { version = "0.2.0", features = ["kinetio", "tls"] }
+dbio-postgres = { version = "0.2.2", features = ["kinetio", "tls"] }
+dbio-mysql = { version = "0.2.2", features = ["kinetio", "tls"] }
 
 # What kinetio-http's TLS stands on: a certificate's fingerprint and trust,
 # the console's own certificate, and the signatures of sign-in providers.

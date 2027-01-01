@@ -11,12 +11,14 @@
 //! from the forecast's files, from uploads, or from a query on the
 //! team's database (see `sampling.rs`).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
 use serde_json::Value;
+use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::forecast::{self, History, MAX_PROMOS};
 use super::history::{self, Spec};
@@ -43,6 +45,13 @@ const MAX_LOGS: usize = 3;
 /// `minHistoryMonths` and `maxHistoryMonths`.
 const MIN_HISTORY_MONTHS: i64 = 6;
 const MAX_HISTORY_MONTHS: i64 = 60;
+
+/// How many of a plan's salespeople are read at a time for its results:
+/// each has a few hundred visits, with about a kilobyte on each.
+const AT_ONCE: usize = 10;
+/// How often they are read from the start when the plan is made again
+/// meanwhile, before the caller is asked to wait.
+const TRIES: usize = 3;
 
 pub(super) fn too_big() -> Error {
     invalid(format!(
@@ -443,16 +452,7 @@ impl Visits {
             }
         };
         let delay = order_delay(&fc.findings);
-        let db = self.db().await?;
-        let people: Vec<Person> = store::all_plan_people(&db, &plan.id)
-            .await?
-            .into_iter()
-            .map(|sp| Person {
-                id: sp.salesperson_id,
-                name: sp.name,
-                detail: sp.detail,
-            })
-            .collect();
+        let people = people_of(&self.db().await?, &plan.id).await?;
         let upload = fc.driver.is_empty();
         let told = move || results::plan(&h, &people, delay, example::today(), upload);
         Ok(files::aside(told).await)
@@ -555,6 +555,46 @@ impl Visits {
         })
         .await
     }
+}
+
+/// A plan's salespeople by name, with what its results need of them. A row
+/// holds every word about each visit, so no more than [`AT_ONCE`] rows are
+/// held at a time, and they are cut down and freed beside the core.
+async fn people_of(db: &AsyncPgDb, plan: &str) -> Result<Vec<Person>> {
+    for _ in 0..TRIES {
+        if let Some(people) = people_as_made(db, plan).await? {
+            return Ok(people);
+        }
+    }
+    let why = "This plan is being made again. Look at its results again in a moment.";
+    Err(Error::new(Code::UNAVAILABLE, why))
+}
+
+/// The same, or None when the plan was made again before all were read.
+async fn people_as_made(db: &AsyncPgDb, plan: &str) -> Result<Option<Vec<Person>>> {
+    let ids = store::plan_people_ids(db, plan).await?;
+    let mut people = Vec::with_capacity(ids.len());
+    for ids in ids.chunks(AT_ONCE) {
+        let rows = store::plan_people_by_id(db, ids).await?;
+        let ids = ids.to_vec();
+        let Some(read) = files::aside(move || in_order(&ids, rows)).await else {
+            files::let_go(people);
+            return Ok(None);
+        };
+        people.extend(read);
+    }
+    Ok(Some(people))
+}
+
+/// What the results need of these rows, in the order of `ids`. None when one
+/// is missing: making a plan again gives its salespeople new rows.
+fn in_order(ids: &[String], rows: Vec<tables::VisitPlanSalesperson>) -> Option<Vec<Person>> {
+    let mut rows: HashMap<_, _> = rows.into_iter().map(|sp| (sp.id.clone(), sp)).collect();
+    let person = |id: &String| {
+        let sp = rows.remove(id)?;
+        Some(Person::new(sp.salesperson_id, sp.name, &sp.detail))
+    };
+    ids.iter().map(person).collect()
 }
 
 /// The spec of a `CheckHistory` request, read plainly, or why it can't
@@ -863,10 +903,9 @@ mod tests {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .map(|p| Person {
-                        id: p["id"].as_str().unwrap().into(),
-                        name: p["name"].as_str().unwrap().into(),
-                        detail: p["detail"].clone(),
+                    .map(|p| {
+                        let word = |k: &str| p[k].as_str().unwrap().to_owned();
+                        Person::new(word("id"), word("name"), &p["detail"])
                     })
                     .collect();
                 let got = results::plan(
@@ -886,6 +925,38 @@ mod tests {
             customers > 500 && plans > 200 && problems > 20,
             "{customers} {plans} {problems}"
         );
+    }
+
+    #[test]
+    fn people_are_told_in_the_order_asked_for_or_not_at_all() {
+        let row = |id: &str| tables::VisitPlanSalesperson {
+            id: id.into(),
+            create_time: chrono::Utc::now(),
+            plan_id: "plan".into(),
+            salesperson_id: format!("S-{id}"),
+            name: "Ana".into(),
+            area: String::new(),
+            search_text: String::new(),
+            customers: 0,
+            visits: 1,
+            km: 0.0,
+            covered: 0.0,
+            likely_left: 0,
+            problem: String::new(),
+            need_look: false,
+            detail: serde_json::json!({
+                "days": [{"date": "2026-03-02", "visits": [{"id": id, "priority": 0.5}]}],
+                "left": [{"id": "C-9", "name": "Toko", "priority": 0.1}],
+            }),
+            work_days: 1,
+            days_off: Value::Null,
+        };
+        let ids = |of: &[&str]| -> Vec<String> { of.iter().map(|&id| id.into()).collect() };
+        let whole = |id: &str| Person::new(format!("S-{id}"), "Ana".into(), &row(id).detail);
+        let got = in_order(&ids(&["b", "a"]), vec![row("a"), row("b")]);
+        assert_eq!(got, Some(vec![whole("b"), whole("a")]));
+        assert_eq!(in_order(&ids(&["a", "gone"]), vec![row("a")]), None);
+        assert_eq!(in_order(&[], Vec::new()), Some(Vec::new()));
     }
 
     /// `PeekHistory` without a connection, as the Go server answers it.

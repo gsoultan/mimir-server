@@ -8,10 +8,9 @@
 //! custom format (restore it with pg_restore). A plain download rather than an
 //! API call, so that the browser can save it. The dump goes to a temporary
 //! file first, so one that fails half way is an error and not a cut-off
-//! download.
+//! download, and so that the browser is told how large it is.
 
 use std::fs::File;
-use std::io::Read as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -23,10 +22,8 @@ use mimir_os::cpus;
 use super::pgtools::{self, Error};
 use crate::auth::{Guard, SETTINGS_MANAGE};
 use crate::config::plain;
+use crate::downloads::reply::{Body, Reply};
 use crate::{config_file, log};
-
-/// How much of the file is read and sent at a time.
-const CHUNK: usize = 256 << 10;
 
 const SIGN_IN: &str = "Sign in as an admin to download a backup.";
 const FAILED: &str = "Couldn't make the backup.";
@@ -64,7 +61,7 @@ impl Download {
         let (url, stopped) = (self.database_url.clone(), gone.0.clone());
         let made = cpus::aside(move || dump(&url, || stopped.load(Ordering::Relaxed))).await;
         match made {
-            Ok((file, size)) => send(req, response, file, size).await,
+            Ok((file, size)) => reply(file, size).send(req, response, "backup").await,
             Err(Error::Missing(_)) => {
                 refuse(response, StatusCode::NOT_IMPLEMENTED, NO_TOOL).await;
             }
@@ -101,45 +98,15 @@ fn dump(url: &str, stopped: impl Fn() -> bool) -> Result<(File, u64), Error> {
     made
 }
 
-async fn send(req: &Request<'_>, mut response: ResponseWriter, file: File, size: u64) {
-    let name = Utc::now().format("%Y-%m-%d-%H%M%S");
-    let mut headers = HeaderList::new();
-    for (name, value) in [
-        ("content-type", "application/octet-stream".to_owned()),
-        (
-            "content-disposition",
-            format!("attachment; filename=\"mimir-{name}.dump\""),
-        ),
-        ("cache-control", "no-store".to_owned()),
-        ("content-length", size.to_string()),
-    ] {
-        // Names and values are all valid: insert cannot fail.
-        let _ = headers.insert(name, value);
-    }
-    if req.method() == kinetio_http::Method::Head {
-        return response.respond(StatusCode::OK, headers);
-    }
-    response.send_head(StatusCode::OK, headers);
-    let (mut file, mut chunk) = (file, Vec::new());
-    loop {
-        let read = cpus::aside(move || {
-            let read = (&mut file).take(CHUNK as u64).read_to_end(&mut chunk);
-            read.map(|n| (file, chunk, n))
-        });
-        match read.await {
-            Ok((_, _, 0)) => return response.finish(None),
-            Ok((f, mut c, _)) => {
-                // A client that went away ends the download.
-                if response.write_vec(&mut c).await.is_err() {
-                    return;
-                }
-                c.clear();
-                (file, chunk) = (f, c);
-            }
-            // Dropped unfinished, so the client sees that it is cut off.
-            Err(e) => return log::error("backup", &[("error", plain(&e).into())]),
-        }
-    }
+/// The dump as a file to save, named after the time.
+fn reply(file: File, size: u64) -> Reply {
+    let name = format!("mimir-{}.dump", Utc::now().format("%Y-%m-%d-%H%M%S"));
+    let body = Body::File {
+        file: file.into(),
+        from: 0,
+        len: size,
+    };
+    Reply::download("application/octet-stream", &name, body)
 }
 
 async fn refuse(mut response: ResponseWriter, status: StatusCode, why: &str) {

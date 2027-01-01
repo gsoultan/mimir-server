@@ -213,7 +213,7 @@ export function RenewDialog({ model: m, kind, opened, onClose }: { model: Model;
                 ? t("It learns from {n} examples from scratch, on the same settings as before. It doesn't have to score as well as the version answering now, as that score came from the old examples. Earlier versions stay under Versions, where you can switch back or delete them.", { n: c.learnRows.toLocaleString() })
                 : c.relearns
                 ? t("It learns from {n} examples from scratch, on the same settings as before. It goes live only if it does at least as well as the version answering now; otherwise it's kept as a version you can choose.", { n: c.learnRows.toLocaleString() })
-                : t("It carries on from the model as it is now, with {n} examples and the same settings. Both the version answering now and the new pass are scored on the same examples kept aside, and the new one goes live only if it does at least as well. Otherwise it's kept as a version you can choose.", { n: c.learnRows.toLocaleString() })}
+                : t("It carries on from the model as it is now, with {n} examples and the same settings. The new pass goes live only if it does at least as well as the version answering now, on examples kept aside. Otherwise it's kept as a version you can choose.", { n: c.learnRows.toLocaleString() })}
             </Alert>
           </>
         )}

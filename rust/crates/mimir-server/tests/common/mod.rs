@@ -15,6 +15,7 @@
 )]
 
 pub mod asked;
+pub mod leaving;
 pub mod line;
 pub mod taught;
 

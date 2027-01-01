@@ -17,9 +17,13 @@ use stormbreaker::aio::AsyncCrud;
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
+use super::family;
 use crate::accounts::store::new_id;
 use crate::auth::internal;
+use crate::datasets::archs::TABLE;
+use crate::files;
 use crate::scorings::models::{JOB_FAILED, JOB_QUEUED, JOB_RUNNING, JOB_SUCCEEDED};
+use crate::settings::store as settings;
 
 const DEFAULT_TEAM: &str = "01900000-0000-7000-8000-000000000001";
 
@@ -85,16 +89,49 @@ pub async fn list(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::Benchmark>> 
         .map_err(|e| internal("list benchmarks", e))
 }
 
-/// The benchmarks frozen from a dataset, oldest first.
+/// The benchmarks whose rows a dataset may hold, oldest first: those frozen
+/// from it, and those frozen from a table it was copied from, or that was
+/// copied from it.
 pub async fn of_dataset(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::Benchmark>> {
-    tables::Benchmark::query()
-        .filter(tables::Benchmark::DATASET_ID.eq(id.to_owned()))
-        .order_by(tables::Benchmark::CREATE_TIME.asc())
-        .order_by(tables::Benchmark::ID.asc())
+    use tables::Benchmark as Row;
+    let mut of = Row::DATASET_ID.eq(id.to_owned());
+    if let Some(team) = team_with_others(db, id).await? {
+        let family = family::of(db, &team, id).await?;
+        let named = family::left_out(db, &family).await?;
+        of = Row::DATASET_ID.is_in(family).or(Row::ID.is_in(named));
+    }
+    Row::query()
+        .filter(of)
+        .order_by(Row::CREATE_TIME.asc())
+        .order_by(Row::ID.asc())
         .limit(1000)
         .all_async(db)
         .await
         .map_err(|e| internal("dataset benchmarks", e))
+}
+
+/// The team of a table, when it has benchmarks that were frozen from other
+/// ones. Most have none, and need no search.
+async fn team_with_others(db: &AsyncPgDb, id: &str) -> Result<Option<String>> {
+    type D = tables::Dataset;
+    type B = tables::Benchmark;
+    let failed = |e| internal("dataset benchmarks", e);
+    let teams = D::query()
+        .filter(D::ID.eq(id.to_owned()))
+        .filter(D::KIND.eq(TABLE))
+        .pluck_async(db, D::TEAM_ID)
+        .await
+        .map_err(failed)?;
+    let Some(team) = teams.into_iter().flatten().next() else {
+        return Ok(None);
+    };
+    let others = B::query()
+        .filter(B::TEAM_ID.eq(Some(team.clone())))
+        .filter(B::DATASET_ID.ne(id.to_owned()))
+        .exists_async(db)
+        .await
+        .map_err(failed)?;
+    Ok(others.then_some(team))
 }
 
 /// Every score on a benchmark, in no set order.
@@ -207,6 +244,39 @@ pub async fn fail_unfinished(db: &AsyncPgDb, then: DateTime<Utc>) -> Result<u64>
         .map_err(|e| internal("unfinished scores", e))
 }
 
+/// The setting that says whose a benchmark's rows are: [`OWN`] or [`TAKEN`].
+fn rows_setting(id: &str) -> String {
+    format!("benchmark_rows:{id}")
+}
+
+/// None of them was in its table.
+const OWN: &str = "own";
+
+/// Some of them were.
+const TAKEN: &str = "taken";
+
+/// Whether a benchmark tests on rows of its own, which its table didn't have;
+/// None when it is from before this was written down.
+pub async fn own_rows(db: &AsyncPgDb, id: &str) -> Result<Option<bool>> {
+    let whose = settings::get(db, None, &rows_setting(id)).await?;
+    Ok((!whose.is_empty()).then_some(whose == OWN))
+}
+
+/// Writes down whether a benchmark tests on rows of its own.
+pub async fn keep_own_rows(db: &AsyncPgDb, id: &str, own: bool) -> Result<()> {
+    let whose = if own { OWN } else { TAKEN };
+    settings::set(db, None, &rows_setting(id), whose).await
+}
+
+async fn forget_own_rows(db: &AsyncPgDb, id: &str) -> Result<()> {
+    tables::Setting::query()
+        .filter(tables::Setting::KEY.eq(rows_setting(id)))
+        .delete_async(db)
+        .await
+        .map_err(|e| internal("delete setting", e))?;
+    Ok(())
+}
+
 /// What a new benchmark is.
 pub struct New<'a> {
     pub name: &'a str,
@@ -215,11 +285,14 @@ pub struct New<'a> {
     pub target: &'a str,
     pub kind: &'a str,
     pub rows: i64,
+    /// Whether none of the rows is in the dataset.
+    pub own: bool,
     pub created_by: &'a str,
     pub team_id: &'a str,
 }
 
-/// The rows are written first, so a benchmark is never without them.
+/// The rows, and what is known of them, are written first, so a benchmark is
+/// never without them.
 pub async fn create(
     db: &AsyncPgDb,
     data: &str,
@@ -242,31 +315,53 @@ pub async fn create(
         rows: b.rows,
         created_by: b.created_by.to_owned(),
     };
-    make_dir(&dir(data)).map_err(|e| internal("benchmark folder", e))?;
-    let p = path(data, &row.id);
-    let to = p.clone();
-    crate::files::aside(move || write_atomic(&to, &rows))
+    let (db, dir, path) = (db.clone(), dir(data), path(data, &row.id));
+    let own = b.own;
+    files::to_its_end(rows.len(), async move {
+        let to = path.clone();
+        files::aside(move || {
+            make_dir(&dir)?;
+            write_atomic(&to, &rows)
+        })
         .await
         .map_err(|e| internal("write benchmark", e))?;
-    if let Err(e) = row.insert_async(db).await {
-        let _ = std::fs::remove_file(&p);
-        return Err(internal("insert benchmark", e));
-    }
-    Ok(row)
+        let mut kept = keep_own_rows(&db, &row.id, own).await;
+        if kept.is_ok() {
+            // Only now is it there to be left out: a run that begins later finds it.
+            row.create_time = now();
+            let inserted = row.insert_async(&db).await;
+            kept = inserted
+                .map_err(|e| internal("insert benchmark", e))
+                .map(drop);
+        }
+        if let Err(e) = kept {
+            let _ = files::remove([path]).await;
+            let _ = forget_own_rows(&db, &row.id).await;
+            return Err(e);
+        }
+        Ok(row)
+    })
+    .await
 }
 
-/// The row (its scores go with it), then its rows; whether it was there.
+/// The row (its scores go with it), then its rows and what is known of them;
+/// whether it was there.
 pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool> {
-    let n = tables::Benchmark::query()
-        .filter(tables::Benchmark::ID.eq(id.to_owned()))
-        .delete_async(db)
-        .await
-        .map_err(|e| internal("delete benchmark", e))?;
-    if n == 0 {
-        return Ok(false);
-    }
-    match crate::files::remove([path(data, id)]).await {
-        Ok(()) => Ok(true),
-        Err(e) => Err(internal("delete benchmark rows", e)),
-    }
+    let (db, path, id) = (db.clone(), path(data, id), id.to_owned());
+    files::to_its_end(0, async move {
+        let n = tables::Benchmark::query()
+            .filter(tables::Benchmark::ID.eq(id.clone()))
+            .delete_async(&db)
+            .await
+            .map_err(|e| internal("delete benchmark", e))?;
+        if n == 0 {
+            return Ok(false);
+        }
+        let forgotten = forget_own_rows(&db, &id).await;
+        match files::remove([path]).await {
+            Ok(()) => forgotten.map(|()| true),
+            Err(e) => Err(internal("delete benchmark rows", e)),
+        }
+    })
+    .await
 }

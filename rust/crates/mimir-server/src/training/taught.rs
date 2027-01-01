@@ -99,9 +99,9 @@ pub async fn add_version(
     let Some(was) = store::model(db, id).await? else {
         return Ok(None);
     };
-    if store::ensure_version(db, data, was).await?.is_none() {
+    let Some(was) = store::ensure_version(db, data, was).await? else {
         return Ok(None);
-    }
+    };
     if let Some(v) = made_by(db, &new.job_id, Some(id)).await? {
         return Ok(Some(v));
     }
@@ -120,7 +120,7 @@ pub async fn add_version(
     // When this fails the version may be there all the same, so its file
     // stays.
     tx.commit().await.map_err(failed)?;
-    prune(db, data, id).await;
+    prune(db, data, id, &was.version_id).await;
     Ok(Some(v))
 }
 
@@ -155,8 +155,10 @@ where
 }
 
 /// Removes a model's oldest versions past those kept, never the one that
-/// answers or the one on trial. A failure only leaves some more of them.
-async fn prune(db: &AsyncPgDb, data: &str, id: &str) {
+/// answers or the one on trial. Nor `was`, which answered until now: a question
+/// being answered or a backup going on may still need its file. It goes with the
+/// next ones. A failure only leaves some more of them.
+async fn prune(db: &AsyncPgDb, data: &str, id: &str, was: &str) {
     let Ok(Some(m)) = store::model(db, id).await else {
         return;
     };
@@ -168,7 +170,7 @@ async fn prune(db: &AsyncPgDb, data: &str, id: &str) {
         .all_async(db)
         .await;
     for v in old.unwrap_or_default() {
-        if v.id != m.version_id && v.id != m.trial_version_id {
+        if v.id != m.version_id && v.id != m.trial_version_id && v.id != was {
             // Looked at again, so one put live meanwhile stays.
             let _ = store::delete_version(db, data, id, &v.id).await;
         }

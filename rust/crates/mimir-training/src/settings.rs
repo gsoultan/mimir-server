@@ -104,6 +104,11 @@ pub struct Settings {
     /// Teaches the run's model again on parts of its examples instead of
     /// making a model (see [`crate::study`]).
     pub study: bool,
+    /// Lets how many examples there are say which are kept aside, as it did
+    /// before they drew tickets for it (`tickets.rs`), to part them as a run
+    /// from then did. It is never kept.
+    #[serde(skip)]
+    pub by_count: bool,
 }
 
 impl Settings {
@@ -123,6 +128,7 @@ impl Settings {
             workers: 0,
             days_off: Vec::new(),
             study: false,
+            by_count: false,
         }
     }
 

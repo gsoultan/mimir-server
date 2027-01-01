@@ -104,7 +104,13 @@ pub fn made(data: &str, r: &tables::SolutionRun) -> [PathBuf; 3] {
 /// Every file a run may have, ended or not.
 pub fn run_files(data: &str, r: &tables::SolutionRun) -> Vec<PathBuf> {
     let all = made(data, r).into_iter().chain([input_path(data, r)]);
-    all.flat_map(|at| [part(&at), at]).collect()
+    let all = all.flat_map(|at| [part(&at), at]);
+    all.chain([tries_path(data, r)]).collect()
+}
+
+/// Where it is counted how often the server went down with a run.
+pub fn tries_path(data: &str, r: &tables::SolutionRun) -> PathBuf {
+    dir(data, &r.solution_id).join(format!("{}.tries", r.id))
 }
 
 pub fn result_path(data: &str, r: &tables::SolutionRun) -> PathBuf {
@@ -250,6 +256,19 @@ pub enum Deleted {
 /// Not while a run runs. Its API settings go with it, and its folder after
 /// that.
 pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<Deleted> {
+    let (db, dir, id) = (db.clone(), dir(data, id), id.to_owned());
+    files::to_its_end(0, async move {
+        let done = delete_row(&db, &id).await?;
+        if let Deleted::Done = done {
+            let gone = files::remove([dir]).await;
+            gone.map_err(|e| internal("delete solution", e))?;
+        }
+        Ok(done)
+    })
+    .await
+}
+
+async fn delete_row(db: &AsyncPgDb, id: &str) -> Result<Deleted> {
     let tx = db.begin().await.map_err(|e| internal("begin", e))?;
     let busy = tables::SolutionRun::query()
         .filter(tables::SolutionRun::SOLUTION_ID.eq(id.to_owned()))
@@ -291,10 +310,7 @@ pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<Deleted> {
         return Err(internal("delete solution", e));
     }
     tx.commit().await.map_err(|e| internal("commit", e))?;
-    match files::remove([dir(data, id)]).await {
-        Ok(()) => Ok(Deleted::Done),
-        Err(e) => Err(internal("delete solution", e)),
-    }
+    Ok(Deleted::Done)
 }
 
 /// A pin: what kind of solution and which.

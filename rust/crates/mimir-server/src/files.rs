@@ -10,14 +10,30 @@
 //! the core goes on, and work on more than [`SMALL`] bytes is done on
 //! another thread.
 
+use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::time::Duration;
 
+use kakarot::{Code, Error};
+use kinetio::time::timeout;
 use mimir_os::cpus;
+
+use crate::auth::internal;
+use crate::memguard;
+use crate::obs::request_id;
+use crate::predict::places::Places;
 
 /// The most bytes worked through on the core itself: a fraction of a
 /// millisecond, about what handing the work over and back costs others.
 pub const SMALL: usize = 64 << 10;
+
+/// How many megabytes the changes going on may hold, whoever waits for them.
+static CHANGING: LazyLock<Places> = LazyLock::new(quarter_of_memory);
+
+/// How long a change waits for those before it to make room.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Reads a file whole.
 pub async fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
@@ -84,6 +100,72 @@ pub async fn remove(all: impl IntoIterator<Item = PathBuf>) -> io::Result<()> {
     aside(move || all.iter().try_for_each(|path| remove_one(path))).await
 }
 
+/// Does a change to its end even when the caller leaves part way, so that a
+/// file and its row come and go together. `bytes` is what it holds in memory.
+///
+/// A caller who left counts nowhere else any more, so what they may leave
+/// behind is bounded here: a change begins only once its bytes, a megabyte at
+/// least, have room in the quarter of the server's memory there is for all of
+/// them. One that waits for room has changed nothing yet and goes with its
+/// caller, and after [`PATIENCE`] it is refused.
+///
+/// A change never waits for another one from within: those before it may have
+/// all the room. Nor does anybody wait here with a transaction open.
+pub async fn to_its_end<T, E>(
+    bytes: usize,
+    change: impl Future<Output = Result<T, E>> + 'static,
+) -> Result<T, E>
+where
+    T: 'static,
+    E: From<Error> + 'static,
+{
+    with_room((&CHANGING, PATIENCE), bytes, change).await
+}
+
+async fn with_room<T, E>(
+    (places, patience): (&Places, Duration),
+    bytes: usize,
+    change: impl Future<Output = Result<T, E>> + 'static,
+) -> Result<T, E>
+where
+    T: 'static,
+    E: From<Error> + 'static,
+{
+    let room = places.take_many(bytes.div_ceil(1 << 20).max(1));
+    let room = timeout(patience, room).await.map_err(|_| busy())?;
+    let change = async move {
+        let done = change.await;
+        drop(room);
+        done
+    };
+    // What it logs and asks the database still belongs to this call.
+    let change = mimir_trace::carrying(mimir_trace::current(), change);
+    let going = match request_id::current() {
+        Some(id) => kinetio::spawn(request_id::carrying(id, change)),
+        None => kinetio::spawn(change),
+    };
+    match going.await {
+        Ok(done) => done,
+        Err(e) => Err(internal("finish a change", e).into()),
+    }
+}
+
+fn busy() -> Error {
+    Error::new(
+        Code::UNAVAILABLE,
+        "The server is busy saving other files. Try again in a minute.",
+    )
+}
+
+/// A place for each megabyte of a quarter of the server's memory.
+pub(crate) fn quarter_of_memory() -> Places {
+    let mb = usize::try_from(memguard::budget() >> 20).unwrap_or(0);
+    Places::new(match mb {
+        0 => usize::MAX >> 1,
+        mb => (mb / 4).max(1),
+    })
+}
+
 fn remove_one(path: &Path) -> io::Result<()> {
     let done = std::fs::symlink_metadata(path).and_then(|m| {
         if m.is_dir() {
@@ -101,7 +183,17 @@ fn remove_one(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::cell::Cell;
+    use std::pin::pin;
+    use std::rc::Rc;
+
+    use kinetio::sync::oneshot;
+    use kinetio::time::sleep;
+
     use super::*;
+
+    const SOON: Duration = Duration::from_millis(5);
+    const LONG: Duration = Duration::from_secs(20);
 
     #[test]
     fn big_work_leaves_the_core() {
@@ -110,6 +202,74 @@ mod tests {
             let at = || std::thread::current().id();
             assert_eq!(work(SMALL, at).await, here);
             assert_ne!(work(SMALL + 1, at).await, here);
+        });
+    }
+
+    /// Waits for `go`, and then says so.
+    async fn slowly(go: oneshot::Receiver<()>, done: Rc<Cell<usize>>) -> Result<usize, Error> {
+        let _ = go.await;
+        kinetio::yield_now().await;
+        done.set(done.get() + 1);
+        Ok(done.get())
+    }
+
+    #[test]
+    fn a_change_goes_on_when_its_caller_leaves() {
+        kinetio::block_on(async {
+            let done = Rc::new(Cell::new(0));
+            let (go, wait) = oneshot::channel();
+            {
+                let mut left = pin!(to_its_end(1, slowly(wait, done.clone())));
+                assert!(timeout(SOON, left.as_mut()).await.is_err());
+            }
+            go.send(()).unwrap();
+            timeout(LONG, async {
+                while done.get() == 0 {
+                    sleep(SOON).await;
+                }
+            })
+            .await
+            .unwrap();
+            // Whoever stays hears what came of it.
+            let (go, wait) = oneshot::channel();
+            go.send(()).unwrap();
+            assert_eq!(to_its_end(1, slowly(wait, done)).await.unwrap(), 2);
+            let e = to_its_end(1, async { Err::<(), _>(internal("no", "no")) }).await;
+            assert_eq!(e.unwrap_err().code, Code::INTERNAL);
+        });
+    }
+
+    /// Changes whose callers left hold what they hold until they are done, and
+    /// the next one doesn't begin before there is room for it.
+    #[test]
+    fn changes_left_behind_dont_pile_up() {
+        const MB: usize = 1 << 20;
+        kinetio::block_on(async {
+            let places = Places::new(4);
+            let done = Rc::new(Cell::new(0));
+            let mut all = Vec::new();
+            for bytes in [3 * MB, 0] {
+                let (go, wait) = oneshot::channel();
+                let left = with_room((&places, LONG), bytes, slowly(wait, done.clone()));
+                assert!(timeout(SOON, left).await.is_err());
+                all.push(go);
+            }
+            let begun = Rc::new(Cell::new(false));
+            let next = |patience| {
+                let begun = begun.clone();
+                with_room((&places, patience), MB + 1, async move {
+                    begun.set(true);
+                    Ok::<_, Error>(())
+                })
+            };
+            let e = next(SOON).await.unwrap_err();
+            assert_eq!(e.code, Code::UNAVAILABLE);
+            assert!(!begun.get());
+            // The first one ends.
+            all.remove(0).send(()).unwrap();
+            next(LONG).await.unwrap();
+            assert!(begun.get());
+            assert_eq!(done.get(), 1);
         });
     }
 

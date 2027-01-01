@@ -47,7 +47,8 @@ function CollectionPage() {
   const canWrite = me.permissions.includes("models.write");
   const { data } = useSuspenseQuery({
     ...getCollection(id),
-    refetchInterval: (q) => (q.state.data?.documents.some(reading) ? 1500 : false),
+    // The longer the list, the more there is to send, so it is asked less often.
+    refetchInterval: ({ state: { data } }) => (data?.documents.some(reading) ? Math.max(1500, 3 * data.documents.length) : false),
   });
   const c = data.collection!;
   const photos = c.kind === "photos";

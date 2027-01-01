@@ -11,7 +11,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
 use super::file::File;
-use super::object::{find, Dict, Lexer, Obj, Token};
+use super::object::{find, Args, Dict, Lexer, Obj, Token};
+use crate::held::Share;
 use crate::work::Work;
 
 /// The most letters one number of a font may stand for. A ligature has a
@@ -22,6 +23,15 @@ const LETTERS: usize = 32;
 /// How many numbers a font's table may explain, and how many of its widths
 /// are read: twice what two bytes can say.
 const NUMBERS: usize = 1 << 17;
+
+/// What a number that is explained, a letter and a width take, about.
+const NUMBER: usize = 120;
+const LETTER: usize = 56;
+const WIDTH: usize = 20;
+
+/// How many values are kept before a word of a table. No list of one is
+/// longer than 100 of three.
+const ARGS: usize = 1 << 16;
 
 /// Glyph names and the letters they stand for, one a line, sorted (the
 /// Adobe Glyph List).
@@ -86,6 +96,7 @@ struct Table {
     spaces: Vec<(usize, u32, u32)>,
     /// By length and lowest number: the highest, and what the lowest is.
     says: BTreeMap<(usize, u32), (u32, Said)>,
+    share: Share,
 }
 
 #[derive(Clone, Debug)]
@@ -114,16 +125,16 @@ fn utf16(b: &[u8]) -> String {
 impl Table {
     /// Reads a table, as far as there is work left for it.
     fn read(b: &[u8], work: &Work<'_>) -> Table {
-        let mut t = Table::default();
-        let mut l = Lexer::new(b, 0);
-        let mut args: Vec<Obj> = Vec::new();
+        let mut t = Table {
+            share: Share::of(work.held()),
+            ..Table::default()
+        };
+        let mut l = Lexer::of(b, 0, work.held());
+        let mut args = Args::new(ARGS, work.held());
         while work.pass(1) {
             match l.value() {
                 Ok(v) => {
-                    // No list of a table is longer than 100 of three.
-                    if args.len() < 1 << 16 {
-                        args.push(v);
-                    }
+                    args.push(v);
                     continue;
                 }
                 Err(Token::End) => break,
@@ -137,8 +148,8 @@ impl Table {
 
     /// Notes what the numbers from lo to hi, len bytes long, stand for.
     fn say(&mut self, len: usize, lo: u32, hi: u32, said: Said) {
-        if self.says.len() < NUMBERS {
-            self.says.insert((len, lo), (hi, said));
+        if self.says.len() < NUMBERS && self.says.insert((len, lo), (hi, said)).is_none() {
+            self.share.grow(NUMBER);
         }
     }
 
@@ -267,6 +278,8 @@ pub struct Font {
     codes: Option<Table>,
     widths: HashMap<u32, f32>,
     usual: f32,
+    /// What it takes beside its tables.
+    share: Share,
 }
 
 /// One letter shown: what it says, how wide it is in sizes of the font, and
@@ -287,6 +300,7 @@ impl Font {
             codes: None,
             widths: guess(1.0),
             usual: 0.556,
+            share: Share::default(),
         }
     }
 
@@ -294,23 +308,31 @@ impl Font {
         let to_text = f.stream(d.get("ToUnicode"));
         let to_text = to_text.map(|b| Table::read(&b, f.work));
         let to_text = to_text.filter(|t| !t.says.is_empty());
-        if f.get(d, "Subtype").name() == b"Type0" {
-            return Font::composite(f, d, to_text);
-        }
+        let mut font = if f.get(d, "Subtype").name() == b"Type0" {
+            Font::composite(f, d, to_text)
+        } else {
+            Font::plain(f, d, to_text)
+        };
+        font.share = Share::of(f.work.held());
+        let (letters, widths) = (font.letters.len(), font.widths.len());
+        font.share.grow(letters * LETTER + widths * WIDTH);
+        font
+    }
+
+    fn plain(f: &File<'_>, d: &Dict, to_text: Option<Table>) -> Font {
         let name = f.get(d, "BaseFont");
         let mut widths = HashMap::new();
         let first = f.get(d, "FirstChar").size().unwrap_or(0) as u32;
         // A Type 3 font is drawn in units of its own.
-        let own = f.get(d, "FontMatrix");
-        let unit = own.array().first().and_then(Obj::num);
+        let unit = f.get(d, "FontMatrix").array().first().and_then(Obj::num);
         let unit = unit.filter(|u| *u > 0.0).unwrap_or(0.001) as f32;
         for (i, w) in f.get(d, "Widths").array().iter().enumerate().take(256) {
             if let Some(w) = f.follow(w).num() {
                 widths.insert(first.saturating_add(i as u32), w as f32 * unit);
             }
         }
-        let about = f.get(d, "FontDescriptor");
-        let missing = about.dict().and_then(|d| f.get(d, "MissingWidth").num());
+        let missing = f.get(d, "FontDescriptor");
+        let missing = missing.dict().and_then(|d| f.get(d, "MissingWidth").num());
         let mut usual = missing.unwrap_or(0.0) as f32 * unit;
         if widths.is_empty() {
             let fixed = named(&name, "Courier") || named(&name, "Mono");
@@ -328,6 +350,7 @@ impl Font {
             codes: None,
             widths,
             usual,
+            share: Share::default(),
         }
     }
 
@@ -345,8 +368,8 @@ impl Font {
         let codes = codes.map(|b| Table::read(&b, f.work));
         let mut widths = HashMap::new();
         let mut usual = 1.0;
-        let below = f.get(d, "DescendantFonts");
-        let below = below.array().first().map(|v| f.follow(v));
+        let below = f.get(d, "DescendantFonts").array().first().cloned();
+        let below = below.map(|v| f.follow(&v));
         if let Some(d) = below.as_ref().and_then(Obj::dict) {
             usual = f.get(d, "DW").num().unwrap_or(1000.0) as f32 / 1000.0;
             read_widths(f, &f.get(d, "W"), &mut widths);
@@ -358,6 +381,7 @@ impl Font {
             codes,
             widths,
             usual,
+            share: Share::default(),
         }
     }
 
@@ -504,6 +528,9 @@ fn simple(f: &File<'_>, d: &Dict) -> Vec<Option<String>> {
         Obj::Dict(e) => f.get(e, "BaseEncoding"),
         e => e.clone(),
     };
+    // Of the encoding only this is needed further on.
+    let differs = encoding.dict().map(|e| e.get("Differences").clone());
+    drop(encoding);
     let font = f.get(d, "BaseFont");
     let mut all = match base.name() {
         _ if named(&font, "Symbol") => letters(SYMBOL, 32),
@@ -525,7 +552,7 @@ fn simple(f: &File<'_>, d: &Dict) -> Vec<Option<String>> {
             all
         }
     };
-    let differs = encoding.dict().map(|e| f.get(e, "Differences"));
+    let differs = differs.map(|v| f.follow(&v));
     let mut at = 0usize;
     for v in differs.as_ref().map_or(&[][..], Obj::array) {
         if !f.work.pass(1) {

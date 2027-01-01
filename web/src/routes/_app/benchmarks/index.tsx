@@ -15,6 +15,7 @@ import { Row, RowList } from "../../../components/ui";
 import { Page } from "../../../components/Page";
 import { headlineText } from "../../../lib/benchmark";
 import { ago } from "../../../lib/format";
+import { count } from "../../../lib/templates";
 import { t } from "../../../i18n";
 
 export const Route = createFileRoute("/_app/benchmarks/")({
@@ -35,7 +36,7 @@ function Benchmarks() {
     <Page
       title={t("Benchmarks")}
       crumbs={[{ label: t("Models"), to: "/models" }, { label: t("Benchmarks") }]}
-      intro={t("A fixed test every model takes the same way, so you can see which is really better. Its rows are kept out of training, so no model learns its own test.")}
+      intro={t("A fixed test every model takes the same way, so you can see which is really better. Its rows are kept out of training from then on, and a model that saw some of them before gets no place until you teach it again.")}
       actions={data.benchmarks.length > 0 && <Button leftSection={<IconPlus size={18} />} disabled={tables.length === 0} onClick={() => setAdding(true)}>{t("New benchmark")}</Button>}
     >
       {data.benchmarks.length === 0 ? (
@@ -54,13 +55,15 @@ function Benchmarks() {
           {data.benchmarks.map((b) => (
             <Row
               key={b.id}
-              tone={b.scored > 0 ? "ok" : "idle"}
+              tone={b.leaderName !== "" ? "ok" : b.scored > 0 ? "warn" : "idle"}
               icon={<IconTrophy size={20} />}
               title={<Group gap="xs" wrap="nowrap"><AnchorLink fw={650} truncate to="/benchmarks/$id" params={{ id: b.id }} c="inherit">{b.name}</AnchorLink><Badge variant="light" color="gray">{b.kind === "number" ? t("Numbers") : t("Labels")}</Badge></Group>}
               detail={<>
                 {b.scored === 0
                   ? t("No model scored yet")
-                  : <>{t("Best so far:")}{" "}<Text span fw={600} c="var(--mantine-color-text)">{b.leaderName}</Text>, {headlineText(b, b.leaderHeadline)} · {b.scored} {b.scored === 1 ? "model" : "models"}{" "}{t("scored")}</>}
+                  : b.leaderName === ""
+                  ? noBest(b.scored)
+                  : <>{t("Best so far:")}{" "}<Text span fw={600} c="var(--mantine-color-text)">{b.leaderName}</Text>, {headlineText(b, b.leaderHeadline)} · {count(b.scored, "model")}{" "}{t("scored")}</>}
                 <br />{b.rows.toLocaleString()}{" "}{t("rows from")}{" "}{b.datasetName || t("deleted examples")}{" "}{t("· answers")}{" "}{b.target}{" "}{t("· made")}{" "}{ago(b.createTime)}
               </>}
             >
@@ -72,6 +75,14 @@ function Benchmarks() {
       <NewBenchmark open={adding} onClose={() => setAdding(false)} tables={tables.map((d) => ({ value: d.id, label: t("{name} ({n2} rows)", { name: d.name, n2: d.rows.toLocaleString() }) }))} />
     </Page>
   );
+}
+
+// noBest says why a test with scores has no best model: all it scored saw
+// some of its rows while learning.
+function noBest(scored: number) {
+  return scored === 1
+    ? t("1 model scored, but it saw some of the rows while learning. Teach it again for a fair score.")
+    : t("{n} models scored, but all of them saw some of the rows while learning. Teach one again for a fair score.", { n: scored });
 }
 
 function NewBenchmark({ open, onClose, tables }: { open: boolean; onClose: () => void; tables: { value: string; label: string }[] }) {

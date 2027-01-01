@@ -18,6 +18,7 @@ use mimir_arch::{How, Learner, Watch};
 use mimir_data::csv::{Read, Reader};
 use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::schema::{go_lower, parse_number};
+use mimir_data::tidy;
 
 use crate::boxreport::box_report;
 use crate::error::{bad_table, Error, Result};
@@ -84,12 +85,10 @@ pub(crate) fn cell(row: &[String], at: usize) -> &str {
     row.get(at).map_or("", |c| c.trim())
 }
 
-/// A CSV as the tables beside photos are read: rows of any length, and no
-/// spaces before a cell.
+/// A CSV as the tables beside photos are read: rows of any length, no spaces
+/// before a cell, and a semicolon between them where Excel writes one.
 pub(crate) fn rows(table: &[u8]) -> Reader<'_> {
-    let mut r = Reader::new(table);
-    r.trim_leading_space = true;
-    r
+    tidy::records(table)
 }
 
 /// Which columns say where a box is.
@@ -227,6 +226,7 @@ pub fn load(
     let t = read_boxes(files)?;
     let mut photos: Vec<(&String, &Vec<RawBox>)> = t.photos.iter().zip(&t.boxes).collect();
     Rand::new(Pcg::new(seed, 0x62_6f78)).shuffle(&mut photos);
+    let count = photos.len();
     let mut b = Boxed::default();
     let mut skipped = 0;
     for (photo, boxes) in photos {
@@ -255,6 +255,11 @@ pub fn load(
             })
         });
         b.truth.push(truth.collect());
+        // What the photos take is reserved as it is rather than grown into.
+        if let Some(all) = photo.pixels.len().checked_mul(count) {
+            b.pixels
+                .reserve_exact(all.saturating_sub(b.pixels.capacity()));
+        }
         b.pixels.extend_from_slice(&photo.pixels);
     }
     if b.photos() < MIN_PHOTOS {

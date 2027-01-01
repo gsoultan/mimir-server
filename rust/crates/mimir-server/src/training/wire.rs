@@ -8,9 +8,11 @@
 
 use mimir_api::mimir::v1 as pb;
 use mimir_arch::Spec;
+use mimir_cluster::{File, Lesson};
 use mimir_training::settings::DayOff;
 use mimir_training::{DatasetKind, Epoch, Outcome, Report, Settings, Task};
 
+use crate::csv;
 use crate::datasets::schema::{Column, TEXT_DIMS};
 use crate::models::proto;
 
@@ -131,7 +133,7 @@ pub fn sized(mut columns: Vec<Column>, features: &[String]) -> Vec<Column> {
     columns
 }
 
-/// How many bytes of files [`task`] would put in the message.
+/// How many bytes of files [`lesson`] brings.
 pub fn weight(t: &Task<'_>) -> usize {
     let base = t
         .base
@@ -139,10 +141,11 @@ pub fn weight(t: &Task<'_>) -> usize {
     base.saturating_add(t.source.file.len())
 }
 
-/// The message that asks a worker to teach t.
-pub fn task(job: &str, t: &Task<'_>) -> pb::TrainTask {
+/// What asks a worker to teach t. Its files aren't copied: what is sent is
+/// written straight from t's.
+pub fn lesson<'a>(job: &str, t: &Task<'a>) -> Lesson<'a> {
     let (base, source) = (t.base, t.source);
-    let mut out = pb::TrainTask {
+    let task = pb::TrainTask {
         job_id: job.to_owned(),
         architecture: t.arch.name.clone(),
         settings: Some(settings(&t.settings)),
@@ -150,20 +153,29 @@ pub fn task(job: &str, t: &Task<'_>) -> pb::TrainTask {
         target: source.target.clone(),
         columns: source.columns.iter().map(column).collect(),
         history: epochs(&t.history),
-        base_weights: base.map(|b| b.weights.bytes().to_vec()).unwrap_or_default(),
         base_labels: base.map(|b| b.labels.clone()).unwrap_or_default(),
         base_features: base.map(|b| b.features.clone()).unwrap_or_default(),
         ..pb::TrainTask::default()
     };
-    match source.kind {
-        DatasetKind::Text => {
-            out.text = source.file.clone();
-            out.base_adapter = base.map(|b| b.adapter.clone()).unwrap_or_default();
+    let file = source.file.as_slice();
+    let examples = match source.kind {
+        DatasetKind::Text => (File::Text, file),
+        kind if kind.archive() => (File::Archive, file),
+        // A worker of an earlier version takes the mark for a part of the
+        // first name.
+        _ => (
+            File::Csv,
+            file.strip_prefix(csv::BYTE_ORDER_MARK).unwrap_or(file),
+        ),
+    };
+    let mut files = vec![examples];
+    if let Some(base) = base {
+        files.push((File::BaseWeights, base.weights.bytes()));
+        if source.kind == DatasetKind::Text {
+            files.push((File::BaseAdapter, base.adapter.as_slice()));
         }
-        kind if kind.archive() => out.archive = source.file.clone(),
-        _ => out.csv = source.file.clone(),
     }
-    out
+    Lesson { task, files }
 }
 
 /// What a worker's result made.

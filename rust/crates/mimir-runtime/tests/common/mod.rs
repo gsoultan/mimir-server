@@ -45,10 +45,15 @@ pub fn converted(name: &str) -> Vec<u8> {
 
 /// The tiny language model with a cache of the given slots.
 pub fn tiny_llama(slots: u64) -> Vec<u8> {
+    tiny_llama_of(0, slots)
+}
+
+/// The same with a context of so many tokens, or of its own 64 with 0.
+pub fn tiny_llama_of(context: u64, slots: u64) -> Vec<u8> {
     let b = test_file("tiny-llama.gguf");
     let mut source = mim::import::parse_gguf(&b).unwrap();
     let options = mim::import::LlamaOptions {
-        context: 0,
+        context,
         a8: true,
         f16_cache: true,
         slots,

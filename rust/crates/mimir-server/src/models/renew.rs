@@ -130,12 +130,11 @@ impl Models {
             d = crate::datasets::store::get(db, &j.dataset_id).await?;
         }
         if let Some(cur) = d.as_ref().filter(|d| !d.driver.is_empty()) {
-            if let Ok(passes) = store::passes_of(db, &m.id).await {
-                if let Some(p) = passes.first().filter(|p| p.dataset_id != cur.id) {
-                    if let Ok(Some(nd)) = crate::datasets::store::get(db, &p.dataset_id).await {
-                        if !nd.driver.is_empty() {
-                            d = Some(nd);
-                        }
+            let latest = store::latest_examples(db, &m.id).await.ok().flatten();
+            if let Some(latest) = latest.filter(|id| *id != cur.id) {
+                if let Ok(Some(nd)) = crate::datasets::store::get(db, &latest).await {
+                    if !nd.driver.is_empty() {
+                        d = Some(nd);
                     }
                 }
             }

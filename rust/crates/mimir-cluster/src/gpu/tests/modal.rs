@@ -27,7 +27,7 @@ use super::super::modal_api::{
     SandboxTerminateResponse, SandboxWaitResponse, SecretGetOrCreateRequest,
     SecretGetOrCreateResponse, SUCCESS, TERMINATED,
 };
-use super::super::Config;
+use super::super::{Config, Found};
 use super::{machine, WORKER};
 
 /// An id of Modal's first backend, and one of its second.
@@ -289,7 +289,7 @@ async fn a_sandbox_is_rented() {
     assert_eq!(modal.exited(&c, FIRST).await, Ok(None));
     assert_eq!(modal.exited(&c, SECOND).await, Ok(Some(Some(137))));
     assert_eq!(modal.stop(&c, FIRST).await, Ok(()));
-    assert_eq!(modal.find(&c, WORKER).await.unwrap().unwrap(), FIRST);
+    assert_eq!(modal.find(&c, WORKER).await, Ok(vec![Found::sure(FIRST)]));
     let go = include_str!("../../../testdata/modal.json");
     let go: Vec<Value> = serde_json::from_str(go).unwrap();
     let ours = seen.calls.borrow();

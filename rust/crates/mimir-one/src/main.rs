@@ -19,9 +19,9 @@ use std::time::Duration;
 
 use kinetio_http::{Config, Shutdown};
 use mimir_one::{App, Pack, INFO_FILE, MAX_QUESTION};
-use mimir_os::cpus;
 use mimir_os::serve::{self, Server};
 use mimir_os::stop::{self, Asked};
+use mimir_os::{cpus, heap};
 
 const USAGE: &str = "\
 Usage of mimir-one:
@@ -131,6 +131,7 @@ async fn stop_on_signal(stop: Shutdown) {
 }
 
 fn main() -> ExitCode {
+    heap::set_up();
     // Before any other thread starts, so that every one leaves them to
     // stop_on_signal.
     if let Err(e) = stop::block() {

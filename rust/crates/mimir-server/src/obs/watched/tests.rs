@@ -8,10 +8,14 @@
 
 use std::time::Duration;
 
+use kinetio::time::timeout;
 use kinetio_http::codec::h1::{parse_head, Limits};
 use kinetio_http::Headers;
 
+use super::wire::{ask, serve, BOTH, LONG};
 use super::*;
+use crate::keeping::keep;
+use crate::predict::places::Places;
 
 /// Answers by path, plainly or as a stream.
 struct Sample;
@@ -43,6 +47,29 @@ impl Service for Sample {
                 out.write(b"half").await.unwrap();
                 kinetio::time::sleep(Duration::from_millis(1)).await;
                 panic!("no luck");
+            }
+            "/stream/gives/up" => {
+                out.write(b"half").await.unwrap();
+                kinetio::time::sleep(Duration::from_millis(1)).await;
+                return out.abort();
+            }
+            // Before anything of it has been sent.
+            "/stream/gives/up/first" => {
+                out.send_head(StatusCode::CREATED, HeaderList::new());
+                return out.abort();
+            }
+            "/stream/said" => {
+                out.send_sized_head(StatusCode::OK, HeaderList::new(), 9);
+                if req.method() != Method::Head {
+                    out.write(b"all of it").await.unwrap();
+                }
+                return out.finish(None);
+            }
+            "/stream/short" => {
+                out.send_sized_head(StatusCode::OK, HeaderList::new(), 9);
+                out.write(b"half").await.unwrap();
+                kinetio::time::sleep(Duration::from_millis(1)).await;
+                return out.finish(None);
             }
             "/stream/head" => return out.respond(StatusCode::NO_CONTENT, HeaderList::new()),
             _ => {}
@@ -82,6 +109,8 @@ struct Got {
     id: Option<String>,
     body: usize,
     trailers: usize,
+    /// It didn't end, but broke off.
+    broken: bool,
 }
 
 /// Reads a streamed answer as a transport does.
@@ -89,7 +118,7 @@ async fn read(service: &Watched<Sample>, path: &str) -> Got {
     let (body, writer, transport) = exchange();
     let work = service.call_stream(request(path), body, writer);
     let reading = async {
-        let head = next(&transport, Transport::take_head).await;
+        let head = next(&transport, start).await.expect("a head");
         let mut got = Got {
             status: head.status.as_u16(),
             id: head.headers.get(request_id::HEADER).map(str::to_owned),
@@ -99,10 +128,14 @@ async fn read(service: &Watched<Sample>, path: &str) -> Got {
             return got;
         }
         loop {
-            match next(&transport, piece).await {
-                Piece::Body(chunk) => got.body += chunk.len(),
-                Piece::End(trailers) => {
+            match next(&transport, part).await {
+                Part::Body(part) => got.body += part.len(),
+                Part::End(trailers) => {
                     got.trailers = trailers.map_or(0, |t| t.len());
+                    return got;
+                }
+                Part::Broken => {
+                    got.broken = true;
                     return got;
                 }
             }
@@ -151,12 +184,144 @@ fn a_handler_that_breaks_answers_500() {
         let got = read(&service, "/stream/boom").await;
         assert_eq!((got.status, got.body), (500, BROKE.words.len() + 1));
         // Half an answer is cut off rather than ended.
-        let cut = crate::background::caught("test", read(&service, "/stream/half")).await;
-        assert!(cut.is_none(), "{cut:?}");
+        assert!(read(&service, "/stream/half").await.broken);
     });
     assert!(crate::background::panics() >= before + 3);
     let errors = [("method", "GET"), ("route", "ui")];
     assert_eq!(metrics.http_errors.get(&errors), 2);
+}
+
+/// The caller sees that an answer isn't whole, whichever way that came
+/// about, and that one is.
+#[test]
+fn a_part_of_an_answer_never_looks_whole() {
+    kinetio::Runtime::new().unwrap().block_on(async {
+        let at = serve(watched().0);
+        for over in BOTH {
+            for path in ["/stream/half", "/stream/gives/up", "/stream/short"] {
+                let mut cut = ask(at, over, ("GET", path), &[]).await;
+                assert_eq!(cut.status, 200, "{over:?} {path}");
+                let got = timeout(LONG, cut.body()).await.unwrap();
+                assert!(got.is_err(), "{over:?} {path}: {got:?}");
+            }
+            // One given up before any of it was sent is an error like any.
+            let mut none = ask(at, over, ("GET", "/stream/gives/up/first"), &[]).await;
+            assert_eq!(none.status, 500, "{over:?}");
+            let words = format!("{}\n", BROKE.words).into_bytes();
+            assert_eq!(none.body().await.unwrap(), words, "{over:?}");
+
+            let mut whole = ask(at, over, ("GET", "/stream/said"), &[]).await;
+            assert_eq!(whole.body().await.unwrap(), b"all of it", "{over:?}");
+            let mut head = ask(at, over, ("HEAD", "/stream/said"), &[]).await;
+            assert_eq!(head.body().await.unwrap(), b"", "{over:?}");
+            // The library doesn't say it over HTTP/2.
+            if over == wire::Over::Http1 {
+                for said in [
+                    whole.header("content-length"),
+                    head.header("content-length"),
+                ] {
+                    assert_eq!(said, Some("9"));
+                }
+            }
+        }
+    });
+}
+
+/// More than any connection holds for a caller who doesn't read.
+const LARGE: usize = 32 << 20;
+
+/// Answers with `size` bytes, handed over at once as the API's calls do, to
+/// whoever has the only turn.
+struct Large {
+    size: usize,
+    turns: Places,
+    /// How many answers were handed over, and where in memory the last was.
+    handed: Rc<Cell<(usize, usize)>>,
+}
+
+impl Service for Large {
+    async fn call(&self, _: Request<'_>) -> Response {
+        Response::new(StatusCode::NOT_FOUND)
+    }
+
+    fn is_stream(&self, _: &Request<'_>) -> bool {
+        true
+    }
+
+    async fn call_stream(&self, _: Request<'_>, _: BodyReader, mut out: ResponseWriter) {
+        keep(self.turns.take().await);
+        let mut answer = vec![7; self.size];
+        let at = answer.as_ptr().addr();
+        if out.write_vec(&mut answer).await.is_ok() {
+            out.finish(None);
+            self.handed.set((self.handed.get().0 + 1, at));
+        }
+    }
+}
+
+/// A phone on a slow line takes long over a model, which is in memory until
+/// it has it. The next one mustn't get its room before.
+#[test]
+fn what_a_call_keeps_lasts_until_the_caller_has_its_answer() {
+    const SOON: Duration = Duration::from_millis(50);
+    kinetio::Runtime::new().unwrap().block_on(async {
+        for over in BOTH {
+            let (turns, handed) = (Places::new(1), Rc::default());
+            let large = Large {
+                size: LARGE,
+                turns: turns.clone(),
+                handed: Rc::clone(&handed),
+            };
+            let at = serve(Watched::new(large, Watching::Requests));
+            for (n, leaves) in [(1, false), (2, true)] {
+                let mut slow = ask(at, over, ("GET", "/"), &[]).await;
+                // Its handler has long done its part.
+                let over_to = async {
+                    while handed.get().0 < n {
+                        kinetio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                };
+                timeout(LONG, over_to).await.unwrap();
+                let next = timeout(SOON, turns.take()).await;
+                assert!(next.is_err(), "{over:?}: its room was given away");
+                if leaves {
+                    drop(slow);
+                } else {
+                    let got = timeout(LONG, slow.body()).await.unwrap();
+                    assert_eq!(got.unwrap().len(), LARGE, "{over:?}");
+                }
+                let next = timeout(LONG, turns.take()).await;
+                assert!(next.is_ok(), "{over:?}: its room was never given back");
+            }
+        }
+    });
+}
+
+/// Only what is large is worth a copy: the rest goes on as it is.
+#[test]
+fn an_ordinary_answer_isnt_copied() {
+    kinetio::Runtime::new().unwrap().block_on(async {
+        for size in [1000, PIECE] {
+            let handed = Rc::<Cell<_>>::default();
+            let large = Large {
+                size,
+                turns: Places::new(1),
+                handed: Rc::clone(&handed),
+            };
+            let service = Watched::new(large, Watching::Requests);
+            let (body, writer, transport) = exchange();
+            let work = service.call_stream(request("/"), body, writer);
+            let reading = async {
+                next(&transport, start).await.expect("a head");
+                match next(&transport, part).await {
+                    Part::Body(part) => (part.len(), part.as_ptr().addr()),
+                    _ => panic!("no body"),
+                }
+            };
+            let got = kinetio::future::join(work, reading).await.1;
+            assert_eq!(got, (size, handed.get().1));
+        }
+    });
 }
 
 #[test]

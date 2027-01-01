@@ -16,14 +16,17 @@
 //! so either may be the Go one. Nothing here touches the server's
 //! database or settings.
 
+mod ahead;
 mod error;
 mod event;
 pub mod gpu;
 mod link;
 mod memguard;
+mod parcel;
 mod pool;
 mod predict;
 mod read;
+mod room;
 mod train;
 pub mod worker;
 
@@ -31,7 +34,9 @@ pub use error::{Error, Failed};
 pub use event::{Bell, Stop, Why};
 pub use link::{Hooks, Incoming, Outgoing, PROOF_CONTEXT};
 pub use memguard::{Guard, Level};
+pub use parcel::Parcel;
 pub use pool::{Join, Options, Pool, Sample, Status, Task, Work, Worker, DEFAULT_IDLE};
-pub use predict::{Answer, Handout, Question};
+pub use predict::{Answer, Handout, Question, Weights};
 pub use read::{Rows, Source, OPS, READ_LIMIT, READ_WAIT};
-pub use train::{Split, Trained, MAX_TASK_BYTES};
+pub use room::{Memory, Need, Spare};
+pub use train::{File, Lesson, Split, Trained, MAX_TASK_BYTES};

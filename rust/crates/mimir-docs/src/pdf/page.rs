@@ -11,13 +11,14 @@
 //! it as is wanted, so a page takes no more memory than what draws it, the
 //! text wanted and the fonts in use.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::file::{File, MOST_OF_ONE};
 use super::font::Font;
-use super::object::{Dict, Lexer, Obj, Token};
+use super::object::{Args, Dict, Lexer, Obj, Token};
+use crate::held::{Bytes, Spare};
 use crate::work::Work;
 
 /// How deep drawings may lie in one another, and how often a page's state
@@ -31,8 +32,11 @@ const STEPS: usize = 50_000_000;
 const STEP: usize = 16;
 
 /// How many letters and widths the fonts in use may have between them before
-/// one more is read. Each takes up to 120 bytes, so all take 110 MB at most.
+/// one more is read.
 const FONTS: usize = 1 << 19;
+
+/// How many values are kept before a word. The longest take six.
+const ARGS: usize = 64;
 
 /// A gap wider than this many sizes of the font is a space.
 const GAP: f32 = 0.18;
@@ -108,6 +112,18 @@ impl Drop for Share {
 /// A font in use.
 type InUse = Rc<(Font, Share)>;
 
+/// Fonts by object number.
+type Fonts = RefCell<HashMap<u32, InUse>>;
+
+impl Spare for Fonts {
+    /// Those a page shows text with just now stay until it is done.
+    fn let_go(&self) {
+        if let Ok(mut fonts) = self.try_borrow_mut() {
+            fonts.clear();
+        }
+    }
+}
+
 /// How text is shown at some point of a page.
 #[derive(Clone)]
 struct State {
@@ -124,8 +140,8 @@ struct State {
 /// Reads the text of a file's pages.
 pub struct Reader<'a> {
     file: &'a File<'a>,
-    /// Fonts read so far, by object number.
-    fonts: HashMap<u32, InUse>,
+    /// Those read so far.
+    fonts: Rc<Fonts>,
     missing: InUse,
     /// What these and the fonts put aside on a page take together.
     in_use: Rc<Cell<usize>>,
@@ -135,9 +151,11 @@ pub struct Reader<'a> {
 impl<'a> Reader<'a> {
     pub fn new(file: &'a File<'a>) -> Reader<'a> {
         let in_use = Rc::default();
+        let fonts = Rc::default();
+        file.work.held().gives_way::<Fonts>(&fonts);
         Reader {
             file,
-            fonts: HashMap::new(),
+            fonts,
             missing: Rc::new((Font::missing(), Share::of(0, &in_use))),
             in_use,
             steps: 0,
@@ -161,42 +179,43 @@ impl<'a> Reader<'a> {
 
     /// What draws page d. Where it is in parts they are one text, apart by a
     /// space, and no longer together than one alone may be.
-    fn contents(&self, d: &Dict) -> Vec<u8> {
-        let Obj::Array(parts) = self.file.get(d, "Contents") else {
-            return self.file.stream(d.get("Contents")).unwrap_or_default();
+    fn contents(&self, d: &Dict) -> Bytes {
+        let f = self.file;
+        let Obj::Array(parts) = f.get(d, "Contents") else {
+            return f.stream(d.get("Contents")).unwrap_or_default();
         };
-        let mut b = Vec::new();
+        let mut b = Bytes::of(f.work.held());
         for part in parts.iter() {
             let room = MOST_OF_ONE.saturating_sub(b.len());
             if room == 0 {
                 break;
             }
-            let part = self.file.stream(part).unwrap_or_default();
-            b.extend_from_slice(part.get(..room).unwrap_or(&part));
-            b.push(b'\n');
+            let part = f.stream_within(part, room).unwrap_or_default();
+            if !b.extend(&part) || !b.extend(b"\n") {
+                break;
+            }
         }
         b
     }
 
     fn font(&mut self, resources: &Obj, name: &[u8]) -> InUse {
         let f = self.file;
-        let fonts = resources.dict().map(|d| f.get(d, "Font"));
-        let fonts = fonts.as_ref().and_then(Obj::dict);
-        let Some((_, v)) = fonts.and_then(|d| d.iter().find(|(n, _)| *n == name)) else {
+        let Some(v) = f.resource(resources, "Font", name) else {
             return self.missing.clone();
         };
         let id = match v {
-            Obj::Ref(id, _) => Some(*id),
+            Obj::Ref(id, _) => Some(id),
             _ => None,
         };
-        if let Some(font) = id.and_then(|id| self.fonts.get(&id)) {
-            return font.clone();
+        let known = id.and_then(|id| self.fonts.borrow().get(&id).cloned());
+        if let Some(font) = known {
+            return font;
         }
         if self.in_use.get() > FONTS {
             // Those of the pages before are read again if they come back.
-            self.fonts.clear();
+            self.fonts.let_go();
         }
-        let v = f.follow(v);
+        let v = f.follow(&v);
         // Still too many are had only by a page that puts them all aside.
         let d = v.dict().filter(|_| self.in_use.get() <= FONTS);
         let Some(d) = d else {
@@ -206,7 +225,7 @@ impl<'a> Reader<'a> {
         let share = Share::of(font.size(), &self.in_use);
         let font = Rc::new((font, share));
         if let Some(id) = id {
-            self.fonts.insert(id, font.clone());
+            self.fonts.borrow_mut().insert(id, font.clone());
         }
         font
     }
@@ -219,8 +238,9 @@ impl<'a> Reader<'a> {
         depth: usize,
         page: &mut Page<'_>,
     ) {
-        let mut l = Lexer::new(b, 0);
-        let mut args: Vec<Obj> = Vec::new();
+        let held = self.file.work.held();
+        let mut l = Lexer::of(b, 0, held);
+        let mut args = Args::new(ARGS, held);
         let mut now = State {
             to_page,
             font: self.missing.clone(),
@@ -237,9 +257,7 @@ impl<'a> Reader<'a> {
         loop {
             let word = match l.value() {
                 Ok(v) => {
-                    if args.len() < 64 {
-                        args.push(v);
-                    }
+                    args.push(v);
                     continue;
                 }
                 Err(Token::End) => return,
@@ -261,9 +279,11 @@ impl<'a> Reader<'a> {
                 }
                 b"BT" => (at, start) = (Matrix::ONE, Matrix::ONE),
                 b"Tf" => {
-                    let name = args.first().map_or(&b""[..], Obj::name);
-                    now.font = self.font(resources, name);
+                    let name = args.first().map_or(&b""[..], Obj::name).to_vec();
                     now.size = n(1);
+                    // All else said before the word is not held meanwhile.
+                    args.clear();
+                    now.font = self.font(resources, &name);
                 }
                 b"Tc" => now.letter_gap = n(0),
                 b"Tw" => now.word_gap = n(0),
@@ -303,7 +323,6 @@ impl<'a> Reader<'a> {
                 b"ID" => l.skip_picture(),
                 b"Do" if depth < DEPTH => {
                     let name = args.first().map_or(&b""[..], Obj::name).to_vec();
-                    // All else said before the word is not held meanwhile.
                     args.clear();
                     self.drawing(&name, resources, now.to_page, depth, page);
                 }
@@ -313,7 +332,26 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Draws what a page keeps aside by name, unless it is a picture.
+    /// Where the drawing v is put, and its own resources or else those of
+    /// what it lies in. None for a picture.
+    fn form(&self, v: &Obj, around: &Obj) -> Option<(Matrix, Obj)> {
+        let f = self.file;
+        let form = f.follow(v);
+        let d = form.dict()?;
+        if f.get(d, "Subtype").name() != b"Form" {
+            return None;
+        }
+        let m = Matrix::of(f.get(d, "Matrix").array()).unwrap_or(Matrix::ONE);
+        let own = match f.get(d, "Resources") {
+            Obj::Null => around.clone(),
+            r => r,
+        };
+        Some((m, own))
+    }
+
+    /// Draws what a page keeps aside by name, unless it is a picture. Only its
+    /// bytes and its resources are held while it is drawn, for there may be
+    /// another in it.
     fn drawing(
         &mut self,
         name: &[u8],
@@ -323,22 +361,17 @@ impl<'a> Reader<'a> {
         page: &mut Page<'_>,
     ) {
         let f = self.file;
-        let all = res.dict().map(|d| f.get(d, "XObject"));
-        let all = all.as_ref().and_then(Obj::dict);
-        let Some((_, v)) = all.and_then(|d| d.iter().find(|(n, _)| *n == name)) else {
+        let Some(v) = f.resource(res, "XObject", name) else {
             return;
         };
-        let form = f.follow(v);
-        let Some(d) = form.dict() else { return };
-        if f.get(d, "Subtype").name() != b"Form" {
+        let Some((m, own)) = self.form(&v, res) else {
             return;
-        }
-        let m = Matrix::of(f.get(d, "Matrix").array()).unwrap_or(Matrix::ONE);
-        let own = match f.get(d, "Resources") {
-            Obj::Null => res.clone(),
-            r => r,
         };
-        let Some(b) = f.stream(v) else { return };
+        // One byte more tells one that is too long from one that fits.
+        let room = MOST_OF_ONE.saturating_sub(page.held) + 1;
+        let Some(b) = f.stream_within(&v, room) else {
+            return;
+        };
         page.held += b.len();
         if page.held <= MOST_OF_ONE {
             self.draw(&b, &own, m.then(to_page), depth + 1, page);

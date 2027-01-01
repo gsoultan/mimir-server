@@ -12,8 +12,10 @@
 mod common;
 mod process;
 
-use common::{tables, Model, PgDb};
+use common::{model, tables, Crud, Model, PgDb};
+use mimir_server::models::keep;
 use process::{base, command, Folder, Fresh};
+use stormbreaker::driver::postgres::AsyncPgDb;
 
 /// A command's exit, what it printed and what it logged.
 fn run(args: &[&str], env: &[(&str, &str)]) -> (bool, String, String) {
@@ -233,6 +235,87 @@ fn backup_and_restore() {
     );
     assert!(!std::path::Path::new(&dir).exists());
     assert!(!std::path::Path::new(&format!("{}/files.tar.gz", second.trim_end())).exists());
+}
+
+/// The database is read before the files, so a model whose version changes in
+/// between is in a backup with a row older than its files. Put back, it answers
+/// with the version its row names.
+#[test]
+fn a_restored_model_answers_with_the_version_its_row_names() {
+    let Some(base) = base() else { return };
+    let db = Fresh::new(&base, "versions");
+    let data = set_up(&db, None);
+    let there = PgDb::connect(&db.url).unwrap();
+    let team = tables::Team::query().first(&there).unwrap().unwrap();
+    let mut m = model(&team.id, "Switched", "", "first");
+    let version = |number: i32, id: &str| tables::ModelVersion {
+        id: id.to_owned(),
+        create_time: m.create_time,
+        model_id: m.id.clone(),
+        number,
+        source: 2,
+        size_bytes: 6,
+        sha256: m.sha256.clone(),
+        input_shape: vec![],
+        labels: vec![],
+        features: vec![],
+        columns: m.columns.clone(),
+        job_id: String::new(),
+        accuracy: 0.0,
+        note: String::new(),
+    };
+    let versions = [version(1, "first"), version(2, "second")];
+    m.insert(&there).unwrap();
+    std::fs::create_dir_all(format!("{}/models/versions", data.0)).unwrap();
+    for mut v in versions.clone() {
+        v.insert(&there).unwrap();
+        std::fs::write(format!("{}/models/versions/{}.mim", data.0, v.id), &v.id).unwrap();
+    }
+    let put_live = |v: &tables::ModelVersion| {
+        kinetio::Runtime::new().unwrap().block_on(async {
+            let db = AsyncPgDb::connect(&db.url).await.unwrap();
+            keep::use_version(&db, &data.0, v).await.unwrap().unwrap()
+        })
+    };
+    let backup = |name: &str| {
+        let out = format!("{}/{name}", data.0);
+        let (ok, dir, said) = run(&["backup", "-data", &data.0, "-out", &out], &[]);
+        assert!(ok, "{said}");
+        dir.trim_end().to_owned()
+    };
+    assert_eq!(put_live(&versions[0]).version_id, "first");
+    let dir = backup("before");
+    assert_eq!(put_live(&versions[1]).version_id, "second");
+    // The files as they are once it has changed, beside the rows from before.
+    let files = "files.tar.gz";
+    std::fs::rename(
+        format!("{}/{files}", backup("after")),
+        format!("{dir}/{files}"),
+    )
+    .unwrap();
+
+    let (to, into) = (Folder::new("to"), Fresh::new(&base, "to"));
+    let key = "secret.key";
+    std::fs::copy(format!("{}/{key}", data.0), format!("{}/{key}", to.0)).unwrap();
+    let args = [
+        "restore",
+        "-data",
+        &to.0,
+        "-from",
+        &dir,
+        "-database-url",
+        &into.url,
+    ];
+    let (ok, _, said) = run(&args, &[]);
+    assert!(ok, "{said}");
+    let restored = PgDb::connect(&into.url).unwrap();
+    let m = tables::MlModel::query().first(&restored).unwrap().unwrap();
+    assert_eq!(m.version_id, "first");
+    let runtime = kinetio::Runtime::new().unwrap();
+    let weights = runtime.block_on(keep::live_weights(&to.0, &m));
+    assert_eq!(std::fs::read_to_string(weights).unwrap(), "first");
+    let own = format!("{}/models/{}.mim", to.0, m.id);
+    assert_eq!(std::fs::read_to_string(own).unwrap(), "second");
 }
 
 #[test]

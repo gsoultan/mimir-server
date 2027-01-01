@@ -27,7 +27,7 @@ use super::plan::{list_key, Source, Steps};
 use super::queue::{self, Refused};
 use super::service::{no_solution, run_proto, SolutionService, Solutions};
 use super::shape::{given, Shape, Shaped};
-use super::sources::{gives_rows, list_file, AllSent, Origin};
+use super::sources::{busy, gives_rows, list_file, AllSent, Origin, Sent};
 use super::step::Checks;
 use super::store::{self, Solution};
 use crate::accounts::service::{actor, clean_name};
@@ -124,9 +124,11 @@ fn list_files(data: &str, id: &str, steps: &Value, sent: AllSent) -> queue::File
         .into_iter()
         .map(|l| (list_key(&l.name), l.name))
         .collect();
-    sent.into_iter()
-        .filter_map(|(key, s)| Some((store::list_path(data, id, names.get(&key)?), s.csv)))
-        .collect()
+    let file = |(key, mut s): (String, Sent)| {
+        let path = store::list_path(data, id, names.get(&key)?);
+        Some((path, std::mem::take(&mut s.csv)))
+    };
+    sent.into_iter().filter_map(file).collect()
 }
 
 /// The rows, and those to keep with the solution: a file sent with it.
@@ -256,7 +258,8 @@ impl Solved {
             return Err(invalid(NOTHING));
         }
         let (rows, upload) = kept_too(got.rows, &got.from).await;
-        s.check_plan(p, rows, &made.steps, &made.sent, "").await?;
+        let checked = s.check_plan(p, rows, &made.steps, &made.sent, "").await?;
+        checked.let_go();
         let asked = super::steps::arr(&made.steps, "questions").len();
         let id = new_id();
         let mut kept = list_files(&s.data, &id, &made.steps, made.sent);
@@ -277,21 +280,23 @@ impl Solved {
         };
         let detail = format!("{asked} questions on {}", got.from.words());
         s.read_from(&mut row, got.from)?;
-        if !kept.is_empty() {
-            queue::write(&s.data, &id, kept).await?;
-        }
-        let db = s.db().await?;
-        let (row, run) = match queue::create(&db, row, &actor(p)).await {
-            Ok(done) => done,
-            Err(e) => {
-                let dir = store::dir(&s.data, &id);
-                files::aside(move || {
-                    let _ = std::fs::remove_dir_all(dir);
-                })
-                .await;
-                return Err(e);
+        let bytes = kept.iter().map(|(_, b)| b.len()).sum();
+        let (db, data, by) = (s.db().await?, s.data.clone(), actor(p));
+        let to = db.clone();
+        let made = files::to_its_end(bytes, async move {
+            let made = async {
+                if !kept.is_empty() {
+                    queue::write(&data, &id, kept).await?;
+                }
+                queue::create(&to, row, &by).await
+            };
+            let made = made.await;
+            if made.is_err() {
+                let _ = files::remove([store::dir(&data, &id)]).await;
             }
-        };
+            made
+        });
+        let (row, run) = made.await?;
         s.record
             .audit(p, "solution.created", &row.name, &detail)
             .await;
@@ -331,19 +336,22 @@ impl Solved {
             return Err(invalid(NOTHING));
         }
         let (rows, upload) = kept_too(rows, &from).await;
-        s.check_plan(p, rows, &made.steps, &made.sent, &id).await?;
+        let checked = s.check_plan(p, rows, &made.steps, &made.sent, &id).await?;
+        checked.let_go();
         let lists = list_files(&s.data, &id, &made.steps, made.sent);
         sol.row.steps = made.steps;
         if new_rows {
             s.read_from(&mut sol.row, from)?;
         }
-        if !lists.is_empty() {
-            queue::write(&s.data, &id, lists).await?;
-        }
-        let db = s.db().await?;
-        let run = queue::update(&db, &s.data, &sol.row, new_rows, upload, &actor(p))
-            .await
-            .map_err(|e| refused(e, "It's running. Stop it first, or wait until it's done."))?;
+        let bytes = lists.iter().map(|(_, b)| b.len()).sum::<usize>();
+        let bytes = bytes + upload.as_ref().map_or(0, Vec::len);
+        let (db, data, by) = (s.db().await?, s.data.clone(), actor(p));
+        let (to, row) = (db.clone(), sol.row.clone());
+        let run = files::to_its_end(bytes, async move {
+            queue::update(&to, &data, &row, lists, new_rows, upload, &by).await
+        })
+        .await
+        .map_err(|e| refused(e, "It's running. Stop it first, or wait until it's done."))?;
         s.record
             .audit(p, "solution.changed", &sol.row.name, "")
             .await;
@@ -366,9 +374,14 @@ impl Solved {
             None => "its saved rows",
         };
         let s = &self.solutions;
-        let run = queue::start(db, &s.data, &sol.row.id, upload, &actor(p))
-            .await
-            .map_err(|e| refused(e, "It's already waiting to run."))?;
+        let bytes = upload.as_ref().map_or(0, Vec::len);
+        let (to, data, by) = (db.clone(), s.data.clone(), actor(p));
+        let id = sol.row.id.clone();
+        let run = files::to_its_end(bytes, async move {
+            queue::start(&to, &data, &id, upload, &by).await
+        })
+        .await
+        .map_err(|e| refused(e, "It's already waiting to run."))?;
         s.record.audit(p, "solution.run", &sol.row.name, what).await;
         self.queue.kick();
         Ok(run)
@@ -421,10 +434,9 @@ impl Solved {
             ));
         }
         let rows = list_file(file).await?;
-        let (rows, checked) = files::twice(rows).await;
-        self.solutions
-            .check_plan(p, checked, sol.steps(), &AllSent::new(), &sol.row.id)
-            .await?;
+        let (rows, copy) = files::twice(rows).await;
+        let checked = self.solutions.check_rows(p, copy, sol).await?;
+        checked.let_go();
         Ok(rows)
     }
 
@@ -475,10 +487,11 @@ impl Solved {
         let (header, list) = table_of(rows).await?;
         let mut src = Source::new(sol.team());
         let steps = Steps::of(sol.steps());
-        let plan = s
-            .planned(db, &mut src, &header, &steps, &sol.row.id)
-            .await
-            .map_err(|why| before(&why))?;
+        let plan = s.planned(db, &mut src, &header, &steps, &sol.row.id).await;
+        let plan = plan.map_err(|why| match src.call.busy {
+            true => busy(),
+            false => before(&why),
+        })?;
         plan.prepare().await;
         let (plan, picks) = plan.for_rows();
         let stopping = stopping();
@@ -572,10 +585,13 @@ async fn rows_to_try(
     shape: &Arc<Shape>,
     stop: &Cancel,
 ) -> std::result::Result<Vec<Row>, String> {
-    if shape.periods().is_empty() {
-        return Ok(list.page(TRY_ROWS).await);
+    let timeline = !shape.periods().is_empty();
+    let first = if timeline { TIMELINE_ROWS } else { TRY_ROWS };
+    let rows = list.page(first).await;
+    files::let_go(list);
+    if !timeline {
+        return Ok(rows);
     }
-    let rows = list.page(TIMELINE_ROWS).await;
     let (shape, stop) = (shape.clone(), stop.clone());
     files::aside(move || {
         let most = TRY_ROWS.max(shape.periods().len().saturating_mul(5));

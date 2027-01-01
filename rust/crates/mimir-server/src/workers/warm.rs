@@ -11,20 +11,39 @@
 //! process answers with itself, it loads itself ([`super::Around::load`]).
 
 use crate::log;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use kinetio::time::timeout;
 use mimir_cluster::Handout;
 use mimir_os::cpus;
+use mimir_runtime::{open_weights, Map};
 use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::{store, Workers};
 use crate::models::archs::{self, Registry};
+use crate::models::keep::live_weights;
 use crate::models::store as models;
 
 /// How long handing the models over may take.
 pub const LIMIT: Duration = Duration::from_secs(5 * 60);
+
+/// A model's file, for the pool to send. A large one is mapped, so all there
+/// is of it in memory is what is written for the worker.
+pub(crate) struct Weights(Map);
+
+impl AsRef<[u8]> for Weights {
+    fn as_ref(&self) -> &[u8] {
+        self.0.bytes()
+    }
+}
+
+/// Opens a model's file to send it to a worker.
+pub(crate) async fn weights(file: PathBuf) -> Result<Weights, String> {
+    let opened = cpus::aside(move || open_weights(&file)).await;
+    opened.map(Weights).map_err(|e| e.to_string())
+}
 
 impl Workers {
     /// Hands a model to the workers that answer for it, in the background:
@@ -89,12 +108,11 @@ impl Workers {
             input_shape: &input_shape,
             labels,
         };
-        let path = models::weights_path(&self.data, &m.id);
-        let weights = async || {
-            let read = cpus::aside(move || std::fs::read(path)).await;
-            read.map_err(|e| e.to_string())
-        };
-        let (took, failed) = self.pool().warm(&handout, deadline, weights).await;
+        let file = live_weights(&self.data, m).await;
+        let (took, failed) = self
+            .pool()
+            .warm(&handout, deadline, async || weights(file).await)
+            .await;
         let id = &m.id;
         if let Some(why) = failed {
             log::warn(

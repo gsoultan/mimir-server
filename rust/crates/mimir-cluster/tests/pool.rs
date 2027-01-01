@@ -12,7 +12,7 @@
 mod common;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -20,7 +20,8 @@ use common::{answered, hello, poll_once, trainer, within, worker, Fake};
 use kinetio_http::grpc::Code;
 use mimir_api::mimir::v1 as pb;
 use mimir_cluster::{
-    Answer, Error, Failed, Handout, Options, Pool, Question, Split, Stop, Trained, Why, Worker,
+    Answer, Error, Failed, Handout, Memory, Need, Options, Pool, Question, Spare, Split, Stop,
+    Trained, Why, Worker,
 };
 use pb::link_request::Body as Say;
 use pb::link_response::Body as Hear;
@@ -553,13 +554,17 @@ fn a_worker_short_of_memory_gets_less() {
 type Training = kinetio::JoinHandle<(Result<Option<Trained>, Failed>, Vec<i32>)>;
 
 fn teaching(pool: &Pool, split: Option<Split>, stop: &Stop) -> Training {
+    teaching_it(pool, split, run(), stop)
+}
+
+fn teaching_it(pool: &Pool, split: Option<Split>, run: pb::TrainTask, stop: &Stop) -> Training {
     let (pool, stop) = (pool.clone(), stop.clone());
     kinetio::spawn(async move {
         let mut epochs = Vec::new();
         let progress = |p: pb::TrainProgress| epochs.push(p.epoch);
         let end = match split {
-            None => pool.train("", run(), &stop, progress).await,
-            Some(split) => pool.train_group(split, run(), &stop, progress).await,
+            None => pool.train("", run, &stop, progress).await,
+            Some(split) => pool.train_group(split, run, &stop, progress).await,
         };
         (end, epochs)
     })
@@ -596,8 +601,6 @@ fn a_run_reports_and_ends() {
             (&b"made"[..], "w1")
         );
         assert_eq!(epochs, [1, 2]);
-        // The worker needn't keep what it made it from.
-        w.received(&task.task_id).await;
 
         // One asked to stop has a last word, and its slot is free after.
         let teach = teaching(&pool, None, &stop);
@@ -633,6 +636,234 @@ fn a_run_reports_and_ends() {
         drop(w);
         let failed = within(teach).await.unwrap().0.unwrap_err();
         assert!(failed.error.is_lost());
+    });
+}
+
+/// A worker keeps what it would make a result from again until the result
+/// is stored: only then is it told that the console has it.
+#[test]
+fn a_worker_hears_when_its_result_is_stored() {
+    kinetio::block_on(async {
+        let pool = Pool::default();
+        let mut w = Fake::join(&pool, worker("w1"), trainer(1)).await;
+        let stop = Stop::new();
+        let teach = async |w: &mut Fake| {
+            let teach = teaching(&pool, None, &stop);
+            let task = w.run().await;
+            w.tell(weights(&task.task_id, b"made")).await;
+            within(teach).await.unwrap().0.unwrap().unwrap();
+            assert!(w.quiet().await);
+            task.task_id
+        };
+        // The first was made in vain, and is made again.
+        teach(&mut w).await;
+        pool.settle("j1", false);
+        let task_id = teach(&mut w).await;
+        pool.settle("another", true);
+        assert!(w.quiet().await);
+        pool.settle("j1", true);
+        w.received(&task_id).await;
+        // Once will do.
+        pool.settle("j1", true);
+        assert!(w.quiet().await);
+    });
+}
+
+const MB: u64 = 1 << 20;
+
+/// Three megabytes at most, of which a test says how much is free. When
+/// asked for the first time it is all of them.
+#[derive(Default)]
+struct Three {
+    asked: AtomicBool,
+    free: AtomicU64,
+}
+
+impl Memory for Three {
+    fn spare(&self, _: Need) -> Spare {
+        let most = 3 * MB;
+        let free = match self.asked.swap(true, Ordering::Relaxed) {
+            false => most,
+            true => self.free.load(Ordering::Relaxed),
+        };
+        Spare { free, most }
+    }
+}
+
+impl Three {
+    fn free(&self, megabytes: u64) {
+        self.free.store(megabytes * MB, Ordering::Relaxed);
+    }
+
+    fn anew(&self) {
+        self.free(0);
+        self.asked.store(false, Ordering::Relaxed);
+    }
+}
+
+/// A run whose table takes this many megabytes.
+fn large(megabytes: u64) -> pb::TrainTask {
+    pb::TrainTask {
+        csv: vec![b'1'; usize::try_from(megabytes * MB).unwrap()],
+        ..run()
+    }
+}
+
+#[test]
+fn a_run_waits_for_the_memory_it_takes() {
+    kinetio::block_on(async {
+        let memory = Arc::new(Three::default());
+        memory.asked.store(true, Ordering::Relaxed);
+        let pool = Pool::within(Options::default(), memory.clone());
+        let stop = Stop::new();
+        // With nobody to teach it there is nothing to wait for.
+        let alone = within(teaching_it(&pool, None, large(2), &stop)).await;
+        assert_eq!(alone.unwrap().0, Ok(None));
+
+        let mut w = Fake::join(&pool, worker("w1"), trainer(1)).await;
+        let teach = teaching_it(&pool, None, large(2), &stop);
+        assert!(w.quiet().await);
+        // What is small goes meanwhile, to the worker the run would take.
+        let small = teaching(&pool, None, &stop);
+        let task = w.run().await;
+        w.tell(weights(&task.task_id, b"")).await;
+        assert!(within(small).await.unwrap().0.is_ok());
+        memory.free(3);
+        let task = w.run().await;
+        assert_eq!(task.csv, large(2).csv);
+        w.tell(weights(&task.task_id, b"made")).await;
+        assert!(within(teach).await.unwrap().0.is_ok());
+
+        // It ends when it is told to, and at once when it can never fit.
+        memory.free(0);
+        let teach = teaching_it(&pool, None, large(2), &stop);
+        assert!(w.quiet().await);
+        stop.stop(Why::Asked);
+        let failed = within(teach).await.unwrap().0.unwrap_err();
+        assert_eq!(failed.error, Error::Stopped);
+        let stop = Stop::new();
+        let teach = teaching_it(&pool, None, large(4), &stop);
+        let failed = within(teach).await.unwrap().0.unwrap_err();
+        let (need, most) = (4 * MB, 3 * MB);
+        let error = Error::OverBudget { need, most };
+        let worker = String::new();
+        assert_eq!(failed, Failed { worker, error });
+        assert!(w.quiet().await && pool.can_train("table-mlp", ""));
+    });
+}
+
+/// A question doesn't wait past its deadline for the memory that its model
+/// takes on the way, and says what was missing.
+#[test]
+fn a_question_waits_for_the_memory_of_its_model() {
+    kinetio::block_on(async {
+        let memory = Arc::new(Three::default());
+        memory.asked.store(true, Ordering::Relaxed);
+        let pool = Pool::within(Options::default(), memory.clone());
+        let mut w = Fake::join(&pool, worker("w1"), hello(2)).await;
+        let asking = |megabytes: usize, patience| {
+            let pool = pool.clone();
+            kinetio::spawn(async move {
+                let q = Question {
+                    model_id: "m1",
+                    version: "v1",
+                    worker_id: "",
+                    architecture: "table-mlp",
+                    input_shape: &[1],
+                    labels: &[],
+                    input: &[1.0],
+                };
+                let file = vec![7; megabytes << 20];
+                let weights = async || Ok(file.clone());
+                pool.predict(&q, soon(patience), weights).await
+            })
+        };
+        let short = asking(2, Duration::from_millis(50));
+        let failed = within(short).await.unwrap().unwrap_err();
+        assert_eq!(failed.error, Error::LowMemory("the console".to_owned()));
+        let never = within(asking(4, LONG)).await.unwrap().unwrap_err();
+        let why = "sending it this model takes about 4.0 MiB of the console's memory, which can spare 3.0 MiB at most. Give the console more memory, or raise -memory-limit";
+        assert_eq!(never.error, Error::Failed(why.to_owned()));
+        assert!(w.quiet().await);
+
+        let asked = asking(2, LONG);
+        assert!(w.quiet().await);
+        memory.free(2);
+        let task = w.question().await;
+        assert_eq!(task.weights, vec![7; 2 << 20]);
+        w.answer(&task.task_id, 1.0).await;
+        assert!(within(asked).await.unwrap().is_ok());
+    });
+}
+
+/// Memory for all that is made, but for a second copy of it only once a test
+/// says so.
+#[derive(Default)]
+struct NoCopies(AtomicBool);
+
+impl Memory for NoCopies {
+    fn spare(&self, need: Need) -> Spare {
+        let most = 64 * MB;
+        let has = need == Need::Later || self.0.load(Ordering::Relaxed);
+        let free = if has { most } else { 0 };
+        Spare { free, most }
+    }
+}
+
+/// Behind something that is still being sent, a connection would copy what
+/// is large. It goes once its worker has read what went before it.
+#[test]
+fn what_is_large_waits_for_what_goes_before_it() {
+    kinetio::block_on(async {
+        let memory = Arc::new(NoCopies::default());
+        let pool = Pool::within(Options::default(), memory.clone());
+        let mut w = Fake::join(&pool, worker("w1"), trainer(6)).await;
+        let stop = Stop::new();
+        let teach = || teaching_it(&pool, None, large(2), &stop);
+        let mut runs = vec![teach()];
+        let first = w.run().await;
+        runs.push(teach());
+        assert!(w.quiet().await);
+        w.tell(Say::TrainProgress(pb::TrainProgress {
+            task_id: first.task_id,
+            ..pb::TrainProgress::default()
+        }))
+        .await;
+        let second = w.run().await;
+
+        // An answer to what came later says as much, and what is small
+        // needn't wait.
+        let asked = asking(&pool, "v1");
+        let question = w.question().await;
+        runs.push(teach());
+        assert!(w.quiet().await);
+        w.answer(&question.task_id, 1.0).await;
+        assert!(within(asked).await.unwrap().is_ok());
+        w.run().await;
+
+        // One that is given up meanwhile isn't sent, and holds up nothing.
+        let given_up = teach();
+        assert!(w.quiet().await);
+        given_up.abort();
+        let asked = asking(&pool, "v1");
+        let question = loop {
+            match w.next().await {
+                Hear::Cancel(_) => {}
+                Hear::Predict(question) => break question,
+                other => panic!("want a question, got {other:?}"),
+            }
+        };
+
+        // Where there is memory for a copy it goes at once.
+        runs.push(teach());
+        assert!(w.quiet().await);
+        memory.0.store(true, Ordering::Relaxed);
+        w.run().await;
+        w.answer(&question.task_id, 1.0).await;
+        assert!(within(asked).await.unwrap().is_ok());
+        w.tell(weights(&second.task_id, b"made")).await;
+        let taught = within(runs.remove(1)).await.unwrap().0;
+        assert!(taught.unwrap().is_some());
     });
 }
 
@@ -784,6 +1015,109 @@ fn a_group_shares_its_weights() {
     });
 }
 
+/// Where there is memory for one of them at a time, the members of a group
+/// are sent the run and the means one after another, and they are heard
+/// meanwhile.
+#[test]
+fn members_take_turns_where_memory_is_short() {
+    kinetio::block_on(async {
+        let memory = Arc::new(Three::default());
+        let pool = Pool::within(Options::default(), memory.clone());
+        let stop = Stop::new();
+        let mut one = Fake::join(&pool, worker("alpha"), trainer(1)).await;
+        let mut two = Fake::join(&pool, worker("beta"), trainer(1)).await;
+        let teach = teaching_it(&pool, TWO, large(2), &stop);
+        let a = one.run().await;
+        assert!(two.quiet().await);
+        memory.free(2);
+        let b = two.run().await;
+        assert_eq!((a.group_rank, b.group_rank), (0, 1));
+        assert!(a.csv == large(2).csv && a.csv == b.csv);
+
+        // A mean of a megabyte or more waits as well.
+        memory.free(0);
+        let values = vec![1.5; 300_000];
+        one.tell(share(&a.task_id, 0, &values, 1.0)).await;
+        two.tell(share(&b.task_id, 0, &values, 1.0)).await;
+        assert!(one.quiet().await && two.quiet().await);
+        memory.free(3);
+        for w in [&mut one, &mut two] {
+            let Hear::GroupMean(mean) = w.next().await else {
+                panic!("want the mean");
+            };
+            assert_eq!(mean.values, values);
+        }
+        two.tell(weights(&b.task_id, b"")).await;
+        one.tell(weights(&a.task_id, b"made")).await;
+        assert!(within(teach).await.unwrap().0.is_ok());
+
+        // The first fails before the second was sent anything.
+        memory.anew();
+        let teach = teaching_it(&pool, TWO, large(2), &stop);
+        let a = one.run().await;
+        one.tell(Say::TrainResult(pb::TrainResult {
+            task_id: a.task_id.clone(),
+            error: "broke".to_owned(),
+            ..pb::TrainResult::default()
+        }))
+        .await;
+        let failed = within(teach).await.unwrap().0.unwrap_err();
+        assert_eq!(failed.error, Error::Failed("alpha: broke".to_owned()));
+        assert!(two.quiet().await);
+        assert!(pool.can_train("table-mlp", "beta"));
+    });
+}
+
+/// Rounds that a member begins without waiting for the ones before would
+/// pile up here for as long as it goes on.
+#[test]
+fn a_member_waits_for_the_mean_before_its_next_round() {
+    kinetio::block_on(async {
+        let pool = Pool::default();
+        let mut one = Fake::join(&pool, worker("alpha"), trainer(1)).await;
+        let mut two = Fake::join(&pool, worker("beta"), trainer(1)).await;
+        let teach = teaching(&pool, TWO, &Stop::new());
+        let (a, _) = (one.run().await, two.run().await);
+        for round in 0..3 {
+            one.tell(share(&a.task_id, round, &[1.0], 1.0)).await;
+        }
+        one.cancelled(&a.task_id).await;
+        drop((one, two));
+        let failed = within(teach).await.unwrap().0.unwrap_err();
+        let why = "alpha: began round 2 before the ones before it ended";
+        assert_eq!(failed.error, Error::Failed(why.to_owned()));
+    });
+}
+
+/// Workers of the Go version average other numbers than those of this one,
+/// in another order: a run is never split between the two.
+#[test]
+fn workers_of_the_go_version_teach_alone() {
+    kinetio::block_on(async {
+        let pool = Pool::default();
+        let stop = Stop::new();
+        let go = pb::Hello {
+            checks_version: false,
+            ..trainer(1)
+        };
+        let mut old = Fake::join(&pool, worker("old"), go.clone()).await;
+        let _older = Fake::join(&pool, worker("older"), go).await;
+        let mut one = Fake::join(&pool, worker("one"), trainer(1)).await;
+        assert_eq!(pool.group_workers("table-mlp"), ["one"]);
+        // One is no group, and nobody waits for the others to be free.
+        for split in [TWO, Some(Split { most: 3, least: 3 })] {
+            let taught = within(teaching(&pool, split, &stop)).await;
+            assert_eq!(taught.unwrap().0, Ok(None));
+        }
+        assert!(pool.can_train("table-mlp", "old"));
+        let mut two = Fake::join(&pool, worker("two"), trainer(1)).await;
+        let _teach = teaching(&pool, Some(Split { most: 4, least: 3 }), &stop);
+        assert_eq!(one.run().await.group_size, 2);
+        assert_eq!(two.run().await.group_size, 2);
+        assert!(old.quiet().await);
+    });
+}
+
 #[test]
 fn a_group_checks_what_it_is_sent() {
     kinetio::block_on(async {
@@ -860,7 +1194,6 @@ fn a_run_asked_to_split_waits_for_its_workers() {
         assert_eq!(failed.unwrap_err().error, Error::WaitForWorkers);
         one.tell(weights(&task.task_id, b"made")).await;
         within(alone).await.unwrap().0.unwrap();
-        one.received(&task.task_id).await;
         // Two are all there are: enough for a run that wants three.
         let _teach = teaching(&pool, three, &stop);
         assert_eq!(one.run().await.group_size, 2);

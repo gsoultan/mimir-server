@@ -32,6 +32,12 @@ static TIME_WORDS: LazyLock<Option<regex::Regex>> = LazyLock::new(|| {
     .ok()
 });
 
+/// Whether a column's name says that it holds when each row happened.
+pub fn names_a_time(column: &str) -> bool {
+    let words = TIME_WORDS.as_ref();
+    words.is_some_and(|r| r.is_match(&schema::go_lower(column)))
+}
+
 /// How full and readable one input column is.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Profile {
@@ -159,11 +165,7 @@ impl Table {
     /// The input column that says when each row happened, and the ones a
     /// person may pick from.
     fn pick_date(&mut self, known: &[Column]) -> Option<usize> {
-        let named = |c: &Column| {
-            TIME_WORDS
-                .as_ref()
-                .is_some_and(|r| r.is_match(&schema::go_lower(&c.name)))
-        };
+        let named = |c: &Column| names_a_time(&c.name);
         let mut dates = 0;
         for c in &self.columns {
             if c.kind == schema::DATE || c.kind != schema::NUMBER && named(c) {
@@ -314,10 +316,7 @@ pub fn read_table(
     let mut r = csv::Reader::new(b);
     r.trim_leading_space = true;
     let header: Vec<String> = match r.read_most(MAX_FEATURES + 2) {
-        csv::Read::Record(h) => h
-            .iter()
-            .map(|h| h.strip_prefix('\u{feff}').unwrap_or(h).trim().to_owned())
-            .collect(),
+        csv::Read::Record(h) => h.iter().map(|h| h.trim().to_owned()).collect(),
         _ => return Err("the first row must name the columns".into()),
     };
     if header.len() < 2 {

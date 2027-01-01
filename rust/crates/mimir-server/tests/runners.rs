@@ -386,6 +386,10 @@ fn a_scoring_is_cancelled_or_waits_again_after_a_stop() {
             [status(&all[0]), status(&all[1]), status(&all[2])],
             [2, 2, 1]
         );
+        // Should the server go down now, these two are what it did.
+        let tries = |i: usize| std::fs::read_to_string(scorings::tries_path(&data, &all[i])).ok();
+        assert_eq!([tries(0), tries(1)], [Some("1".into()), Some("1".into())]);
+        assert_eq!(tries(2), None);
         // Cancelling one makes room for the third.
         assert!(queue::cancel(&pg, &all[0]).await.unwrap());
         assert!(!queue::cancel(&pg, &all[0]).await.unwrap());
@@ -402,10 +406,67 @@ fn a_scoring_is_cancelled_or_waits_again_after_a_stop() {
         assert!(queue::requeue(&pg, &all[0]).await.unwrap());
         assert!(!queue::requeue(&pg, &all[0]).await.unwrap());
         assert!(!temp(1) && !temp(2));
+        assert!((0..3).all(|i| tries(i).is_none()));
         clear_scorings(&db);
         for id in &all {
             let _ = std::fs::remove_file(scorings::input_path(&data, id));
         }
+    });
+}
+
+/// The server went down twice while it answered this one, and would again.
+#[test]
+fn a_scoring_the_server_keeps_going_down_with_fails() {
+    with_db(|db, cores| async move {
+        clear_scorings(&db);
+        let pg = cores.get().await.unwrap();
+        let t = team(&db, "Down");
+        let asked = taught(&db, &t.id, "Asked", "table-forest");
+        let data = test_data().display().to_string();
+        std::fs::create_dir_all(scorings::dir(&data)).unwrap();
+        let rows: Vec<Vec<String>> = asked.asked.iter().map(|(r, _)| r.clone()).collect();
+        let mut sc = scoring(&t.id, &asked.model.id, "Big");
+        sc.insert(&db).unwrap();
+        let list = scorings::input_path(&data, &sc.id);
+        std::fs::write(&list, csv_of(&asked.header, &rows)).unwrap();
+        let tries = scorings::tries_path(&data, &sc.id);
+        let (waiting, stop) = (Queue::new(), Stop::new());
+        let runner = kinetio::spawn(runner::run(
+            runs_with(&cores),
+            waiting.clone(),
+            stop.clone(),
+            Duration::from_secs(60),
+        ));
+        // As a server that is killed leaves it, and the next one finds it.
+        let read = || {
+            let s = tables::Scoring::find(&db, sc.id.clone()).unwrap();
+            s.unwrap()
+        };
+        let after = async |times: &str| {
+            std::fs::write(&tries, times).unwrap();
+            assert!(queue::requeue(&pg, &sc.id).await.unwrap() || read().status == 1);
+            waiting.kick();
+            until(|| read().status > 2).await;
+            assert!(!tries.exists());
+            read()
+        };
+        let once = after("1").await;
+        assert_eq!((once.status, once.error.as_str()), (3, ""));
+        let twice = after("2").await;
+        assert_eq!(twice.status, 4);
+        let says = "The server stopped twice during this, so it wasn't tried again.";
+        assert!(twice.error.starts_with(says), "{}", twice.error);
+        // Whoever runs it again has it tried.
+        assert!(queue::requeue(&pg, &sc.id).await.unwrap());
+        waiting.kick();
+        until(|| read().status > 2).await;
+        assert_eq!(read().status, 3);
+        stop.stop();
+        runner.await.unwrap();
+        // Its files go with it.
+        std::fs::write(&tries, "1").unwrap();
+        assert!(scorings::delete(&pg, &data, &sc.id).await.unwrap());
+        assert!(!tries.exists() && !list.exists());
     });
 }
 

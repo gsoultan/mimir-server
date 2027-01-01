@@ -19,7 +19,7 @@ use crate::accounts::service::actor;
 use crate::accounts::store::new_id;
 use crate::auth::{internal, Principal};
 use crate::datasets::archives::is_archive;
-use crate::datasets::cleanup::fixes_of;
+use crate::datasets::keep::{turn, Rows};
 use crate::models::event::emit_in;
 use crate::models::proto::{file_proto, job_proto};
 use crate::models::renew::Source;
@@ -59,7 +59,6 @@ impl Again {
     ) -> Result<pb::RenewExamplesResponse> {
         let db = self.models.db().await?;
         let m = self.models.get(&db, p, &req.model_id).await?;
-        let how = how_of(&req, &m);
         let _turn = match req.check_only {
             true => None,
             false => Some(self.turn(&m).await?),
@@ -69,28 +68,44 @@ impl Again {
             (Some(src), None) => src,
             (_, why) => return Err(precondition(&why.unwrap_or_default())),
         };
-        let checked = self.compare(&db, &m, &src, req.file, how).await?;
+        self.renew_from(&db, p, &m, src, req, false).await
+    }
+
+    /// Renews `src`, what model `m` learned from, for a caller that has the
+    /// model's turn unless it only checks. `plain` says that the file is
+    /// written as the examples are, and not as a person wrote it.
+    pub(super) async fn renew_from(
+        &self,
+        db: &AsyncPgDb,
+        p: &Principal,
+        m: &tables::MlModel,
+        src: Source,
+        req: pb::RenewExamplesRequest,
+        plain: bool,
+    ) -> Result<pb::RenewExamplesResponse> {
+        let how = how_of(&req, m);
+        let checked = self.compare(db, m, &src, req.file, how, plain).await?;
         if req.check_only {
             return Ok(pb::RenewExamplesResponse {
                 check: Some(checked.check),
                 ..pb::RenewExamplesResponse::default()
             });
         }
-        self.training.check_limit(&db, p).await?;
+        self.training.check_limit(db, p).await?;
 
         let check = checked.check.clone();
         let (added, how, sum) = (checked.added.max(0), checked.how, checked.sum.clone());
-        let (d, own_copy) = self.keep(&db, &m, &src, checked).await?;
-        let waiting = self.give_way(&db, &m).await?;
+        let (d, own_copy) = self.keep(db, m, &src, checked).await?;
+        let waiting = self.give_way(db, m).await?;
         let name = file_name(&req.file_name, is_archive(d.kind));
         let joined = match how {
             pb::FileUse::Add => "added to the examples",
             _ => "replaced the examples",
         };
-        let mut next = next_pass(&m, src.job, &d, p);
+        let mut next = next_pass(m, src.job, &d, p);
         next.fresh = req.fresh;
         next.note = format!("Learned from {name} ({joined}).");
-        let j = self.training.add(&db, next, "").await?;
+        let j = self.training.add(db, next, "").await?;
         let mut f = tables::ExampleFile {
             id: new_id(),
             create_time: models::now(),
@@ -105,7 +120,7 @@ impl Again {
             duplicates: check.duplicates,
             created_by: actor(p),
         };
-        store::add_file(&db, &mut f)
+        store::add_file(db, &mut f)
             .await
             .map_err(|e| internal("add example file", e))?;
         let detail = format!("{}, {joined}, {} rows", f.file_name, d.rows);
@@ -114,7 +129,7 @@ impl Again {
             .audit(p, "model.renew", &m.name, &detail)
             .await;
         let team = m.team_id.as_deref().unwrap_or_default();
-        emit_in(&db, team, "training.queued", job_event(&j, &d.name)).await;
+        emit_in(db, team, "training.queued", job_event(&j, &d.name)).await;
         let mut job = job_proto(&j, &d.name);
         job.file = Some(file_proto(&f, None, &m.version_id));
         Ok(pb::RenewExamplesResponse {
@@ -135,6 +150,7 @@ impl Again {
         src: &Source,
         file: Vec<u8>,
         how: pb::FileUse,
+        plain: bool,
     ) -> Result<Checked> {
         let d = &src.data;
         let old = match self.datasets.read_raw(d).await {
@@ -155,6 +171,7 @@ impl Again {
             data: d.clone(),
             old,
             file,
+            plain,
             how,
             last: last.map(|f| (f.sha256, f.file_name)),
             first: src.root.dataset_id == d.id,
@@ -173,6 +190,10 @@ impl Again {
         checked: Checked,
     ) -> Result<(tables::Dataset, bool)> {
         let mut d = checked.data;
+        let rows = Rows {
+            file: checked.file,
+            raw: checked.raw,
+        };
         let shared = !d.made_from.is_empty()
             || store::others_use(db, &d.id, m, &src.root.id)
                 .await
@@ -188,24 +209,12 @@ impl Again {
             }
             d.team_id.clone_from(&m.team_id);
             d.name = copy_name(&m.name);
-            self.datasets
-                .insert(db, &mut d, "", Some(checked.file))
-                .await?;
-            self.keep_raw(&d, checked.raw).await?;
+            self.datasets.insert(db, &mut d, "", Some(rows)).await?;
         } else {
-            self.keep_raw(&d, checked.raw).await?;
-            self.datasets.renew(db, &mut d, checked.file).await?;
+            let turn = turn(&d.id).await?;
+            self.datasets.renew(db, &mut d, rows, turn).await?;
         }
         Ok((d, shared))
-    }
-
-    /// Keeps the rows as they came beside those that were fixed.
-    async fn keep_raw(&self, d: &tables::Dataset, raw: Option<Vec<u8>>) -> Result<()> {
-        let Some(raw) = raw else { return Ok(()) };
-        self.datasets
-            .keep_raw(&d.id, &fixes_of(&d.fixes), raw)
-            .await
-            .map_err(|e| internal("keep rows before fixes", e))
     }
 
     /// Only the newest file waits: a run still waiting for an earlier one

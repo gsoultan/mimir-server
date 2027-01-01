@@ -5,15 +5,22 @@
 // at the root of this repository.
 
 //! The dataset calls served here beyond listing and paging: fixing a
-//! table's rows, the rows a finding picks, test queries, where models'
-//! data came from and what a history's examples were made from.
+//! table's rows, and what becomes of its files when that is broken off, the
+//! rows a finding picks, test queries, where models' data came from and what a
+//! history's examples were made from.
 
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 mod common;
+
+use std::cell::Cell;
+
+use common::leaving::{answered, leave_everywhere};
 use common::*;
 
+use mimir_server::datasets::keep;
 use serde_json::{json, Value};
+use stormbreaker::driver::postgres::AsyncPgDb;
 
 fn team(db: &PgDb, name: &str) -> tables::Team {
     let mut t = tables::Team {
@@ -1359,4 +1366,273 @@ fn a_dataset_is_deleted_together_with_its_runs() {
     let told = audit_of(&db, &home.id, "dataset.delete");
     let told: Vec<_> = told.iter().map(|e| (&*e.target, &*e.detail)).collect();
     assert_eq!(told, [("orders", "with 2 training runs")]);
+}
+
+/// A table with a repeated row, kept in a folder of its own, and someone who
+/// may fix it.
+struct Repeated {
+    db: PgDb,
+    team: tables::Team,
+    cookie: String,
+    data: String,
+    id: String,
+}
+
+const CAME: &str =
+    "n,churned\n1,yes\n2,no\n3,yes\n4,no\n5,yes\n6,no\n7,yes\n8,no\n9,yes\n10,no\n10,no\n";
+const FIXED: &str = "n,churned\n1,yes\n2,no\n3,yes\n4,no\n5,yes\n6,no\n7,yes\n8,no\n9,yes\n10,no\n";
+
+/// How many rows a table has and how many fixes, its file, and the one with its
+/// rows from before the fixes.
+type Kept = (i64, usize, String, Option<String>);
+
+fn as_it_came() -> Kept {
+    (11, 0, CAME.into(), None)
+}
+
+fn as_fixed() -> Kept {
+    (10, 1, FIXED.into(), Some(CAME.into()))
+}
+
+impl Repeated {
+    /// None without a test database.
+    fn new(name: &str) -> Option<Repeated> {
+        let url = url_of_test();
+        if url.is_empty() {
+            eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+            return None;
+        }
+        let db = PgDb::connect(&url).unwrap();
+        let team = team(&db, name);
+        let admin = user(&db, &team.id, &format!("re-{}@example.com", id()), 3, "");
+        let (_, cookie) = session(&db, &admin);
+        let data = std::env::temp_dir().join(format!("mimir-repeated-{}", id()));
+        std::fs::create_dir_all(data.join("datasets")).unwrap();
+        let mut d = dataset(&team.id, name, 1, "2026-02-01T00:00:00Z");
+        (d.rows, d.columns) = (11, json!([]));
+        d.insert(&db).unwrap();
+        let made = Repeated {
+            db,
+            team,
+            cookie,
+            data: data.display().to_string(),
+            id: d.id,
+        };
+        std::fs::write(made.file(), CAME).unwrap();
+        Some(made)
+    }
+
+    fn file(&self) -> std::path::PathBuf {
+        keep::table_path(&self.data, &self.id)
+    }
+
+    fn raw(&self) -> std::path::PathBuf {
+        keep::raw_path(&self.data, &self.id)
+    }
+
+    fn row(&self) -> tables::Dataset {
+        let found = tables::Dataset::find(&self.db, self.id.clone());
+        found.unwrap().unwrap()
+    }
+
+    fn kept(&self) -> Kept {
+        let row = self.row();
+        let fixes = row.fixes.as_array().unwrap().len();
+        let file = std::fs::read_to_string(self.file()).unwrap();
+        (
+            row.rows,
+            fixes,
+            file,
+            std::fs::read_to_string(self.raw()).ok(),
+        )
+    }
+
+    /// Has `front` make these fixes on it.
+    async fn fix(&self, front: &impl kinetio_http::Service, fixes: &Value) {
+        let ask = json!({"id": self.id, "fixes": fixes});
+        answered(front, &self.cookie, "DatasetService/FixDataset", &ask).await;
+    }
+
+    /// The names of the files in its folder.
+    fn files(&self) -> Vec<String> {
+        let all = std::fs::read_dir(format!("{}/datasets", self.data)).unwrap();
+        let names = all.map(|f| f.unwrap().file_name().into_string().unwrap());
+        let mut names: Vec<String> = names.collect();
+        names.sort();
+        names
+    }
+
+    fn front(&self) -> impl kinetio_http::Service {
+        app::front(&Core::serving(&alone(url_of_test(), self.data.as_ref())))
+    }
+}
+
+impl Drop for Repeated {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.data);
+        clean_up(&self.db, &self.team);
+    }
+}
+
+/// The rows as they came are the only ones of their kind: whatever a change
+/// that was broken off left, the next fixes are made on them, and they come back
+/// when the fixes are taken back.
+#[test]
+fn rows_from_before_the_fixes_outlive_a_change_broken_off() {
+    let _one_at_a_time = serial();
+    let Some(t) = Repeated::new("broken off") else {
+        return;
+    };
+    let repeated = json!([{"kind": "duplicates"}]);
+    kinetio::Runtime::new().unwrap().block_on(async {
+        let front = t.front();
+        for (file, raw, fixes) in [
+            // The files were fixed, but the row was not told.
+            (FIXED, Some(CAME), json!([])),
+            // The fixes were taken back, and this file should have gone.
+            (CAME, Some(CAME), json!([])),
+            // Older servers let that one go before the row was told.
+            (CAME, None, json!([{"kind": "duplicates", "changed": 1}])),
+        ] {
+            std::fs::write(t.file(), file).unwrap();
+            let _ = std::fs::remove_file(t.raw());
+            if let Some(raw) = raw {
+                std::fs::write(t.raw(), raw).unwrap();
+            }
+            let row = tables::Dataset::query().filter(tables::Dataset::ID.eq(t.id.clone()));
+            let set = vec![tables::Dataset::FIXES.set(fixes.clone())];
+            row.update(&t.db, set).unwrap();
+            t.fix(&front, &repeated).await;
+            assert_eq!(t.kept(), as_fixed(), "{fixes}");
+            t.fix(&front, &json!([])).await;
+            assert_eq!(t.kept(), as_it_came(), "{fixes}");
+        }
+    });
+}
+
+/// Wherever whoever fixes a table leaves, its files and its row are of the same
+/// change: the one before, or theirs.
+#[test]
+fn a_table_is_fixed_whole_though_whoever_asked_leaves() {
+    let _one_at_a_time = serial();
+    let Some(t) = Repeated::new("left") else {
+        return;
+    };
+    let (repeated, none) = (json!([{"kind": "duplicates"}]), json!([]));
+    kinetio::Runtime::new().unwrap().block_on(async {
+        let front = t.front();
+        for (fixes, back, was, then) in [
+            (&repeated, &none, as_it_came(), as_fixed()),
+            (&none, &repeated, as_fixed(), as_it_came()),
+        ] {
+            assert_eq!(t.kept(), was);
+            leave_everywhere(
+                async || t.fix(&front, fixes).await,
+                async || {
+                    // A change that goes on without them has the dataset to itself.
+                    drop(keep::turn(&t.id).await.unwrap());
+                    let kept = t.kept();
+                    assert!(kept == was || kept == then, "{kept:?}");
+                    t.fix(&front, back).await;
+                    kept == then
+                },
+            )
+            .await;
+            assert_eq!(t.kept(), then);
+        }
+    });
+}
+
+/// The version a run learns from has its file and its row, or neither, wherever
+/// whoever wants one leaves.
+#[test]
+fn a_version_is_whole_though_whoever_asked_leaves() {
+    let _one_at_a_time = serial();
+    let Some(t) = Repeated::new("versions") else {
+        return;
+    };
+    let d = t.row();
+    let files = || {
+        let theirs = tables::Dataset::TEAM_ID.eq(Some(t.team.id.clone()));
+        let rows = tables::Dataset::query().filter(theirs);
+        let rows = rows.pluck(&t.db, tables::Dataset::ID).unwrap();
+        let mut files: Vec<String> = rows.iter().map(|id| format!("{id}.csv")).collect();
+        files.sort();
+        files
+    };
+    let stayed = Cell::new(0);
+    kinetio::Runtime::new().unwrap().block_on(async {
+        let db = AsyncPgDb::connect(&url_of_test()).await.unwrap();
+        let version = async || {
+            let v = keep::new_version(&db, &t.data, &d).await.unwrap();
+            assert_eq!((v.version_of.as_str(), v.rows), (t.id.as_str(), 11));
+            stayed.set(stayed.get() + 1);
+        };
+        leave_everywhere(version, async || {
+            drop(keep::turn(&t.id).await.unwrap());
+            assert_eq!(t.files(), files());
+            // The table is one of them.
+            files().len() > 1 + stayed.get()
+        })
+        .await;
+    });
+    assert_eq!(t.files(), files());
+}
+
+/// Fresh rows for a dataset that was deleted meanwhile leave no files.
+#[test]
+fn rows_of_a_dataset_that_is_gone_are_let_go() {
+    let _one_at_a_time = serial();
+    let Some(t) = Repeated::new("gone") else {
+        return;
+    };
+    let mut d = t.row();
+    d.fixes = json!([{"kind": "duplicates", "changed": 1}]);
+    kinetio::Runtime::new().unwrap().block_on(async {
+        let db = AsyncPgDb::connect(&url_of_test()).await.unwrap();
+        let gone = json!({"id": t.id});
+        let delete = "DatasetService/DeleteDataset";
+        answered(&t.front(), &t.cookie, delete, &gone).await;
+        let rows = keep::Rows {
+            file: FIXED.into(),
+            raw: Some(CAME.into()),
+        };
+        keep::refresh(&db, &t.data, &mut d, rows).await.unwrap();
+    });
+    assert!(t.files().is_empty(), "{:?}", t.files());
+}
+
+/// Rows that can't be kept change nothing: those that the database doesn't
+/// take, and those with fixes made when the ones from before them are gone.
+#[test]
+fn rows_that_cant_be_kept_change_nothing() {
+    let _one_at_a_time = serial();
+    let Some(t) = Repeated::new("refused") else {
+        return;
+    };
+    let mut fixed = t.row();
+    fixed.rows = 10;
+    fixed.fixes = json!([{"kind": "duplicates", "changed": 1}]);
+    // Postgres has no such text.
+    let mut odd = fixed.clone();
+    odd.target = "\0".into();
+    kinetio::Runtime::new().unwrap().block_on(async {
+        let db = AsyncPgDb::connect(&url_of_test()).await.unwrap();
+        let refresh = async |d: &tables::Dataset, raw: Option<&str>| {
+            let rows = keep::Rows {
+                file: FIXED.into(),
+                raw: raw.map(Into::into),
+            };
+            keep::refresh(&db, &t.data, &mut d.clone(), rows).await
+        };
+        for (d, raw) in [(&odd, Some(CAME)), (&fixed, None)] {
+            refresh(d, raw).await.unwrap_err();
+            assert_eq!(t.kept(), as_it_came(), "{:?}", d.target);
+            assert_eq!(t.files().len(), 1, "{:?}", t.files());
+        }
+        // A run keeps them on their own first.
+        std::fs::write(t.raw(), CAME).unwrap();
+        refresh(&fixed, None).await.unwrap();
+        assert_eq!(t.kept(), as_fixed());
+    });
 }

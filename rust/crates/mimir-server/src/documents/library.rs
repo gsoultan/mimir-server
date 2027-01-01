@@ -27,7 +27,8 @@ use super::store::{self, PHOTOS, QUEUED, RUNNING};
 use super::Together;
 use crate::accounts::service::actor;
 use crate::accounts::store::new_id;
-use crate::auth::{failed_precondition, internal, Principal};
+use crate::auth::{failed_precondition, Principal};
+use crate::files::to_its_end;
 use crate::predict::Asks;
 use crate::webhooks::store::DEFAULT_TEAM;
 
@@ -79,7 +80,7 @@ impl Library {
         let db = self.docs.db().await?;
         let c = seen_collection(&db, &p, &req.id).await?;
         let (docs, together) = (self.docs.clone(), self.together.clone());
-        to_its_end(async move {
+        to_its_end(0, async move {
             let deleted = store::delete_collection(&db, &docs.data, &c.id).await;
             // It is gone even when its files couldn't be deleted.
             together.indexes.forget(&c.id);
@@ -104,7 +105,7 @@ impl Library {
         let (name, kind) = checked(&c, &req)?;
         let mut row = queued(&p, &c, &name, kind, req.data.len());
         let (docs, together) = (self.docs.clone(), self.together.clone());
-        to_its_end(async move {
+        to_its_end(req.data.len(), async move {
             store::add_document(&db, &docs.data, &mut row, req.data).await?;
             let to = format!("to {}", c.name);
             docs.record.audit(&p, "document.add", &row.name, &to).await;
@@ -131,10 +132,10 @@ impl Library {
             ));
         }
         let (docs, together) = (self.docs.clone(), self.together.clone());
-        to_its_end(async move {
+        to_its_end(0, async move {
             let deleted = store::delete_document(&db, &docs.data, &d).await;
             // Its passages are gone even when its file couldn't be deleted.
-            together.indexes.forget(&c.id);
+            together.indexes.take_out(&c.id, &d.id);
             if !deleted? {
                 return Err(no_document());
             }
@@ -144,17 +145,6 @@ impl Library {
             Ok(pb::DeleteDocumentResponse::default())
         })
         .await
-    }
-}
-
-/// Does a change to its end even when the caller leaves part way, so a file
-/// and its row come and go together.
-async fn to_its_end<T: 'static>(
-    change: impl std::future::Future<Output = Result<T>> + 'static,
-) -> Result<T> {
-    match kinetio::spawn(change).await {
-        Ok(done) => done,
-        Err(e) => Err(internal("change documents", e)),
     }
 }
 

@@ -165,12 +165,15 @@ pub fn apply(b: &[u8], fixes: &[Fix]) -> Result<(Vec<u8>, Vec<Fix>), String> {
     }
     let mut r = csv::Reader::new(b);
     r.lazy_quotes = true;
+    // As the table is read everywhere else: its columns and cells may have
+    // spaces beside them in the file.
+    r.trim_leading_space = true;
     let Some(mut t) = Grid::read(r).ok().filter(|t| !t.is_empty()) else {
         return Ok((b.to_vec(), out));
     };
     let most = t.cells() + MORE_CELLS;
     for f in &mut out {
-        let col = t.row(HEADER).position(|h| h == f.column);
+        let col = t.row(HEADER).position(|h| h.trim() == f.column);
         f.changed = match (f.kind.as_str(), col) {
             ("duplicates", _) => dedupe(&mut t),
             ("spellings", Some(col)) => spellings(&mut t, col),
@@ -518,6 +521,13 @@ mod tests {
         }
     }
 
+    /// Whether a table has what Go's fixes took for a part of its names and
+    /// cells, though everything else that read the table did not: a byte order
+    /// mark, or a space before a cell.
+    fn spaced(text: &str) -> bool {
+        text.starts_with(['\u{feff}', ' ']) || text.contains(", ") || text.contains("\n ")
+    }
+
     /// testdata/tables.json holds Go's own checks and fixes of 264 sets
     /// of fixes on the tables there.
     #[test]
@@ -526,6 +536,9 @@ mod tests {
         let mut bad = Vec::new();
         for (n, c) in all["fixes"].as_array().unwrap().iter().enumerate() {
             let text = text_of(&all, c);
+            if spaced(text) {
+                continue;
+            }
             let fs = fixes(&c["Fixes"]);
             let header = sample_header(text);
             let got = check(&fs, &header, c["Answer"].as_str().unwrap())
@@ -548,6 +561,53 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+    }
+
+    /// A name is found, and a cell read, as the page shows them: a fix that
+    /// changes nothing while the page says it was made would leave the column
+    /// that gives the answer away in what models learn from.
+    #[test]
+    fn fixes_find_what_the_table_is_read_as() {
+        let fix = |kind: &str, column: &str, values: &[&str]| Fix {
+            kind: kind.into(),
+            column: column.into(),
+            values: values.iter().map(|v| (*v).to_owned()).collect(),
+            changed: 0,
+        };
+        let plain = "name,age,city,ok\nAnn,-999,\"Paris, FR\",y\nBo,,Rome,n\n";
+        let ways = [
+            plain.to_owned(),
+            "name, age, city , ok\nAnn, -999, \"Paris, FR\", y\nBo, , Rome, n\n".to_owned(),
+            format!("\u{feff}{plain}"),
+            format!("\u{feff}{}", plain.replacen("name", "\"name\"", 1)),
+        ];
+        for text in &ways {
+            let made = |f: Fix| {
+                check(std::slice::from_ref(&f), &sample_header(text), "ok").unwrap();
+                let (out, done) = apply(text.as_bytes(), &[f]).unwrap();
+                let mut out = String::from_utf8(out).unwrap();
+                if text.contains("city ") {
+                    out = out.replace("city ", "city");
+                }
+                (out, done[0].changed)
+            };
+            let want = "name,city,ok\nAnn,\"Paris, FR\",y\nBo,Rome,n\n";
+            assert_eq!(
+                made(fix("drop", "age", &[])),
+                (want.to_owned(), 2),
+                "{text}"
+            );
+            let want = plain.replace("-999", "");
+            assert_eq!(made(fix("code", "age", &["-999"])), (want, 1), "{text}");
+            let want = plain.replace("Bo,,", "Bo,-999,");
+            assert_eq!(made(fix("fill", "age", &[])), (want, 1), "{text}");
+            let want = "age,city,ok\n-999,\"Paris, FR\",y\n,Rome,n\n";
+            assert_eq!(
+                made(fix("drop", "name", &[])),
+                (want.to_owned(), 2),
+                "{text}"
+            );
+        }
     }
 
     /// The usual value of a column may be as long as the file: put in every
@@ -612,6 +672,10 @@ mod tests {
         let mut bad = Vec::new();
         for (n, c) in all["rows"].as_array().unwrap().iter().enumerate() {
             let text = text_of(&all, c);
+            if text.starts_with('\u{feff}') {
+                // Go kept the mark as part of the first name.
+                continue;
+            }
             let mut r = csv::Reader::new(text.as_bytes());
             r.trim_leading_space = true;
             r.lazy_quotes = true;

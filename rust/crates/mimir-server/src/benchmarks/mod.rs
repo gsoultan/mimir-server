@@ -7,6 +7,8 @@
 //! Benchmarks: fixed tests frozen from a table dataset that models are scored
 //! on the same way.
 
+pub mod family;
+pub mod learned;
 pub mod report;
 pub mod scoring;
 pub mod service;

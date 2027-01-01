@@ -15,7 +15,8 @@ use mimir_data::schema::{Column, TEXT, TEXT_DIMS};
 use mimir_runtime::Cutoff;
 use mimir_store as tables;
 
-use crate::models::store::{version_path, weights_path};
+use crate::models::keep::live_weights;
+use crate::models::store::version_path;
 
 /// A model ready to be asked.
 #[derive(Clone, Debug)]
@@ -109,7 +110,13 @@ fn cutoff(m: &tables::MlModel, kind: &Architecture, labels: &[String]) -> Cutoff
 impl Ready {
     /// The live version of model m, of this kind, whose files are in the
     /// data folder `data`.
-    pub fn live(data: &str, m: &tables::MlModel, kind: &Architecture) -> Ready {
+    pub async fn live(data: &str, m: &tables::MlModel, kind: &Architecture) -> Ready {
+        Ready::with(live_weights(data, m).await, m, kind)
+    }
+
+    /// Model m, of this kind, as its row describes it, with the weights in
+    /// `file`.
+    pub(crate) fn with(file: PathBuf, m: &tables::MlModel, kind: &Architecture) -> Ready {
         let spec = resolve(kind, &m.input_shape, &m.labels);
         Ready {
             id: m.id.clone(),
@@ -121,7 +128,7 @@ impl Ready {
             worker_id: m.worker_id.clone(),
             key: m.id.clone(),
             weights: m.sha256.clone(),
-            file: weights_path(data, &m.id),
+            file,
             kind: kind.clone(),
             spec,
         }
@@ -133,8 +140,7 @@ impl Ready {
     pub fn version(data: &str, m: &tables::MlModel, kind: &Architecture, key: &str) -> Ready {
         Ready {
             key: key.to_owned(),
-            file: version_path(data, &m.version_id),
-            ..Ready::live(data, m, kind)
+            ..Ready::with(version_path(data, &m.version_id), m, kind)
         }
     }
 

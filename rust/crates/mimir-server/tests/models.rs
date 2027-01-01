@@ -12,10 +12,11 @@
 
 mod common;
 
+use common::line::Line;
 use common::*;
 
 use mimir_server::{datasets, models::store};
-use serde_json::Value;
+use serde_json::{json, Value};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 /// A model a run on `dataset` taught, as the Go server stores one from
@@ -644,4 +645,453 @@ fn runs_are_listed_without_their_reports() {
     assert_eq!(v["jobs"][0]["datasetName"], "churn");
     assert_eq!(v["jobs"][0]["accuracy"], 0.8);
     assert_eq!(v["jobs"][0]["history"].as_array().map(Vec::len), Some(1));
+}
+
+/// What a list answers, and its entries: those of `what`.
+fn listed(
+    addr: SocketAddr,
+    (method, what): (&str, &str),
+    brief: bool,
+    who: &str,
+) -> (StatusCode, Vec<Value>) {
+    let who = [("cookie", who), ("user-agent", CHROME)];
+    let body = json!({"brief": brief}).to_string();
+    let (status, body) = call(addr, method, &body, &who);
+    let all = json(&body)[what].as_array().cloned();
+    (status, all.unwrap_or_default())
+}
+
+const MODELS: (&str, &str) = ("ModelService/ListModels", "models");
+const JOBS: (&str, &str) = ("TrainingService/ListJobs", "jobs");
+
+/// These entries without some of their fields.
+fn without(mut all: Vec<Value>, fields: &[&str]) -> Vec<Value> {
+    for one in &mut all {
+        for field in fields {
+            one.as_object_mut().unwrap().remove(*field);
+        }
+    }
+    all
+}
+
+/// A column with this many towns to choose from, each of some twenty bytes.
+fn towns(many: usize) -> Value {
+    let towns: Vec<String> = (0..many).map(|n| format!("Town number {n:06}")).collect();
+    json!([{"name": "town", "kind": "choice", "values": towns}])
+}
+
+/// The names of these models as a list has them: the newest first.
+fn newest_first<'a>(models: impl IntoIterator<Item = &'a tables::MlModel>) -> Vec<&'a str> {
+    let mut all: Vec<_> = models.into_iter().collect();
+    all.sort_by(|a, b| (b.create_time, &b.id).cmp(&(a.create_time, &a.id)));
+    all.into_iter().map(|m| m.name.as_str()).collect()
+}
+
+fn names(models: &[Value]) -> Vec<&str> {
+    models.iter().map(|m| m["name"].as_str().unwrap()).collect()
+}
+
+/// A page that lists models shows what each is called, how well it does and
+/// how it is set up. The values that its columns may have can take a hundred
+/// kilobytes: they stay in the database.
+#[test]
+fn models_are_listed_in_brief_without_their_columns() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let team = Passing::new(&db, "Brief");
+    let admin = user(&db, &team.id, &format!("br-{}@example.com", id()), 3, "");
+    let viewer = user(&db, &team.id, &format!("bv-{}@example.com", id()), 1, "");
+    let ((_, admin), (_, looks)) = (session(&db, &admin), session(&db, &viewer));
+    let some = |s: &str| Some(at(s));
+    let named = |name: &str, made: &str| tables::MlModel {
+        create_time: at(made),
+        columns: towns(5_000),
+        ..trained(&team.id, name, "")
+    };
+    let plain = named("Plain", "2026-03-01T00:00:00Z");
+    // Everything there is to set.
+    let set = tables::MlModel {
+        description: "guesses towns".into(),
+        job_id: id(),
+        worker_id: id(),
+        on_device: true,
+        version_id: id(),
+        trial_version_id: id(),
+        trial_share: 10,
+        trial_shadow: true,
+        trial_start: some("2026-03-04T00:00:00Z"),
+        new_version_share: 20,
+        renew_every_seconds: 604_800,
+        renew_use: 2,
+        renew_warned_for: some("2026-03-05T00:00:00Z"),
+        cutoff_label: "yes".into(),
+        cutoff_percent: 70,
+        review_below: 40,
+        retrain_on_alert: true,
+        ..named("Set up", "2026-03-01T00:00:00Z")
+    };
+    let writer = tables::MlModel {
+        architecture: "language-model".into(),
+        instructions: "Be kind.".into(),
+        ..named("Writer", "2026-02-01T00:00:00Z")
+    };
+    let tuned = tables::MlModel {
+        base_model_id: writer.id.clone(),
+        ..tables::MlModel {
+            architecture: "language-model".into(),
+            ..named("Tuned", "2026-04-01T00:00:00Z")
+        }
+    };
+    let mut all = [plain, set, writer, tuned];
+    tables::MlModel::insert_many(&mut all, &db).unwrap();
+    // The viewer may use the one that is set up, and the one that started
+    // from a model they don't see.
+    for m in [&all[1], &all[3]] {
+        let (user_id, model_id) = (viewer.id.clone(), m.id.clone());
+        let mut may = tables::UserModel { user_id, model_id };
+        may.insert(&db).unwrap();
+    }
+
+    let line = Line::to(&url);
+    let rust = server(line.url());
+    let list = |who: &str, brief: bool| listed(rust.addr, MODELS, brief, who);
+    let ok = StatusCode::OK;
+    let mut seen = Vec::new();
+    for (who, theirs) in [
+        (&admin, newest_first(&all)),
+        (&looks, newest_first([&all[1], &all[3]])),
+    ] {
+        let (status, whole) = list(who, false);
+        assert_eq!((status, names(&whole)), (ok, theirs));
+        for m in &whole {
+            assert_eq!(m["columns"][0]["values"].as_array().unwrap().len(), 5_000);
+            assert!(m["features"].is_array());
+        }
+        assert_eq!(whole[0]["baseModelName"], "Writer");
+        line.came();
+        let (status, brief) = list(who, true);
+        let came = line.came();
+        assert_eq!(status, ok);
+        assert_eq!(brief, without(whole, &["columns", "features"]));
+        assert!(came.bytes < 20 << 10, "{came:?}");
+        seen.push(brief);
+    }
+    tables::MlModel::query()
+        .filter(tables::MlModel::TEAM_ID.eq(Some(team.id.clone())))
+        .update(&db, vec![tables::MlModel::COLUMNS.set(unreadable())])
+        .unwrap();
+    assert_eq!(list(&admin, true), (ok, seen.remove(0)));
+    assert_eq!(list(&admin, false).0, StatusCode::INTERNAL_SERVER_ERROR);
+    // Whoever reminds people of newer files looks through those of all teams.
+    let on = kinetio::Runtime::new().unwrap();
+    let waiting = on.block_on(async {
+        let pg = AsyncPgDb::connect(&url).await.unwrap();
+        store::renewing(&pg).await.unwrap()
+    });
+    let ours = waiting.iter().filter(|m| m.team_id == all[0].team_id);
+    assert_eq!(ours.map(|m| &m.name).collect::<Vec<_>>(), ["Set up"]);
+}
+
+/// Each version of a model has the values its columns may have too. The page
+/// of the model lists what became of each, and leaves those where they are.
+#[test]
+fn versions_are_listed_without_their_columns() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let team = Passing::new(&db, "Versions");
+    let admin = user(&db, &team.id, &format!("ve-{}@example.com", id()), 3, "");
+    let (_, admin) = session(&db, &admin);
+    let mut m = trained(&team.id, "churn", "");
+    let version = |number: i32| tables::ModelVersion {
+        id: id(),
+        create_time: at("2026-03-03T00:00:00Z") + chrono::Duration::days(number.into()),
+        model_id: m.id.clone(),
+        number,
+        source: 2,
+        size_bytes: 10 + i64::from(number),
+        sha256: "cd".repeat(32),
+        input_shape: vec![1],
+        labels: vec!["no".into(), "yes".into()],
+        features: vec!["age".into()],
+        columns: unreadable(),
+        job_id: format!("run-{number}"),
+        accuracy: 0.5,
+        note: format!("The number {number}."),
+    };
+    let mut all: Vec<_> = (1..=3).map(version).collect();
+    m.version_id = all[1].id.clone();
+    m.insert(&db).unwrap();
+    tables::ModelVersion::insert_many(&mut all, &db).unwrap();
+
+    let rust = server(url);
+    let who = [("cookie", admin.as_str()), ("user-agent", CHROME)];
+    let of = json!({"modelId": m.id}).to_string();
+    let (status, body) = call(rust.addr, "ModelService/ListModelVersions", &of, &who);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let line = |v: &tables::ModelVersion, day: &str| {
+        json!({"id": v.id, "number": v.number, "source": "MODEL_VERSION_SOURCE_TRAINED",
+            "createTime": day, "sizeBytes": v.size_bytes.to_string(), "sha256": v.sha256,
+            "accuracy": 0.5, "jobId": v.job_id, "note": v.note})
+    };
+    let mut want = json!([
+        line(&all[2], "2026-03-06T00:00:00Z"),
+        line(&all[1], "2026-03-05T00:00:00Z"),
+        line(&all[0], "2026-03-04T00:00:00Z"),
+    ]);
+    want[1]["live"] = json!(true);
+    assert_eq!(json(&body)["versions"], want);
+}
+
+/// Who asks for the columns of all models gets them, and the server holds the
+/// rows of a few at a time.
+#[test]
+fn whole_models_are_listed_a_few_at_a_time() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let team = Passing::new(&db, "Whole");
+    let admin = user(&db, &team.id, &format!("wh-{}@example.com", id()), 3, "");
+    let viewer = user(&db, &team.id, &format!("wv-{}@example.com", id()), 1, "");
+    let ((_, admin), (_, looks)) = (session(&db, &admin), session(&db, &viewer));
+    // Two of them made at the same time, each time.
+    let one = |n: i64| {
+        let mut m = trained(&team.id, &format!("Model {n}"), "");
+        m.create_time += chrono::Duration::minutes(n / 2);
+        m.columns = towns(1_000);
+        m
+    };
+    let mut all: Vec<_> = (0..45).map(one).collect();
+    tables::MlModel::insert_many(&mut all, &db).unwrap();
+    let theirs = [&all[40], &all[3], &all[21]];
+    for m in theirs {
+        let (user_id, model_id) = (viewer.id.clone(), m.id.clone());
+        let mut may = tables::UserModel { user_id, model_id };
+        may.insert(&db).unwrap();
+    }
+
+    let line = Line::to(&url);
+    let rust = server(line.url());
+    let row = all[0].columns.to_string().len();
+    let (status, whole) = listed(rust.addr, MODELS, false, &admin);
+    let came = line.came();
+    assert_eq!(
+        (status, names(&whole)),
+        (StatusCode::OK, newest_first(&all))
+    );
+    assert!(came.bytes > 45 * row, "{came:?} of {row} each");
+    assert!(came.most < 25 * row, "{came:?} of {row} each");
+    let who = [("cookie", admin.as_str()), ("user-agent", CHROME)];
+    for m in whole.iter().step_by(8) {
+        let body = json!({"id": m["id"]}).to_string();
+        let (status, body) = call(rust.addr, "ModelService/GetModel", &body, &who);
+        assert_eq!((status, &json(&body)["model"]), (StatusCode::OK, m));
+    }
+    line.came();
+    let (status, whole) = listed(rust.addr, MODELS, false, &looks);
+    let came = line.came();
+    assert_eq!(
+        (status, names(&whole)),
+        (StatusCode::OK, newest_first(theirs))
+    );
+    assert!(came.bytes < 5 * row, "{came:?} of {row} each");
+}
+
+/// The page of the training runs asks every few seconds while one learns. How
+/// well each did comes from its history, which can take many kilobytes: none
+/// is sent, and that of a run that is over is read once.
+#[test]
+fn runs_are_listed_in_brief_with_how_well_they_did() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let team = Passing::new(&db, "Runs");
+    let admin = user(&db, &team.id, &format!("ru-{}@example.com", id()), 3, "");
+    let (_, admin) = session(&db, &admin);
+    let mut churn = dataset(&team.id, "churn", 1, "2026-02-01T00:00:00Z");
+    churn.insert(&db).unwrap();
+    // The passes of a run whose last one did this well.
+    let passes = |many: i32, last: f64| -> Value {
+        let pass = |n: i32| {
+            let accuracy = if n == many { last } else { 0.5 };
+            json!({"epoch": n, "loss": 1.0 / f64::from(n), "accuracy": accuracy,
+                "val_loss": 1.25 / f64::from(n), "millis": 1200})
+        };
+        (1..=many).map(pass).collect()
+    };
+    let run = |minutes: i32, status: i32, history: Value, end: Option<&str>| {
+        let mut r = run_on(&team.id, &churn.id, status);
+        r.create_time += chrono::Duration::minutes(minutes.into());
+        (r.history, r.end_time) = (history, end.map(at));
+        r.insert(&db).unwrap();
+        r
+    };
+    // Thirty that are over, whether they went well, failed or were stopped.
+    let did = |n: i32| 0.6 + f64::from(n) / 100.0;
+    let over = |n: i32| {
+        run(
+            n,
+            3 + n % 3,
+            passes(200, did(n)),
+            Some("2026-03-02T10:00:00Z"),
+        )
+    };
+    let ended: Vec<_> = (0..30).map(over).collect();
+    let mut learns = run(40, 2, passes(3, 0.7), None);
+    run(50, 1, json!([]), None);
+
+    let line = Line::to(&url);
+    let rust = server(line.url());
+    let list = |brief: bool| {
+        let (status, all) = listed(rust.addr, JOBS, brief, &admin);
+        assert_eq!(status, StatusCode::OK);
+        all
+    };
+    let whole = list(false);
+    assert_eq!(whole.len(), 32);
+    for (n, j) in (0..30).rev().zip(&whole[2..]) {
+        assert_eq!(j["history"].as_array().unwrap().len(), 200);
+        assert_eq!(j["accuracy"], did(n), "{n}");
+    }
+    let whole = without(whole, &["history"]);
+    line.came();
+    assert_eq!(list(true), whole);
+    let (one, came) = (ended[0].history.to_string().len(), line.came());
+    assert!(came.bytes > 30 * one, "{came:?} of {one} each");
+    assert!(came.most < 13 * one, "{came:?} of {one} each");
+    // Those of the runs that are over stay where they are from now on.
+    tables::TrainingJob::query()
+        .filter(tables::TrainingJob::ID.is_in(ended.iter().map(|r| r.id.clone())))
+        .update(&db, vec![tables::TrainingJob::HISTORY.set(unreadable())])
+        .unwrap();
+    assert_eq!(list(true), whole);
+    let came = line.came();
+    assert!(came.bytes < 40 << 10, "{came:?}");
+
+    // One that learns gets better with each pass, and so when it is over and
+    // is taken up again.
+    let (first, second) = (
+        Some(at("2026-03-03T10:00:00Z")),
+        Some(at("2026-03-03T11:00:00Z")),
+    );
+    for (n, (status, end)) in (4..).zip([(2, None), (3, first), (2, None), (3, second)]) {
+        (learns.status, learns.end_time) = (status, end);
+        learns.history = passes(n, did(n));
+        learns.update(&db).unwrap();
+        assert_eq!(list(true)[1]["accuracy"], did(n), "after {n} passes");
+    }
+}
+
+/// A model that reads its examples from a database shows what its newest pass
+/// read there. Of the passes that asks for one word: which dataset it was.
+#[test]
+fn the_newest_pass_tells_where_the_examples_come_from() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let team = Passing::new(&db, "Passes");
+    let owner = user(&db, &team.id, &format!("pa-{}@example.com", id()), 4, "");
+    let (_, owner) = session(&db, &owner);
+    let orders = |query: &str| {
+        let mut d = dataset(&team.id, "orders", 1, "2026-02-01T00:00:00Z");
+        (d.driver, d.source_query) = ("postgres".into(), query.into());
+        d.insert(&db).unwrap();
+        d
+    };
+    let (first, second, third) = (orders("select 1"), orders("select 2"), orders("select 3"));
+    let mut taught = run_on(&team.id, &first.id, 3);
+    taught.insert(&db).unwrap();
+    let mut m = trained(&team.id, "reorder", &taught.id);
+    m.version_id = id();
+    m.insert(&db).unwrap();
+    for (days, d) in [(2, &third), (1, &second)] {
+        let mut pass = run_on(&team.id, &d.id, 3);
+        pass.create_time += chrono::Duration::days(days);
+        pass.base_model_id = m.id.clone();
+        (pass.history, pass.report) = (unreadable(), unreadable());
+        pass.insert(&db).unwrap();
+    }
+    let rust = server(url);
+    let who = [("cookie", owner.as_str()), ("user-agent", CHROME)];
+    let body = json!({"modelId": m.id}).to_string();
+    let (status, body) = call(rust.addr, "DatasetService/ListExampleFiles", &body, &who);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v = json(&body);
+    assert_eq!(
+        (&v["source"], &v["query"]),
+        (&json!("database"), &json!("select 3"))
+    );
+}
+
+/// A page of what models did names them, and needs nothing else of them.
+#[test]
+fn scorings_name_their_models_without_reading_them() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let team = Passing::new(&db, "Named");
+    let admin = user(&db, &team.id, &format!("nm-{}@example.com", id()), 3, "");
+    let (_, admin) = session(&db, &admin);
+    let mut m = trained(&team.id, "Churn", "");
+    m.columns = unreadable();
+    m.insert(&db).unwrap();
+    let mut done = tables::Scoring {
+        id: id(),
+        create_time: at("2026-03-01T00:00:00Z"),
+        name: "March".into(),
+        team_id: Some(team.id.clone()),
+        model_id: m.id.clone(),
+        dataset_id: String::new(),
+        driver: String::new(),
+        dsn: String::new(),
+        source_query: String::new(),
+        status: 3,
+        error: String::new(),
+        rows: 2,
+        done: 2,
+        failed: 0,
+        columns: vec!["age".into(), "predicted".into()],
+        result_bytes: 30,
+        version_id: String::new(),
+        created_by: String::new(),
+        start_time: None,
+        end_time: None,
+        repeat_seconds: 0,
+        next_run: None,
+        runs: 1,
+        connection_id: String::new(),
+    };
+    done.insert(&db).unwrap();
+    let rust = server(url);
+    let who = [("cookie", admin.as_str()), ("user-agent", CHROME)];
+    let (status, body) = call(rust.addr, "ScoringService/ListScorings", "{}", &who);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v = json(&body);
+    assert_eq!(v["scorings"].as_array().map(Vec::len), Some(1), "{v}");
+    assert_eq!(v["scorings"][0]["modelName"], "Churn");
 }

@@ -16,9 +16,27 @@ There is no Go left.
 - **Trained models keep working** and give the same answers, up to rounding
   in the last digits. Workers of the versions before still link to the
   server, and the new ones to a server of the versions before.
+- **Faster and smaller.** On the same computer it answers about twice as many
+  predictions a second as 0.7.1, trains more than twice as fast and starts in
+  half the memory. [capacity.md](docs/capacity.md) has the measurements.
+- **Solutions with long lists answer at once.** A list that a solution looks
+  things up in is read once and kept in memory, not read again for every
+  question an app asks.
+- **Harder to bring down.** Small files and requests that unpack to gigabytes
+  are refused, large uploads take turns, and a document, training run, scoring,
+  visit plan or run of a solution that the server goes down with twice is left
+  alone, instead of taking it down again at every start.
+- **Files from Excel.** "CSV UTF-8" files and tables with semicolons are read
+  everywhere a table is taken, also in ZIPs of photos. A fix to a column works
+  when its name in the file has a space beside it.
+- **Backups** no longer fail when something is deleted while one is made.
+- **In Docker**, give it time to finish when it is stopped:
+  `docker run --stop-timeout 60`, or `stop_grace_period: 60s` in a compose file.
 - **Not there any more:** SQLite files as a source of rows, training one
   run on several GPUs at once, and the Go package for workers with your own
-  kinds of model, whose place the crate `mimir-worker` takes. Requests sent
+  kinds of model, whose place the crate `mimir-worker` takes. Networks for
+  photos, sounds, text and tables learn on the processor for now; boosted
+  trees and fine-tunes of language models still use a GPU. Requests sent
   compressed are refused, so that a small one can't fill the memory.
 - [What changed for people who ran the Go server](docs/rust.md#moving-from-the-go-server)
   has the rest.
@@ -48,6 +66,18 @@ questions. mimir now does more to catch that, and to put it right:
   lot, fetch its database rows again or add its checked answers, and
   learn from them: at most once a week, live only if it does at least as
   well.
+- **A pass over more rows is compared fairly.** Which rows are kept aside
+  used to depend on how many there were, so the version that answers was
+  scored on rows it had learned from, and a better pass could be refused for
+  good. Now it depends on what a row holds. Models taught before are held to
+  their own score once.
+- **Fair across groups** asks only rows the model never learned from, and says
+  so when there are none.
+- **Benchmarks tell who knows the answers.** A model taught before a benchmark
+  was made has seen most of its rows. Its score is now marked, has no place and
+  is never the best until you teach it again, and copies of a benchmark's
+  table leave its rows out too.
+- **Teaching a model its checked answers** works for examples with fixes.
 
 ### Table networks train until they stop improving
 

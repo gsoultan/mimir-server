@@ -17,7 +17,6 @@ use super::{Asker, Asks};
 use crate::asking::Shelved;
 use crate::auth::internal;
 use crate::models::service::invalid;
-use crate::models::store::weights_path;
 
 /// How many texts one embeddings request sends at most.
 pub const MAX_EMBED_INPUTS: usize = 256;
@@ -102,7 +101,7 @@ impl Asks {
         let db = self.db().await?;
         self.admit_asker(&db, by).await?;
         let made = if is_embedding(&m.row) {
-            let file = weights_path(self.engine().data(), &m.row.id);
+            let file = m.weights.clone();
             let (id, version) = (m.row.id.clone(), m.row.sha256.clone());
             self.blocking(move |cache, cancel| {
                 let load = || open_weights(&file);
@@ -111,7 +110,7 @@ impl Asks {
             })
             .await
         } else {
-            let files = self.files_of(&db, &m.row).await?;
+            let files = self.files_of(&db, m).await?;
             self.blocking(move |cache, cancel| {
                 let texts = borrowed(&texts);
                 files.with(|f| cache.embed(cancel, &files.id, &files.version, f, &texts))
@@ -149,7 +148,7 @@ impl Asks {
             )));
         }
         self.admit_asker(&self.db().await?, by).await?;
-        let file = weights_path(self.engine().data(), &m.row.id);
+        let file = m.weights.clone();
         let (id, version) = (m.row.id.clone(), m.row.sha256.clone());
         let query = query.to_owned();
         let scored = self.blocking(move |cache, cancel| {

@@ -18,11 +18,14 @@ pub mod service;
 pub mod store;
 
 use std::collections::HashMap;
+use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Datelike, TimeZone, Utc};
 use kakarot::{Code, Ctx, Error};
+use kinetio::future::{select, Either};
+use mimir_cluster::Stop as Told;
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
@@ -39,6 +42,9 @@ pub const KEY_LIMITS: &str = "limits";
 
 /// How often counts are written to the database.
 pub const FLUSH_EVERY: Duration = Duration::from_secs(5);
+
+/// The same while the server answers its last calls.
+const FLUSH_LEAVING: Duration = Duration::from_secs(1);
 
 /// The one turn that writing counts and reading them take, and how long one
 /// waits for it: each takes moments, so past that the database is in trouble.
@@ -515,13 +521,26 @@ fn round_up(seconds: f64) -> String {
 /// Writes the counts every [`FLUSH_EVERY`], and once more when it is time
 /// to stop: cmd's usage loop. `more` is flushed beside them: the answers
 /// kept for feedback.
-pub async fn run<F>(db: Database, meter: Arc<Meter>, stop: Stop, more: F)
+///
+/// From when the server is `leaving` they are written every
+/// [`FLUSH_LEAVING`]: its last answers may take longer than whoever stops it
+/// waits.
+pub async fn run<F>(db: Database, meter: Arc<Meter>, leaving: Told, stop: Stop, more: F)
 where
     F: AsyncFn(&AsyncPgDb) -> Result<(), Error>,
 {
     let mut every = Every::new(FLUSH_EVERY);
     loop {
-        let going = every.beat(&stop).await;
+        let going = if leaving.asked().is_some() {
+            every.within(FLUSH_LEAVING);
+            every.beat(&stop).await
+        } else {
+            let (told, beat) = (pin!(leaving.wait()), pin!(every.beat(&stop)));
+            match select(told, beat).await {
+                Either::Left(_) => true,
+                Either::Right(on) => on,
+            }
+        };
         match db.get().await {
             Ok(pg) => {
                 if let Err(e) = meter.flush(&pg).await {

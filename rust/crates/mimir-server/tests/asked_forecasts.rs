@@ -14,6 +14,7 @@
 mod common;
 
 use common::asked::{list, text, Home};
+use common::leaving::leave_at;
 use common::*;
 use mimir_runtime::Cancel;
 use mimir_server::asking::Shelf;
@@ -206,10 +207,8 @@ fn a_forecast_is_read_once_and_again_when_it_was_taught() {
             taught_at: Some(at("2026-03-01T00:00:00Z")),
             ..row.clone()
         };
-        let brief = Duration::from_nanos(1);
-        assert!(kinetio::time::timeout(brief, kept.get(&visits, &taught))
-            .await
-            .is_err());
+        let left = leave_at(1, kept.get(&visits, &taught)).await;
+        assert!(left.is_none());
         let fresh = kept.get(&visits, &taught).await.unwrap();
         assert!(!Arc::ptr_eq(&fresh, &read[0]));
 

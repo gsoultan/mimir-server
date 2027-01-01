@@ -17,9 +17,11 @@
 //! - [`machine`]: its name, its addresses and its disk.
 //! - [`memory`]: how much of it there is, and how much this process may
 //!   have.
+//! - [`heap`]: giving back what has been freed.
 
 pub mod cpus;
 pub mod files;
+pub mod heap;
 pub mod machine;
 pub mod memory;
 pub mod programs;

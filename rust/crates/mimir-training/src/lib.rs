@@ -42,6 +42,7 @@ mod elsewhere;
 pub mod error;
 pub mod exam;
 pub mod examples;
+pub mod frozen;
 pub mod group;
 pub mod holdout;
 pub mod jobs;
@@ -62,6 +63,8 @@ pub mod settings;
 mod story;
 pub mod study;
 pub mod task;
+mod tickets;
+mod tries;
 mod zip;
 
 pub use error::{Error, Result};

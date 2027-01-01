@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use kinetio_http::Shutdown;
-use mimir_os::cpus;
+use mimir_cluster::Why;
+use mimir_os::{cpus, heap};
 use mimir_server::alerts::Notifier;
 use mimir_server::app::{self, Core, Shared};
 use mimir_server::background::start::{Loops, FINISH};
@@ -26,6 +27,8 @@ use mimir_server::workers::role;
 use mimir_server::{config, config::PROGRAM, gpu, log, shedding, stop, VERSION};
 
 fn main() -> ExitCode {
+    heap::set_up();
+    log::panics();
     about::started();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if about::version_asked(&args) {
@@ -82,19 +85,24 @@ fn serve(cfg: config::Config) -> Result<bool, String> {
     let stop = Shutdown::new();
     let mut shared = Shared::of(&ready);
     // No new connections, and the calls under way get time to finish. The
-    // link of a worker would last as long as the worker does.
+    // link of a worker would last as long as the worker does, and what works
+    // by itself waits in its queue: Docker gives a container ten seconds in
+    // all, which one long answer may take.
     let end = {
         let (stop, machines) = (stop.clone(), shared.machines.clone());
+        let leaving = shared.leaving.clone();
         move || {
             stop.shutdown();
             machines.close();
+            leaving.stop(Why::Asked);
         }
     };
     shared.upkeep = Some(Upkeep::of(&ready, end.clone()));
     cpus::start_pool().map_err(|e| format!("threads: {e}"))?;
     let loops = Loops::start(&shared).map_err(|e| format!("background work: {e}"))?;
     let memory = ready.memory.clone();
-    let critical = shedding::watch(&memory, shared.engine.cache());
+    let indexes = &shared.documents.indexes;
+    let critical = shedding::watch(&memory, shared.engine.cache(), indexes);
     // Asked a second time, or once this is over, the program ends at once.
     let asked = Arc::new(AtomicBool::new(false));
     let ending = stop::ends({

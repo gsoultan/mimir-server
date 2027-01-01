@@ -15,7 +15,7 @@ use std::future::Future;
 use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use kinetio::future::{join, select, Either};
 use kinetio::sync::mpsc::{self, Receiver, Sender};
@@ -27,6 +27,7 @@ use mimir_os::cpus;
 use pb::link_request::Body as Say;
 use pb::link_response::Body as Order;
 
+use super::activity::{Activity, Busy};
 use super::cache::Cache;
 use super::stats::Sampler;
 use super::stream::{Inbox, Stream, Unsent};
@@ -69,6 +70,43 @@ impl From<Status> for Ended {
     }
 }
 
+/// Something to tell the server. The work it is about isn't over before it
+/// has left, so the worker is busy until this is dropped.
+pub(super) struct Word {
+    pub message: pb::LinkRequest,
+    busy: Option<Busy>,
+}
+
+/// Where what a link has to say is queued, by any thread.
+#[derive(Debug, Clone)]
+pub(super) struct Out {
+    queue: Sender<Word>,
+    activity: Activity,
+}
+
+impl Out {
+    pub fn new(queue: Sender<Word>, activity: Activity) -> Out {
+        Out { queue, activity }
+    }
+
+    /// Queues a message, waiting while the link is behind. False once the
+    /// link has ended.
+    pub async fn say(&self, body: Say) -> bool {
+        // That it is alive says nothing of there being work.
+        let work = !matches!(body, Say::Heartbeat(_));
+        let word = Word {
+            message: pb::LinkRequest { body: Some(body) },
+            busy: work.then(|| self.activity.busy()),
+        };
+        self.queue.send(word).await.is_ok()
+    }
+
+    /// Whether the link has ended.
+    pub fn is_closed(&self) -> bool {
+        self.queue.is_closed()
+    }
+}
+
 /// A task the worker is doing, or that waits for a place.
 struct Running {
     stop: Stop,
@@ -86,7 +124,7 @@ pub(super) struct Link {
     /// The job of each run whose result the server hasn't confirmed yet, by
     /// task: one for each run that ended well over this link at most.
     pub unconfirmed: RefCell<HashMap<String, String>>,
-    out: Sender<pb::LinkRequest>,
+    out: Out,
     running: RefCell<HashMap<String, Running>>,
     places: Semaphore,
     reads: Semaphore,
@@ -115,6 +153,7 @@ pub(super) async fn serve(machine: &Rc<Machine>, end: &Stop) -> Ended {
         Either::Right(_) => return Status::cancelled("stopping").into(),
     };
     let (out, queue) = mpsc::channel(MESSAGES);
+    let out = Out::new(out, machine.activity.clone());
     let link = Rc::new(Link::new(machine.clone(), &welcome, out));
     log::info(
         "worker: linked",
@@ -143,15 +182,18 @@ async fn greet(
         stats: Some(stats),
         ..machine.hello.clone()
     };
+    // None of this is work: a machine that the server doesn't take, however
+    // often it asks, is idle.
+    let arrived = || {};
     let say = |body| pb::LinkRequest { body: Some(body) };
     stream.send(&say(Say::Hello(hello))).await?;
-    let mut first = stream.next(inbox).await?.body;
+    let mut first = stream.next(inbox, arrived).await?.body;
     if let Some(Order::Challenge(ask)) = &first {
         let signature = machine.key.sign(&ask.nonce);
         stream
             .send(&say(Say::Proof(pb::Proof { signature })))
             .await?;
-        first = stream.next(inbox).await?.body;
+        first = stream.next(inbox, arrived).await?.body;
     }
     match first {
         Some(Order::Welcome(welcome)) => Ok(welcome),
@@ -216,28 +258,6 @@ impl Machine {
         self.sampler.replace(sampler);
         stats
     }
-
-    fn touch(&self) {
-        self.last_active.set(Instant::now());
-    }
-}
-
-/// Counts a task as running until it is dropped.
-struct Busy<'a>(&'a Machine);
-
-impl<'a> Busy<'a> {
-    fn new(machine: &'a Machine) -> Busy<'a> {
-        machine.active.set(machine.active.get().saturating_add(1));
-        machine.touch();
-        Busy(machine)
-    }
-}
-
-impl Drop for Busy<'_> {
-    fn drop(&mut self) {
-        self.0.active.set(self.0.active.get().saturating_sub(1));
-        self.0.touch();
-    }
 }
 
 /// Waits for one of `places` to be free, unless told to stop first.
@@ -254,6 +274,7 @@ async fn free(places: &Semaphore, stop: &Stop) -> Result<SemaphorePermit, Why> {
 struct Started {
     link: Rc<Link>,
     id: String,
+    _busy: Busy,
 }
 
 impl Drop for Started {
@@ -265,7 +286,7 @@ impl Drop for Started {
 }
 
 impl Link {
-    fn new(machine: Rc<Machine>, welcome: &pb::Welcome, out: Sender<pb::LinkRequest>) -> Link {
+    fn new(machine: Rc<Machine>, welcome: &pb::Welcome, out: Out) -> Link {
         let places = usize::try_from(machine.hello.capacity).unwrap_or(1).max(1);
         Link {
             tasks: match Tasks::parse(&welcome.tasks) {
@@ -291,7 +312,7 @@ impl Link {
         self: Rc<Self>,
         stream: &Stream,
         inbox: Inbox,
-        queue: Receiver<pb::LinkRequest>,
+        queue: Receiver<Word>,
         end: &Stop,
     ) -> Status {
         let hearing = pin!(self.listen(stream, inbox));
@@ -308,19 +329,19 @@ impl Link {
     /// Queues a message, waiting while the link is behind. A link that
     /// ended takes nothing: its server hears of the work's end by that.
     pub async fn say(&self, body: Say) {
-        let _ = self.out.send(pb::LinkRequest { body: Some(body) }).await;
+        self.out.say(body).await;
     }
 
     /// Where other threads queue messages.
-    pub fn out(&self) -> Sender<pb::LinkRequest> {
+    pub fn out(&self) -> Out {
         self.out.clone()
     }
 
     /// Sends what the tasks have to say, in order. The server would end the
     /// link over a message larger than it reads, and with it every other
     /// task, each time this one was tried again: its task fails instead.
-    async fn speak(&self, stream: &Stream, mut queue: Receiver<pb::LinkRequest>) -> Status {
-        while let Some(message) = queue.recv().await {
+    async fn speak(&self, stream: &Stream, mut queue: Receiver<Word>) -> Status {
+        while let Some(Word { message, busy }) = queue.recv().await {
             let sent = match stream.send(&message).await {
                 Err(Unsent::TooLarge) => match too_large(message) {
                     Some((task_id, instead)) => {
@@ -336,6 +357,7 @@ impl Link {
             if let Err(why) = sent {
                 return why.into();
             }
+            drop(busy); // it has left
         }
         Status::cancelled("nothing more to say")
     }
@@ -364,8 +386,9 @@ impl Link {
 
     /// Takes the server's orders until the link ends.
     async fn listen(self: &Rc<Self>, stream: &Stream, mut inbox: Inbox) -> Status {
+        let arrived = || self.machine.activity.touch();
         loop {
-            match stream.next(&mut inbox).await {
+            match stream.next(&mut inbox, arrived).await {
                 Err(status) => return status,
                 Ok(message) => {
                     if let Some(order) = message.body {
@@ -381,7 +404,6 @@ impl Link {
             Order::Predict(t) => {
                 self.start(t.task_id.clone(), false, |link, stop| async move {
                     if let Ok(_place) = free(&link.places, &stop).await {
-                        let _busy = Busy::new(&link.machine);
                         link.predict(t).await;
                     }
                 });
@@ -389,10 +411,7 @@ impl Link {
             Order::Train(t) => {
                 self.start(t.task_id.clone(), true, |link, stop| async move {
                     match free(&link.places, &stop).await {
-                        Ok(_place) => {
-                            let _busy = Busy::new(&link.machine);
-                            link.train(t, &stop).await;
-                        }
+                        Ok(_place) => link.train(t, &stop).await,
                         Err(why) => {
                             let result = pb::TrainResult {
                                 task_id: t.task_id,
@@ -413,7 +432,6 @@ impl Link {
             Order::Read(t) => {
                 self.start(t.task_id.clone(), false, |link, stop| async move {
                     if let Ok(_place) = free(&link.reads, &stop).await {
-                        let _busy = Busy::new(&link.machine);
                         select(pin!(link.read(t)), pin!(stop.wait())).await;
                     }
                 });
@@ -458,6 +476,7 @@ impl Link {
         let started = Started {
             link: self.clone(),
             id,
+            _busy: self.machine.activity.busy(),
         };
         let work = work(self.clone(), stop);
         kinetio::spawn(async move {

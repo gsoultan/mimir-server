@@ -36,8 +36,9 @@ use crate::workers::{self, Workers};
 use crate::{documents, log, scorings, solutions, usage, visits};
 
 /// How long the loops have to finish what they are doing once the server
-/// has answered its last call. What is cut short waits in its queue for the
-/// next start.
+/// has answered its last call. Those that do work of their own were told
+/// when it began to stop; what is cut short waits in its queue for the next
+/// start.
 pub const FINISH: Duration = Duration::from_secs(30);
 
 /// How often a newer version is looked for, while automatic updates are on.
@@ -59,7 +60,11 @@ const LOOK: Duration = Duration::from_millis(10);
 #[derive(Default)]
 #[must_use = "the loops end when this goes"]
 pub struct Loops {
-    /// Given once, it ends every thread this started.
+    /// Given when the server is told to stop: it ends the threads that do
+    /// work of their own, for which no call waits.
+    leaving: Told,
+    /// Given once the last call is answered: it ends the thread that writes
+    /// down what the calls did.
     end: Told,
     running: Vec<Running>,
 }
@@ -72,14 +77,23 @@ struct Running {
 }
 
 impl Loops {
-    /// Starts every loop of a server.
+    /// Starts every loop of a server. Those that do work of their own end
+    /// when it is [`leaving`](Shared::leaving), the rest with
+    /// [`finish`](Self::finish).
     pub fn start(shared: &Shared) -> io::Result<Loops> {
-        let mut all = Loops::default();
-        let with = shared.clone();
-        all.thread("background", move |loops| housekeeping(loops, &with))?;
+        let mut all = Loops::ending(&shared.leaving);
+        let mut teaching = None;
         if let Some((tell, thread)) = shared.teacher.start(shared)?.parts() {
+            teaching = Some(tell.clone());
             all.join("training", tell, thread);
         }
+        let (with, end) = (shared.clone(), all.end.clone());
+        all.thread("background", end, move |loops| {
+            housekeeping(loops, &with);
+            if let Some(tell) = teaching {
+                when_leaving(loops, &with.leaving, tell);
+            }
+        })?;
         all.own("scorings", shared, scorings::runner::serve)?;
         all.own("solutions", shared, solutions::runner::serve)?;
         all.own("documents", shared, documents::reader::serve)?;
@@ -87,15 +101,24 @@ impl Loops {
         Ok(all)
     }
 
+    /// None yet; those with work of their own will end once `leaving` is
+    /// given.
+    fn ending(leaving: &Told) -> Loops {
+        let mut all = Loops::default();
+        all.leaving = leaving.clone();
+        all
+    }
+
     /// Runs `work` on a thread of its own with a kinetio runtime, again a
-    /// second later when it panics, until its [`Stop`] says to end.
+    /// second later when it panics, until its [`Stop`] says to end: when the
+    /// server is told to stop.
     pub fn own<F, W>(&mut self, name: &'static str, shared: &Shared, work: F) -> io::Result<()>
     where
         F: Fn(Shared, Stop) -> W + Send + 'static,
         W: Future<Output = ()> + 'static,
     {
         let shared = shared.clone();
-        self.thread(name, move |loops| {
+        self.thread(name, self.leaving.clone(), move |loops| {
             workers::remote::through(shared.machines.pool());
             loops.start(name, move |stop| work(shared.clone(), stop));
         })
@@ -116,13 +139,14 @@ impl Loops {
         });
     }
 
-    /// Starts a thread with a runtime, whose loops `start` starts.
+    /// Starts a thread with a runtime, whose loops `start` starts and `end`
+    /// ends.
     fn thread(
         &mut self,
         name: &'static str,
+        end: Told,
         start: impl FnOnce(&Background) + Send + 'static,
     ) -> io::Result<()> {
-        let end = self.end.clone();
         // Made on the thread: what it holds stays there.
         let work = move || async move {
             let loops = Background::new();
@@ -144,6 +168,7 @@ impl Loops {
 
     /// Tells every loop to end, all at once.
     fn tell(&mut self) {
+        self.leaving.stop(Why::Asked);
         self.end.stop(Why::Asked);
         for r in &mut self.running {
             if let Some(tell) = r.tell.take() {
@@ -209,10 +234,11 @@ fn housekeeping(loops: &Background, shared: &Shared) {
     // Prediction counts and the answers kept for feedback are written in
     // batches, and once more on the way out.
     let (at, meter, answers) = (db.clone(), shared.meter.clone(), shared.answers.clone());
+    let leaving = shared.leaving.clone();
     loops.start("usage flush", move |stop| {
         let answers = answers.clone();
         let more = async move |db: &AsyncPgDb| answers.flush(db).await;
-        usage::run(at.clone(), meter.clone(), stop, more)
+        usage::run(at.clone(), meter.clone(), leaving.clone(), stop, more)
     });
 
     let at = db.clone();
@@ -262,6 +288,20 @@ fn housekeeping(loops: &Background, shared: &Shared) {
         let settings = settings.clone();
         async move {
             stop.or(settings.run_updates(UPDATES_EVERY)).await;
+        }
+    });
+}
+
+/// Calls `tell` when the server is told to stop, for a thread that has a way
+/// of its own to end.
+fn when_leaving(loops: &Background, leaving: &Told, tell: impl Fn() + Clone + 'static) {
+    let leaving = leaving.clone();
+    loops.start("end of training", move |stop| {
+        let (leaving, tell) = (leaving.clone(), tell.clone());
+        async move {
+            if stop.or(leaving.wait()).await.is_some() {
+                tell();
+            }
         }
     });
 }
@@ -323,6 +363,54 @@ mod tests {
         assert_eq!(ended.load(Ordering::SeqCst), 0);
         loops.finish(FINISH);
         assert_eq!(ended.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn work_of_its_own_ends_while_the_last_calls_are_answered() {
+        let shared = Shared::new(None, "/nonexistent");
+        let mut loops = Loops::ending(&shared.leaving);
+        let counted = || {
+            let n = Arc::new(AtomicUsize::new(0));
+            let count = n.clone();
+            (n, move || {
+                count.fetch_add(1, Ordering::SeqCst);
+            })
+        };
+        let (running, begin) = counted();
+        let (runners, runner) = counted();
+        let work = move |_: Shared, stop: Stop| {
+            let (began, ended) = (begin.clone(), runner.clone());
+            async move {
+                began();
+                stop.wait().await;
+                ended();
+            }
+        };
+        loops.own("runner", &shared, work).unwrap();
+        let (told, tell) = counted();
+        let (writers, writer) = counted();
+        let (leaving, end) = (shared.leaving.clone(), loops.end.clone());
+        let start = move |loops: &Background| {
+            loops.start("writer", move |stop| {
+                let ended = writer.clone();
+                async move {
+                    stop.wait().await;
+                    ended();
+                }
+            });
+            when_leaving(loops, &leaving, tell);
+        };
+        loops.thread("background", end, start).unwrap();
+        until(&running, 1);
+
+        // The server is told to stop; a call is still being answered.
+        shared.leaving.stop(Why::Asked);
+        until(&runners, 1);
+        until(&told, 1);
+        assert_eq!(writers.load(Ordering::SeqCst), 0);
+        // Now it is, and what it did is written down.
+        loops.finish(FINISH);
+        assert_eq!(writers.load(Ordering::SeqCst), 1);
     }
 
     #[test]

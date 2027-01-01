@@ -47,6 +47,16 @@ pub struct Shelf {
     pub questions: Vec<Question>,
 }
 
+/// What a test does at some point, once.
+pub type Then = Mutex<Option<Box<dyn FnOnce() + Send>>>;
+
+fn then(what: &Then) {
+    let what = what.lock().unwrap().take();
+    if let Some(what) = what {
+        what();
+    }
+}
+
 /// A store and a server in one.
 pub struct Office {
     shelf: Mutex<Shelf>,
@@ -62,10 +72,17 @@ pub struct Office {
     pub free: AtomicBool,
     pub limit: AtomicI64,
     pub ahead: AtomicUsize,
-    /// The ends the store won't take, and whether the answer to the next
-    /// claim is lost.
+    /// The ends the store won't take, whether the answer to the next claim
+    /// is lost, and whether there is no room for another model.
     pub refuses: Mutex<HashSet<JobStatus>>,
     pub loses: AtomicBool,
+    /// Where jobs have their folders, if they have any.
+    pub folders: Mutex<Option<PathBuf>>,
+    pub full: AtomicBool,
+    /// What happens when a job is back in the queue, before the runner
+    /// hears that it is, and while everyone is told that one is over.
+    pub back: Then,
+    pub telling: Then,
 }
 
 impl Default for Office {
@@ -81,6 +98,10 @@ impl Default for Office {
             ahead: AtomicUsize::new(0),
             refuses: Mutex::default(),
             loses: AtomicBool::new(false),
+            folders: Mutex::default(),
+            full: AtomicBool::new(false),
+            back: Mutex::default(),
+            telling: Mutex::default(),
         }
     }
 }
@@ -182,6 +203,7 @@ impl Host for Office {
 
     fn done(&self, job: &Job) {
         self.done.lock().unwrap().push(job.status);
+        then(&self.telling);
     }
 
     fn log(&self, level: Level, job: &str, what: &str) {
@@ -255,6 +277,20 @@ impl Jobs for Office {
         })
     }
 
+    fn move_on(&self, id: &str, from: JobStatus, to: JobStatus) -> Result<bool> {
+        if self.refuses.lock().unwrap().contains(&to) {
+            return Err(Error::other("the store won't take it"));
+        }
+        let mut shelf = self.shelf();
+        let mut there = shelf.jobs.iter_mut().filter(|j| j.status == from);
+        let moved = there.find(|j| j.id == id).map(|j| j.status = to);
+        drop(shelf);
+        if to == JobStatus::Queued {
+            then(&self.back);
+        }
+        Ok(moved.is_some())
+    }
+
     fn set_worker(&self, id: &str, worker: &str) -> Result<()> {
         self.shelf().workers.insert(id.into(), worker.into());
         Ok(())
@@ -267,6 +303,11 @@ impl Jobs for Office {
     fn set_report(&self, id: &str, report: &Report) -> Result<()> {
         self.shelf().reports.insert(id.into(), report.clone());
         Ok(())
+    }
+
+    fn report(&self, id: &str) -> Result<Report> {
+        let shelf = self.shelf();
+        shelf.reports.get(id).cloned().ok_or(Error::NotFound)
     }
 
     fn progress(&self, id: &str, _: usize, _: usize, _: usize, history: &[Epoch]) {
@@ -290,11 +331,17 @@ impl Jobs for Office {
         Ok(next)
     }
 
-    fn folder(&self, _: &str) -> Option<PathBuf> {
-        None
+    fn folder(&self, id: &str) -> Option<PathBuf> {
+        let folder = self.folders.lock().unwrap().as_ref()?.join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        Some(folder)
     }
 
-    fn remove_folder(&self, _: &str) {}
+    fn remove_folder(&self, id: &str) {
+        if let Some(all) = &*self.folders.lock().unwrap() {
+            let _ = std::fs::remove_dir_all(all.join(id));
+        }
+    }
 }
 
 impl Datasets for Office {
@@ -357,6 +404,9 @@ impl Models for Office {
     }
 
     fn create(&self, m: &Model, weights: &[u8]) -> Result<String> {
+        if self.full.load(Ordering::SeqCst) {
+            return Err(Error::other("no space left on device"));
+        }
         let mut shelf = self.shelf();
         let id = format!("m{}", shelf.models.len() + 1);
         let m = Model {

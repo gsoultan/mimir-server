@@ -9,6 +9,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -22,7 +23,7 @@ use stormbreaker::prelude::*;
 use super::engine::Engine;
 use super::model::Ready;
 use crate::auth::internal;
-use crate::models::{archs::custom, store};
+use crate::models::{archs::custom, keep, store};
 use crate::seen::Changes;
 
 /// How long a model's row is trusted: how late a change made by another
@@ -31,11 +32,12 @@ const KEEP: Duration = Duration::from_secs(2);
 /// Most models remembered; past it, it starts again empty.
 const MOST: usize = 10_000;
 
-/// A model's row and, unless its type is gone from this server, the model
-/// ready to be asked.
+/// A model's row, the file of the weights it answers with and, unless its type
+/// is gone from this server, the model ready to be asked.
 #[derive(Debug)]
 pub struct Shelved {
     pub row: tables::MlModel,
+    pub weights: PathBuf,
     pub ready: Option<Rc<Ready>>,
 }
 
@@ -87,10 +89,15 @@ impl Shelf {
         let Some(row) = store::model(db, id).await? else {
             return Ok(None);
         };
+        let weights = keep::live_weights(self.engine.data(), &row).await;
         let ready = kind(db, &row.architecture)
             .await?
-            .map(|k| Rc::new(Ready::live(self.engine.data(), &row, &k)));
-        Ok(Some(Rc::new(Shelved { row, ready })))
+            .map(|k| Rc::new(Ready::with(weights.clone(), &row, &k)));
+        Ok(Some(Rc::new(Shelved {
+            row,
+            weights,
+            ready,
+        })))
     }
 
     /// The model with this id, from a moment ago or read now; `None` when

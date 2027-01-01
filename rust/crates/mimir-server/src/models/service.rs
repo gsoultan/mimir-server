@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use kakarot::grpcx::{self, Named};
@@ -20,8 +21,10 @@ use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::archs::{self, Registry};
+use super::ended::Ended;
 use super::event::{self, Json};
 use super::gofmt::sprint_float;
+use super::passes::Passes;
 use super::proto::{self, model_proto};
 use super::store::{self, CaseWrite, VersionDelete};
 use crate::accounts::service::{actor, clean_name, timestamp, valid_id, Recorder};
@@ -43,7 +46,13 @@ pub struct Models {
     /// weights, datasets/ the examples, training/ what runs keep.
     pub(super) data: String,
     pub(crate) record: Recorder,
+    /// What the histories of the runs that are over say.
+    pub(super) ended: Rc<Ended<Passes>>,
 }
+
+/// How many models are read whole at a time for a list of them. The values
+/// a model's columns may have can take a hundred kilobytes.
+const WHOLE_AT_ONCE: usize = 20;
 
 // Go's limits on what a language model's settings may be.
 const MAX_INSTRUCTIONS: usize = 8000;
@@ -64,7 +73,12 @@ const MAX_CASE_VALUE: usize = 1000;
 
 impl Models {
     pub fn new(db: Database, data: String, record: Recorder) -> Models {
-        Models { db, data, record }
+        Models {
+            db,
+            data,
+            record,
+            ended: Rc::default(),
+        }
     }
 
     /// The folder with the models and their examples.
@@ -163,33 +177,47 @@ impl Models {
     async fn list_models(
         &self,
         ctx: Ctx,
-        _req: pb::ListModelsRequest,
+        req: pb::ListModelsRequest,
     ) -> Result<pb::ListModelsResponse> {
-        let (models, _) = self.listed(caller(&ctx)?).await?;
+        let p = caller(&ctx)?;
+        let models = if req.brief {
+            self.in_brief(p).await?
+        } else {
+            self.listed(p).await?.0
+        };
         Ok(pb::ListModelsResponse { models })
     }
 
-    /// Those models, and the model types there are.
-    pub(crate) async fn listed(&self, p: &Principal) -> Result<(Vec<pb::Model>, Registry)> {
+    /// Those models without their columns and features, which stay in the
+    /// database.
+    async fn in_brief(&self, p: &Principal) -> Result<Vec<pb::Model>> {
         let db = self.db().await?;
-        let ms = store::models(&db, p.team()).await?;
+        let ms = store::models_in_brief(&db, p.team()).await?;
         let reg = store::registry(&db).await?;
-        let names: HashMap<&str, &str> = ms
-            .iter()
-            .map(|m| (m.id.as_str(), m.name.as_str()))
-            .collect();
-        let models = ms
-            .iter()
-            .filter(|m| p.access.allows(&m.id))
-            .map(|m| {
-                let mut out = model_proto(m, &reg);
-                out.base_model_name = names
-                    .get(m.base_model_id.as_str())
-                    .map(|n| (*n).to_owned())
-                    .unwrap_or_default();
-                out
-            })
-            .collect();
+        let names = ms.iter().map(|m| (m.id.as_str(), m.name.as_str()));
+        let names: HashMap<&str, &str> = names.collect();
+        let mine = ms.iter().filter(|m| p.access.allows(&m.id));
+        let mut models: Vec<pb::Model> = mine.map(|m| model_proto(m, &reg)).collect();
+        name_bases(&mut models, &names);
+        Ok(models)
+    }
+
+    /// Those models whole, and the model types there are. No more than
+    /// [`WHOLE_AT_ONCE`] of their rows are held at a time.
+    pub(crate) async fn listed(&self, p: &Principal) -> Result<(Vec<pb::Model>, Arc<Registry>)> {
+        let db = self.db().await?;
+        let all = store::named(&db, p.team()).await?;
+        let reg = Arc::new(store::registry(&db).await?);
+        let mine = all.iter().filter(|m| p.access.allows(&m.id));
+        let mine: Vec<String> = mine.map(|m| m.id.clone()).collect();
+        let mut models = Vec::with_capacity(mine.len());
+        for ids in mine.chunks(WHOLE_AT_ONCE) {
+            let rows = store::models_by_id(&db, ids).await?;
+            let (ids, reg) = (ids.to_vec(), reg.clone());
+            models.extend(files::aside(move || told(&ids, &rows, &reg)).await);
+        }
+        let names = all.iter().map(|m| (m.id.as_str(), m.name.as_str()));
+        name_bases(&mut models, &names.collect());
         Ok((models, reg))
     }
 
@@ -338,7 +366,11 @@ impl Models {
         let Some(v) = store::version(&db, &m.id, vid).await? else {
             return Err(version_not_found(vid));
         };
-        match store::delete_version(&db, &self.data, &m.id, &v.id).await? {
+        let (data, model, version) = (self.data.clone(), m.id.clone(), v.id.clone());
+        let done = files::to_its_end(0, async move {
+            store::delete_version(&db, &data, &model, &version).await
+        });
+        match done.await? {
             VersionDelete::Done => {}
             VersionDelete::NoVersion => return Err(version_not_found(vid)),
             VersionDelete::NoModel => return Err(not_found(&m.id)),
@@ -941,6 +973,24 @@ impl Models {
         Ok(pb::SetRetrainOnAlertResponse {
             model: Some(model_proto(&m, &reg)),
         })
+    }
+}
+
+/// The models with these ids, in this order, but for those that have gone
+/// since.
+fn told(ids: &[String], rows: &[tables::MlModel], reg: &Registry) -> Vec<pb::Model> {
+    let row = |id: &String| rows.iter().find(|m| m.id == *id);
+    let told = ids.iter().filter_map(row).map(|m| model_proto(m, reg));
+    told.collect()
+}
+
+/// Gives each fine-tune among `models` the name of the model it started
+/// from. `names` has the team's, by id.
+fn name_bases(models: &mut [pb::Model], names: &HashMap<&str, &str>) {
+    for m in models {
+        if let Some(name) = names.get(m.base_model_id.as_str()) {
+            m.base_model_name = (*name).to_owned();
+        }
     }
 }
 

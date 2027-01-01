@@ -11,7 +11,7 @@
 //! use of the rest of the server.
 
 use crate::log;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use chrono::{DateTime, Duration, Utc};
@@ -26,12 +26,16 @@ use super::example;
 use super::history::{self, Spec};
 use super::partners::Partners;
 use super::reasons::{self, Part};
+use super::runs::{Job, Report, Runs};
 use super::store::{self, PeopleQuery};
 use super::zone::{self, Found, Zone};
 use crate::accounts::service::{timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal, DATABASE_QUERY};
 use crate::connections::service::Connections;
 use crate::db::Database;
+use crate::files;
+use crate::models::ended::Ended;
+use crate::models::store as models;
 use crate::secret::SecretBox;
 
 kakarot::grpc_service!(pub VisitService = "mimir.v1.VisitService");
@@ -49,6 +53,8 @@ pub struct Visits {
     pub(super) conns: Connections,
     /// What only the calls about plans and models use.
     pub(super) partners: Option<Rc<Partners>>,
+    /// How well the models of the runs that are over did.
+    pub(super) scores: Rc<Ended<Option<Report>>>,
 }
 
 /// How often a plan may be made again.
@@ -80,6 +86,7 @@ impl Visits {
             record,
             conns,
             partners: None,
+            scores: Rc::default(),
         }
     }
 
@@ -207,25 +214,8 @@ impl Visits {
         self.check_dsn(&plan.dsn, &format!("visit_plans.dsn:{}", plan.id))
     }
 
-    fn forecast_opens(&self, fc: &tables::VisitForecast) -> bool {
+    fn check_forecast(&self, fc: &tables::VisitForecast) -> Result<()> {
         self.check_dsn(&fc.dsn, &format!("visit_forecasts.dsn:{}", fc.id))
-            .is_ok()
-    }
-
-    /// Missing unless it is the caller's team's and their access reaches it.
-    /// Ok(None) is Go's NotFound.
-    async fn model_for(
-        &self,
-        db: &AsyncPgDb,
-        p: &Principal,
-        id: &str,
-    ) -> Result<Option<tables::MlModel>> {
-        if !valid_id(id) {
-            return Ok(None);
-        }
-        Ok(store::model(db, id)
-            .await?
-            .filter(|m| m.team_id.as_deref() == Some(p.team()) && p.access.allows(&m.id)))
     }
 
     /// A plan the caller may see; others read as missing, a plan whose model
@@ -247,10 +237,10 @@ impl Visits {
             return Err(no_plan());
         }
         if !plan.model_id.is_empty() {
-            if let Ok(None) = self.model_for(db, p, &plan.model_id).await {
-                // A deleted model leaves the plan to see; one they may not
-                // see hides it.
-                if !matches!(store::model(db, &plan.model_id).await, Ok(None)) {
+            // A deleted model leaves the plan to see; one they may not see
+            // hides it.
+            if let Some(m) = store::named_model(db, &plan.model_id).await? {
+                if m.team_id.as_deref() != Some(p.team()) || !p.access.allows(&m.id) {
                     return Err(no_plan());
                 }
             }
@@ -267,7 +257,7 @@ impl Visits {
     ) -> pb::VisitPlan {
         let mut name = String::new();
         if !plan.model_id.is_empty() {
-            if let Ok(Some(m)) = store::model(db, &plan.model_id).await {
+            if let Ok(Some(m)) = store::named_model(db, &plan.model_id).await {
                 name = m.name;
             }
         }
@@ -284,12 +274,10 @@ impl Visits {
             out.solution_id = solution.clone();
             out.solution_name = "a deleted solution".into();
             out.solution_column = js(set, "solution_column");
-            if let Ok(Some(sol)) = store::solution(db, &solution).await {
-                if self
-                    .check_dsn(&sol.dsn, &format!("solutions.dsn:{}", sol.id))
-                    .is_ok()
-                {
-                    out.solution_name = sol.name;
+            if let Ok(Some((dsn, name))) = store::solution_name(db, &solution).await {
+                let context = format!("solutions.dsn:{solution}");
+                if self.check_dsn(&dsn, &context).is_ok() {
+                    out.solution_name = name;
                 }
             }
         }
@@ -297,9 +285,10 @@ impl Visits {
         if !forecast.is_empty() {
             out.forecast_id = forecast.clone();
             out.forecast_name = "a deleted forecast".into();
-            if let Ok(Some(fc)) = store::forecast(db, &forecast).await {
-                if self.forecast_opens(&fc) {
-                    out.forecast_name = fc.name;
+            if let Ok(Some((dsn, name))) = store::forecast_name(db, &forecast).await {
+                let context = format!("visit_forecasts.dsn:{forecast}");
+                if self.check_dsn(&dsn, &context).is_ok() {
+                    out.forecast_name = name;
                 }
             }
         }
@@ -318,7 +307,7 @@ impl Visits {
         for plan in &plans {
             self.check_plan(plan)?;
         }
-        let names: HashMap<String, String> = store::team_models(&db, p.team())
+        let names: HashMap<String, String> = models::named(&db, p.team())
             .await?
             .into_iter()
             .filter(|m| p.access.allows(&m.id))
@@ -433,17 +422,24 @@ impl Visits {
         }
         plans.retain(|v| v.runs != 0 && v.end_time.is_some());
         plans.sort_by_key(|v| std::cmp::Reverse(v.end_time));
-        for v in &plans {
-            let Some(sp) = store::plan_person(db, &v.id, who).await? else {
-                continue;
-            };
-            let Ok(plan) = self.plan_for(db, p, &v.id).await else {
-                continue; // a plan whose model the caller may not see
-            };
-            return Ok(pb::GetSalespersonPlanResponse {
-                plan: Some(self.plan_proto_full(db, &plan).await),
-                salesperson: Some(person_plan_proto(&sp, lang)),
-            });
+        for some in plans.chunks(store::IDS_AT_ONCE) {
+            let ids = some.iter().map(|v| v.id.clone());
+            let theirs = store::plans_with(db, who, ids).await?;
+            for v in some.iter().filter(|v| theirs.contains(&v.id)) {
+                let Some(sp) = store::plan_person(db, &v.id, who).await? else {
+                    continue;
+                };
+                let plan = match self.plan_for(db, p, &v.id).await {
+                    Ok(plan) => plan,
+                    // Its model is one that the caller may not see.
+                    Err(e) if e.is(Code::NOT_FOUND) => continue,
+                    Err(e) => return Err(e),
+                };
+                return Ok(pb::GetSalespersonPlanResponse {
+                    plan: Some(self.plan_proto_full(db, &plan).await),
+                    salesperson: Some(person_plan_proto(&sp, lang)),
+                });
+            }
         }
         Err(Error::new(
             Code::NOT_FOUND,
@@ -451,8 +447,6 @@ impl Visits {
         ))
     }
 
-    /// A schedule in a time zone this host has no file for goes to the Go
-    /// server, which has every zone built in.
     async fn set_visit_plan_repeat(
         &self,
         ctx: Ctx,
@@ -505,7 +499,10 @@ impl Visits {
         let p = caller(&ctx)?;
         let db = self.db().await?;
         let plan = self.plan_for(&db, p, &req.id).await?;
-        if !store::delete_plan(&db, &self.data, &plan.id).await? {
+        let (data, id) = (self.data.clone(), plan.id.clone());
+        let deleted =
+            files::to_its_end(0, async move { store::delete_plan(&db, &data, &id).await });
+        if !deleted.await? {
             return Err(Error::new(
                 auth::failed_precondition(),
                 "Cancel this plan before deleting it.",
@@ -544,8 +541,12 @@ impl Visits {
         if plan.runs == 0 {
             return say("The plan isn't made yet.");
         }
-        let Ok(fc) = self.forecast_for(&db, p, &forecast).await else {
-            return say("The plan's sales forecast was deleted, so its orders can't be read.");
+        let fc = match self.forecast_for(&db, p, &forecast).await {
+            Ok(fc) => fc,
+            Err(e) if e.is(Code::NOT_FOUND) => {
+                return say("The plan's sales forecast was deleted, so its orders can't be read.");
+            }
+            Err(e) => return Err(e),
         };
         drop(db);
         Ok(pb::GetVisitPlanResultsResponse {
@@ -607,30 +608,16 @@ impl Visits {
         let Some(fc) = store::forecast(db, id).await? else {
             return Err(no_forecast());
         };
-        self.check_dsn(&fc.dsn, &format!("visit_forecasts.dsn:{}", fc.id))?;
+        self.check_forecast(&fc)?;
         if fc.team_id.as_deref() != Some(p.team()) {
             return Err(no_forecast());
         }
         Ok(fc)
     }
 
-    /// The last teaching's runs; a missing one is the zero run.
-    async fn forecast_jobs(&self, db: &AsyncPgDb, fc: &tables::VisitForecast) -> (Job, Job) {
-        let get = async |id: &str| {
-            if id.is_empty() {
-                return Job::default();
-            }
-            match store::job(db, id).await {
-                Ok(Some(j)) => Job::of(&j),
-                _ => Job::default(),
-            }
-        };
-        (get(&fc.chance_job_id).await, get(&fc.amount_job_id).await)
-    }
-
     /// How a forecast's last teaching goes.
     pub(super) async fn forecast_status(&self, db: &AsyncPgDb, fc: &tables::VisitForecast) -> i32 {
-        let (c, a) = self.forecast_jobs(db, fc).await;
+        let (c, a) = self.runs_of_one(db, fc).await.of(fc);
         teaching(fc, &c, &a)
     }
 
@@ -639,9 +626,20 @@ impl Visits {
     pub(crate) async fn settle(
         &self,
         db: &AsyncPgDb,
-        mut fc: tables::VisitForecast,
+        fc: tables::VisitForecast,
     ) -> tables::VisitForecast {
-        let (c, a) = self.forecast_jobs(db, &fc).await;
+        let runs = self.runs_of_one(db, &fc).await;
+        self.settled(db, fc, &runs).await
+    }
+
+    /// A forecast [settled](Visits::settle) by the runs of its last teaching.
+    async fn settled(
+        &self,
+        db: &AsyncPgDb,
+        mut fc: tables::VisitForecast,
+        runs: &Runs,
+    ) -> tables::VisitForecast {
+        let (c, a) = runs.of(&fc);
         let (need_c, need_a) = needs(&fc);
         if teaching_status(&fc, &c, &a) != store::JOB_SUCCEEDED
             || (need_c && c.model_id.is_empty())
@@ -669,24 +667,37 @@ impl Visits {
     }
 
     /// The teaching that made the forecast's current models added to its
-    /// proof, once.
+    /// proof, once. The proof is read here, as a forecast from a list comes
+    /// without it.
     pub(super) async fn note_teaching(&self, db: &AsyncPgDb, fc: &tables::VisitForecast) {
         if fc.chance_model_id.is_empty() {
             return;
         }
-        let mut proof = if fc.proof.is_object() {
-            fc.proof.clone()
-        } else {
-            json!({})
+        if let Err(e) = self.noted(db, fc).await {
+            log::warn(
+                "visit forecast: note teaching",
+                &[
+                    ("forecast_id", (&fc.id).into()),
+                    ("error", (&e.message).into()),
+                ],
+            );
+        }
+    }
+
+    async fn noted(&self, db: &AsyncPgDb, fc: &tables::VisitForecast) -> Result<()> {
+        let mut proof = match store::forecast_proof(db, &fc.id).await? {
+            None => return Ok(()), // deleted meanwhile
+            Some(proof) if proof.is_object() => proof,
+            Some(_) => json!({}),
         };
         let mut teachings = proof["teachings"].as_array().cloned().unwrap_or_default();
         if teachings
             .iter()
             .any(|t| t["model_id"].as_str() == Some(fc.chance_model_id.as_str()))
         {
-            return;
+            return Ok(());
         }
-        let (c, a) = self.forecast_jobs(db, fc).await;
+        let (c, a) = self.runs_of_one(db, fc).await.of(fc);
         let time = c.ended.unwrap_or_else(Utc::now);
         let examples = fc.findings["examples"].as_i64().unwrap_or(0);
         teachings.push(json!({
@@ -703,15 +714,9 @@ impl Visits {
         if let Some(o) = proof.as_object_mut() {
             o.insert("teachings".into(), Value::Array(teachings));
         }
-        if let Err(e) = store::set_forecast_proof(db, &fc.id, proof).await {
-            log::warn(
-                "visit forecast: note teaching",
-                &[
-                    ("forecast_id", (&fc.id).into()),
-                    ("error", (&e.message).into()),
-                ],
-            );
-        }
+        store::set_forecast_proof(db, &fc.id, proof)
+            .await
+            .map(|_| ())
     }
 
     /// The forecast settled first.
@@ -721,90 +726,10 @@ impl Visits {
         p: &Principal,
         fc: tables::VisitForecast,
     ) -> pb::VisitForecast {
-        let fc = self.settle(db, fc).await;
-        let (c, a) = self.forecast_jobs(db, &fc).await;
-        let status = teaching(&fc, &c, &a);
-        let f = &fc.findings;
-        let mut out = pb::VisitForecast {
-            id: fc.id.clone(),
-            name: fc.name.clone(),
-            source: "upload".into(),
-            source_detail: "uploaded files".into(),
-            status: job_status(status),
-            ready: ready(&fc),
-            question: fc.question.clone(),
-            recent_days: i32_of(fc.recent_days),
-            longer_days: i32_of(fc.longer_days),
-            average_days: i32_of(fc.average_days),
-            ahead_days: i32_of(fc.ahead_days),
-            chance_job_id: fc.chance_job_id.clone(),
-            amount_job_id: fc.amount_job_id.clone(),
-            chance_model_id: fc.chance_model_id.clone(),
-            amount_model_id: fc.amount_model_id.clone(),
-            error: fc.error.clone(),
-            created_by: fc.created_by.clone(),
-            create_time: Some(timestamp(fc.create_time)),
-            teaches: i32_of(fc.teaches),
-            repeat_seconds: fc.repeat_seconds,
-            history_months: i32_of(fc.history_months),
-            findings: Some(findings_proto(f)),
-            promos_query: fc.promos_query.clone(),
-            promos: jn(f, "Promos") > 0,
-            days_off_query: fc.days_off_query.clone(),
-            days_off: f.get("DaysOff").is_some_and(|d| !d.is_null()),
-            ..pb::VisitForecast::default()
-        };
-        if !fc.driver.is_empty() {
-            out.source = "database".into();
-            out.source_detail = self
-                .connection_label(db, &fc.connection_id, &fc.driver)
-                .await;
-        }
-        let from_history = from_history(&fc);
-        let spec = from_history.then(|| Spec::of(&fc.spec));
-        if p.can(DATABASE_QUERY) {
-            out.queries = forecast_queries(&fc, spec.as_ref());
-            out.connection_id = fc.connection_id.clone();
-        }
-        if let Some(spec) = &spec {
-            out.history = Some(history::spec_proto(spec));
-            out.history_findings = Some(history::findings_proto(f, spec));
-            out.findings = Some(pb::VisitForecastFindings {
-                from: js(f, "From"),
-                to: js(f, "To"),
-                days: i32_of(jn(f, "Days")),
-                customers: i32_of(jn(f, "Entities")),
-                problem: js(f, "Problem"),
-                examples: jn(f, "examples"),
-                bought: jf(f, "happened"),
-                ..pb::VisitForecastFindings::default()
-            });
-        }
-        if let Some(r) = &c.report {
-            out.chance_score = r.accuracy;
-            out.chance_baseline = r.baseline;
-        }
-        if let Some(r) = &a.report {
-            out.amount_mae = r.mae;
-            out.amount_baseline_mae = r.base_mae;
-        }
-        out.taught_time = fc.taught_at.map(timestamp);
-        if fc.repeat_seconds > 0 {
-            out.next_run_time = fc.next_run.map(timestamp);
-        }
-        out
-    }
-
-    /// The saved connection's name, or the driver.
-    async fn connection_label(&self, db: &AsyncPgDb, id: &str, driver: &str) -> String {
-        if !id.is_empty() {
-            if let Ok(Some(c)) = store::connection(db, id).await {
-                if !c.name.is_empty() {
-                    return c.name;
-                }
-            }
-        }
-        driver.to_owned()
+        let runs = self.runs_of_one(db, &fc).await;
+        let fc = self.settled(db, fc, &runs).await;
+        let names = connections_of(db, std::slice::from_ref(&fc)).await;
+        forecast_told(p, &fc, &runs, &names)
     }
 
     async fn list_visit_forecasts(
@@ -816,11 +741,14 @@ impl Visits {
         let db = self.db().await?;
         let list = store::forecasts(&db, p.team()).await?;
         for fc in &list {
-            self.check_dsn(&fc.dsn, &format!("visit_forecasts.dsn:{}", fc.id))?;
+            self.check_forecast(fc)?;
         }
+        let runs = self.runs_of(&db, &list).await?;
+        let names = connections_of(&db, &list).await;
         let mut out = pb::ListVisitForecastsResponse::default();
         for fc in list {
-            out.forecasts.push(self.forecast_proto(&db, p, fc).await);
+            let fc = self.settled(&db, fc, &runs).await;
+            out.forecasts.push(forecast_told(p, &fc, &runs, &names));
         }
         Ok(out)
     }
@@ -873,7 +801,7 @@ impl Visits {
         let Some(fc) = store::forecast(&db, &fc.id).await? else {
             return Err(internal("get visit forecast", "gone"));
         };
-        self.check_dsn(&fc.dsn, &format!("visit_forecasts.dsn:{}", fc.id))?;
+        self.check_forecast(&fc)?;
         Ok(pb::SetVisitForecastRepeatResponse {
             forecast: Some(self.forecast_proto(&db, p, fc).await),
         })
@@ -886,7 +814,7 @@ impl Visits {
         db: &AsyncPgDb,
         fc: &tables::VisitForecast,
     ) -> Vec<String> {
-        let (c, a) = self.forecast_jobs(db, fc).await;
+        let (c, a) = self.runs_of_one(db, fc).await.of(fc);
         let mut out: Vec<String> = Vec::with_capacity(2);
         for id in [
             &fc.chance_model_id,
@@ -899,48 +827,6 @@ impl Visits {
             }
         }
         out
-    }
-}
-
-/// A training run as a forecast reads it. The parts used.
-#[derive(Clone, Debug, Default)]
-struct Job {
-    id: String,
-    status: i32,
-    model_id: String,
-    ended: Option<DateTime<Utc>>,
-    report: Option<Report>,
-}
-
-/// The scores a forecast shows.
-#[derive(Clone, Debug, Default)]
-struct Report {
-    accuracy: f64,
-    baseline: f64,
-    mae: f64,
-    base_mae: f64,
-}
-
-impl Job {
-    fn of(j: &tables::TrainingJob) -> Job {
-        let r = &j.report;
-        // None without a kind.
-        let report = r["kind"]
-            .as_str()
-            .is_some_and(|k| !k.is_empty())
-            .then(|| Report {
-                accuracy: jf(r, "accuracy"),
-                baseline: jf(r, "baseline"),
-                mae: jf(r, "mae"),
-                base_mae: jf(r, "base_mae"),
-            });
-        Job {
-            id: j.id.clone(),
-            status: j.status,
-            model_id: j.model_id.clone(),
-            ended: j.end_time,
-            report,
-        }
     }
 }
 
@@ -995,6 +881,101 @@ fn teaching_status(fc: &tables::VisitForecast, c: &Job, a: &Job) -> i32 {
     } else {
         store::JOB_SUCCEEDED
     }
+}
+
+/// What the saved connections that forecasts read are called, by id. None
+/// when that can't be read: each is told by its driver then.
+async fn connections_of(
+    db: &AsyncPgDb,
+    forecasts: &[tables::VisitForecast],
+) -> HashMap<String, String> {
+    let ids: BTreeSet<&String> = forecasts
+        .iter()
+        .filter(|fc| !fc.driver.is_empty() && !fc.connection_id.is_empty())
+        .map(|fc| &fc.connection_id)
+        .collect();
+    let ids: Vec<String> = ids.into_iter().cloned().collect();
+    store::connection_names(db, &ids).await.unwrap_or_default()
+}
+
+/// A settled forecast with its runs, and the names of the connections, as
+/// people see it.
+fn forecast_told(
+    p: &Principal,
+    fc: &tables::VisitForecast,
+    runs: &Runs,
+    names: &HashMap<String, String>,
+) -> pb::VisitForecast {
+    let (c, a) = runs.of(fc);
+    let status = teaching(fc, &c, &a);
+    let f = &fc.findings;
+    let mut out = pb::VisitForecast {
+        id: fc.id.clone(),
+        name: fc.name.clone(),
+        source: "upload".into(),
+        source_detail: "uploaded files".into(),
+        status: job_status(status),
+        ready: ready(fc),
+        question: fc.question.clone(),
+        recent_days: i32_of(fc.recent_days),
+        longer_days: i32_of(fc.longer_days),
+        average_days: i32_of(fc.average_days),
+        ahead_days: i32_of(fc.ahead_days),
+        chance_job_id: fc.chance_job_id.clone(),
+        amount_job_id: fc.amount_job_id.clone(),
+        chance_model_id: fc.chance_model_id.clone(),
+        amount_model_id: fc.amount_model_id.clone(),
+        error: fc.error.clone(),
+        created_by: fc.created_by.clone(),
+        create_time: Some(timestamp(fc.create_time)),
+        teaches: i32_of(fc.teaches),
+        repeat_seconds: fc.repeat_seconds,
+        history_months: i32_of(fc.history_months),
+        findings: Some(findings_proto(f)),
+        promos_query: fc.promos_query.clone(),
+        promos: jn(f, "Promos") > 0,
+        days_off_query: fc.days_off_query.clone(),
+        days_off: f.get("DaysOff").is_some_and(|d| !d.is_null()),
+        ..pb::VisitForecast::default()
+    };
+    if !fc.driver.is_empty() {
+        out.source = "database".into();
+        let name = names.get(&fc.connection_id).filter(|name| !name.is_empty());
+        out.source_detail = name.unwrap_or(&fc.driver).clone();
+    }
+    let from_history = from_history(fc);
+    let spec = from_history.then(|| Spec::of(&fc.spec));
+    if p.can(DATABASE_QUERY) {
+        out.queries = forecast_queries(fc, spec.as_ref());
+        out.connection_id = fc.connection_id.clone();
+    }
+    if let Some(spec) = &spec {
+        out.history = Some(history::spec_proto(spec));
+        out.history_findings = Some(history::findings_proto(f, spec));
+        out.findings = Some(pb::VisitForecastFindings {
+            from: js(f, "From"),
+            to: js(f, "To"),
+            days: i32_of(jn(f, "Days")),
+            customers: i32_of(jn(f, "Entities")),
+            problem: js(f, "Problem"),
+            examples: jn(f, "examples"),
+            bought: jf(f, "happened"),
+            ..pb::VisitForecastFindings::default()
+        });
+    }
+    if let Some(r) = &c.report {
+        out.chance_score = r.accuracy;
+        out.chance_baseline = r.baseline;
+    }
+    if let Some(r) = &a.report {
+        out.amount_mae = r.mae;
+        out.amount_baseline_mae = r.base_mae;
+    }
+    out.taught_time = fc.taught_at.map(timestamp);
+    if fc.repeat_seconds > 0 {
+        out.next_run_time = fc.next_run.map(timestamp);
+    }
+    out
 }
 
 /// The queries the forecast reads its tables by.

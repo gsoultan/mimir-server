@@ -11,6 +11,7 @@
 //! What bounds them is their labels: every value comes from a fixed set, so
 //! a caller can't add series by making things up.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -43,18 +44,20 @@ impl<T> Family<T> {
         }
     }
 
+    /// The series with these labels, if there is one.
+    fn find(&self, labels: &str) -> Option<Arc<T>> {
+        let all = self.series.read().unwrap_or_else(PoisonError::into_inner);
+        all.get(labels).cloned()
+    }
+
     /// The series with these labels, made at its first use.
     fn series(&self, labels: Labels<'_>, make: impl FnOnce() -> T) -> Arc<T> {
-        let key = written(labels);
-        let found = self
-            .series
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&key)
-            .cloned();
-        found.unwrap_or_else(|| {
-            let mut all = self.series.write().unwrap_or_else(PoisonError::into_inner);
-            all.entry(key).or_insert_with(|| Arc::new(make())).clone()
+        written(labels, |key| {
+            self.find(key).unwrap_or_else(|| {
+                let mut all = self.series.write().unwrap_or_else(PoisonError::into_inner);
+                let series = all.entry(key.to_owned());
+                series.or_insert_with(|| Arc::new(make())).clone()
+            })
         })
     }
 
@@ -88,9 +91,7 @@ impl Counters {
 
     /// The count at these labels.
     pub fn get(&self, labels: Labels<'_>) -> u64 {
-        let all = self.0.series.read().unwrap_or_else(PoisonError::into_inner);
-        all.get(&written(labels))
-            .map_or(0, |n| n.load(Ordering::Relaxed))
+        written(labels, |key| self.0.find(key)).map_or(0, |n| n.load(Ordering::Relaxed))
     }
 
     pub fn write(&self, out: &mut String) {
@@ -178,14 +179,18 @@ fn number(n: u64) -> String {
     gomath::g(n as f64)
 }
 
-/// `name="value"` for each label.
-fn written(labels: Labels<'_>) -> String {
-    let mut out = String::with_capacity(64);
+/// Does `with` what `name="value"` for each label comes to. Every request looks
+/// its series up, so each thread writes them in the same place.
+fn written<T>(labels: Labels<'_>, with: impl FnOnce(&str) -> T) -> T {
+    thread_local!(static ROOM: RefCell<String> = const { RefCell::new(String::new()) });
+    // Taken out while it is used, and gone when the thread is ending.
+    let mut out = ROOM.try_with(RefCell::take).unwrap_or_default();
     for (i, (name, value)) in labels.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
-        let _ = write!(out, "{name}=\"");
+        out.push_str(name);
+        out.push_str("=\"");
         for c in value.chars() {
             match c {
                 '\\' => out.push_str("\\\\"),
@@ -196,7 +201,10 @@ fn written(labels: Labels<'_>) -> String {
         }
         out.push('"');
     }
-    out
+    let done = with(&out);
+    out.clear();
+    let _ = ROOM.try_with(|room| room.replace(out));
+    done
 }
 
 #[cfg(test)]

@@ -14,8 +14,9 @@
 //! scaled by how the two compare on the types both have run (marked
 //! rough), or by their hardware; with nothing to compare, it has no guess.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
+use chrono::{DateTime, Utc};
 use kakarot::{Ctx, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_arch::gpu::learns_on_gpu;
@@ -26,19 +27,19 @@ use mimir_os::cpus;
 use mimir_store as tables;
 use mimir_training::group::{share_from, speedup_at, split_share, splittable};
 use mimir_training::memory::{need_memory, rows_for, BUDGET_SHARE};
-use mimir_training::Epoch;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::calls::Training;
-use super::rows::read;
 use super::setting::MAX_GROUP_WORKERS;
 use crate::asking;
 use crate::datasets::archs::TABLE;
 use crate::datasets::sample::memory;
 use crate::datasets::service::learners;
 use crate::datasets::store as datasets;
+use crate::models::ended::Run;
+use crate::models::passes::Passes;
 use crate::models::service::caller;
-use crate::models::store::{self, JOB_SUCCEEDED};
+use crate::models::store::{self, Timed, JOB_SUCCEEDED};
 use crate::workers::gpu::joins_as;
 use crate::workers::store::list as list_workers;
 
@@ -67,40 +68,71 @@ const ARM: &str = "arm64";
 /// the one it was on.
 const TOGETHER: &str = ", ";
 
-/// One finished run's speed.
-struct Pace {
+/// A finished run, whose speed takes its passes to tell.
+struct Done {
+    id: String,
+    end: Option<DateTime<Utc>>,
     place: String,
     kind: String,
-    /// Per example and pass.
-    millis: f64,
-    epochs: usize,
+    /// The examples it learned from.
+    rows: i64,
+    /// From its start to its end, in milliseconds.
+    took: Option<i64>,
 }
 
-/// The speeds of finished runs, latest first. `rows` has each dataset's
-/// examples, by id.
-fn paces(mut jobs: Vec<tables::TrainingJob>, rows: &HashMap<&str, i64>) -> Vec<Pace> {
-    jobs.sort_by_key(|j| std::cmp::Reverse(j.end_time));
-    jobs.into_iter()
-        .filter(|j| j.status == JOB_SUCCEEDED && j.study_of.is_empty())
+impl Done {
+    /// How long it learned for, in milliseconds for each example and pass.
+    /// None when it doesn't say.
+    fn pace(&self, passes: &Passes) -> Option<f64> {
+        let millis = match passes.millis {
+            n if n > 0 => n,
+            _ => self.took?,
+        };
+        let told = passes.count > 0 && millis > 0;
+        told.then_some(millis as f64 / self.rows as f64 / passes.count as f64)
+    }
+}
+
+/// The finished runs whose examples were counted, latest first. `rows` has
+/// each dataset's examples, by id.
+fn finished(mut runs: Vec<Timed>, rows: &HashMap<&str, i64>) -> Vec<Done> {
+    runs.sort_by_key(|j| std::cmp::Reverse(j.end_time));
+    runs.into_iter()
+        .filter(|j| j.status == JOB_SUCCEEDED)
         .filter_map(|j| {
             let n = match j.trained_rows {
                 n if n > 0 => n,
                 _ => *rows.get(j.dataset_id.as_str())?,
             };
-            let history: Vec<Epoch> = read(j.history);
-            let mut millis: i64 = history.iter().map(|e| e.millis).sum();
-            if millis <= 0 {
-                millis = (j.end_time? - j.start_time?).num_milliseconds();
-            }
-            let epochs = history.len();
-            (n > 0 && epochs > 0 && millis > 0).then_some(Pace {
-                millis: millis as f64 / n as f64 / epochs as f64,
+            let from = j.start_time;
+            let took = j.end_time.and_then(|end| Some(end - from?));
+            (n > 0).then_some(Done {
+                id: j.id,
+                end: j.end_time,
                 place: j.worker,
                 kind: j.architecture,
-                epochs,
+                rows: n,
+                took: took.map(|t| t.num_milliseconds()),
             })
         })
         .collect()
+}
+
+/// How many passes a run of this type usually makes: the middle number of
+/// all of `done`, whose passes `read` gives by id.
+async fn usual_passes(
+    done: &[Done],
+    kind: &str,
+    read: impl AsyncFn(&[&Done]) -> Result<HashMap<String, Passes>>,
+) -> Result<usize> {
+    let of: Vec<&Done> = done.iter().filter(|d| d.kind == kind).collect();
+    let passes = read(&of).await?;
+    let of = of.iter().filter_map(|d| {
+        let passes = passes.get(&d.id)?;
+        d.pace(passes).map(|_| passes.count as f64)
+    });
+    let counts: Vec<f64> = of.collect();
+    Ok((median(&counts).round() as usize).max(1))
 }
 
 /// The middle one, or between the middle two; 0 for none.
@@ -139,7 +171,7 @@ struct Guess {
 
 /// The latest paces of each model type in each place, by place and then
 /// type. "" is this server.
-#[derive(Default)]
+#[derive(Debug, Default, PartialEq)]
 struct Paces(BTreeMap<String, BTreeMap<String, Vec<f64>>>);
 
 /// Whether a place is a run's split between several workers.
@@ -148,16 +180,37 @@ fn is_group(place: &str) -> bool {
 }
 
 impl Paces {
-    fn of(all: &[Pace]) -> Paces {
+    /// The paces of `done`, whose passes `read` gives by id: those of the
+    /// latest [`PACE_RUNS`] of each type in each place are read, and of the
+    /// ones before only as many as those that don't say how fast they were.
+    async fn latest(
+        done: &[Done],
+        read: impl AsyncFn(&[&Done]) -> Result<HashMap<String, Passes>>,
+    ) -> Result<Paces> {
+        let mut waiting: BTreeMap<(&str, &str), VecDeque<&Done>> = BTreeMap::new();
+        for d in done {
+            let same = waiting.entry((&d.place, &d.kind)).or_default();
+            same.push_back(d);
+        }
         let mut t = Paces::default();
-        for p in all {
-            let kinds = t.0.entry(p.place.clone()).or_default();
-            let latest = kinds.entry(p.kind.clone()).or_default();
-            if latest.len() < PACE_RUNS {
-                latest.push(p.millis);
+        loop {
+            let mut next: Vec<&Done> = Vec::new();
+            for ((place, kind), runs) in &mut waiting {
+                let has = t.at(place, kind).map_or(0, <[f64]>::len);
+                let lacks = PACE_RUNS.saturating_sub(has).min(runs.len());
+                next.extend(runs.drain(..lacks));
+            }
+            if next.is_empty() {
+                return Ok(t);
+            }
+            let passes = read(&next).await?;
+            for d in next {
+                if let Some(pace) = passes.get(&d.id).and_then(|p| d.pace(p)) {
+                    let kinds = t.0.entry(d.place.clone()).or_default();
+                    kinds.entry(d.kind.clone()).or_default().push(pace);
+                }
             }
         }
-        t
     }
 
     fn at(&self, place: &str, kind: &str) -> Option<&[f64]> {
@@ -498,15 +551,15 @@ impl Training {
         let d = self.datasets.owned(&db, p, &req.dataset_id).await?;
         let sets = datasets::row_counts(&db, p.team()).await?;
         let rows = sets.iter().map(|(id, n)| (id.as_str(), *n)).collect();
-        let done = paces(store::jobs(&db, p.team()).await?, &rows);
-        let t = Paces::of(&done);
+        let done = finished(store::timed(&db, p.team()).await?, &rows);
+        let read = async |some: &[&Done]| {
+            let runs: Vec<Run<'_>> = some.iter().map(|d| (d.id.as_str(), d.end)).collect();
+            self.models.passes(&db, &runs).await
+        };
+        let t = Paces::latest(&done, read).await?;
         let epochs = match usize::try_from(req.epochs) {
             Ok(n) if n > 0 => n,
-            _ => {
-                let of = done.iter().filter(|p| p.kind == req.architecture);
-                let usual: Vec<f64> = of.map(|p| p.epochs as f64).collect();
-                (median(&usual).round() as usize).max(1)
-            }
+            _ => usual_passes(&done, &req.architecture, read).await?,
         };
 
         let config = self.fleet.rented(&db).await?;
@@ -627,6 +680,79 @@ mod tests {
 
     fn near(a: f64, b: f64) {
         assert!((a - b).abs() < 1e-9, "{a} isn't {b}");
+    }
+
+    /// Six hundred runs of all sorts, and what their histories say: some
+    /// failed, some don't say how long they took, or how many examples they
+    /// learned from.
+    fn runs() -> (Vec<Timed>, HashMap<String, Passes>) {
+        let mut seed = 7_u32;
+        let mut any = |below: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) % below
+        };
+        let first = DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+        let minute = |n: u32| first + chrono::Duration::minutes(n.into());
+        let mut passes = HashMap::new();
+        let run = |n: i32| {
+            let said = Passes {
+                count: any(4) as usize,
+                millis: i64::from(any(3) * any(5_000)),
+                accuracy: 0.5,
+            };
+            passes.insert(n.to_string(), said);
+            let from = any(10_000);
+            Timed {
+                id: n.to_string(),
+                architecture: ["table-boost", "table-mlp"][any(2) as usize].into(),
+                dataset_id: ["counted", "empty", "gone"][any(3) as usize].into(),
+                status: if any(5) == 0 { 4 } else { JOB_SUCCEEDED },
+                worker: ["", "a", "a, b"][any(3) as usize].into(),
+                create_time: first,
+                start_time: (any(9) > 0).then_some(minute(from)),
+                end_time: (any(9) > 0).then_some(minute(from + any(3))),
+                team_id: None,
+                trained_rows: i64::from(any(2) * 100),
+                study_of: String::new(),
+            }
+        };
+        ((0..600).map(run).collect(), passes)
+    }
+
+    #[test]
+    fn a_guess_reads_the_latest_runs_and_comes_out_as_if_it_read_all() {
+        let (runs, passes) = runs();
+        let done = finished(runs, &HashMap::from([("counted", 500), ("empty", 0)]));
+        let of = |d: &Done| passes[&d.id];
+        let asked = std::cell::Cell::new(0);
+        let read = async |some: &[&Done]| -> Result<HashMap<String, Passes>> {
+            asked.set(asked.get() + some.len());
+            Ok(some.iter().map(|d| (d.id.clone(), of(d))).collect())
+        };
+
+        // All of them, one after the other, until there are enough.
+        let (mut want, mut needed) = (Paces::default(), 0);
+        for d in &done {
+            let kinds = want.0.entry(d.place.clone()).or_default();
+            let latest = kinds.entry(d.kind.clone()).or_default();
+            if latest.len() < PACE_RUNS {
+                latest.extend(d.pace(&of(d)));
+                needed += 1;
+            }
+        }
+        assert_eq!((want.0.len(), want.0[""].len()), (3, 2));
+        let got = kinetio::block_on(Paces::latest(&done, read)).unwrap();
+        assert_eq!(got, want);
+        assert_eq!(asked.get(), needed);
+        assert!(needed < done.len() / 2, "{needed} of {}", done.len());
+
+        for kind in ["table-boost", "table-mlp", "forecast"] {
+            let told = |d: &&Done| d.kind == kind && d.pace(&of(d)).is_some();
+            let counts = done.iter().filter(told).map(|d| of(d).count as f64);
+            let want = median(&counts.collect::<Vec<_>>()).round() as usize;
+            let got = kinetio::block_on(usual_passes(&done, kind, read)).unwrap();
+            assert_eq!(got, want.max(1), "{kind}");
+        }
     }
 
     #[test]

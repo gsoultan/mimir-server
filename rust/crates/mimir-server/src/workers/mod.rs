@@ -14,6 +14,7 @@
 //! - [`program`] hands this server's program to a rented machine;
 //! - [`warm`] sends models to the workers that answer with them;
 //! - [`remote`] reads databases only a worker reaches;
+//! - [`room`] is the memory that what is sent to them may take;
 //! - [`role`] and [`reads`] are the other end: this program as a worker.
 //!
 //! The links and the rented machines are kept in memory, so one process
@@ -27,6 +28,7 @@ pub mod program;
 pub mod reads;
 pub mod remote;
 pub mod role;
+mod room;
 pub mod service;
 pub mod store;
 pub mod tasks;
@@ -52,6 +54,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 use crate::accounts::service::Recorder;
 use crate::auth::{self, internal};
 use crate::db::Database;
+use crate::memguard::Guard;
 use crate::proxies::Proxies;
 use crate::secret::SecretBox;
 
@@ -86,6 +89,9 @@ pub struct Options {
     /// Whether this server serves TLS itself, so that every link is
     /// encrypted up to here.
     pub tls: bool,
+    /// The memory that runs and models on their way to workers keep within,
+    /// with everything else this process does.
+    pub memory: Guard,
 }
 
 impl Default for Options {
@@ -97,6 +103,7 @@ impl Default for Options {
             idle: mimir_cluster::DEFAULT_IDLE,
             pin: String::new(),
             tls: false,
+            memory: Guard::off(),
         }
     }
 }
@@ -151,10 +158,14 @@ impl Shared {
 
     /// Workers, and who hears about them.
     pub fn with(options: Options, around: Arc<dyn Around>) -> Shared {
-        let pool = Pool::new(mimir_cluster::Options {
+        let links = mimir_cluster::Options {
             idle: options.idle,
             ..mimir_cluster::Options::default()
-        });
+        };
+        let pool = match options.memory.limit() {
+            0 => Pool::new(links),
+            _ => Pool::within(links, Arc::new(room::Budget(options.memory.clone()))),
+        };
         Shared(Arc::new(Inner {
             pool,
             fleet: Fleet::new(gpu::options()),

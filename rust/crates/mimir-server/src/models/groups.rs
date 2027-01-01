@@ -4,14 +4,17 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Checking a model across groups (`CheckGroups`): the rows its run kept aside
-//! are asked again, and how often it is right is counted for each value of a
-//! column, or each band of a number column.
+//! Checking a model across groups (`CheckGroups`): the rows its run kept aside,
+//! which it never learned from, are asked again, and how often it is right is
+//! counted for each value of a column, or each band of a number column. When it
+//! learned from every row in the end, or it can't be told anymore which it did,
+//! nobody is asked and the answer says so.
 //!
 //! The table is read whole to split it as the run did, by one caller at a
 //! time; at most [`MAX_ROWS`] of its rows are kept to be asked.
 
 use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -24,15 +27,17 @@ use mimir_arch::Architecture;
 use mimir_data::schema::parse_number;
 use mimir_runtime::{Answer, Cancel};
 use mimir_store as tables;
-use mimir_training::holdout::held_out_rows;
+use mimir_training::frozen::without_tests;
+use mimir_training::holdout::{held_out_rows, uses_every_row, without};
 use mimir_training::score::wilson;
-use mimir_training::Settings;
+use mimir_training::{Report, Settings};
 use regex::Regex;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::service::{caller, invalid, precondition, ModelService, Models};
 use super::store;
 use crate::asking::{self, Engine, Fault, Ready};
+use crate::benchmarks::store as benchmarks;
 use crate::csv;
 use crate::datasets::archs::TABLE;
 use crate::datasets::store as datasets;
@@ -42,7 +47,7 @@ use crate::quality::answers::matches_truth;
 use crate::rows::clean_header;
 use crate::text::go_quote;
 use crate::training::datasets::{dataset_of, source};
-use crate::training::rows::job_of;
+use crate::training::rows::{job_of, read};
 use crate::usage::Meter;
 
 /// The most held-out rows scored.
@@ -65,6 +70,11 @@ const PAGE: usize = 256;
 
 /// What a model's examples that are gone or broken say.
 const UNREAD: &str = "The examples this model learned from can't be read.";
+/// What one says that none of its examples are new to: it was asked to learn
+/// from every row in the end, or its kind does so by itself.
+const KNOWS_ALL: &str = "This model learned from every row in the end, so none are left to check it on fairly. Teach it again with \"Learn from every row at the end\" switched off.";
+const USES_ALL: &str =
+    "This kind of model uses every row to learn, so none are left to check it on fairly.";
 
 /// Names of columns people often check a model across.
 static WORDS: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -117,7 +127,8 @@ impl Groups {
         admitted.map_err(|e| e.answer(&ctx))?;
         let (examples, run) = learned_from(&db, &m).await?;
         let target = examples.target.clone();
-        let (held, by) = self.held_out(examples, &kind, run).await?;
+        let ready = Ready::live(self.engine.data(), &m, &kind).await;
+        let (held, by) = self.held_out(examples, run, &ready).await?;
         let mut res = pb::CheckGroupsResponse {
             number: kind.answers == output::NUMBER,
             held_out_by: by,
@@ -138,7 +149,6 @@ impl Groups {
         if res.column.is_empty() {
             return Ok(res);
         }
-        let ready = Ready::live(self.engine.data(), &m, &kind);
         let exam = Exam {
             held,
             target,
@@ -153,21 +163,39 @@ impl Groups {
         Ok(split(res, &scored))
     }
 
-    /// The rows the run kept aside, and the date column they are the latest
-    /// by, if any.
+    /// The rows the run that taught this model kept aside, and the date column
+    /// they are the latest by, if any.
     async fn held_out(
         &self,
         d: tables::Dataset,
-        kind: &Architecture,
         run: Run,
+        model: &Ready,
     ) -> Result<(Held, String)> {
         let turn = self.reading.0.take().await;
-        let (data, kind) = (self.models.data.clone(), kind.clone());
+        let data = self.models.data.clone();
+        let (kind, columns) = (model.kind.clone(), model.columns.clone());
         let read = move || {
             // To the end, also when the caller has left.
             let _turn = turn;
-            let src = source(&data, &dataset_of(d)).map_err(|_| UNREAD.to_owned())?;
-            let (rows, by) = held_out_rows(&src, &kind, &run.settings, run.left)
+            let Run {
+                settings,
+                report,
+                benchmarks,
+                renewed,
+            } = run;
+            let d = dataset_of(d);
+            let mut src = source(&data, &d).map_err(|_| UNREAD.to_owned())?;
+            let tests = frozen(&data, &benchmarks).map_err(|_| UNREAD.to_owned())?;
+            let all = std::mem::take(&mut src.file);
+            let left = match names_benchmarks(&report) {
+                true => without_tests(all, &tests, &d.fixes),
+                false => without(all, &tests),
+            };
+            let found = left.and_then(|(file, _)| {
+                src.file = file;
+                held_out_rows(&src, &kind, &settings, &report, &columns, renewed)
+            });
+            let (rows, by) = found
                 .map_err(|e| {
                     format!("The examples this model learned from can't be split again: {e}")
                 })?
@@ -222,19 +250,26 @@ fn splittable(kind: Option<Architecture>, m: &tables::MlModel) -> Result<Archite
             m.name
         )));
     }
+    if uses_every_row(&kind) {
+        return Err(precondition(USES_ALL));
+    }
     Ok(kind)
 }
 
 /// What the run that taught a model did with its examples.
 struct Run {
     settings: Settings,
-    /// How many of them it left out to fit its memory.
-    left: usize,
+    report: Report,
+    /// The benchmarks whose rows it left out.
+    benchmarks: Vec<String>,
+    /// The examples were read again from where they came since then.
+    renewed: bool,
 }
 
-/// The examples a model learned from, and its run.
+/// The examples a model learned from, and its run; or why there are none of
+/// them it can be checked on.
 async fn learned_from(db: &AsyncPgDb, m: &tables::MlModel) -> Result<(tables::Dataset, Run)> {
-    let Some(j) = store::job(db, &m.job_id).await? else {
+    let Some(mut j) = store::job(db, &m.job_id).await? else {
         return Err(precondition(
             "The run that taught this model was deleted, so the rows it was scored on are unknown.",
         ));
@@ -248,12 +283,44 @@ async fn learned_from(db: &AsyncPgDb, m: &tables::MlModel) -> Result<(tables::Da
             m.name
         )));
     }
-    let left = j.report["left"].as_u64();
+    let (began, report) = (j.start_time, read::<Report>(j.report.take()));
+    let settings = job_of(j).settings;
+    if report.knows_all(&settings) {
+        return Err(precondition(KNOWS_ALL));
+    }
+    let benchmarks = if names_benchmarks(&report) {
+        report.benchmarks.clone()
+    } else {
+        // Such a run went by the benchmarks there were of these very examples.
+        let all = benchmarks::of_dataset(db, &d.id).await?;
+        let there = |b: &tables::Benchmark| began.is_none_or(|began| b.create_time < began);
+        let there = all.into_iter().filter(|b| b.dataset_id == d.id && there(b));
+        there.map(|b| b.id).collect()
+    };
     let run = Run {
-        left: left.and_then(|n| usize::try_from(n).ok()).unwrap_or(0),
-        settings: job_of(j).settings,
+        settings,
+        report,
+        benchmarks,
+        renewed: began.is_some_and(|began| d.refresh_time.is_some_and(|read| read > began)),
     };
     Ok((d, run))
+}
+
+/// Whether a run's report names the benchmarks whose rows it left out, if there
+/// were any. Those of the runs up to version 0.7.1 only say how many rows that
+/// was.
+fn names_benchmarks(made: &Report) -> bool {
+    made.last_ticket > 0 || !made.kept_by.is_empty() || !made.benchmarks.is_empty()
+}
+
+/// The rows these benchmarks test on, of which no model learns. One whose file
+/// is gone has none left.
+fn frozen(data: &str, ids: &[String]) -> std::io::Result<Vec<Vec<u8>>> {
+    let rows = |id: &String| match std::fs::read(benchmarks::path(data, id)) {
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        rows => Some(rows),
+    };
+    ids.iter().filter_map(rows).collect()
 }
 
 /// Rows of a table, their cells trimmed.

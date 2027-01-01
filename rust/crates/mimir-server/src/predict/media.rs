@@ -24,7 +24,6 @@ use crate::asking::Shelved;
 use crate::auth::Guard;
 use crate::files;
 use crate::models::service::{caller, invalid};
-use crate::models::store::weights_path;
 
 kakarot::grpc_service!(pub MediaService = "mimir.v1.MediaService");
 
@@ -259,7 +258,7 @@ impl Asks {
             return Err(invalid("A language is a short code such as en or de."));
         }
         let start = Instant::now();
-        let file = weights_path(self.engine().data(), &m.row.id);
+        let file = m.weights.clone();
         let (id, version) = (m.row.id.clone(), m.row.sha256.clone());
         let done = self.blocking(move |cache, cancel| {
             let how = Hearing {
@@ -340,7 +339,7 @@ impl Asks {
             invalid(&format!("Photo {n} can't be read: it must be a JPG, PNG or GIF of at most {most} MB and 50 megapixels."))
         })?;
         let start = Instant::now();
-        let file = weights_path(self.engine().data(), &m.row.id);
+        let file = m.weights.clone();
         let (id, version) = (m.row.id.clone(), m.row.sha256.clone());
         let done = self.blocking(move |cache, cancel| {
             let _place = place;

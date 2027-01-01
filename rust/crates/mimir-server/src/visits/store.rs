@@ -7,7 +7,7 @@
 //! Visit plans and order forecasts in the database and the data folder,
 //! through stormbreaker.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, DurationRound, Utc};
@@ -18,6 +18,8 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
 use crate::auth::internal;
+use crate::light::light;
+use crate::models::store::Named;
 
 // Go's `JobStatus` values.
 pub const JOB_QUEUED: i32 = 1;
@@ -58,6 +60,31 @@ pub async fn plans(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::VisitPlan>,
         .map_err(db_err("list visit plans"))
 }
 
+light! {
+    /// A salesperson as the list of a plan's reads them. Every word about
+    /// each of their visits, up to a megabyte once read, is for their own
+    /// page.
+    struct ListedPerson of VisitPlanSalesperson in "visit_plan_salespersons" {
+        create_time: DateTime<Utc>,
+        plan_id: String,
+        salesperson_id: String,
+        name: String,
+        area: String,
+        search_text: String,
+        customers: i64,
+        visits: i64,
+        km: f64,
+        covered: f64,
+        likely_left: i64,
+        problem: String,
+        need_look: bool,
+        work_days: i64,
+        days_off: Value,
+    } without {
+        detail: Value::Null,
+    }
+}
+
 /// Picks a plan's salespeople to list.
 pub struct PeopleQuery<'a> {
     pub area: &'a str,
@@ -68,13 +95,14 @@ pub struct PeopleQuery<'a> {
     pub offset: i64,
 }
 
-/// One page of a plan's salespeople and how many match in all.
+/// One page of a plan's salespeople, without their details, and how many
+/// match in all.
 pub async fn plan_people(
     db: &AsyncPgDb,
     plan_id: &str,
     q: &PeopleQuery<'_>,
 ) -> Result<(Vec<tables::VisitPlanSalesperson>, i64), Error> {
-    type P = tables::VisitPlanSalesperson;
+    type P = ListedPerson;
     let search = q.search.trim().to_lowercase();
     let mut base = P::query().filter(P::PLAN_ID.eq(plan_id.to_owned()));
     if !q.area.is_empty() {
@@ -116,22 +144,7 @@ pub async fn plan_people(
         .all_async(db)
         .await
         .map_err(db_err("list plan salespeople"))?;
-    Ok((rows, total))
-}
-
-/// All of a plan's salespeople, by name.
-pub async fn all_plan_people(
-    db: &AsyncPgDb,
-    plan_id: &str,
-) -> Result<Vec<tables::VisitPlanSalesperson>, Error> {
-    type P = tables::VisitPlanSalesperson;
-    P::query()
-        .filter(P::PLAN_ID.eq(plan_id.to_owned()))
-        .order_by(P::NAME.asc())
-        .order_by(P::SALESPERSON_ID.asc())
-        .all_async(db)
-        .await
-        .map_err(db_err("plan salespeople"))
+    Ok((rows.into_iter().map(Into::into).collect(), total))
 }
 
 /// The ids of a plan's salespeople's rows, by name.
@@ -174,6 +187,27 @@ pub async fn plan_person(
         .map_err(db_err("get plan salesperson"))
 }
 
+/// The most ids one statement takes. Each number of them is a statement of
+/// its own, whose text the process keeps.
+pub(super) const IDS_AT_ONCE: usize = 100;
+
+/// Of the plans with these ids, [`IDS_AT_ONCE`] at most, those that have the
+/// salesperson.
+pub(super) async fn plans_with(
+    db: &AsyncPgDb,
+    who: &str,
+    plans: impl IntoIterator<Item = String>,
+) -> Result<HashSet<String>, Error> {
+    type P = tables::VisitPlanSalesperson;
+    let found = P::query()
+        .filter(P::PLAN_ID.is_in(plans))
+        .filter(P::SALESPERSON_ID.eq(who.to_owned()))
+        .pluck_async(db, P::PLAN_ID)
+        .await
+        .map_err(db_err("the plans of a salesperson"))?;
+    Ok(found.into_iter().collect())
+}
+
 /// How often a plan is made again, on what schedule, and when next; false when
 /// the plan is gone.
 pub async fn set_plan_repeat(
@@ -206,6 +240,12 @@ pub(super) fn plan_files(data: &str, id: &str) -> [PathBuf; 2] {
     ]
 }
 
+/// Where it is counted how often the server went down with a plan.
+pub(super) fn plan_tries(data: &str, id: &str) -> PathBuf {
+    let dir = Path::new(data).join("visit_plans");
+    dir.join(format!("{id}.tries"))
+}
+
 pub(super) fn remove(paths: &[PathBuf], what: &'static str) -> Result<(), Error> {
     for p in paths {
         match std::fs::remove_file(p) {
@@ -229,6 +269,7 @@ pub async fn delete_plan(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool, E
         return Ok(false);
     }
     remove(&plan_files(data, id), "remove visit plan files")?;
+    remove(&[plan_tries(data, id)], "remove visit plan files")?;
     Ok(true)
 }
 
@@ -241,26 +282,18 @@ pub async fn model(db: &AsyncPgDb, id: &str) -> Result<Option<tables::MlModel>, 
         .map_err(db_err("get model"))
 }
 
-/// A team's models, newest first.
-pub async fn team_models(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::MlModel>, Error> {
-    tables::MlModel::query()
-        .filter(tables::MlModel::TEAM_ID.eq(Some(team.to_owned())))
-        .order_by(tables::MlModel::CREATE_TIME.desc())
-        .order_by(tables::MlModel::ID.desc())
-        .limit(1000)
-        .all_async(db)
+/// What one model is called and whose it is, when there is one.
+pub async fn named_model(db: &AsyncPgDb, id: &str) -> Result<Option<Named>, Error> {
+    Named::query()
+        .filter(Named::ID.eq(id.to_owned()))
+        .first_async(db)
         .await
-        .map_err(db_err("list models"))
+        .map_err(db_err("model name"))
 }
 
 /// A dataset's name, when there is one.
 pub async fn dataset_name(db: &AsyncPgDb, id: &str) -> Result<Option<String>, Error> {
-    Ok(tables::Dataset::query()
-        .filter(tables::Dataset::ID.eq(id.to_owned()))
-        .first_async(db)
-        .await
-        .map_err(db_err("get dataset"))?
-        .map(|d| d.name))
+    crate::datasets::store::name(db, id).await
 }
 
 /// The names of a team's datasets (the newest 1000), by id.
@@ -268,31 +301,78 @@ pub async fn dataset_names(db: &AsyncPgDb, team: &str) -> Result<HashMap<String,
     crate::datasets::store::names(db, team).await
 }
 
-/// One solution.
-pub async fn solution(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Solution>, Error> {
-    tables::Solution::query()
+/// A row's connection string as it is sealed, and what the row is called.
+pub(super) type Sealed = (String, String);
+
+/// The sealed connection string and the name of a solution, when there is one.
+pub(super) async fn solution_name(db: &AsyncPgDb, id: &str) -> Result<Option<Sealed>, Error> {
+    let found = tables::Solution::query()
         .filter(tables::Solution::ID.eq(id.to_owned()))
-        .first_async(db)
+        .project_async(db, (tables::Solution::DSN, tables::Solution::NAME))
         .await
-        .map_err(db_err("get solution"))
+        .map_err(db_err("solution name"))?;
+    Ok(found.into_iter().next())
 }
 
-/// One saved connection.
-pub async fn connection(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Connection>, Error> {
-    tables::Connection::query()
-        .filter(tables::Connection::ID.eq(id.to_owned()))
-        .first_async(db)
+/// The sealed connection string and the name of a forecast, when there is one.
+pub(super) async fn forecast_name(db: &AsyncPgDb, id: &str) -> Result<Option<Sealed>, Error> {
+    type F = tables::VisitForecast;
+    let found = F::query()
+        .filter(F::ID.eq(id.to_owned()))
+        .project_async(db, (F::DSN, F::NAME))
         .await
-        .map_err(db_err("get connection"))
+        .map_err(db_err("visit forecast name"))?;
+    Ok(found.into_iter().next())
 }
 
-/// One training run.
-pub async fn job(db: &AsyncPgDb, id: &str) -> Result<Option<tables::TrainingJob>, Error> {
-    tables::TrainingJob::query()
-        .filter(tables::TrainingJob::ID.eq(id.to_owned()))
-        .first_async(db)
+/// What the saved connections with these ids are called, by id.
+pub(super) async fn connection_names(
+    db: &AsyncPgDb,
+    ids: &[String],
+) -> Result<HashMap<String, String>, Error> {
+    type C = tables::Connection;
+    let mut names = HashMap::with_capacity(ids.len());
+    for some in ids.chunks(IDS_AT_ONCE) {
+        let found = C::query()
+            .filter(C::ID.is_in(some.iter().cloned()))
+            .project_async(db, (C::ID, C::NAME))
+            .await
+            .map_err(db_err("connection names"))?;
+        names.extend(found);
+    }
+    Ok(names)
+}
+
+/// A training run: its id, how it goes, the model it made and when it ended.
+pub(super) type RunRow = (String, i32, String, Option<DateTime<Utc>>);
+
+/// The training runs with these ids, in no order.
+pub(super) async fn runs(db: &AsyncPgDb, ids: &[String]) -> Result<Vec<RunRow>, Error> {
+    type J = tables::TrainingJob;
+    let mut runs = Vec::with_capacity(ids.len());
+    for some in ids.chunks(IDS_AT_ONCE) {
+        let found = J::query()
+            .filter(J::ID.is_in(some.iter().cloned()))
+            .project_async(db, (J::ID, J::STATUS, J::MODEL_ID, J::END_TIME))
+            .await
+            .map_err(db_err("get jobs"))?;
+        runs.extend(found);
+    }
+    Ok(runs)
+}
+
+/// The reports of the training runs with these few ids, each with its run's
+/// id.
+pub(super) async fn reports(
+    db: &AsyncPgDb,
+    ids: Vec<String>,
+) -> Result<Vec<(String, Value)>, Error> {
+    type J = tables::TrainingJob;
+    J::query()
+        .filter(J::ID.is_in(ids))
+        .project_async(db, (J::ID, J::REPORT))
         .await
-        .map_err(db_err("get job"))
+        .map_err(db_err("get the reports of jobs"))
 }
 
 /// The models whose base is the model: its fine-tunes. Go's `FineTunes`
@@ -315,16 +395,87 @@ pub async fn forecast(db: &AsyncPgDb, id: &str) -> Result<Option<tables::VisitFo
         .map_err(db_err("get visit forecast"))
 }
 
-/// A team's forecasts, newest first.
+light! {
+    /// A forecast as the list of them reads it. What its models proved to
+    /// know is for its own page.
+    struct ListedForecast of VisitForecast in "visit_forecasts" {
+        create_time: DateTime<Utc>,
+        name: String,
+        team_id: Option<String>,
+        driver: String,
+        dsn: String,
+        orders_query: String,
+        visits_query: String,
+        findings: Value,
+        chance_job_id: String,
+        amount_job_id: String,
+        chance_model_id: String,
+        amount_model_id: String,
+        error: String,
+        created_by: String,
+        taught_at: Option<DateTime<Utc>>,
+        teaches: i64,
+        repeat_seconds: i64,
+        next_run: Option<DateTime<Utc>>,
+        history_months: i64,
+        connection_id: String,
+        promos_query: String,
+        days_off_query: String,
+        question: String,
+        recent_days: i64,
+        longer_days: i64,
+        average_days: i64,
+        ahead_days: i64,
+        spec: Value,
+    } without {
+        proof: Value::Null,
+    }
+}
+
+/// A team's forecasts, newest first, without their proofs.
 pub async fn forecasts(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::VisitForecast>, Error> {
-    tables::VisitForecast::query()
-        .filter(tables::VisitForecast::TEAM_ID.eq(Some(team.to_owned())))
-        .order_by(tables::VisitForecast::CREATE_TIME.desc())
-        .order_by(tables::VisitForecast::ID.desc())
+    type F = ListedForecast;
+    let all = F::query()
+        .filter(F::TEAM_ID.eq(Some(team.to_owned())))
+        .order_by(F::CREATE_TIME.desc())
+        .order_by(F::ID.desc())
         .limit(1000)
         .all_async(db)
         .await
-        .map_err(db_err("list visit forecasts"))
+        .map_err(db_err("list visit forecasts"))?;
+    Ok(all.into_iter().map(Into::into).collect())
+}
+
+/// The name and the question of the newest of a team's forecasts that has the
+/// model in use.
+pub(super) async fn forecast_using(
+    db: &AsyncPgDb,
+    team: &str,
+    model: &str,
+) -> Result<Option<(String, String)>, Error> {
+    type F = tables::VisitForecast;
+    let chance = F::CHANCE_MODEL_ID.eq(model.to_owned());
+    let amount = F::AMOUNT_MODEL_ID.eq(model.to_owned());
+    let found = F::query()
+        .filter(F::TEAM_ID.eq(Some(team.to_owned())))
+        .filter(chance.or(amount))
+        .order_by(F::CREATE_TIME.desc())
+        .order_by(F::ID.desc())
+        .limit(1)
+        .project_async(db, (F::NAME, F::QUESTION))
+        .await
+        .map_err(db_err("the forecast of a model"))?;
+    Ok(found.into_iter().next())
+}
+
+/// What a forecast's models proved to know, when there is the forecast.
+pub(super) async fn forecast_proof(db: &AsyncPgDb, id: &str) -> Result<Option<Value>, Error> {
+    let found = tables::VisitForecast::query()
+        .filter(tables::VisitForecast::ID.eq(id.to_owned()))
+        .pluck_async(db, tables::VisitForecast::PROOF)
+        .await
+        .map_err(db_err("visit forecast proof"))?;
+    Ok(found.into_iter().next())
 }
 
 /// False when the forecast is gone.

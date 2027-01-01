@@ -41,25 +41,23 @@ fn embed() -> io::Result<()> {
         println!("cargo::rerun-if-changed={}", root.display());
     }
     names.sort();
-    let mut table = String::from("&[\n");
-    for name in &names {
-        if spare(name, &names) {
-            continue;
-        }
+    let kept: Vec<&String> = names.iter().filter(|n| !spare(n, &names)).collect();
+    let mut table = format!("static FILES: [File; {}] = [\n", kept.len());
+    for name in kept {
         let path = root.join(name).canonicalize()?;
         let path = path.to_string_lossy();
         // Writing to a String can't fail.
-        let _ = writeln!(table, "    ({name:?}, include_bytes!({path:?})),");
+        let _ = writeln!(table, "    File::new({name:?}, include_bytes!({path:?})),");
     }
-    table.push_str("]\n");
+    table.push_str("];\n");
     let out = env::var_os("OUT_DIR").map(PathBuf::from);
     let out = out.ok_or_else(|| io::Error::other("no OUT_DIR"))?;
     fs::write(out.join("web.rs"), table)
 }
 
 /// Whether the plain `name` is left out: a gzip copy is there for browsers,
-/// and the few that take none are sent it unpacked. index.html stays, as it
-/// goes out plain.
+/// and the server unpacks that, once, for the few that take none. index.html
+/// stays, as it goes out plain.
 fn spare(name: &str, names: &[String]) -> bool {
     name != "index.html" && names.binary_search(&format!("{name}.gz")).is_ok()
 }

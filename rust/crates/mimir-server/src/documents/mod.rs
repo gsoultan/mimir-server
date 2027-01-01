@@ -11,6 +11,7 @@ pub mod ask;
 pub mod index;
 mod lexemes;
 pub mod library;
+pub mod listing;
 pub mod mime;
 mod photos;
 pub mod reader;

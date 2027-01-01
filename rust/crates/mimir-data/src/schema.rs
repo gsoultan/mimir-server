@@ -155,35 +155,38 @@ impl Column {
     }
 
     /// A cell as the examples hold it.
-    pub fn plain(&self, v: &str) -> String {
-        if self.reads.is_empty() {
-            return v.to_owned();
-        }
-        if plain::empty(v) {
-            return String::new();
-        }
-        match self.kind.as_str() {
-            NUMBER => {
-                if plain::empty_word(v) {
-                    return String::new();
-                }
-                if let Some((out, _)) = plain::number_mark(v, self.reads == "comma") {
-                    return out;
-                }
-            }
-            DATE => {
-                if dates::is_plain_date(v) {
-                    return v.to_owned();
-                }
-                if let Some((out, _)) = dates::date(v, Style::of(&self.reads)) {
-                    return out;
-                }
-            }
-            YES_NO if plain::empty_word(v) => return String::new(),
-            _ => {}
-        }
-        v.to_owned()
+    pub fn plain<'a>(&self, v: &'a str) -> Cow<'a, str> {
+        plain_cell(&self.kind, &self.reads, v)
     }
+}
+
+/// A cell as the examples of a column of this kind, read this way, hold it.
+pub fn plain_cell<'a>(kind: &str, reads: &str, v: &'a str) -> Cow<'a, str> {
+    let nothing = Cow::Borrowed("");
+    if reads.is_empty() {
+        return Cow::Borrowed(v);
+    }
+    if plain::empty(v) {
+        return nothing;
+    }
+    match kind {
+        NUMBER => {
+            if plain::empty_word(v) {
+                return nothing;
+            }
+            if let Some(number) = plain::number(v, reads == "comma") {
+                return number;
+            }
+        }
+        DATE if !dates::is_plain_date(v) => {
+            if let Some((date, _)) = dates::date(v, Style::of(reads)) {
+                return Cow::Owned(date);
+            }
+        }
+        YES_NO if plain::empty_word(v) => return nothing,
+        _ => {}
+    }
+    Cow::Borrowed(v)
 }
 
 fn text_dims_for(n: usize) -> usize {
@@ -718,11 +721,7 @@ pub fn encode_row(
 ) {
     for (i, c) in cols.iter().enumerate() {
         let raw = cells.get(i).map(|s| s.trim()).unwrap_or("");
-        let v = if c.reads.is_empty() {
-            Cow::Borrowed(raw)
-        } else {
-            Cow::Owned(c.plain(raw))
-        };
+        let v = c.plain(raw);
         match c.kind.as_str() {
             NUMBER => {
                 let n = parse_number(&v);

@@ -20,14 +20,14 @@ use mimir_arch::Architecture;
 use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::mime;
 use super::store::{self, DOCUMENTS, PHOTOS};
+use super::{listing, mime};
 use crate::accounts::service::{actor, timestamp, valid_id, Recorder};
 use crate::accounts::store::new_id;
 use crate::auth::{self, internal, Guard, Principal};
 use crate::datasets::store as datasets;
 use crate::db::Database;
-use crate::models::archs;
+use crate::models::{archs, store as models};
 use crate::text::go_quote;
 use crate::webhooks::store::DEFAULT_TEAM;
 
@@ -105,25 +105,18 @@ impl Documents {
         let db = self.db().await?;
         let cs = store::list_collections(&db, p.team()).await?;
         let names = model_names(&db, p).await?;
-        let docs = store::team_documents(&db, p.team()).await?;
+        let totals = listing::totals(&db, p.team()).await?;
         let mut res = pb::ListCollectionsResponse::default();
-        let mut at: HashMap<String, usize> = HashMap::new();
         for c in &cs {
             if !names.contains_key(&c.embedding_model_id) {
                 continue; // a model outside the caller's access
             }
-            at.insert(c.id.clone(), res.collections.len());
-            res.collections.push(collection_proto(c, &names));
-        }
-        for d in &docs {
-            if let Some(out) = at
-                .get(&d.collection_id)
-                .and_then(|&i| res.collections.get_mut(i))
-            {
-                out.documents += 1;
-                out.passages += d.passages;
-                out.bytes += d.bytes;
-            }
+            let mut out = collection_proto(c, &names);
+            let holds = totals.get(&c.id).copied().unwrap_or_default();
+            out.documents = i32::try_from(holds.documents).unwrap_or(i32::MAX);
+            out.passages = holds.passages;
+            out.bytes = holds.bytes;
+            res.collections.push(out);
         }
         Ok(res)
     }
@@ -322,18 +315,18 @@ impl Documents {
             passages: Vec::new(),
         };
         if req.passages {
-            res.passages = store::document_passages(&db, &d.id)
+            res.passages = listing::passages(&db, &d.id)
                 .await?
                 .into_iter()
-                .map(|r| pb::Passage {
-                    id: r.id,
-                    document_id: r.document_id,
+                .map(|(id, number, text, start, end)| pb::Passage {
+                    id,
+                    document_id: d.id.clone(),
                     document_name: d.name.clone(),
-                    number: r.number,
-                    text: r.text,
+                    number,
+                    text,
                     score: 0.0,
-                    start_seconds: r.start_seconds,
-                    end_seconds: r.end_seconds,
+                    start_seconds: start,
+                    end_seconds: end,
                 })
                 .collect();
         }
@@ -419,13 +412,13 @@ pub(super) fn not_here(which: &str) -> Error {
 }
 
 impl Models<'_> {
-    /// What the model's type answers, or "" for a type no one knows.
-    fn answers_of(&self, m: &tables::MlModel) -> &str {
-        archs::lookup(&m.architecture, self.customs).map_or("", |a| a.answers.as_str())
+    /// What models of a type answer, or "" for a type no one knows.
+    fn answers_of(&self, architecture: &str) -> &str {
+        archs::lookup(architecture, self.customs).map_or("", |a| a.answers.as_str())
     }
 
     fn answers(&self, m: &tables::MlModel, want: &str) -> bool {
-        self.answers_of(m) == want
+        self.answers_of(&m.architecture) == want
     }
 
     /// A model of the caller's team they may use; any other reads as
@@ -445,34 +438,36 @@ impl Models<'_> {
         }
     }
 
+    /// The one model that apps call `name` and that answers as one of `want`,
+    /// or `none` when there is none that the caller may use.
+    async fn called(&self, name: &str, want: &[&str], none: String) -> Result<tables::MlModel> {
+        let all = models::named(self.db, self.p.team()).await?;
+        let mut found = all.iter().filter(|m| {
+            want.contains(&self.answers_of(&m.architecture))
+                && self.p.access.allows(&m.id)
+                && api_name(&m.name) == name
+        });
+        match (found.next(), found.next()) {
+            (None, _) => Err(Error::new(Code::NOT_FOUND, none)),
+            (Some(m), None) => self.get(&m.id).await,
+            _ => Err(invalid(&format!(
+                "Several models are called {name}; send the model's id instead."
+            ))),
+        }
+    }
+
     /// The model `r`, an id or the name apps send, when it answers as one of
     /// `want`.
     async fn search_model(&self, r: &str, want: &[&str], what: &str) -> Result<tables::MlModel> {
-        let wanted = |m: &tables::MlModel| want.contains(&self.answers_of(m));
         let m = if valid_id(r) {
             self.get(r).await?
         } else {
-            let all = store::team_models(self.db, self.p.team()).await?;
-            let mut found: Vec<tables::MlModel> = all
-                .into_iter()
-                .filter(|c| wanted(c) && self.p.access.allows(&c.id) && api_name(&c.name) == r)
-                .collect();
-            match found.len() {
-                0 => {
-                    return Err(Error::new(
-                        Code::NOT_FOUND,
-                        format!("There's no model called {r} that this key may use for this; it must be {what}."),
-                    ))
-                }
-                1 => found.remove(0),
-                _ => {
-                    return Err(invalid(&format!(
-                        "Several models are called {r}; send the model's id instead."
-                    )))
-                }
-            }
+            let none = format!(
+                "There's no model called {r} that this key may use for this; it must be {what}."
+            );
+            self.called(r, want, none).await?
         };
-        if !wanted(&m) {
+        if !want.contains(&self.answers_of(&m.architecture)) {
             return Err(invalid(&format!("{} isn't {what}.", m.name)));
         }
         if !self.local {
@@ -501,29 +496,8 @@ impl Models<'_> {
         let m = if valid_id(r) {
             self.get(r).await?
         } else {
-            let all = store::team_models(self.db, self.p.team()).await?;
-            let mut found: Vec<tables::MlModel> = all
-                .into_iter()
-                .filter(|c| {
-                    self.answers(c, WRITTEN)
-                        && self.p.access.allows(&c.id)
-                        && api_name(&c.name) == r
-                })
-                .collect();
-            match found.len() {
-                0 => {
-                    return Err(Error::new(
-                        Code::NOT_FOUND,
-                        format!("There's no language model called {r} that this key may use."),
-                    ))
-                }
-                1 => found.remove(0),
-                _ => {
-                    return Err(invalid(&format!(
-                        "Several models are called {r}; send the model's id instead."
-                    )))
-                }
-            }
+            let none = format!("There's no language model called {r} that this key may use.");
+            self.called(r, &[WRITTEN], none).await?
         };
         if !self.answers(&m, WRITTEN) {
             return Err(invalid(&format!(
@@ -566,7 +540,7 @@ impl Models<'_> {
 
 /// The names of the models the caller may see, by id.
 async fn model_names(db: &AsyncPgDb, p: &Principal) -> Result<HashMap<String, String>> {
-    Ok(store::team_models(db, p.team())
+    Ok(models::named(db, p.team())
         .await?
         .into_iter()
         .filter(|m| p.access.allows(&m.id))

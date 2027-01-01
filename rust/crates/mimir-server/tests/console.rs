@@ -113,6 +113,7 @@ fn backup_download() {
         dump.head,
         &dump.body[..20]
     );
+    assert_eq!(dump.header("content-length"), dump.body.len().to_string());
     assert_eq!(dump.header("cache-control"), "no-store");
     assert_eq!(dump.header("x-content-type-options"), "nosniff");
     let name = dump.header("content-disposition");

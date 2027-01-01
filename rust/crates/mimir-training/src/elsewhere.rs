@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use mimir_arch::media::SCENE_SIZE;
 use mimir_arch::registry::output;
-use mimir_arch::Spec;
+use mimir_arch::{Cells, Spec, Watch};
 use mimir_data::schema::is_sound_name;
 use mimir_runtime::LanguageModel;
 use mimir_teach::writing::{Message, Writing};
@@ -25,6 +25,7 @@ use mimir_teach::{boxes, language, lora, masks, media, search, writing, BoxRepor
 use crate::archive::{photo_labels, sound_labels, Archive};
 use crate::cells::read_cells;
 use crate::error::{Error, Result};
+use crate::memory::need_memory;
 use crate::report::{ClassScore, Report};
 use crate::settings::{DatasetKind, Epoch};
 use crate::task::{millis, Base, Follow, Outcome, Task, Ticks};
@@ -110,7 +111,8 @@ pub(crate) fn written(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
         None => {
             follow.progress(0, 0, 1, &[]);
             let (epochs, hold_out) = (t.settings.epochs, t.settings.hold_out);
-            let made = language::teach(&writing, epochs, hold_out, &Ticks::new(follow))?;
+            let watch = Within::new(t, follow, t.source.file.len());
+            let made = language::teach(&writing, epochs, hold_out, &watch)?;
             follow.progress(1, 0, 1, &epochs_of(&made.history));
             made
         }
@@ -154,16 +156,16 @@ fn fine_tune(
         learning_rate: t.settings.learning_rate,
         hold_out: t.settings.hold_out,
     };
-    let ticks = Ticks::new(follow);
+    let watch = Within::new(t, follow, t.source.file.len());
     // It is told after every step: the end of an epoch always goes on, the
     // steps between about once a second.
     let mut told = |epoch, step, steps, history: &[mimir_teach::Epoch]| {
-        if step == 0 || ticks.due() {
+        if step == 0 || watch.ticks.due() {
             follow.progress(epoch, step, steps, &epochs_of(history));
         }
     };
     let words = Spelling::of(base)?;
-    let made = lora::fine_tune(&from, &words, writing, &settings, &mut told, &ticks)?;
+    let made = lora::fine_tune(&from, &words, writing, &settings, &mut told, &watch)?;
     Ok(made)
 }
 
@@ -200,8 +202,8 @@ pub(crate) fn file(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
         )));
     }
     let cells = read_cells(t.source)?;
-    whole(follow, |ticks| {
-        search::teach(&cells, t.arch.name == RERANKER, ticks).map_err(|e| match e {
+    whole(&Within::new(t, follow, cells_bytes(&cells)), |watch| {
+        search::teach(&cells, t.arch.name == RERANKER, watch).map_err(|e| match e {
             // The person who uploaded the table is told what went wrong,
             // whatever it was.
             mimir_teach::Error::Table(m) | mimir_teach::Error::Other(m) => Error::Table(m),
@@ -214,45 +216,99 @@ pub(crate) fn file(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
 pub(crate) fn folders(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
     let zip = Archive::open(&t.source.file)?;
     let name = t.arch.name.as_str();
-    whole(follow, |ticks| match (name, t.source.kind) {
-        (PHOTO_SEARCH, DatasetKind::Photos) => {
-            let (folders, _) = zip.folders();
-            photo_labels(&folders)?;
-            Ok(media::photo_search(&zip, &folders, SEED, ticks)?)
-        }
-        (SPEECH_TO_TEXT, DatasetKind::Sounds) => {
-            let (folders, _) = zip.folders_of(is_sound_name);
-            sound_labels(&folders)?;
-            Ok(media::speech(&zip, &folders, SEED, ticks)?)
-        }
-        _ => {
-            let what = match name {
-                SPEECH_TO_TEXT => "WAV recordings",
-                _ => "photos",
-            };
-            Err(Error::Table(format!(
-                "{} learns from a ZIP of {what} in folders",
-                t.arch.title
-            )))
+    whole(&Within::new(t, follow, 0), |watch| {
+        match (name, t.source.kind) {
+            (PHOTO_SEARCH, DatasetKind::Photos) => {
+                let (folders, _) = zip.folders();
+                photo_labels(&folders)?;
+                Ok(media::photo_search(&zip, &folders, SEED, watch)?)
+            }
+            (SPEECH_TO_TEXT, DatasetKind::Sounds) => {
+                let (folders, _) = zip.folders_of(is_sound_name);
+                sound_labels(&folders)?;
+                Ok(media::speech(&zip, &folders, SEED, watch)?)
+            }
+            _ => {
+                let what = match name {
+                    SPEECH_TO_TEXT => "WAV recordings",
+                    _ => "photos",
+                };
+                Err(Error::Table(format!(
+                    "{} learns from a ZIP of {what} in folders",
+                    t.arch.title
+                )))
+            }
         }
     })
 }
 
 /// Has a model made in one go, as the run's one epoch.
 fn whole(
-    follow: &dyn Follow,
-    teach: impl FnOnce(&Ticks<'_>) -> Result<mimir_teach::Taught>,
+    watch: &Within<'_>,
+    teach: impl FnOnce(&Within<'_>) -> Result<mimir_teach::Taught>,
 ) -> Result<Outcome> {
     let start = Instant::now();
-    follow.progress(0, 0, 1, &[]);
-    let made = teach(&Ticks::new(follow))?;
+    watch.follow.progress(0, 0, 1, &[]);
+    let made = teach(watch)?;
     let history = one_epoch(start, made.accuracy);
-    follow.progress(1, 0, 1, &history);
+    watch.follow.progress(1, 0, 1, &history);
     Ok(Outcome {
         weights: made.file,
         history,
         ..Outcome::default()
     })
+}
+
+/// How a run that teaches here is followed, with the memory it may use.
+struct Within<'a> {
+    follow: &'a dyn Follow,
+    ticks: Ticks<'a>,
+    budget: Option<usize>,
+}
+
+impl<'a> Within<'a> {
+    /// For a run of t that holds read bytes of what it made of the upload
+    /// beside it. What the run may use for what it learns from and for its
+    /// steps is its budget less what the server takes for any run and the
+    /// upload itself.
+    fn new(t: &Task<'_>, follow: &'a dyn Follow, read: usize) -> Within<'a> {
+        let budget = usize::try_from(t.settings.budget).ok().filter(|&b| b > 0);
+        let base = usize::try_from(need_memory(t.arch, 0, 0)).unwrap_or(usize::MAX);
+        let held = base
+            .saturating_add(t.source.file.len())
+            .saturating_add(read);
+        Within {
+            follow,
+            ticks: Ticks::new(follow),
+            budget: budget.map(|b| b.saturating_sub(held)),
+        }
+    }
+}
+
+impl Watch for Within<'_> {
+    fn progress(&self, done: usize, total: usize) {
+        self.ticks.progress(done, total);
+    }
+
+    fn stopped(&self) -> bool {
+        self.ticks.stopped()
+    }
+
+    fn budget(&self) -> Option<usize> {
+        self.budget
+    }
+
+    fn room(&self) -> Option<usize> {
+        self.follow.room()
+    }
+}
+
+/// About the bytes the cells of a table hold.
+fn cells_bytes(cells: &Cells) -> usize {
+    let cell = |c: &String| c.capacity() + std::mem::size_of::<String>();
+    let row =
+        |r: &Vec<String>| r.iter().map(cell).sum::<usize>() + std::mem::size_of::<Vec<String>>();
+    cells.rows.iter().map(row).sum()
 }
 
 fn one_epoch(start: Instant, accuracy: f64) -> Vec<Epoch> {
@@ -282,10 +338,10 @@ pub(crate) fn boxes(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
     }
     let start = Instant::now();
     follow.progress(0, 0, 1, &[]);
-    let ticks = Ticks::new(follow);
+    let watch = Within::new(t, follow, 0);
     let made = match outline {
-        true => masks::outline(&zip, t.settings.hold_out, &ticks)?,
-        false => boxes::find(&zip, t.settings.hold_out, &ticks)?,
+        true => masks::outline(&zip, t.settings.hold_out, &watch)?,
+        false => boxes::find(&zip, t.settings.hold_out, &watch)?,
     };
     let history = one_epoch(start, made.accuracy);
     follow.progress(1, 0, 1, &history);
@@ -320,5 +376,56 @@ fn found_report(r: BoxReport) -> Report {
         size_bytes: r.size_bytes,
         classes: classes.collect(),
         ..Report::default()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::load::Source;
+    use crate::settings::Settings;
+
+    struct Quiet;
+
+    impl Follow for Quiet {
+        fn room(&self) -> Option<usize> {
+            Some(42)
+        }
+    }
+
+    #[test]
+    fn a_run_here_may_use_its_budget_less_the_server_and_the_upload() {
+        let source = Source {
+            kind: DatasetKind::Table,
+            file: vec![b'x'; 1000],
+            ..Source::default()
+        };
+        let task = |budget: i64| Task {
+            arch: mimir_arch::lookup(RERANKER).unwrap(),
+            source: &source,
+            settings: Settings {
+                budget,
+                ..Settings::default()
+            },
+            history: Vec::new(),
+            checkpoints: None,
+            base: None,
+            group: None,
+        };
+        let base = need_memory(mimir_arch::lookup(RERANKER).unwrap(), 0, 0) as usize;
+        let roomy = task(1 << 30);
+        let watch = Within::new(&roomy, &Quiet, 500);
+        assert_eq!(watch.budget(), Some((1 << 30) - base - 1000 - 500));
+        assert_eq!(watch.room(), Some(42));
+        assert_eq!(Within::new(&task(0), &Quiet, 500).budget(), None);
+        assert_eq!(Within::new(&task(1000), &Quiet, 0).budget(), Some(0));
+
+        let cells = Cells {
+            rows: vec![vec!["ab".into(), String::new()]],
+            ..Cells::default()
+        };
+        let one = std::mem::size_of::<String>();
+        assert!(cells_bytes(&cells) >= 2 + 2 * one);
     }
 }

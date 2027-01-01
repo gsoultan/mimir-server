@@ -13,6 +13,7 @@
 //! computation, so they run on threads of their own; reading waits on a
 //! database, so it stays on the core.
 
+mod activity;
 mod cache;
 mod key;
 mod read;
@@ -23,7 +24,7 @@ mod teach;
 mod work;
 
 use mimir_log as log;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
@@ -33,7 +34,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kinetio::future::{select, Either};
-use kinetio::time::{sleep, timeout};
+use kinetio::time::timeout;
 use kinetio_http::tls::ClientConfig;
 use mimir_api::mimir::v1 as pb;
 use mimir_os::cpus;
@@ -45,6 +46,7 @@ pub use teach::{Group, Progress, Run};
 
 use crate::event::{Stop, Why};
 use crate::memguard::Guard;
+use activity::Activity;
 use stats::Sampler;
 
 /// How many bytes of models a worker keeps unless it is told otherwise.
@@ -129,9 +131,11 @@ pub trait Teaches: Send + Sync {
     /// it learned afresh; the worker fills in the rest.
     fn teach(&self, task: pb::TrainTask, run: &Run) -> Result<pb::TrainResult, String>;
     /// Lets go of what it keeps to carry on with a job, such as its
-    /// checkpoint. It is called once the server has what `teach` made, or
-    /// can't take it; until then the job may come again, as when the link
-    /// ended before the result had arrived. Runs on a thread of its own.
+    /// checkpoint. It is called once the server has stored what `teach`
+    /// made, or can't take it; until then the job may come again, as when
+    /// the link or the server ended before that. A job that is given up, or
+    /// goes on elsewhere, is never named here, so what is kept for those has
+    /// to go after a while. Runs on a thread of its own.
     fn forget(&self, _job_id: &str) {}
 }
 
@@ -248,8 +252,9 @@ pub struct Config {
     /// How long memory may stay critical before the runs here are stopped
     /// and handed back.
     pub stop_training_after: Duration,
-    /// Stops the worker once nothing has run for this long, for a machine
-    /// rented by the minute.
+    /// Stops the worker once it has had nothing to do for this long, for a
+    /// machine rented by the minute. What is still on its way to it or back
+    /// is something to do.
     pub exit_when_idle: Option<Duration>,
     /// How many reads run at once; 0 is four.
     pub reads: usize,
@@ -295,9 +300,7 @@ struct Machine {
     answered: Vec<String>,
     taught: Vec<String>,
     sampler: RefCell<Sampler>,
-    /// How many tasks run, and when one last started or finished.
-    active: Cell<usize>,
-    last_active: Cell<Instant>,
+    activity: Activity,
 }
 
 /// The host of an http(s) address.
@@ -356,23 +359,8 @@ impl Machine {
             crew,
             answered: answered.unwrap_or_default(),
             taught: taught.unwrap_or_default(),
-            active: Cell::new(0),
-            last_active: Cell::new(Instant::now()),
+            activity: Activity::default(),
         })
-    }
-
-    /// Ends once nothing has run for `idle`.
-    async fn idle(&self, idle: Option<Duration>) {
-        let Some(idle) = idle else {
-            return std::future::pending().await;
-        };
-        loop {
-            let look = (idle / 4).clamp(Duration::from_millis(1), Duration::from_secs(15));
-            sleep(look).await;
-            if self.active.get() == 0 && self.last_active.get().elapsed() >= idle {
-                return;
-            }
-        }
     }
 }
 
@@ -475,7 +463,8 @@ pub async fn run(config: Config, crew: Crew, stop: &Stop) -> Result<Why, String>
     let machine = Rc::new(Machine::new(config, crew)?);
     let end = Stop::new();
     let told = pin!(async {
-        let why = match select(pin!(stop.wait()), pin!(machine.idle(exit_when_idle))).await {
+        let idle = pin!(machine.activity.ends(exit_when_idle));
+        let why = match select(pin!(stop.wait()), idle).await {
             Either::Left(why) => why,
             Either::Right(()) => {
                 log::info("worker: idle, stopping", &[]);

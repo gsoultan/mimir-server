@@ -26,7 +26,7 @@ use mimir_training::renew::score_base;
 use mimir_training::runner::Fit;
 use mimir_training::settings::TABLE_DEFAULTS;
 use mimir_training::{Base, Epoch, Outcome, Report, Settings};
-use shelf::Office;
+use shelf::{Office, Shelf};
 
 const HOUR: u64 = 60 * 60;
 
@@ -255,7 +255,7 @@ fn a_pass_short_of_memory_is_compared_on_its_own_rows() {
                 budget,
                 ..t.settings.clone()
             };
-            score_base(t.source, t.arch, &s, t.base.unwrap(), follow)
+            score_base(t.source, t.arch, &s, t.base.unwrap(), None, follow)
         };
         let (own, all) = (on(t.settings.budget)?.unwrap(), on(0)?.unwrap());
         tell.send((own, all)).unwrap();
@@ -273,6 +273,120 @@ fn a_pass_short_of_memory_is_compared_on_its_own_rows() {
     let share = format!("{:.0}%", own * 100.0);
     let says = format!("Updated the model with what it learned from the latest examples: {share} right on the examples kept aside, where the previous version got {share}. This pass is version 2.");
     assert_eq!(*note, says);
+}
+
+/// n customers who left or stayed as six numbers of them say, with so much
+/// chance in it that about 80% is the most anyone gets right of new ones. Those
+/// after the first thousand are of another kind: the first of their numbers is
+/// far higher, and four in five of them stay.
+fn customers(n: usize) -> String {
+    let mut r = Rand::new(Pcg::new(3, 5));
+    let mut b = String::from("visits,spend,calls,returns,months,age,left\n");
+    for i in 0..n {
+        let mut x: Vec<f64> = (0..6).map(|_| r.norm_float64()).collect();
+        let chance = r.norm_float64();
+        let mut left = x.iter().sum::<f64>() / 6.0_f64.sqrt() + 0.73 * chance > 0.0;
+        if i >= 1000 {
+            x[0] += 4.0;
+            left = r.float64() < 0.2;
+        }
+        for v in x {
+            write!(b, "{v:.4},").unwrap();
+        }
+        writeln!(b, "{}", ["no", "yes"][usize::from(left)]).unwrap();
+    }
+    b
+}
+
+/// Teaches a forest from this many customers and then from more, and gives how
+/// well the first one did, and the note of the second pass and whether it went
+/// live. `set` says how it learns, and `between` changes what is kept in the
+/// meantime.
+fn more_customers(
+    [first, then]: [usize; 2],
+    set: impl Fn(&mut Settings),
+    between: impl FnOnce(&mut Shelf),
+) -> (f64, String, bool) {
+    let o = Office::with(customers(first), "left", Origin::Upload);
+    let r = o.runner(None);
+    let learn = |base: &str| {
+        let id = o.queue("table-forest", |j| {
+            set(&mut j.settings);
+            j.base_model_id = base.into();
+        });
+        r.tick();
+        let shelf = o.shelf();
+        let j = shelf.jobs.iter().find(|j| j.id == id).unwrap();
+        assert_eq!(j.status, JobStatus::Succeeded, "{}", j.error);
+        j.note.clone()
+    };
+    learn("");
+    let right = o.shelf().models[0].0.accuracy;
+    o.shelf().datasets.get_mut("d").unwrap().1 = customers(then).into_bytes();
+    between(&mut o.shelf());
+    let note = learn("m1");
+    let live = o.shelf().versions[0].1;
+    (right, note, live)
+}
+
+/// A forest learns its rows by heart, so the version before a pass is asked
+/// only about rows it never learned from, also once there are more of them:
+/// else no pass could ever do as well.
+#[test]
+fn a_pass_with_more_rows_is_compared_on_rows_neither_learned() {
+    let (first, note, live) = more_customers([1000, 1100], |_| {}, |_| {});
+    let shares: Vec<f64> = note
+        .split_whitespace()
+        .filter_map(|w| w.trim_end_matches('.').strip_suffix('%')?.parse().ok())
+        .collect();
+    let [now, before] = shares[..] else {
+        panic!("{note}");
+    };
+    for right in [first * 100.0, now, before] {
+        assert!((70.0..85.0).contains(&right), "{first} at first; {note}");
+    }
+    assert!(live, "{note}");
+}
+
+/// A version that learned from every row in the end, or was made before rows
+/// drew tickets for what is kept aside, knows most of the rows kept aside now.
+/// It is held to the score it had when it was made.
+#[test]
+fn a_version_that_knows_the_rows_keeps_its_own_score() {
+    const UPDATED: &str =
+        "Updated the model with what it learned from the latest examples. This pass is version 2.";
+    const KEPT: &str = "Kept the previous version: it got 90% right, this pass ";
+    for learn_all in [true, false] {
+        for (accuracy, says) in [(0.7, UPDATED), (0.9, KEPT)] {
+            let set = |s: &mut Settings| s.learn_all = learn_all;
+            let (_, note, live) = more_customers([1000, 1100], set, |shelf| {
+                shelf.models[0].0.accuracy = accuracy;
+                let made = shelf.reports.get_mut("j1").unwrap();
+                assert_eq!((made.learned_all, made.last_ticket > 0), (learn_all, true));
+                if !learn_all {
+                    // As a run from before then left it.
+                    made.last_ticket = 0;
+                }
+            });
+            assert!(note.starts_with(says), "{note}");
+            assert_eq!(live, says == UPDATED);
+        }
+    }
+}
+
+/// With so few rows that none are kept aside, a version is scored on those it
+/// learned by heart. No later pass is held to that.
+#[test]
+fn a_version_that_kept_no_rows_aside_is_scored_on_new_ones() {
+    let set = |s: &mut Settings| s.hold_out = 0.05;
+    let (first, note, live) = more_customers([19, 2000], set, |shelf| {
+        assert!(shelf.reports["j1"].on_training);
+    });
+    assert!(first > 0.9, "{first} of those it learned");
+    assert!(
+        live && note.contains("where the previous version got"),
+        "{note}"
+    );
 }
 
 #[test]
@@ -378,10 +492,12 @@ fn a_report_says_what_was_left_out() {
         let mut shelf = o.shelf();
         shelf.benchmarks = vec![
             Benchmark {
+                id: "b1".into(),
                 name: "June".into(),
                 rows: Some(some.join("\n").into_bytes()),
             },
             Benchmark {
+                id: "b2".into(),
                 name: "Gone".into(),
                 rows: None,
             },
@@ -398,6 +514,7 @@ fn a_report_says_what_was_left_out() {
     o.runner(None).tick();
     let r = o.shelf().reports[&id].clone();
     assert_eq!((r.benchmark, r.skipped), (10, 3));
+    assert_eq!(r.benchmarks, ["b1"]);
     assert_eq!((r.query_seen, r.query_kept), (5000, 200));
     assert_eq!(r.examples + r.taught_rows, 190);
 }

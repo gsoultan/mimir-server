@@ -82,9 +82,9 @@ impl Bench {
             labels: Vec::new(),
             features: Vec::new(),
             columns: json!([]),
-            ..model(&self.team.id, name, "", "")
+            ..model(&self.team.id, name, "", &id())
         };
-        put(&m.id, weights);
+        put(&m, weights);
         m.insert(&self.db).unwrap();
         m
     }
@@ -266,6 +266,42 @@ fn what_no_model_can_write_is_refused_in_words() {
         "mimir_session=nobody",
     );
     assert_eq!(anyone.1["code"], json!("unauthenticated"), "{}", anyone.1);
+}
+
+/// A chat that takes more memory than there ever is says what to do.
+#[test]
+fn a_chat_too_large_for_the_server_says_what_to_do() {
+    let Some(b) = bench() else { return };
+    let small = b.put("Tiny Llama", "language-model", &converted(LLAMA));
+    let gguf = test_file(LLAMA);
+    let mut source = mim::import::parse_gguf(&gguf).unwrap();
+    let long = mim::import::LlamaOptions {
+        context: 40_960,
+        a8: true,
+        f16_cache: true,
+        slots: 1,
+    };
+    mim::import::build_llama(&mut source, &long).unwrap();
+    let long = b.put(
+        "Long Llama",
+        "language-model",
+        &source.to_vec(true).unwrap(),
+    );
+    // It is one for all tests here, and enough for the others.
+    mimir_runtime::set_compute_budget(100 << 20);
+    let hi = |m: &tables::MlModel| {
+        let said = json!([{"role": "user", "content": "hi"}]);
+        let ask = json!({"modelId": m.id, "messages": said, "maxTokens": 3});
+        b.stream("PredictService/Chat", &ask)
+    };
+    let (text, last) = hi(&long);
+    assert_eq!(text, "");
+    assert_eq!(last["code"], json!("resource_exhausted"), "{last}");
+    assert_eq!(
+        last["message"],
+        json!("Long Llama can't answer here: a chat with it takes 121 MB of memory and this server can give it 100 MB. Convert it again with a shorter context (mim-import -graph -ctx 4096), or give the server more memory.")
+    );
+    assert_eq!(hi(&small).1["done"], json!(true));
 }
 
 #[test]

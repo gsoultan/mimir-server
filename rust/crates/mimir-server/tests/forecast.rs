@@ -14,6 +14,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
+use common::line::Line;
 use common::*;
 
 use std::time::Instant;
@@ -801,11 +802,7 @@ fn forecast_customers_and_plan_results_are_read() {
     people.sort_by(|x, y| (&x.name, &x.salesperson_id).cmp(&(&y.name, &y.salesperson_id)));
     let people: Vec<Person> = people
         .into_iter()
-        .map(|p| Person {
-            id: p.salesperson_id.clone(),
-            name: p.name.clone(),
-            detail: p.detail.clone(),
-        })
+        .map(|p| Person::new(p.salesperson_id.clone(), p.name.clone(), &p.detail))
         .collect();
     let want = json!({"results": json_of(&results::plan(&lib, &people, 2, today, true))});
     let got = results_of(&made.id);
@@ -825,4 +822,80 @@ fn forecast_customers_and_plan_results_are_read() {
         results_of(&deleted.id)["results"]["problem"],
         "The plan's sales forecast was deleted, so its orders can't be read."
     );
+}
+
+/// What a plan's salespeople hold of their visits can come to gigabytes, of
+/// which its results take a few numbers: they are read a few at a time.
+#[test]
+fn the_results_of_a_large_plan_are_read_in_parts() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let h = home();
+    let today = example::today();
+    let (orders, visits, promos) = example::orders(today);
+    let fc = forecast(&h.team.id, "Large");
+    fc.clone().insert(&h.db).unwrap();
+    let files: [(&str, &[u8]); 3] = [
+        ("orders", &orders),
+        ("visits", &visits),
+        ("promos", &promos),
+    ];
+    write_files(&fc, &files);
+    let mut made = plan(&h.team.id, &fc.id, 1);
+    made.insert(&h.db).unwrap();
+    // Sixty salespeople with a kilobyte on each of forty customers, several of
+    // whom share a name.
+    let ids: Vec<String> = (1..=60).map(|n| format!("C-{n:04}")).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let mut rows = Vec::new();
+    for n in 0..60 {
+        let mut detail = days(today - 40 + n % 20, &ids[n as usize % 20..][..40]);
+        for d in detail["days"].as_array_mut().unwrap() {
+            for v in d["visits"].as_array_mut().unwrap() {
+                v["reason"] = "They order every other week. ".repeat(35).into();
+            }
+        }
+        let mut sp = person(
+            &made.id,
+            &format!("S-{n:02}"),
+            &format!("Ana {}", n % 7),
+            detail,
+        );
+        sp.insert(&h.db).unwrap();
+        rows.push(sp);
+    }
+    rows.sort_by(|x, y| (&x.name, &x.salesperson_id).cmp(&(&y.name, &y.salesperson_id)));
+    let people: Vec<Person> = rows
+        .iter()
+        .map(|p| Person::new(p.salesperson_id.clone(), p.name.clone(), &p.detail))
+        .collect();
+    let mut lib = read_forecast(&orders, &visits, &promos, 0).unwrap();
+    lib.look = Look {
+        recent: 14,
+        longer: 60,
+        average: 180,
+    };
+    let want = json!({"results": json_of(&results::plan(&lib, &people, 2, today, true))});
+    assert!(want["results"]["ordered"].as_i64().unwrap() > 0, "{want}");
+
+    let line = Line::to(&url);
+    let rust = server(line.url());
+    let (status, out) = call(
+        rust.addr,
+        "VisitService/GetVisitPlanResults",
+        &json!({"planId": made.id}).to_string(),
+        &as_(&h.owner),
+    );
+    let came = line.came();
+    assert_eq!(status, StatusCode::OK, "{out}");
+    if let Some(d) = differ("", &get(&out), &want) {
+        panic!("plan results: {d}");
+    }
+    let all: usize = rows.iter().map(|sp| sp.detail.to_string().len()).sum();
+    assert!(came.bytes > all, "{came:?} of {all}");
+    assert!(came.most < all / 5, "{came:?} of {all}");
 }

@@ -11,6 +11,10 @@
 
 use std::fmt;
 
+/// The mark that Excel's "CSV UTF-8" and many exports put before the first
+/// name of a table.
+pub const BYTE_ORDER_MARK: &[u8] = "\u{feff}".as_bytes();
+
 /// The most fields of a record that is kept, as many as a sheet of Excel has
 /// columns. A line of nothing but commas has as many fields as bytes, and each
 /// one kept takes many times that.
@@ -72,6 +76,8 @@ pub struct Reader<'a> {
     /// The byte between fields.
     pub comma: u8,
     num_line: usize,
+    /// Whether the next cell is the very first of a table.
+    begins: bool,
     /// The line being read, kept so that its memory is used again.
     line: Vec<u8>,
 }
@@ -151,7 +157,19 @@ fn leading_space(b: &[u8]) -> Option<usize> {
 }
 
 impl<'a> Reader<'a> {
+    /// Reads the table b from its start, without the [`BYTE_ORDER_MARK`] it
+    /// may have there. Left in, it would be part of the first name, and break
+    /// one in quotes. It isn't part of the name within its quotes either,
+    /// where a program leaves it that took it for a letter.
     pub fn new(b: &'a [u8]) -> Reader<'a> {
+        Reader {
+            begins: true,
+            ..Reader::within(b.strip_prefix(BYTE_ORDER_MARK).unwrap_or(b))
+        }
+    }
+
+    /// Reads on in a table from b, where one of its records starts.
+    pub fn within(b: &'a [u8]) -> Reader<'a> {
         Reader {
             rest: b,
             trim_leading_space: false,
@@ -159,6 +177,7 @@ impl<'a> Reader<'a> {
             fields_per_record: -1,
             comma: b',',
             num_line: 0,
+            begins: false,
             line: Vec::new(),
         }
     }
@@ -269,7 +288,11 @@ impl<'a> Reader<'a> {
 
     fn read_record(&mut self, line: &mut Vec<u8>, mut field: impl FnMut(usize, &str)) -> Step {
         let mut found = 0;
-        let mut give = |b: &[u8]| {
+        let mut begins = std::mem::take(&mut self.begins);
+        let mut give = |mut b: &[u8]| {
+            if std::mem::take(&mut begins) {
+                b = b.strip_prefix(BYTE_ORDER_MARK).unwrap_or(b);
+            }
             field(found, &String::from_utf8_lossy(b));
             found += 1;
         };
@@ -538,6 +561,32 @@ mod tests {
             broken(&r.read()),
             "record on line 2: wrong number of fields"
         );
+    }
+
+    /// Excel and many exports put a mark before the first name, which may be
+    /// in quotes.
+    #[test]
+    fn a_byte_order_mark_is_no_part_of_the_first_name() {
+        for text in [
+            "\u{feff}\"Order ID\",total\n1,2\n",
+            "\u{feff}Order ID,total\n1,2\n",
+            "\"\u{feff}Order ID\",total\n1,2\n",
+            "\u{feff}\"\u{feff}Order ID\",total\n1,2\n",
+        ] {
+            let mut r = Reader::new(text.as_bytes());
+            assert_eq!(r.read(), rec(&["Order ID", "total"]));
+            // Where the rows start is still told from the whole table.
+            assert_eq!(r.rest(), b"1,2\n");
+            assert_eq!(text.len() - r.remaining(), text.len() - 4);
+            assert_eq!(r.read(), rec(&["1", "2"]));
+        }
+        // Inside a table it is what somebody wrote.
+        let mut r = Reader::within("\u{feff}a,b\n".as_bytes());
+        assert_eq!(r.read(), rec(&["\u{feff}a", "b"]));
+        let mut r = Reader::new("a,\u{feff}b\n\u{feff}1,2\n".as_bytes());
+        assert_eq!(r.read(), rec(&["a", "\u{feff}b"]));
+        assert_eq!(r.read(), rec(&["\u{feff}1", "2"]));
+        assert_eq!(Reader::new("\u{feff}".as_bytes()).read(), Read::End);
     }
 
     /// A line of nothing but commas has as many fields as bytes.

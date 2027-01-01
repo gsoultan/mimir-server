@@ -130,7 +130,8 @@ fn the_only_dates_say_when() {
     );
     let r = made.report.unwrap();
     let story = r.story.unwrap();
-    assert_eq!((&*story.kept_by, r.examples), ("signup", 20));
+    assert_eq!((&*r.kept_by, &*story.kept_by), ("signup", "signup"));
+    assert_eq!((r.examples, r.last_ticket), (20, 0));
 }
 
 #[test]

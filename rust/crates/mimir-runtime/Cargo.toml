@@ -14,6 +14,8 @@ mimir-os.workspace = true
 ferrostat.workspace = true
 mim.workspace = true
 serde_json = { version = "1", features = ["float_roundtrip"] }
+# Finds a language model's thousands of markers in a chat in one pass.
+aho-corasick = "1"
 # Unpacking the ZIP of a Hugging Face model folder.
 flate2 = "1"
 

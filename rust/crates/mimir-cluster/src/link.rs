@@ -22,6 +22,7 @@ use mimir_api::mimir::v1 as pb;
 use pb::link_request::Body as Reply;
 use pb::link_response::Body as Order;
 
+use crate::parcel::Parcel;
 use crate::pool::{Join, Pool, Sample, Seat, ORDERS};
 
 /// How long a new link has to say hello, and then to answer the
@@ -53,7 +54,7 @@ pub trait Incoming {
 #[allow(async_fn_in_trait)]
 pub trait Outgoing {
     /// Sends one, waiting while the worker reads slowly.
-    async fn send(&mut self, message: &pb::LinkResponse) -> Result<(), Status>;
+    async fn send(&mut self, parcel: Parcel) -> Result<(), Status>;
 }
 
 impl Incoming for &mut Streaming<pb::LinkRequest> {
@@ -66,9 +67,9 @@ impl Incoming for &mut Streaming<pb::LinkRequest> {
     }
 }
 
-impl Outgoing for &mut Sink<'_, pb::LinkResponse> {
-    async fn send(&mut self, message: &pb::LinkResponse) -> Result<(), Status> {
-        Sink::send(self, message).await
+impl Outgoing for &mut Sink<'_, Parcel> {
+    async fn send(&mut self, parcel: Parcel) -> Result<(), Status> {
+        Sink::send(self, &parcel).await
     }
 }
 
@@ -112,19 +113,20 @@ impl Pool {
             name: join.worker.name.clone(),
             tasks: join.worker.tasks.clone(),
         });
-        outgoing.send(&order(welcome)).await?;
-        let mut fields: Vec<(&str, log::Value)> = vec![
-            ("worker", (&join.worker.name).into()),
+        outgoing.send(welcome.into()).await?;
+        // Owned: the last line is written when what they are of is gone.
+        let mut fields: Vec<(&str, log::Value<'_>)> = vec![
+            ("worker", join.worker.name.clone().into()),
             ("addr", join.addr.to_string().into()),
-            ("security", (&join.security).into()),
+            ("security", join.security.clone().into()),
         ];
         let who = fields.clone();
         fields.extend([
-            ("device", (&hello.device).into()),
+            ("device", hello.device.clone().into()),
             ("architectures", hello.architectures.len().into()),
             ("trains", hello.trains.into()),
             ("training_only", hello.training_only.into()),
-            ("tasks", (&join.worker.tasks).into()),
+            ("tasks", join.worker.tasks.clone().into()),
         ]);
         log::info("worker: connected", &fields);
         let ended = self.run(incoming, outgoing, join, hello, hooks).await;
@@ -169,10 +171,6 @@ impl Pool {
             | Either::Right(Either::Right(end)) => end,
         }
     }
-}
-
-fn order(body: Order) -> pb::LinkResponse {
-    pb::LinkResponse { body: Some(body) }
 }
 
 /// The next message of a link that hasn't joined yet.
@@ -230,7 +228,7 @@ async fn challenge(
         nonce: nonce.to_vec(),
     });
     let said = |s: Status| s.message().to_owned();
-    outgoing.send(&order(ask)).await.map_err(said)?;
+    outgoing.send(ask.into()).await.map_err(said)?;
     let signature = match first(incoming).await.map_err(said)?.body {
         Some(Reply::Proof(proof)) => proof.signature,
         _ => Vec::new(),
@@ -278,25 +276,29 @@ async fn read(
         };
         // Nobody may wait for it any more, and whoever does may be slow:
         // the link waits for them, as its queue is bounded.
-        if let Some(waiting) = seat.waiting(task_id) {
+        if let Some(waiting) = seat.replied(task_id) {
             let _ = waiting.send(reply).await;
         }
     }
 }
 
-/// Sends the worker what the pool has for it, in order.
+/// Sends the worker what the pool has for it, in order. Something large
+/// waits for its turn, and what comes after it with it.
 async fn write(
     mut outgoing: impl Outgoing,
     seat: &Seat,
-    mut queue: Receiver<pb::LinkResponse>,
+    mut queue: Receiver<Parcel>,
 ) -> Result<(), Status> {
-    while let Some(message) = queue.recv().await {
-        if seat.wanted(&message) {
-            outgoing.send(&message).await?;
+    while let Some(parcel) = queue.recv().await {
+        let copy = seat.turn(&parcel).await;
+        if seat.sends(&parcel) {
+            outgoing.send(parcel).await?;
+        } else {
+            parcel.let_go();
         }
-        drop(message); // a model's weights go before the next arrives
-        for message in seat.late() {
-            outgoing.send(&message).await?;
+        drop(copy);
+        for parcel in seat.late() {
+            outgoing.send(parcel).await?;
         }
     }
     Ok(())

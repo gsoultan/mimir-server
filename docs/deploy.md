@@ -299,12 +299,14 @@ and starts when one connects, and a worker that stops hands its runs
 back to the queue. A network or a fine-tune goes on from its last
 checkpoint when the same worker takes it again. Checkpoints stay on the
 disk of the machine that wrote them, so on another one the run starts
-from the beginning, as do the types that keep none, such as trees. A run
-that loses its worker three times fails and says so, rather than starting
-over for ever. Each worker's page under **Settings → Workers** says what
-it takes (*Teaches only*, *Answers only*, or *Teaches and answers*); the
-teach wizard only offers workers that train, and a model's **Runs on**
-choice only offers workers that answer.
+from the beginning, as do the types that keep none, such as trees. A
+worker lets go of them once the console has stored the model, and of
+those of a run that didn't come back for 30 days. A run that loses its
+worker three times fails and says so, rather than starting over for
+ever. Each worker's page under **Settings → Workers** says what it takes
+(*Teaches only*, *Answers only*, or *Teaches and answers*); the teach
+wizard only offers workers that train, and a model's **Runs on** choice
+only offers workers that answer.
 
 Language models (chat) are the exception: they run on the console
 itself, not on workers, so a console that serves them needs memory for
@@ -510,9 +512,9 @@ hours, pick a faster GPU, or learn from fewer rows or in fewer passes.
 Whatever the reason, a run that loses its worker three times fails rather
 than going round for ever.
 
-Each machine is named `mimir-worker-` and the start of the worker's id at
-the provider (on Modal, it runs under the app `mimir-worker`), where its
-logs and spending are.
+Each machine is named `mimir-worker-` and the worker's id at the provider
+(on Modal, it runs under the app `mimir-worker`), where its logs and
+spending are.
 
 ## 7. Backups
 

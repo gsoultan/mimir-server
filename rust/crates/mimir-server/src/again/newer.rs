@@ -40,6 +40,8 @@ pub struct Newer {
     /// Their file before any fixes; none when it is missing.
     pub old: Option<Vec<u8>>,
     pub file: Vec<u8>,
+    /// Whether the file is written as the examples are: in plain form.
+    pub plain: bool,
     /// How its rows join the examples; unspecified picks for itself.
     pub how: pb::FileUse,
     /// The hash and the name of the newer file sent last.
@@ -72,7 +74,9 @@ impl Newer {
         let sum = hex(&Sha256::digest(&self.file));
         let was = columns(&self.data.columns);
         let mut known = Vec::new();
-        if self.data.kind == archs::TABLE {
+        if self.data.kind == archs::TABLE && self.plain {
+            known.clone_from(&was);
+        } else if self.data.kind == archs::TABLE {
             // Compared and added to as they came, before any fixes.
             let file = std::mem::take(&mut self.file);
             (self.file, known) = tidied(file, &was, false);
@@ -269,9 +273,9 @@ fn looks(b: &[u8]) -> Looks {
         return Looks::Excel;
     }
     let head = b.get(..8192).unwrap_or(b);
-    // A character may be cut in two at the end.
-    let whole = head.get(..head.len().saturating_sub(4)).unwrap_or_default();
-    if head.contains(&0) || std::str::from_utf8(whole).is_err() {
+    // One without a length is a character that is cut off at the end.
+    let wrong = std::str::from_utf8(head).is_err_and(|e| e.error_len().is_some());
+    if wrong || head.contains(&0) {
         return Looks::Binary;
     }
     Looks::Text
@@ -427,5 +431,42 @@ impl Before {
         }
         let new = now.labels.iter().filter(|l| !self.answers.contains(l));
         new.cloned().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_letter_where_the_look_ends_is_no_reason_to_refuse_a_table() {
+        let short = "name,age\nJosé,1\n";
+        assert_eq!(looks(short.as_bytes()), Looks::Text);
+        // Characters of one to four bytes, each at every place of the cut.
+        for (letter, before) in ["e", "é", "ไ", "𝒳"].into_iter().zip([0, 1, 2, 3]) {
+            for by in 0..=before {
+                let long = "a".repeat(8192 - by) + &letter.repeat(20) + ",1\n";
+                assert_eq!(looks(long.as_bytes()), Looks::Text, "{letter} {by}");
+            }
+        }
+        assert_eq!(looks("Имя,Возраст\n".repeat(900).as_bytes()), Looks::Text);
+    }
+
+    #[test]
+    fn a_file_that_is_no_text_is_known() {
+        for (file, is) in [
+            (&b"PK\x03\x04..."[..], Looks::Zip),
+            (b"PK\x05\x06", Looks::Zip),
+            (b"%PDF-1.7", Looks::Pdf),
+            (b"\xD0\xCF\x11\xE0....", Looks::Excel),
+            (b"a,b\n\xFFx,1\n", Looks::Binary),
+            // Letters as older programs write them, one byte each.
+            (b"name,age\nJos\xE9,1\n", Looks::Binary),
+            (b"a,b\n1,\0\n", Looks::Binary),
+            (b"a,b\n", Looks::Text),
+            (b"", Looks::Text),
+        ] {
+            assert_eq!(looks(file), is, "{file:?}");
+        }
     }
 }

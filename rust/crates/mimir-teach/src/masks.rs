@@ -294,17 +294,26 @@ pub fn load(
     watch: &dyn Watch,
 ) -> Result<(Boxed, usize)> {
     let t = read_masks(files, watch)?;
-    let mut photos: Vec<(&String, &Vec<u8>)> = t.photos.iter().zip(&t.masks).collect();
-    Rand::new(Pcg::new(seed, 0x6d61_736b)).shuffle(&mut photos);
+    // Each mask is let go once it is laid out for teaching, so that the
+    // masks are held once, and what they and the photos take is reserved
+    // as it is rather than grown into.
     let mut b = Boxed::default();
+    b.masks.reserve_exact(t.masks.iter().map(Vec::len).sum());
+    let mut photos: Vec<(String, Vec<u8>)> = t.photos.into_iter().zip(t.masks).collect();
+    Rand::new(Pcg::new(seed, 0x6d61_736b)).shuffle(&mut photos);
+    let count = photos.len();
     let mut skipped = t.missing.len();
     for (photo, mask) in photos {
         go_on(watch)?;
-        let read = files.read(photo, MAX_PHOTO_BYTES).ok();
+        let read = files.read(&photo, MAX_PHOTO_BYTES).ok();
         match read.and_then(|b| scene(&b).ok()) {
             Some(photo) if photo.width > 0 && photo.height > 0 => {
+                if let Some(all) = photo.pixels.len().checked_mul(count) {
+                    b.pixels
+                        .reserve_exact(all.saturating_sub(b.pixels.capacity()));
+                }
                 b.pixels.extend_from_slice(&photo.pixels);
-                b.masks.extend_from_slice(mask);
+                b.masks.extend_from_slice(&mask);
                 b.truth.push(Vec::new());
             }
             _ => skipped += 1,

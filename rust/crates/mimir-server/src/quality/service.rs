@@ -169,8 +169,7 @@ impl Calls {
             res.waiting = waiting;
             res.answers = rows.into_iter().map(review_proto).collect();
         }
-        let checked = store::checked(&db, &m.id, CHECKED_ROWS).await?;
-        res.checked = i64::try_from(checked.len()).unwrap_or(i64::MAX);
+        res.checked = store::count_checked(&db, &m.id, CHECKED_ROWS).await?;
         Ok(res)
     }
 }

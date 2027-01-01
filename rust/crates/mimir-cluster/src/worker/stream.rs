@@ -137,8 +137,13 @@ impl Stream {
     }
 
     /// The next message, or how the server ended the link. What arrived of
-    /// a message stays in `inbox` when this is dropped before its end.
-    pub async fn next(&self, inbox: &mut Inbox) -> Result<pb::LinkResponse, Status> {
+    /// a message stays in `inbox` when this is dropped before its end, and
+    /// `arrived` is called for each piece of it.
+    pub async fn next(
+        &self,
+        inbox: &mut Inbox,
+        arrived: impl Fn(),
+    ) -> Result<pb::LinkResponse, Status> {
         if !inbox.headed {
             let (status, headers) = self.http.response().await.map_err(lost)?;
             inbox.headed = true;
@@ -161,6 +166,7 @@ impl Stream {
                     .filter(|s| s.code() != Code::Ok)
                     .unwrap_or_else(|| Status::unavailable("worker: the server closed the link")));
             }
+            arrived();
         }
     }
 

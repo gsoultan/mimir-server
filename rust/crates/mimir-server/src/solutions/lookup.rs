@@ -491,7 +491,7 @@ fn scan_keys(path: &Path, col: usize, piece: usize) -> io::Result<Keys> {
     let (mut want, mut whole) = (piece, false);
     while !whole {
         whole = fill(&mut file, &mut buf, want)?;
-        let mut r = csv::Reader::new(&buf);
+        let mut r = csv::Reader::within(&buf);
         r.lazy_quotes = true;
         let mut used = 0;
         loop {
@@ -535,7 +535,7 @@ fn record_at(f: &mut std::fs::File, at: i64) -> io::Result<Vec<String>> {
     let mut want = 1usize << 12;
     loop {
         let whole = fill(f, &mut buf, want)?;
-        let mut r = csv::Reader::new(&buf);
+        let mut r = csv::Reader::within(&buf);
         r.lazy_quotes = true;
         match r.read() {
             csv::Read::Record(row) if whole || r.remaining() > 0 => return Ok(row),

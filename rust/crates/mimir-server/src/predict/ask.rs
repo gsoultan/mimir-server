@@ -185,11 +185,12 @@ pub(super) fn low_memory() -> Error {
     unavailable("The server is low on memory right now and isn't loading more models. Models already loaded keep answering; try this one again in a minute.".to_owned())
 }
 
+/// How the answer for a model begins that doesn't fit in the memory the
+/// server may give it.
+pub(crate) const TOO_BIG: &str = "This model needs more memory than the server may give it";
+
 pub(super) fn too_big(e: &mimir_runtime::Error) -> Error {
-    Error::new(
-        rate_limited(),
-        format!("This model needs more memory than the server may give it: {e}"),
-    )
+    Error::new(rate_limited(), format!("{TOO_BIG}: {e}"))
 }
 
 /// Whether the answer didn't come in time.

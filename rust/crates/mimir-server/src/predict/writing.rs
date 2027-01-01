@@ -26,9 +26,10 @@ use super::ask::{low_memory, micros, too_big};
 use super::finding::is_language;
 use super::{Asker, Asks};
 use crate::asking::{Shelved, Stopping};
-use crate::auth::internal;
+use crate::auth::{internal, rate_limited};
+use crate::models::keep::live_weights;
 use crate::models::service::{caller, invalid, precondition};
-use crate::models::store::{self, weights_path};
+use crate::models::store;
 use crate::text::go_quote;
 
 // Go's limits on a generation.
@@ -94,12 +95,12 @@ pub(super) struct Files {
 }
 
 impl Files {
-    /// Those of a model of its own.
-    fn own(data: &str, id: &str, sha256: &str) -> Files {
+    /// Those of a model of its own, whose weights are in the file `model`.
+    fn own(m: &tables::MlModel, model: PathBuf) -> Files {
         Files {
-            id: id.to_owned(),
-            version: sha256.to_owned(),
-            model: weights_path(data, id),
+            id: m.id.clone(),
+            version: m.sha256.clone(),
+            model,
             adapter: None,
             base_sha256: String::new(),
         }
@@ -246,16 +247,40 @@ impl Job {
     }
 }
 
-/// Why a language model didn't write, as the caller reads it.
-fn unwritten(m: &tables::MlModel, chat: bool, e: mimir_runtime::Error) -> Error {
+/// What tells a model to stop writing: the end of the time the call has, and
+/// the caller going away, with which this is dropped.
+fn stopping(by: Asker<'_>) -> Stopping {
+    let until = match by {
+        Asker::Caller(ctx, _) => ctx.deadline(),
+        Asker::Server => None,
+    };
+    Stopping(until.map_or_else(Cancel::new, Cancel::until))
+}
+
+/// Why the language model of this name didn't write, as the caller reads it.
+fn unwritten(name: &str, chat: bool, e: mimir_runtime::Error) -> Error {
     use mimir_runtime::Error as E;
     match e.root() {
         E::TooLong { tokens, max } if chat => invalid(&format!(
-            "This chat is {tokens} word pieces, more than {} can remember ({max}). Start a new chat, or shorten the instructions.",
-            m.name
+            "This chat is {tokens} word pieces, more than {name} can remember ({max}). Start a new chat, or shorten the instructions."
         )),
-        E::BadInput(_) | E::TooLong { .. } => invalid(&format!("{}.", e.reason())),
+        E::FarTooLong { max } if chat => invalid(&format!(
+            "This chat is far longer than {name} can remember ({max} word pieces). Start a new chat, or shorten the instructions."
+        )),
+        E::BadInput(_) | E::TooLong { .. } | E::FarTooLong { .. } => {
+            invalid(&format!("{}.", e.reason()))
+        }
+        // It would never fit, and says what to do.
+        E::MemoryBudget(why) if !why.is_empty() => Error::new(
+            rate_limited(),
+            format!("{name} can't answer here: {why}."),
+        ),
         E::MemoryBudget(_) => too_big(&e),
+        // It is loaded, but there was no room for one more chat with it.
+        E::LowMemory(why) if why.is_empty() => Error::new(
+            Code::UNAVAILABLE,
+            format!("{name} needs more memory for this than the server has free right now. Try again in a minute."),
+        ),
         E::LowMemory(_) => low_memory(),
         E::Cancelled | E::DeadlineExceeded => Error::new(
             Code::CANCELED,
@@ -272,8 +297,9 @@ impl Asks {
         let start = Instant::now();
         let chat = matches!(w.start, Start::Chat(_));
         let job = self.job(by, m, w).await?;
-        let done = self.blocking(move |cache, cancel| job.run(cache, cancel, None));
-        let text = done.await.map_err(|e| unwritten(&m.row, chat, e))?;
+        let stop = stopping(by);
+        let done = self.start(job, &stop.0, None).await;
+        let text = done.await.map_err(|e| unwritten(&m.row.name, chat, e))?;
         Ok(Written {
             text,
             took: start.elapsed(),
@@ -294,21 +320,32 @@ impl Asks {
         let start = Instant::now();
         let chat = matches!(w.start, Start::Chat(_));
         let job = self.job(by, m, w).await?;
-        let place = self.together.places.take().await;
-        let stop = Stopping(Cancel::new());
+        let stop = stopping(by);
         let (pen, mut reader) = pipe(&stop.0);
-        let (cache, cancel) = (self.engine().cache().clone(), stop.0.clone());
-        let work = cpus::aside(move || {
-            let _place = place;
-            job.run(&cache, &cancel, Some(pen))
-        });
+        let work = self.start(job, &stop.0, Some(pen)).await;
         while let Some(piece) = reader.next().await {
             on_text(piece).await?;
         }
-        let text = work.await.map_err(|e| unwritten(&m.row, chat, e))?;
+        let text = work.await.map_err(|e| unwritten(&m.row.name, chat, e))?;
         Ok(Written {
             text,
             took: start.elapsed(),
+        })
+    }
+
+    /// Has a model write on a thread of its own, once there is a place for
+    /// it, which it keeps to the end.
+    async fn start(
+        &self,
+        job: Job,
+        cancel: &Cancel,
+        pen: Option<Pen>,
+    ) -> kinetio::BlockingHandle<mimir_runtime::Result<Generation>> {
+        let place = self.together.places.take().await;
+        let (cache, cancel) = (self.engine().cache().clone(), cancel.clone());
+        cpus::aside(move || {
+            let _place = place;
+            job.run(&cache, &cancel, pen)
         })
     }
 
@@ -320,13 +357,13 @@ impl Asks {
         Ok(Job {
             writing: w,
             helper: self.helper(&db, &m.row).await,
-            files: self.files_of(&db, &m.row).await?,
+            files: self.files_of(&db, m).await?,
         })
     }
 
-    pub(super) async fn files_of(&self, db: &AsyncPgDb, m: &tables::MlModel) -> Result<Files> {
-        let data = self.engine().data();
-        let own = Files::own(data, &m.id, &m.sha256);
+    pub(super) async fn files_of(&self, db: &AsyncPgDb, m: &Shelved) -> Result<Files> {
+        let own = Files::own(&m.row, m.weights.clone());
+        let m = &m.row;
         if m.base_model_id.is_empty() {
             return Ok(own);
         }
@@ -336,12 +373,11 @@ impl Asks {
                 m.name
             )));
         };
-        let base = &base.row;
         Ok(Files {
-            version: format!("{}+{}", m.sha256, base.sha256),
-            model: weights_path(data, &base.id),
+            version: format!("{}+{}", m.sha256, base.row.sha256),
+            model: base.weights.clone(),
             adapter: Some(own.model),
-            base_sha256: base.sha256.clone(),
+            base_sha256: base.row.sha256.clone(),
             id: own.id,
         })
     }
@@ -372,8 +408,11 @@ impl Asks {
             });
             // Of two as large, the first of the list.
             let largest = small.reduce(|a, b| if b.size_bytes > a.size_bytes { b } else { a });
-            let data = self.engine().data();
-            Ok(largest.map(|h| Files::own(data, &h.id, &h.sha256)))
+            let Some(h) = largest else {
+                return Ok(None);
+            };
+            let weights = live_weights(self.engine().data(), &h).await;
+            Ok(Some(Files::own(&h, weights)))
         });
         chosen.await.ok()?.as_ref().clone()
     }
@@ -522,4 +561,71 @@ fn count(n: usize) -> i32 {
 
 pub(crate) fn duration_micros(d: Duration) -> i64 {
     i64::try_from(d.as_micros()).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::{Access, Principal, User};
+
+    #[test]
+    fn a_chat_that_isnt_written_says_what_to_do() {
+        use mimir_runtime::Error as E;
+        let said = |chat: bool, e: E| {
+            let e = unwritten("Tiny Llama", chat, e);
+            (e.code, e.message)
+        };
+        let far = E::FarTooLong { max: 4095 };
+        assert_eq!(
+            said(true, far.clone()).1,
+            "This chat is far longer than Tiny Llama can remember (4095 word pieces). Start a new chat, or shorten the instructions."
+        );
+        assert_eq!(
+            said(false, far).1,
+            "the prompt is far too long; this model reads at most 4095 tokens."
+        );
+        let why = "a chat with it takes 4.7 GB of memory and this server can give it 1.2 GB. Use a smaller model, or give the server more memory";
+        let never = E::Run {
+            model: "m".into(),
+            cause: Box::new(E::MemoryBudget(why.into())),
+        };
+        assert_eq!(
+            said(true, never),
+            (
+                rate_limited(),
+                format!("Tiny Llama can't answer here: {why}.")
+            )
+        );
+        // One the memory there is didn't suffice for, though its model is here.
+        let short = said(true, E::LowMemory(String::new()));
+        assert_eq!(
+            short,
+            (
+                Code::UNAVAILABLE,
+                "Tiny Llama needs more memory for this than the server has free right now. Try again in a minute."
+                    .into()
+            )
+        );
+        let unloaded = said(true, E::LowMemory(" (8.0 GiB of 8.0 GiB in use)".into()));
+        assert_eq!(unloaded.1, low_memory().message);
+        // One that failed on its way is told as before.
+        assert_eq!(
+            said(true, E::MemoryBudget(String::new())),
+            (
+                rate_limited(),
+                "This model needs more memory than the server may give it: memory budget exceeded"
+                    .into()
+            )
+        );
+    }
+
+    #[test]
+    fn a_model_writes_no_longer_than_its_call_lasts() {
+        let end = Instant::now() + Duration::from_secs(60);
+        let who = Principal::new(User::default(), None, None, Access::default());
+        let until = |ctx: &Ctx| stopping(Asker::Caller(ctx, &who)).0.deadline();
+        assert_eq!(until(&Ctx::background().with_deadline(end)), Some(end));
+        assert_eq!(until(&Ctx::background()), None);
+        assert_eq!(stopping(Asker::Server).0.deadline(), None);
+    }
 }

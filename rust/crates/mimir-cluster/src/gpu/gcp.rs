@@ -24,6 +24,7 @@ use super::config::Config;
 use super::machine::{Machine, TAG};
 use super::providers::gpu_name;
 use super::rest::{base64url, escape, form, gone_is_fine, list, message, text, Refused, Rest, Web};
+use super::Found;
 
 /// Google's Deep Learning VM base image, which carries NVIDIA's driver and
 /// CUDA.
@@ -288,14 +289,14 @@ impl Gcp {
         gone_is_fine(self.api.call(Method::Delete, &path, &token, None).await)
     }
 
-    pub async fn find(&self, config: &Config, worker_id: &str) -> Result<Option<String>, String> {
+    pub async fn find(&self, config: &Config, worker_id: &str) -> Result<Vec<Found>, String> {
         let (token, account) = self.token(config).await?;
         let filter = escape(&format!("labels.{TAG} = {worker_id:?}"));
         let zone = account.zone(&config.region);
         let path = format!("{zone}/instances?filter={filter}");
         let found = self.api.call(Method::Get, &path, &token, None).await?;
-        let first = list(&found, "items").first();
-        Ok(first.map(|vm| text(vm, "name").to_owned()))
+        let found = list(&found, "items").iter();
+        Ok(found.map(|vm| Found::sure(text(vm, "name"))).collect())
     }
 }
 

@@ -28,7 +28,7 @@ use crate::accounts::store::new_id;
 use crate::datasets::fixes::columns;
 use crate::datasets::schema::Column;
 use crate::models::keep::{self, Chat, NewModel};
-use crate::models::store::{self, weights_path};
+use crate::models::store;
 use crate::models::weights::{spill, Weights};
 
 /// How long storing a model may take.
@@ -138,7 +138,14 @@ impl Models for StoredModels {
     }
 
     fn weights(&self, id: &str) -> Result<Map> {
-        let path = weights_path(&self.data, id);
+        let path = self.side.insist(|| {
+            let id = id.to_owned();
+            self.side.ask(SOON, async move |desk| {
+                let found = store::model(&desk.db().await?, &id).await;
+                let m = found.map_err(from_api)?.ok_or(Error::NotFound)?;
+                Ok(keep::live_weights(desk.data(), &m).await)
+            })
+        })?;
         match path.try_exists() {
             Ok(false) => Err(Error::NotFound),
             Err(e) => Err(Error::other(e.to_string())),

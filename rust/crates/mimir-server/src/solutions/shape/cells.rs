@@ -16,6 +16,7 @@ use serde_json::Value;
 use super::Stop;
 use crate::plain::go_parse_float;
 use crate::solutions::cond::{go_lower, parse_number};
+use crate::solutions::table::Row;
 
 /// A row's cells, however they are held.
 pub trait Cells {
@@ -31,6 +32,12 @@ pub trait Cells {
 impl Cells for [String] {
     fn raw(&self, i: usize) -> &str {
         self.get(i).map_or("", String::as_str)
+    }
+}
+
+impl Cells for Row<'_> {
+    fn raw(&self, i: usize) -> &str {
+        self.get(i).unwrap_or("")
     }
 }
 

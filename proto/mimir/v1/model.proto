@@ -1039,7 +1039,11 @@ message ListArchitecturesResponse {
   repeated Architecture architectures = 1;
 }
 
-message ListModelsRequest {}
+message ListModelsRequest {
+  // brief leaves out each model's columns and features, which can be long;
+  // GetModel has them.
+  bool brief = 1;
+}
 
 message ListModelsResponse {
   repeated Model models = 1;

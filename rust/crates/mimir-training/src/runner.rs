@@ -20,7 +20,7 @@ use std::any::Any;
 use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{Builder, Scope};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -34,6 +34,8 @@ use crate::refresh::{
 };
 use crate::settings::{DatasetKind, Epoch};
 use crate::task::{self, Follow, Outcome, Task};
+use crate::tries::Try;
+pub use crate::tries::MAX_SERVER_STOPS;
 
 /// The fewest jobs that run at once when no number is set.
 pub const DEFAULT_JOBS: usize = 2;
@@ -53,6 +55,11 @@ pub const MAX_LOW_MEMORY_STOPS: usize = 3;
 /// enough, would otherwise be taught from the beginning for ever. A worker
 /// the server let go itself doesn't count, nor does the server stopping.
 pub const MAX_LOST_WORKERS: usize = 3;
+
+/// How long a run may find no memory to be sent to a worker before it
+/// fails: there may never be as much. The time that other runs learn doesn't
+/// count, for what they hold comes free when they end.
+pub const MAX_WITHOUT_ROOM: Duration = Duration::from_secs(30 * 60);
 
 /// How long nothing new is taught here after a run was stopped for memory,
 /// so that answering questions gets the memory back first.
@@ -124,6 +131,21 @@ struct State {
     refreshing: usize,
 }
 
+impl State {
+    /// Whether this is the run of its job that runs now: the job may have
+    /// been resumed since.
+    fn runs(&self, job: &str, run: &Arc<Run>) -> bool {
+        let now = self.running.get(job);
+        now.is_some_and(|now| Arc::ptr_eq(now, run))
+    }
+
+    /// Forgets what a job was stopped by: it is over, or starts afresh.
+    fn forget(&mut self, job: &str) {
+        self.stops.remove(job);
+        self.cooling.remove(job);
+    }
+}
+
 /// How often a job went back in the queue for each reason that fails it in
 /// the end.
 #[derive(Default)]
@@ -132,6 +154,8 @@ struct Stops {
     memory: usize,
     /// Its worker went away.
     worker: usize,
+    /// There was no memory to send it to one, for the first time then.
+    no_room: Option<SystemTime>,
 }
 
 /// A while that began at some time.
@@ -153,31 +177,81 @@ impl Pause {
 /// A job that runs.
 #[derive(Default)]
 struct Run {
-    /// Why it was stopped; the first reason stands.
-    stopped: OnceLock<Cause>,
+    /// A person stopped it. That stands, whatever else stops it.
+    cancelled: AtomicBool,
+    /// It was stopped to get its memory back.
+    short: AtomicBool,
+    /// It has begun to learn.
+    learns: AtomicBool,
+    /// This try of it, until its end is stored or the server is told to stop.
+    tried: Mutex<Option<Try>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Cause {
-    Cancelled,
-    LowMemory,
+impl Run {
+    fn tried(&self) -> MutexGuard<'_, Option<Try>> {
+        self.tried.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whatever happens to the server from here on isn't held against it.
+    fn forget_try(&self) {
+        *self.tried() = None;
+    }
+}
+
+/// While this is there, a run only waits, and the server going down isn't held
+/// against it.
+pub(crate) struct Waits<'a>(&'a Run);
+
+impl Drop for Waits<'_> {
+    fn drop(&mut self) {
+        if let Some(tried) = &*self.0.tried() {
+            tried.go_on();
+        }
+    }
 }
 
 /// Follows a job's run for the queue.
-struct Following<'a> {
+#[derive(Clone, Copy)]
+pub(crate) struct Following<'a> {
     runner: &'a Runner,
     job: &'a str,
     run: &'a Run,
+    /// What it learned is here, and only has to be stored.
+    learned: bool,
+}
+
+impl Following<'_> {
+    /// The same run once it has learned, which may have taken days. From
+    /// here on only a person stops it: storing takes a moment, for which a
+    /// server that stops waits.
+    pub fn storing(self) -> Self {
+        Following {
+            learned: true,
+            ..self
+        }
+    }
+
+    /// To be held while the run waits for its turn, or for a worker to teach
+    /// it.
+    pub fn waits(&self) -> Waits<'_> {
+        if let Some(tried) = &*self.run.tried() {
+            tried.rest();
+        }
+        Waits(self.run)
+    }
 }
 
 impl Follow for Following<'_> {
     fn progress(&self, epoch: usize, step: usize, steps: usize, history: &[Epoch]) {
+        self.run.learns.store(true, Ordering::Relaxed);
         let jobs = &self.runner.at.jobs;
         jobs.progress(self.job, epoch, step, steps, history);
     }
 
     fn stopped(&self) -> bool {
-        self.run.stopped.get().is_some() || self.runner.is_stopping()
+        let told = |stop: &AtomicBool| stop.load(Ordering::Relaxed);
+        let stops = || told(&self.run.short) || self.runner.is_stopping();
+        told(&self.run.cancelled) || (!self.learned && stops())
     }
 
     fn room(&self) -> Option<usize> {
@@ -297,8 +371,14 @@ impl Runner {
         // looking and waiting.
         let state = self.state();
         self.stopping.store(true, Ordering::Release);
+        let runs: Vec<_> = state.running.values().cloned().collect();
         drop(state);
         self.changed.notify_all();
+        // One that takes longer to notice than the server waits for it is cut
+        // off, which says nothing about it.
+        for run in runs {
+            run.forget_try();
+        }
     }
 
     pub(crate) fn is_stopping(&self) -> bool {
@@ -312,9 +392,15 @@ impl Runner {
         self.changed.notify_all();
     }
 
-    /// Stops a job that runs, for a person, and says whether it did run.
+    /// Stops a job that runs, for a person, and says whether it did run. What
+    /// one that waits was stopped by so far doesn't count any more, should it
+    /// be resumed.
     pub fn cancel(&self, job: &str) -> bool {
-        self.stop_job(job, Cause::Cancelled)
+        let runs = self.stop_job(job, |run| &run.cancelled);
+        if !runs {
+            self.state().forget(job);
+        }
+        runs
     }
 
     /// Stops the run taught in this process, if any, and puts it back in
@@ -328,15 +414,14 @@ impl Runner {
         };
         let what = "memory stayed critical; stopping the run here, which goes back in the queue";
         self.log(Level::Warn, &job, what);
-        self.stop_job(&job, Cause::LowMemory);
+        self.stop_job(&job, |run| &run.short);
     }
 
-    fn stop_job(&self, job: &str, cause: Cause) -> bool {
+    fn stop_job(&self, job: &str, why: impl Fn(&Run) -> &AtomicBool) -> bool {
         let state = self.state();
         let run = state.running.get(job);
         if let Some(run) = run {
-            // An earlier reason stands.
-            let _ = run.stopped.set(cause);
+            why(run).store(true, Ordering::Relaxed);
         }
         self.changed.notify_all();
         run.is_some()
@@ -363,14 +448,19 @@ impl Runner {
         }
     }
 
-    /// Stores how a job is left, and says whether it is. Else the server
-    /// stops while the store is away, and the job runs again at the next
-    /// start. An end the store refuses, such as one with words it can't
-    /// hold, becomes a failure of the server's.
+    /// Stores how a job is left, and says whether it is. An end the store
+    /// refuses, such as one with words it can't hold, becomes a failure of
+    /// the server's.
     fn set_status(&self, job: &str, end: &mut End) -> bool {
         let set = |end: &End| {
             let jobs = &self.at.jobs;
-            let set = jobs.set_status(job, end.status, &end.error, &end.model);
+            let set = match end.status {
+                // Unless a person has cancelled it.
+                JobStatus::Queued => jobs
+                    .move_on(job, JobStatus::Running, end.status)
+                    .map(|_| ()),
+                status => jobs.set_status(job, status, &end.error, &end.model),
+            };
             let stored = set.is_ok();
             self.note(job, "the run's status", set);
             stored
@@ -385,18 +475,54 @@ impl Runner {
         set(end)
     }
 
+    /// Stores how a run ended and takes it off the list of those that run,
+    /// and says whether that is stored: else its job, which still counts as
+    /// running, goes back in the queue. To be called before anyone is told:
+    /// that may take minutes, and a person may resume the job meanwhile.
+    fn close(&self, job: &str, run: &Arc<Run>, end: &mut End) -> bool {
+        let stored = self.set_status(job, end);
+        let waits = end.status == JobStatus::Queued;
+        run.forget_try();
+        self.leave(job, run, waits);
+        // Said once it isn't on the list: until then it isn't put back.
+        let mut state = self.state();
+        state.lost |= !stored;
+        if stored && !waits {
+            state.forget(job);
+        }
+        stored
+    }
+
+    /// Takes a run off the list of those that run. Nobody stops it from here
+    /// on, and whoever did while its job went back to where it waits doesn't
+    /// want it taught again.
+    fn leave(&self, job: &str, run: &Arc<Run>, waits: bool) {
+        let mut state = self.state();
+        if state.runs(job, run) {
+            state.running.remove(job);
+        }
+        drop(state);
+        if waits && run.cancelled.load(Ordering::Relaxed) {
+            let (from, to) = (JobStatus::Queued, JobStatus::Cancelled);
+            let moved = self.at.jobs.move_on(job, from, to);
+            self.note(job, "that the run is cancelled", moved.map(|_| ()));
+        }
+    }
+
     /// Puts jobs that are marked running and don't run back in the queue,
     /// when there may be some.
     fn put_back_lost(&self) {
-        let state = self.state();
-        if !state.lost {
+        let mut state = self.state();
+        // Taken before it is looked who runs: a run lost from here on says
+        // so again.
+        if !std::mem::take(&mut state.lost) {
             return;
         }
         let running: Vec<String> = state.running.keys().cloned().collect();
         drop(state);
-        match self.at.jobs.reset_running(&running) {
-            Ok(()) => self.state().lost = false,
-            Err(e) => self.log(Level::Error, "", &format!("reset running jobs: {e}")),
+        if let Err(e) = self.at.jobs.reset_running(&running) {
+            self.state().lost = true;
+            self.log(Level::Error, "", &format!("reset running jobs: {e}"));
         }
     }
 
@@ -474,10 +600,12 @@ impl Runner {
                 }
             };
             let id = j.id.clone();
-            if !self.can_run(&j) || !self.start(scope, j, slot) {
+            if !self.can_run(&j) {
                 if !self.set_status(&id, &mut End::new(JobStatus::Queued, "")) {
                     self.state().lost = true;
                 }
+                aside.push(id);
+            } else if !self.start(scope, j, slot) {
                 aside.push(id);
             }
         }
@@ -519,7 +647,8 @@ impl Runner {
         pause
     }
 
-    /// Runs j on a thread of its own; false when none can be had.
+    /// Runs j on a thread of its own; false when none can be had, and j is
+    /// back in the queue.
     fn start<'scope, 'env>(
         &'env self,
         scope: &'scope Scope<'scope, 'env>,
@@ -529,13 +658,16 @@ impl Runner {
         let id = j.id.clone();
         let run = Arc::new(Run::default());
         self.state().running.insert(id.clone(), Arc::clone(&run));
+        let ours = Arc::clone(&run);
         let work = move || {
             let ran = catch_unwind(AssertUnwindSafe(|| self.work(&j, &run)));
-            self.state().running.remove(&j.id);
             if let Err(p) = ran {
                 // A run that breaks fails alone; the rest carries on.
                 self.log(Level::Error, &j.id, &format!("broke: {}", said(&*p)));
-                self.set_status(&j.id, &mut End::new(JobStatus::Failed, BROKE));
+                // One that broke when its end was stored keeps that end.
+                if self.state().runs(&j.id, &run) {
+                    self.close(&j.id, &run, &mut End::new(JobStatus::Failed, BROKE));
+                }
             }
             drop(slot);
             // Jobs set aside while everyone was busy may run now.
@@ -547,36 +679,52 @@ impl Runner {
         {
             Ok(_) => true,
             Err(e) => {
-                self.state().running.remove(&id);
                 self.log(Level::Error, &id, &format!("no thread to run it on: {e}"));
+                self.close(&id, &ours, &mut End::new(JobStatus::Queued, ""));
                 false
             }
         }
     }
 
+    /// Whether a job is still to run. A person may have cancelled it when it
+    /// was claimed and nothing ran yet that could be stopped.
+    fn wanted(&self, job: &str) -> bool {
+        match self.at.jobs.job(job) {
+            Ok(j) => j.status == JobStatus::Running,
+            Err(e) => e != Error::NotFound,
+        }
+    }
+
     /// Runs j to its end and notes how it ended.
-    fn work(&self, j: &Job, run: &Run) {
-        self.log(Level::Info, &j.id, "start");
-        let follow = Following {
-            runner: self,
-            job: &j.id,
-            run,
-        };
-        let made = match self.threads {
-            0 => self.traced(j, &follow),
-            n => looma::with_max_threads(n, || self.traced(j, &follow)),
-        };
-        let mut end = self.end(j, run, made);
-        // One that couldn't be stored runs again from its checkpoint, and
-        // finds the model it made.
-        if !self.set_status(&j.id, &mut end) || end.status == JobStatus::Queued {
+    fn work(&self, j: &Job, run: &Arc<Run>) {
+        if !self.wanted(&j.id) {
+            // Its job says how it is, and may be anyone's by now.
+            self.log(Level::Info, &j.id, "cancelled before it began");
+            self.leave(&j.id, run, true);
             return;
         }
-        let mut state = self.state();
-        state.stops.remove(&j.id);
-        state.cooling.remove(&j.id);
-        drop(state);
-        if end.status == JobStatus::Succeeded {
+        let mut end = match self.tries(j, run) {
+            true => self.run_job(j, run),
+            false => {
+                let what = "failed: the server kept going down with it";
+                self.log(Level::Error, &j.id, what);
+                End::new(JobStatus::Failed, format!("The server stopped {MAX_SERVER_STOPS} times during this run, so it wasn't started again. It may need more memory than there is: train it on a worker with more memory, or use fewer rows or a smaller model. If something else stopped the server, resume the run."))
+            }
+        };
+        if !self.close(&j.id, run, &mut end) {
+            // It runs again from its checkpoint, and finds the model it
+            // made. The store may need a moment first.
+            self.cool(&j.id, TICK);
+            return;
+        }
+        if end.status == JobStatus::Queued {
+            return;
+        }
+        let made = end.status == JobStatus::Succeeded;
+        if let Some(workers) = &self.at.workers {
+            workers.settled(&j.id, made);
+        }
+        if made {
             self.at.jobs.remove_folder(&j.id);
         }
         if j.study_of.is_empty() {
@@ -586,9 +734,38 @@ impl Runner {
         }
     }
 
+    /// Counts one more try of j until its end is stored, and says whether it
+    /// may be tried: false when the server went down in too many before.
+    fn tries(&self, j: &Job, run: &Run) -> bool {
+        let folder = self.at.jobs.folder(&j.id);
+        let mut tried = run.tried();
+        let Some(begun) = Try::begin(folder.as_deref(), j.history.len()) else {
+            return false;
+        };
+        // None is counted that the server is told to stop in.
+        *tried = (!self.is_stopping()).then_some(begun);
+        true
+    }
+
+    /// Has j's model made, and says how that leaves its job.
+    fn run_job(&self, j: &Job, run: &Run) -> End {
+        self.log(Level::Info, &j.id, "start");
+        let follow = Following {
+            runner: self,
+            job: &j.id,
+            run,
+            learned: false,
+        };
+        let made = match self.threads {
+            0 => self.traced(j, &follow),
+            n => looma::with_max_threads(n, || self.traced(j, &follow)),
+        };
+        self.end(j, run, made)
+    }
+
     /// Runs j as a trace of its own: reading the examples, where it is
     /// taught, and keeping the model.
-    fn traced(&self, j: &Job, follow: &dyn Follow) -> Result<String> {
+    fn traced(&self, j: &Job, follow: &Following<'_>) -> Result<String> {
         let about = [
             ("mimir.job_id", (&j.id).into()),
             ("mimir.architecture", (&j.architecture).into()),
@@ -618,8 +795,7 @@ impl Runner {
             }
             Err(e) => e,
         };
-        let cause = run.stopped.get();
-        if cause == Some(&Cause::Cancelled) {
+        if run.cancelled.load(Ordering::Relaxed) {
             self.log(Level::Info, &j.id, "cancelled");
             return End::new(JobStatus::Cancelled, "");
         }
@@ -632,7 +808,8 @@ impl Runner {
             self.cool(&j.id, TICK);
             queued(level, why)
         };
-        let short = cause.is_some() || matches!(e, Error::LowMemory(_));
+        let short = run.short.load(Ordering::Relaxed) || matches!(e, Error::LowMemory(_));
+        let without_room = self.without_room(&j.id, &e);
         match e {
             // With its checkpoint, the next start picks it up.
             _ if self.is_stopping() => queued(Level::Info, "the server is stopping"),
@@ -646,6 +823,14 @@ impl Runner {
                 End::new(JobStatus::Failed, format!("This run needed more memory than could be spared, and was stopped {stops} times to keep the server answering. Train it on a worker with more memory, use fewer rows or a smaller model, or raise -memory-limit."))
             }
             Error::HeldBack => soon(Level::Info, "memory is short here"),
+            Error::NoRoom(need) => {
+                if without_room < MAX_WITHOUT_ROOM {
+                    return soon(Level::Info, "no memory to send it to a worker");
+                }
+                let what = "failed: no memory to send it to a worker";
+                self.log(Level::Error, &j.id, what);
+                End::new(JobStatus::Failed, format!("Sending this run to a worker takes about {need} of the server's memory, and there hasn't been that much for half an hour. Raise -memory-limit or give the server more memory, or use fewer rows or a smaller model, then train again."))
+            }
             Error::WorkerLost(_) => {
                 let lost = self.lost_its_worker(&j.id);
                 if lost < MAX_LOST_WORKERS {
@@ -676,6 +861,26 @@ impl Runner {
         stops.memory
     }
 
+    /// For how long there has been no memory to send a job to a worker, when
+    /// its run ended with e; no time at all when it ended for another reason
+    /// or others learn now.
+    fn without_room(&self, job: &str, e: &Error) -> Duration {
+        let now = self.at.host.now();
+        let mut state = self.state();
+        if !matches!(e, Error::NoRoom(_)) {
+            if let Some(stops) = state.stops.get_mut(job) {
+                stops.no_room = None;
+            }
+            return Duration::ZERO;
+        }
+        let mut others = state.running.iter().filter(|(id, _)| *id != job);
+        let learns = others.any(|(_, run)| run.learns.load(Ordering::Relaxed));
+        let stops = state.stops.entry(job.to_owned()).or_default();
+        let since = stops.no_room.filter(|_| !learns).unwrap_or(now);
+        stops.no_room = Some(since);
+        now.duration_since(since).unwrap_or_default()
+    }
+
     /// Counts a worker that went away while it taught a job, and gives how
     /// many did.
     fn lost_its_worker(&self, job: &str) -> usize {
@@ -690,7 +895,7 @@ impl Runner {
         &self,
         job: &str,
         t: &Task<'_>,
-        follow: &dyn Follow,
+        follow: &Following<'_>,
     ) -> Result<Outcome> {
         let mut span = mimir_trace::start("train here", &[("mimir.job_id", job.into())]);
         let taught = span.within(|| self.teach_in_turn(job, t, follow));
@@ -700,7 +905,7 @@ impl Runner {
         taught
     }
 
-    fn teach_in_turn(&self, job: &str, t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
+    fn teach_in_turn(&self, job: &str, t: &Task<'_>, follow: &Following<'_>) -> Result<Outcome> {
         let _turn = self.turn(job, follow)?;
         // Memory may have run short while it waited.
         if !self.ready_here() {
@@ -717,7 +922,11 @@ impl Runner {
     }
 
     /// Waits for the turn to teach in this process.
-    fn turn(&self, job: &str, follow: &dyn Follow) -> Result<Turn<'_>> {
+    fn turn(&self, job: &str, follow: &Following<'_>) -> Result<Turn<'_>> {
+        if let Some(turn) = self.take_turn(self.state(), job) {
+            return Ok(turn);
+        }
+        let _waits = follow.waits();
         let mut state = self.state();
         while state.here.is_some() {
             if follow.stopped() {
@@ -725,9 +934,17 @@ impl Runner {
             }
             state = self.wait(state, LOOK_AGAIN);
         }
-        state.here = Some(job.to_owned());
+        self.take_turn(state, job).ok_or(Error::Stopped)
+    }
+
+    /// The turn, when nobody has it.
+    fn take_turn(&self, mut state: MutexGuard<'_, State>, job: &str) -> Option<Turn<'_>> {
+        let free = state.here.is_none();
+        if free {
+            state.here = Some(job.to_owned());
+        }
         drop(state);
-        Ok(Turn(self))
+        free.then(|| Turn(self))
     }
 
     /// How many workers j, of kind a on a table of so many rows, is split

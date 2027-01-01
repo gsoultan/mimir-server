@@ -30,7 +30,7 @@ use crate::cancel::Cancel;
 use crate::error::{bad_input, bad_weights, Error, Result};
 use crate::turn::Turn;
 use chat::Format;
-use engine::{of_the_fine_tune, Engine};
+use engine::{of_the_fine_tune, Engine, Takes};
 use sampling::{likeliest, Picker, Written};
 use sequences::{common, Sequence, Sequences};
 use vocab::{Part, Vocab};
@@ -42,6 +42,10 @@ use vocab::{Part, Vocab};
 /// with slots writes as many answers at once as it has slots, in one run
 /// per token.
 const MAX_GENERATIONS: usize = 4;
+
+/// The most slots a file may say it has, for each of which some memory is
+/// taken when it is opened. It is also the most mim-import makes.
+const MOST_SLOTS: usize = 1024;
 
 /// The most tokens of one text [`LanguageModel::embed`] reads; the rest is
 /// left out, as OpenAI's API does past its own limit.
@@ -79,6 +83,11 @@ impl LanguageModel {
     /// Loads a Mimir Model file of a language model and its tokenizer.
     /// Fails with [`Error::BadWeights`] for a file that is not one or that
     /// can't be run.
+    ///
+    /// It takes none of the memory a chat does. Where that is more than
+    /// computations may ever have (see [`crate::set_compute_budget`]), each
+    /// chat fails with [`Error::MemoryBudget`], whose text says what to do;
+    /// the model still makes embeddings and counts tokens.
     pub fn open(map: Map) -> Result<LanguageModel> {
         LanguageModel::load(map, None)
     }
@@ -117,7 +126,7 @@ impl LanguageModel {
                 _ => 0,
             };
             slots = usize::try_from(n).unwrap_or(0);
-            if slots < 2 || context % slots != 0 {
+            if !(2..=MOST_SLOTS).contains(&slots) || context % slots != 0 {
                 return bad_weights(format_args!(
                     "a cache of {context} positions doesn't split into {n} slots"
                 ));
@@ -127,9 +136,11 @@ impl LanguageModel {
         let (vocab, format) = Vocab::open(&map)?;
         let sequences = if inputs.slots && adapter.is_none() {
             let model = Model::from_map(map.clone()).map_err(|e| Error::from(e).of_weights())?;
-            Sequences::together(model, context, slots).map_err(Error::of_weights)?
+            let takes = Takes::of_graph(&file, slots).map_err(Error::of_weights)?;
+            Sequences::together(model, takes, context, slots)
         } else {
-            let engine = Engine::open(map.clone(), adapter.as_ref())?;
+            let engine = Engine::open(&map, adapter.as_ref()).map_err(Error::of_weights)?;
+            context = engine.longest(context);
             Sequences::apart(engine, context, slots)
         };
         Ok(LanguageModel {
@@ -147,16 +158,38 @@ impl LanguageModel {
     /// with start, the beginning-of-text token comes first, if the model
     /// wants one.
     fn encode(&self, text: &str, special: bool, start: bool) -> Result<Vec<u32>> {
+        self.encode_until(&Cancel::new(), text, special, start)
+    }
+
+    /// [`encode`](Self::encode), unless cancel says stop.
+    fn encode_until(
+        &self,
+        cancel: &Cancel,
+        text: &str,
+        special: bool,
+        start: bool,
+    ) -> Result<Vec<u32>> {
         let mut parts = Vec::new();
         if start {
             parts.push(Part::Start);
         }
         if special {
-            self.vocab.marked(text, &mut parts);
+            self.vocab.marked(cancel, text, &mut parts)?;
         } else {
             parts.push(Part::Text(text.to_owned()));
         }
-        self.vocab.spell(parts)
+        self.vocab.spell(cancel, parts)
+    }
+
+    /// The tokens of a text for the model to go on with. One that can't fit
+    /// however it is spelled is refused before the work.
+    fn prompt(&self, cancel: &Cancel, text: &str, special: bool) -> Result<Vec<u32>> {
+        if self.vocab.is_past(text, self.context) {
+            return Err(Error::FarTooLong {
+                max: self.context - 1,
+            });
+        }
+        self.encode_until(cancel, text, special, true)
     }
 
     /// How many tokens text is to the model.
@@ -221,7 +254,7 @@ impl LanguageModel {
         }
         let stops = self.format.stops().iter().map(|&s| s.to_owned());
         s.stop.extend(stops);
-        let ids = self.encode(&self.format.render(messages), true, true)?;
+        let ids = self.prompt(cancel, &self.format.render(messages), true)?;
         self.go_on(cancel, ids, s)
     }
 
@@ -286,7 +319,7 @@ impl LanguageModel {
                     if text.trim().is_empty() {
                         return bad_input("an empty text has no embedding");
                     }
-                    let mut ids = self.encode(text, false, true)?;
+                    let mut ids = self.encode_until(cancel, text, false, true)?;
                     ids.truncate(MAX_EMBED_TOKENS);
                     out.push(m.embedding(&ids)?);
                     tokens += ids.len();
@@ -310,7 +343,7 @@ impl LanguageModel {
     /// prompt and [`Error::TooLong`] for one longer than the model's
     /// context. Once cancelled, it stops at the next token.
     pub fn generate(&self, cancel: &Cancel, prompt: &str, s: Sampling<'_>) -> Result<Generation> {
-        let ids = self.encode(prompt, false, true)?;
+        let ids = self.prompt(cancel, prompt, false)?;
         if ids.is_empty() || prompt.is_empty() {
             return bad_input("the prompt is empty");
         }

@@ -6,8 +6,16 @@
 
 //! What a PDF is written in: numbers, names, strings, lists and
 //! dictionaries, read from bytes that may be broken in any way.
+//!
+//! A value takes many times the memory it is written in. Lists and
+//! dictionaries, which can be large and outlive one another in any order,
+//! each hold their share of what the file may take ([`Share`]), for
+//! themselves and for the names and strings right in them.
 
+use std::ops::Deref;
 use std::rc::Rc;
+
+use crate::held::{Held, Share};
 
 /// How deep lists and dictionaries may lie in one another.
 const DEPTH: usize = 64;
@@ -19,10 +27,25 @@ const WIDTH: usize = 4096;
 /// kept of a name is looked at each time it is used.
 const NAME: usize = 1 << 10;
 
+/// How many bytes of a string are kept. The format allows 32,767 where a
+/// page shows a text.
+const STRING: usize = 1 << 20;
+
 /// How many values may stand before a word, those in others among them;
-/// more are left out. One takes up to 104 bytes, though it may be written in
-/// two, so all together take 110 MB at most.
+/// more are left out. One takes up to 150 bytes, though it may be written in
+/// two.
 const VALUES: usize = 1 << 20;
+
+/// What a list or a dictionary takes by itself, and what each value in one
+/// takes beside its own bytes.
+const EMPTY: usize = 80;
+const SLOT: usize = size_of::<Obj>();
+const PAIR: usize = size_of::<(Rc<[u8]>, Obj)>();
+
+/// What n bytes of a name or a string take.
+fn text(n: usize) -> usize {
+    (n + 24).next_multiple_of(16).max(32)
+}
 
 /// One value of a PDF. Cheap to clone: what is long is shared.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,16 +55,32 @@ pub enum Obj {
     Num(f64),
     Str(Rc<[u8]>),
     Name(Rc<[u8]>),
-    Array(Rc<[Obj]>),
+    Array(Rc<List>),
     Dict(Rc<Dict>),
     Stream(Rc<Stream>),
     /// Object number and generation of a value kept elsewhere.
     Ref(u32, u16),
 }
 
+/// Values in a row.
+#[derive(Debug, Default)]
+pub struct List {
+    all: Vec<Obj>,
+    share: Share,
+}
+
 /// Values by name, in the order written.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Dict(Vec<(Rc<[u8]>, Obj)>);
+#[derive(Clone, Debug, Default)]
+pub struct Dict {
+    all: Vec<(Rc<[u8]>, Obj)>,
+    share: Share,
+}
+
+/// The values before a word, of which only so many are kept.
+pub struct Args {
+    list: List,
+    most: usize,
+}
 
 /// A dictionary followed by bytes, which start at a place in the file.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,22 +89,93 @@ pub struct Stream {
     pub start: usize,
 }
 
+impl List {
+    /// Adds v, if there is room for it.
+    fn push(&mut self, v: Obj) {
+        if self.share.grow(SLOT + v.text()) {
+            self.all.push(v);
+        }
+    }
+}
+
+impl Deref for List {
+    type Target = [Obj];
+
+    fn deref(&self) -> &[Obj] {
+        &self.all
+    }
+}
+
+impl PartialEq for List {
+    fn eq(&self, other: &List) -> bool {
+        self.all == other.all
+    }
+}
+
 impl Dict {
-    /// A dictionary of one value.
-    pub fn of(name: &str, v: Obj) -> Dict {
-        Dict(vec![(name.as_bytes().into(), v)])
+    /// A dictionary of a few values.
+    pub fn of<const N: usize>(all: [(&str, Obj); N]) -> Dict {
+        let all = all.into_iter().map(|(name, v)| (name.as_bytes().into(), v));
+        Dict {
+            all: all.collect(),
+            share: Share::default(),
+        }
     }
 
     /// The value of name, the first when there are several, Null when there
     /// is none.
     pub fn get(&self, name: &str) -> &Obj {
-        let mut all = self.0.iter();
-        all.find(|(n, _)| **n == *name.as_bytes())
-            .map_or(&Obj::Null, |(_, v)| v)
+        self.named(name.as_bytes()).unwrap_or(&Obj::Null)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&[u8], &Obj)> {
-        self.0.iter().map(|(n, v)| (&**n, v))
+    /// The first value of a name, if it has one.
+    pub fn named(&self, name: &[u8]) -> Option<&Obj> {
+        let found = self.all.iter().find(|(n, _)| **n == *name);
+        found.map(|(_, v)| v)
+    }
+
+    /// Adds v by its name, if there is room for both.
+    fn push(&mut self, name: Rc<[u8]>, v: Obj) {
+        if self.share.grow(PAIR + text(name.len()) + v.text()) {
+            self.all.push((name, v));
+        }
+    }
+}
+
+impl PartialEq for Dict {
+    fn eq(&self, other: &Dict) -> bool {
+        self.all == other.all
+    }
+}
+
+impl Args {
+    /// Up to `most` values, which count in `held` while they are here.
+    pub fn new(most: usize, held: &Rc<Held>) -> Args {
+        let list = List {
+            all: Vec::new(),
+            share: Share::of(held),
+        };
+        Args { list, most }
+    }
+
+    /// Adds v, unless there are as many as may be.
+    pub fn push(&mut self, v: Obj) {
+        if self.list.len() < self.most {
+            self.list.push(v);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.list.all.clear();
+        self.list.share.clear();
+    }
+}
+
+impl Deref for Args {
+    type Target = [Obj];
+
+    fn deref(&self) -> &[Obj] {
+        &self.list
     }
 }
 
@@ -104,6 +214,15 @@ impl Obj {
         }
     }
 
+    /// What the bytes of a name or a string take, which count with what it
+    /// lies in. All else that is large counts by itself.
+    fn text(&self) -> usize {
+        match self {
+            Obj::Str(b) | Obj::Name(b) => text(b.len()),
+            _ => 0,
+        }
+    }
+
     /// The dictionary, also that of a stream.
     pub fn dict(&self) -> Option<&Rc<Dict>> {
         match self {
@@ -128,12 +247,13 @@ pub enum Token<'a> {
 }
 
 /// Reads tokens and values from bytes.
-#[derive(Clone)]
 pub struct Lexer<'a> {
     b: &'a [u8],
     pub at: usize,
     /// How many more values are kept before the next word.
     room: usize,
+    /// Where the values read count, if anywhere.
+    held: Option<&'a Rc<Held>>,
 }
 
 pub fn is_space(c: u8) -> bool {
@@ -153,13 +273,52 @@ fn hex(c: u8) -> Option<u8> {
         .and_then(|d| u8::try_from(d).ok())
 }
 
+/// Bytes as they are read, up to so many.
+struct Kept {
+    b: Vec<u8>,
+    most: usize,
+}
+
+impl Kept {
+    fn new(most: usize) -> Kept {
+        Kept {
+            b: Vec::new(),
+            most,
+        }
+    }
+
+    fn push(&mut self, c: u8) {
+        if self.b.len() < self.most {
+            self.b.push(c);
+        }
+    }
+}
+
 impl<'a> Lexer<'a> {
+    /// Reads b from a place on. What it reads counts nowhere.
     pub fn new(b: &'a [u8], at: usize) -> Lexer<'a> {
         Lexer {
             b,
             at,
             room: VALUES,
+            held: None,
         }
+    }
+
+    /// The same for the bytes of a file, whose values count in `held` for as
+    /// long as they are there.
+    pub fn of(b: &'a [u8], at: usize, held: &'a Rc<Held>) -> Lexer<'a> {
+        Lexer {
+            held: Some(held),
+            ..Lexer::new(b, at)
+        }
+    }
+
+    /// The share of a list or a dictionary that is still empty.
+    fn share(&self) -> Share {
+        let mut share = self.held.map_or_else(Share::default, Share::of);
+        share.grow(EMPTY);
+        share
     }
 
     pub fn peek(&self) -> Option<u8> {
@@ -231,7 +390,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn string(&mut self) -> Rc<[u8]> {
-        let mut out = Vec::new();
+        let mut out = Kept::new(STRING);
         let mut open = 1;
         while let Some(c) = self.next() {
             match c {
@@ -275,11 +434,11 @@ impl<'a> Lexer<'a> {
             }
             out.push(c);
         }
-        out.into()
+        out.b.into()
     }
 
     fn hex_string(&mut self) -> Rc<[u8]> {
-        let mut out = Vec::new();
+        let mut out = Kept::new(STRING);
         let mut half = None;
         while let Some(c) = self.next() {
             if c == b'>' {
@@ -291,12 +450,14 @@ impl<'a> Lexer<'a> {
                 None => half = Some(d),
             }
         }
-        out.extend(half.map(|h| h << 4));
-        out.into()
+        if let Some(h) = half {
+            out.push(h << 4);
+        }
+        out.b.into()
     }
 
     fn name(&mut self) -> Rc<[u8]> {
-        let mut out = Vec::new();
+        let mut out = Kept::new(NAME);
         while let Some(c) = self.peek() {
             if is_space(c) || is_delimiter(c) {
                 break;
@@ -310,11 +471,9 @@ impl<'a> Lexer<'a> {
                 }
                 _ => c,
             };
-            if out.len() < NAME {
-                out.push(c);
-            }
+            out.push(c);
         }
-        out.into()
+        out.b.into()
     }
 
     /// Reads one value; a word that is none, such as an operator, is given
@@ -344,7 +503,10 @@ impl<'a> Lexer<'a> {
             Token::Word(b"false") => Obj::Bool(false),
             Token::Word(b"null") => Obj::Null,
             Token::Mark(b"[") if depth > 0 => {
-                let mut all = Vec::new();
+                let mut all = List {
+                    all: Vec::new(),
+                    share: self.share(),
+                };
                 loop {
                     match self.value_in(depth - 1) {
                         Ok(v) if self.takes_one() => all.push(v),
@@ -358,7 +520,8 @@ impl<'a> Lexer<'a> {
                         _ => {}
                     }
                 }
-                Obj::Array(all.into())
+                all.all.shrink_to_fit();
+                Obj::Array(Rc::new(all))
             }
             Token::Mark(b"<<") if depth > 0 => Obj::Dict(Rc::new(self.dict(depth - 1))),
             t => return Err(t),
@@ -366,13 +529,16 @@ impl<'a> Lexer<'a> {
     }
 
     fn dict(&mut self, depth: usize) -> Dict {
-        let mut all: Vec<(Rc<[u8]>, Obj)> = Vec::new();
+        let mut dict = Dict {
+            all: Vec::new(),
+            share: self.share(),
+        };
         loop {
             let other = match self.token() {
                 Token::Name(name) => match self.value_in(depth) {
                     Ok(v) => {
-                        if all.len() < WIDTH && self.takes_one() {
-                            all.push((name, v));
+                        if dict.all.len() < WIDTH && self.takes_one() {
+                            dict.push(name, v);
                         }
                         continue;
                     }
@@ -392,31 +558,38 @@ impl<'a> Lexer<'a> {
                 _ => {}
             }
         }
-        all.shrink_to_fit();
-        Dict(all)
+        dict.all.shrink_to_fit();
+        dict
     }
 
-    /// The rest of `12 0 R`, after its first number.
+    /// The rest of `12 0 R`, after its first number. Nothing is passed when
+    /// it isn't one.
     fn reference(&mut self, n: f64) -> Option<Obj> {
         let id = whole(n)?;
         if !self.peek().is_some_and(is_space) {
             return None;
         }
-        let mut ahead = self.clone();
-        ahead.skip_space();
-        if !ahead.peek()?.is_ascii_digit() {
+        let from = self.at;
+        let gen = self.generation();
+        if gen.is_none() {
+            self.at = from;
+        }
+        Some(Obj::Ref(id, gen?))
+    }
+
+    /// The `0 R` of a reference.
+    fn generation(&mut self) -> Option<u16> {
+        self.skip_space();
+        if !self.peek()?.is_ascii_digit() {
             return None;
         }
-        let Token::Num(g) = ahead.token() else {
+        let Token::Num(g) = self.token() else {
             return None;
         };
         let gen = u16::try_from(whole(g)?).ok()?;
-        ahead.skip_space();
-        if ahead.peek() != Some(b'R') || ahead.token() != Token::Word(b"R") {
-            return None;
-        }
-        self.at = ahead.at;
-        Some(Obj::Ref(id, gen))
+        self.skip_space();
+        let ends = self.peek() == Some(b'R') && self.token() == Token::Word(b"R");
+        ends.then_some(gen)
     }
 
     /// Reads `12 0 obj` and what follows it: the object's number and value.
@@ -602,6 +775,58 @@ mod tests {
     }
 
     #[test]
+    fn so_much_of_a_string_is_kept() {
+        let long = "ab".repeat(STRING);
+        for text in [format!("({long})7"), format!("<{long}>7")] {
+            let mut l = Lexer::new(text.as_bytes(), 0);
+            assert_eq!(l.value().unwrap().bytes().len(), STRING);
+            assert_eq!(l.value(), Ok(Obj::Num(7.0)));
+        }
+    }
+
+    #[test]
+    fn values_count_for_as_long_as_they_are_there() {
+        let held = Rc::<Held>::default();
+        let now = || held.now_and_peak().0;
+        let long = "a".repeat(1000);
+        let text = format!("<</A[/{long} 1 2]/B<</C({long})>>/D/{long}>>");
+        let mut l = Lexer::of(text.as_bytes(), 0, &held);
+        let v = l.value().unwrap();
+        // Their own bytes, and somewhat more for what they lie in.
+        let all = now();
+        assert!((3000..4000).contains(&all), "{all}");
+        // Each list and dictionary counts by itself, whatever it came from.
+        let d = v.dict().unwrap().clone();
+        let (a, b) = (d.get("A").clone(), d.get("B").clone());
+        drop((v, d));
+        let two = now();
+        assert!((2000..all - 1000).contains(&two), "{two}");
+        drop(a);
+        assert!((1000..two - 1000).contains(&now()));
+        drop(b);
+        assert_eq!(now(), 0);
+        // Those before a word count until it was seen.
+        let mut args = Args::new(2, &held);
+        for name in ["a", "b", "c"] {
+            args.push(Obj::Name(name.as_bytes().into()));
+        }
+        assert_eq!((args.len(), now()), (2, 2 * (SLOT + 32)));
+        args.clear();
+        assert_eq!((args.len(), now()), (0, 0));
+    }
+
+    #[test]
+    fn values_there_is_no_room_for_are_left_out() {
+        let held = Rc::<Held>::default();
+        let mut rest = Share::of(&held);
+        assert!(rest.grow(crate::held::MOST_HELD - EMPTY - 10 * SLOT));
+        let text = format!("[{}]", "1 ".repeat(100));
+        let v = Lexer::of(text.as_bytes(), 0, &held).value().unwrap();
+        assert_eq!(v.array().len(), 10);
+        assert!(held.is_full());
+    }
+
+    #[test]
     fn what_stands_before_an_ending_word_is_looked_at_once() {
         for word in ["endobj", "stream"] {
             for open in ["<</A 1", "<</A", "<</A<</B<</C"] {
@@ -625,7 +850,7 @@ mod tests {
     fn values(v: &Obj) -> usize {
         match v {
             Obj::Array(all) => all.iter().map(|v| 1 + values(v)).sum(),
-            Obj::Dict(d) => d.iter().map(|(_, v)| 1 + values(v)).sum(),
+            Obj::Dict(d) => d.all.iter().map(|(_, v)| 1 + values(v)).sum(),
             _ => 0,
         }
     }

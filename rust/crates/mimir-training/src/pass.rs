@@ -16,13 +16,13 @@ use mimir_data::text::go_quote;
 
 use crate::error::{Error, Result};
 use crate::exam::{take_file, unsupported};
-use crate::holdout::without;
+use crate::frozen::{without_tests, LeftOut};
 use crate::jobs::{Dataset, Datasets, Job, Level, Model, Ran, Workers};
 use crate::load::Source;
 use crate::memory::BUDGET_SHARE;
 use crate::refresh::fetch_need;
 use crate::renew::score_base;
-use crate::runner::Runner;
+use crate::runner::{Following, Runner};
 use crate::settings::{DatasetKind, Settings};
 use crate::task::{go_on, resolve, Base, Follow, Outcome, Task};
 
@@ -64,7 +64,7 @@ struct Pass<'a> {
 impl Runner {
     /// Runs j, here or on a worker, and gives the id of the model it made;
     /// none for a study.
-    pub(crate) fn train(&self, j: &Job, follow: &dyn Follow) -> Result<String> {
+    pub(crate) fn train(&self, j: &Job, follow: &Following<'_>) -> Result<String> {
         let custom: Option<Architecture>;
         let a = match mimir_arch::lookup(&j.architecture) {
             Some(a) => a,
@@ -85,8 +85,8 @@ impl Runner {
             .map_err(|e| e.during("the dataset is gone"))?;
         let mut source = datasets.source(&d)?;
         let benchmarked = match source.kind {
-            DatasetKind::Table => leave_benchmarks_out(datasets, &d.id, &mut source)?,
-            _ => 0,
+            DatasetKind::Table => leave_benchmarks_out(datasets, &d, &mut source)?,
+            _ => LeftOut::default(),
         };
         let start = self.start_from(j, a)?;
         let folder = self.at.jobs.folder(&j.id);
@@ -100,6 +100,7 @@ impl Runner {
             group: None,
         };
         let mut made = self.teach(j, &d, &task, follow)?;
+        let follow = &follow.storing();
         self.keep_report(j, &d, benchmarked, &mut made);
         if !j.study_of.is_empty() {
             // A study's report is all it makes; the run it studies keeps
@@ -231,16 +232,20 @@ impl Runner {
     }
 
     /// Has t taught by a worker, or several together, or else here.
-    fn teach(&self, j: &Job, d: &Dataset, t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
+    fn teach(&self, j: &Job, d: &Dataset, t: &Task<'_>, follow: &Following<'_>) -> Result<Outcome> {
         let ran = self.at.workers.as_deref().and_then(|w| {
+            let _waits = follow.waits();
             let together = self.teach_together(w, j, d, t, follow);
             together.or_else(|| w.train(&j.id, &j.run_on, t, follow))
         });
         match ran {
             Some((_, Err(Error::WaitForWorkers))) => return Err(Error::NoWorker),
             Some((worker, made)) => {
-                let noted = self.at.jobs.set_worker(&j.id, &worker);
-                self.note(&j.id, "the worker that ran it", noted);
+                // A run may end before a worker has it.
+                if !worker.is_empty() {
+                    let noted = self.at.jobs.set_worker(&j.id, &worker);
+                    self.note(&j.id, "the worker that ran it", noted);
+                }
                 return made;
             }
             None => {}
@@ -277,11 +282,11 @@ impl Runner {
     }
 
     /// Stores the run's report, with what only the queue knows.
-    fn keep_report(&self, j: &Job, d: &Dataset, benchmarked: usize, made: &mut Outcome) {
+    fn keep_report(&self, j: &Job, d: &Dataset, benchmarked: LeftOut, made: &mut Outcome) {
         let Some(r) = &mut made.report else {
             return;
         };
-        r.benchmark = benchmarked;
+        (r.benchmark, r.benchmarks) = (benchmarked.rows, benchmarked.benchmarks);
         r.skipped = d.skipped;
         if let Some(s) = &d.sample {
             (r.query_seen, r.query_kept) = (s.seen, s.kept);
@@ -402,8 +407,9 @@ impl Runner {
     }
 
     /// Compares how the pass did with how the version answering now does
-    /// on the same rows kept aside, when that one can read them: a newer
-    /// file's rows aren't the ones its own score came from.
+    /// on the same rows kept aside, when that one can read them and never
+    /// learned from them: a newer file's rows aren't the ones its own score
+    /// came from.
     fn compare(&self, p: &Pass<'_>, follow: &dyn Follow) -> Verdict {
         let live = |note: &str, kept| Verdict {
             live: true,
@@ -461,13 +467,18 @@ impl Runner {
     }
 
     /// Scores the version answering now on the rows the pass was scored
-    /// on, when memory allows reading the examples again; else the pass is
-    /// judged against the score that version had when it was made.
+    /// on, when memory allows reading the examples again and that version
+    /// didn't learn from them; else the pass is judged against the score that
+    /// version had when it was made.
     fn score_base(&self, p: &Pass<'_>, base: &Base, follow: &dyn Follow) -> Option<f64> {
         if !self.at.host.admit(fetch_need(p.dataset)) {
             return None;
         }
-        score_base(p.source, p.arch, &self.settings_here(p.job), base, follow).unwrap_or_else(|e| {
+        let settings = self.settings_here(p.job);
+        // Of a run that is gone it is unknown what it learned from.
+        let run = (!p.was.job_id.is_empty()).then(|| self.at.jobs.report(&p.was.job_id));
+        let made = run.map(Result::unwrap_or_default);
+        score_base(p.source, p.arch, &settings, base, made.as_ref(), follow).unwrap_or_else(|e| {
             let what = format!("couldn't score the version answering now on the new examples: {e}");
             self.log(Level::Warn, &p.job.id, &what);
             None
@@ -535,17 +546,20 @@ enum Exam {
 }
 
 /// Takes the rows a dataset's benchmarks froze, which nothing may learn
-/// from, out of its table, and says how many that was.
+/// from, out of its table, and says how many that was and whose.
 pub fn leave_benchmarks_out(
     datasets: &dyn Datasets,
-    dataset: &str,
+    d: &Dataset,
     table: &mut Source,
-) -> Result<usize> {
-    let mut frozen = Vec::new();
-    for b in datasets.benchmarks(dataset)? {
-        frozen.extend(b.rows);
+) -> Result<LeftOut> {
+    let (mut tests, mut out) = (Vec::new(), LeftOut::default());
+    for b in datasets.benchmarks(&d.id)? {
+        if let Some(rows) = b.rows {
+            tests.push(rows);
+            out.benchmarks.push(b.id);
+        }
     }
-    let (rows, out) = without(std::mem::take(&mut table.file), &frozen)?;
-    table.file = rows;
+    let file = std::mem::take(&mut table.file);
+    (table.file, out.rows) = without_tests(file, &tests, &d.fixes)?;
     Ok(out)
 }

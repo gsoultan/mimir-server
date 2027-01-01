@@ -462,12 +462,15 @@ impl Datasets {
 
     /// One dataset, and its runs when `with_runs` is set; how many runs went.
     async fn delete_one(&self, db: &AsyncPgDb, id: &str, with_runs: bool) -> Result<usize> {
-        let done = if with_runs {
-            store::delete_with_runs(db, &self.data, id).await?
-        } else {
-            store::delete(db, &self.data, id).await?
-        };
-        match done {
+        let (db, data, id) = (db.clone(), self.data.clone(), id.to_owned());
+        let done = files::to_its_end(0, async move {
+            if with_runs {
+                store::delete_with_runs(&db, &data, &id).await
+            } else {
+                store::delete(&db, &data, &id).await
+            }
+        });
+        match done.await? {
             store::Delete::Done(n) => Ok(n),
             store::Delete::Missing => Err(Error::new(Code::NOT_FOUND, "No such dataset.")),
             store::Delete::InUse if with_runs => Err(Error::new(

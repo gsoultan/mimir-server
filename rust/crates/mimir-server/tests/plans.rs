@@ -6,22 +6,27 @@
 
 //! What of VisitService asks models or queues work: plans tried and made, forecasts made, taught, proved
 //! and deleted, and the loop that works through the plans. The models are
-//! ones the Go server taught (testdata/asked_forecasts). Needs
+//! ones the Go server taught (testdata/asked_forecasts). And whatever is kept
+//! as a file and a row, plans among them, when whoever adds it leaves. Needs
 //! MIMIR_TEST_DATABASE_URL; without it each test says so and passes.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
 
-use std::collections::HashSet;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashSet};
 
 use base64::Engine as _;
 use common::asked::{text, Home};
+use common::leaving::{answered, leave_everywhere, shortly, soon};
 use common::taught::taught;
 use common::*;
 use mimir_server::background::start::{Loops, FINISH};
 use mimir_server::background::Stop;
+use mimir_server::{benchmarks, datasets};
 use serde_json::{json, Value};
+use stormbreaker::driver::postgres::AsyncPgDb;
 
 const SUCCEEDED: i32 = 3;
 const FAILED: i32 = 4;
@@ -203,6 +208,31 @@ fn a_plan_is_tried_by_each_way_to_rank_customers() {
     assert!(s.simulate(two).is_err());
 }
 
+/// A solution that looks the customers up in a list of its own ranks them by
+/// what it found there.
+#[test]
+fn a_plan_is_ranked_by_a_solution_with_a_list_of_its_own() {
+    let Some(s) = site() else { return };
+    let worth = "shop,worth\nshop 3,900\nSHOP 7 ,800\n";
+    let steps = json!({
+        "lists": [{"name": "Worth", "rows": {"csv": b64(worth)}}],
+        "joins": [{"list": "Worth", "column": "name", "listColumn": "shop", "bring": ["worth"]}],
+        "combines": [{"name": "Score", "math": "worth * 2"}],
+    });
+    let made = json!({"name": "By worth", "rows": {"csv": b64(&s.customers())}, "steps": steps});
+    let made = s.ask("SolutionService/CreateSolution", &made).unwrap();
+    let solution = text(&made["solution"]["id"]);
+    let plan = s.simulate(json!({"solutionId": solution})).unwrap();
+    let mut worth: Vec<(String, f64)> = visited(&plan)
+        .iter()
+        .map(|c| (text(&c["name"]), c["chance"].as_f64().unwrap_or(0.0)))
+        .filter(|(_, worth)| *worth > 0.0)
+        .collect();
+    worth.sort_by(|a, b| a.0.cmp(&b.0));
+    let best = [("Shop 3", 1800.0), ("Shop 7", 1600.0)];
+    assert_eq!(worth, best.map(|(name, worth)| (name.to_owned(), worth)));
+}
+
 /// Waits until `done`, a little at a time, for thirty seconds at most.
 fn until(what: &str, mut done: impl FnMut() -> bool) {
     for _ in 0..3000 {
@@ -331,10 +361,26 @@ fn a_plan_a_stopped_server_left_is_made_at_the_next_start() {
         .filter(tables::VisitPlan::ID.eq(id.clone()))
         .update(&s.h.db, vec![tables::VisitPlan::STATUS.set(2)])
         .unwrap();
+    // That server didn't stop by itself, and neither did the one before it
+    // while it made the other.
+    let body = json!({"name": "Heavy", "settings": s.settings(json!({}))});
+    let made = s.visit("CreateVisitPlan", &body).unwrap();
+    let heavy = text(&made["plan"]["id"]);
+    let tries = |id: &str| s.h.data.0.join(format!("visit_plans/{id}.tries"));
+    std::fs::write(tries(&id), "1").unwrap();
+    std::fs::write(tries(&heavy), "2").unwrap();
     let mut loops = Loops::default();
     let start = loops.own("visit plans", &s.shared, visits::planner::serve);
     start.unwrap();
     until("the plan", || s.plan(&id).status == SUCCEEDED);
+    until("the other plan", || s.plan(&heavy).status == FAILED);
+    let why = s.plan(&heavy).error;
+    let says = "The server stopped twice during this, so it wasn't tried again.";
+    assert!(why.starts_with(says), "{why}");
+    assert!(!tries(&id).exists() && !tries(&heavy).exists());
+    // Whoever makes it again has it tried.
+    s.visit("RunVisitPlan", &json!({"id": heavy})).unwrap();
+    until("the other plan", || s.plan(&heavy).status == SUCCEEDED);
     loops.finish(FINISH);
 }
 
@@ -402,5 +448,187 @@ fn a_forecast_is_made_taught_proved_and_deleted() {
         let there = tables::MlModel::find(db, m.clone()).unwrap().is_some();
         let file = s.h.data.0.join(format!("models/{m}.mim")).exists();
         assert!(!there && !file, "its models go with it");
+    }
+}
+
+/// The ids of what this site keeps files of in `folder`. Those still being
+/// written have none yet.
+fn filed(s: &Site, folder: &str) -> BTreeSet<String> {
+    let all = std::fs::read_dir(s.h.data.0.join(folder)).into_iter();
+    let names = all.flatten().map(|f| f.unwrap().file_name());
+    let id = |name: std::ffi::OsString| {
+        let name = name.into_string().unwrap();
+        name.split('.').next().unwrap_or_default().to_owned()
+    };
+    names.map(id).filter(|id| !id.is_empty()).collect()
+}
+
+/// The ids of the team's rows of what is kept in `folder`.
+fn listed(s: &Site, folder: &str) -> BTreeSet<String> {
+    macro_rules! ids {
+        ($of:ident) => {{
+            let theirs = tables::$of::TEAM_ID.eq(Some(s.h.team.clone()));
+            let all = tables::$of::query().filter(theirs);
+            all.pluck(&s.h.db, tables::$of::ID).unwrap()
+        }};
+    }
+    let all: Vec<String> = match folder {
+        "datasets" => ids!(Dataset),
+        "benchmarks" => ids!(Benchmark),
+        "scorings" => ids!(Scoring),
+        "solutions" => ids!(Solution),
+        "visit_plans" => ids!(VisitPlan),
+        "visit_forecasts" => ids!(VisitForecast),
+        _ => unreachable!("nothing is kept in {folder}"),
+    };
+    all.into_iter().collect()
+}
+
+/// Everything in `folder` has its file and its row, once the changes whose
+/// callers left are done.
+async fn whole(s: &Site, folder: &str) {
+    let (filed, listed) = (|| filed(s, folder), || listed(s, folder));
+    let whole = soon(|| filed() == listed()).await;
+    assert!(whole, "{folder}: {:?} for {:?}", filed(), listed());
+}
+
+/// What is kept as a file and a row: its folder, its service, its name there and
+/// how one is added.
+fn kept(s: &Site) -> [(&'static str, &'static str, &'static str, Value); 6] {
+    let ages: String = (0..40)
+        .map(|i| format!("{i},{}\n", ["no", "yes"][i % 2]))
+        .collect();
+    let ages = b64(&format!("age,left\n{ages}"));
+    let table =
+        json!({"name": "Ages", "kind": "DATASET_KIND_TABLE", "csv": ages, "target": "left"});
+    let of = s.ask("DatasetService/CreateDataset", &table).unwrap();
+    let held = json!({"name": "Held", "datasetId": of["dataset"]["id"], "csv": ages});
+    let who = b64("customer_id,visit_window_days\nC-0001,7\nC-0005,7\n");
+    let scored = json!({"modelId": s.h.ids["both_chance"], "csv": who});
+    let steps = json!({"questions": [{"forecastId": s.h.ids["both"], "label": "Sales"}]});
+    let ranks = json!({"name": "Ranks", "rows": {"csv": b64(&s.customers())}, "steps": steps});
+    let week = json!({"name": "Week", "settings": s.settings(json!({}))});
+    let orders = b64(&text(&s.h.asked["orders"]["orders"]));
+    let sales = json!({"name": "Sales", "ordersCsv": orders});
+    [
+        ("datasets", "DatasetService", "Dataset", table),
+        ("benchmarks", "BenchmarkService", "Benchmark", held),
+        ("scorings", "ScoringService", "Scoring", scored),
+        ("solutions", "SolutionService", "Solution", ranks),
+        ("visit_plans", "VisitService", "VisitPlan", week),
+        ("visit_forecasts", "VisitService", "VisitForecast", sales),
+    ]
+}
+
+/// What is kept as a file and a row is there with both or not at all, wherever
+/// whoever adds it leaves.
+#[test]
+fn what_is_added_is_whole_though_whoever_adds_it_leaves() {
+    let _one = serial();
+    let Some(s) = site() else { return };
+    clear(&s.h.db);
+    let all = kept(&s);
+    let front = app::front(&Core::serving(&s.shared));
+    kinetio::Runtime::new().unwrap().block_on(async {
+        for (folder, service, what, body) in &all {
+            let add = format!("{service}/Create{what}");
+            let (before, stayed) = (listed(&s, folder).len(), Cell::new(0));
+            let ask = async || {
+                answered(&front, &s.cookie, &add, body).await;
+                stayed.set(stayed.get() + 1);
+            };
+            let went_on = async || {
+                let list = "DatasetService/ListDatasets";
+                answered(&front, &s.cookie, list, &json!({})).await;
+                shortly(|| listed(&s, folder).len() - before > stayed.get()).await
+            };
+            leave_everywhere(ask, went_on).await;
+        }
+        for (folder, ..) in &all {
+            whole(&s, folder).await;
+        }
+    });
+}
+
+/// And it goes with both or not at all, wherever whoever deletes it leaves.
+#[test]
+fn what_is_deleted_is_gone_whole_though_whoever_deletes_it_leaves() {
+    let _one = serial();
+    let Some(s) = site() else { return };
+    clear(&s.h.db);
+    let all = kept(&s);
+    let front = app::front(&Core::serving(&s.shared));
+    kinetio::Runtime::new().unwrap().block_on(async {
+        for (folder, service, what, body) in &all {
+            let (add, delete) = (
+                format!("{service}/Create{what}"),
+                format!("{service}/Delete{what}"),
+            );
+            let another = async || {
+                let made = answered(&front, &s.cookie, &add, body).await;
+                let mut made = made.as_object().unwrap().values();
+                made.find_map(|v| v["id"].as_str()).unwrap().to_owned()
+            };
+            let one = RefCell::new(another().await);
+            let ask = async || {
+                let id = one.borrow().clone();
+                answered(&front, &s.cookie, &delete, &json!({ "id": id })).await;
+            };
+            let went_on = async || {
+                let left = one.replace(another().await);
+                shortly(|| !listed(&s, folder).contains(&left)).await
+            };
+            leave_everywhere(ask, went_on).await;
+        }
+        for (folder, ..) in &all {
+            whole(&s, folder).await;
+        }
+    });
+}
+
+/// What the database doesn't take leaves no file.
+#[test]
+fn what_cant_be_added_leaves_no_file() {
+    let _one = serial();
+    let Some(s) = site() else { return };
+    let data = s.h.data.0.display().to_string();
+    let nobody = id();
+    let rows = || b"age,left\n1,no\n".to_vec();
+    kinetio::Runtime::new().unwrap().block_on(async {
+        let db = AsyncPgDb::connect(&url_of_test()).await.unwrap();
+        let mut table = dataset(&nobody, "Ages", 1, "2026-03-01T00:00:00Z");
+        let kept = datasets::keep::insert(&db, &data, &mut table, Some(rows())).await;
+        kept.unwrap_err();
+        let held = benchmarks::store::New {
+            name: "Held",
+            description: "",
+            dataset_id: &table.id,
+            target: "left",
+            kind: "class",
+            rows: 1,
+            own: true,
+            created_by: "",
+            team_id: &nobody,
+        };
+        let kept = benchmarks::store::create(&db, &data, &held, rows()).await;
+        kept.unwrap_err();
+        let mut plan = visits::plan_store::blank();
+        (plan.id, plan.team_id) = (id(), Some(nobody.clone()));
+        let kept = visits::plan_store::create(&db, &data, plan, rows(), Some(rows())).await;
+        kept.unwrap_err();
+        let mut sales = s.h.row("both");
+        (sales.id, sales.team_id) = (id(), Some(nobody.clone()));
+        let orders = vec![("orders".to_owned(), rows())];
+        let kept = visits::forecast_store::create(&db, &data, sales, orders).await;
+        kept.unwrap_err();
+    });
+    for folder in ["datasets", "benchmarks", "visit_plans", "visit_forecasts"] {
+        assert_eq!(filed(&s, folder), listed(&s, folder), "{folder}");
+        let mut files = std::fs::read_dir(s.h.data.0.join(folder)).unwrap();
+        let begun = files.find(|f| {
+            let name = f.as_ref().unwrap().file_name();
+            name.to_string_lossy().starts_with('.')
+        });
+        assert!(begun.is_none(), "{begun:?}");
     }
 }

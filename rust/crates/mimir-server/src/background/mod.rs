@@ -14,6 +14,7 @@ pub mod insist;
 pub mod janitor;
 pub mod runs;
 pub mod start;
+pub mod tries;
 
 use std::any::Any;
 use std::cell::RefCell;

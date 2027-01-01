@@ -13,11 +13,11 @@ use std::sync::{Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
 use kinetio::future::{select, Either};
-use kinetio::sync::mpsc::{self, Receiver, Sender};
+use kinetio::sync::mpsc::{self, Receiver};
 use mimir_api::mimir::v1 as pb;
 use pb::link_request::Body as Say;
 
-use super::session::Link;
+use super::session::{Link, Out};
 use super::work::{aside, LOW_MEMORY};
 use super::Tasks;
 use crate::event::{lock, wait_here, Stop, Why};
@@ -99,7 +99,7 @@ pub struct Group {
     pub size: usize,
     task_id: String,
     stop: Stop,
-    out: Sender<pb::LinkRequest>,
+    out: Out,
     rounds: Mutex<Rounds>,
 }
 
@@ -135,8 +135,9 @@ impl Group {
         let gone = || "worker: the group's run has ended".to_owned();
         wait_here(async {
             let exchange = pin!(async {
-                let body = Some(Say::GroupShare(share));
-                self.out.send(pb::LinkRequest { body }).await.ok()?;
+                if !self.out.say(Say::GroupShare(share)).await {
+                    return None;
+                }
                 loop {
                     let mean = rounds.means.recv().await?;
                     if mean.round == round {
@@ -269,15 +270,15 @@ impl Link {
                 }
                 *told = Some(Instant::now());
             }
-            let body = Some(Say::TrainProgress(pb::TrainProgress {
+            let progress = Say::TrainProgress(pb::TrainProgress {
                 task_id: task_id.clone(),
                 epoch: p.epoch,
                 step: p.step,
                 steps_per_epoch: p.steps,
                 history: p.history,
-            }));
+            });
             // A link that ended has told the run to stop.
-            let _ = wait_here(out.send(pb::LinkRequest { body }));
+            wait_here(out.say(progress));
         })
     }
 }

@@ -34,7 +34,7 @@ use crate::app::{Core, Shared};
 use crate::asking::Stopping;
 use crate::background::insist::end;
 use crate::background::runs::{remove, Ended, Runs, BROKE, CHECK, PAGE};
-use crate::background::{caught, Every, Queue, Stop};
+use crate::background::{caught, tries, Every, Queue, Stop};
 use crate::models::event::Json;
 use crate::rows::{Held, Out};
 use crate::{csv, files};
@@ -160,8 +160,14 @@ impl Runner {
                 (None, Err(BROKE.to_owned()))
             }
             Ok(Some(sol)) => {
-                let work = going.unless_cut(caught(&what, self.solve(db, &sol, run)));
-                let Some(done) = self.stop.or(work).await.flatten() else {
+                let tries = store::tries_path(data, run);
+                let work = caught(&what, async {
+                    tries::another(&tries).await?;
+                    self.solve(db, &sol, run).await
+                });
+                let done = self.stop.or(going.unless_cut(work)).await.flatten();
+                tries::end(tries).await;
+                let Some(done) = done else {
                     // Cancelled, or the server is stopping.
                     return remove_parts(data, run).await;
                 };
