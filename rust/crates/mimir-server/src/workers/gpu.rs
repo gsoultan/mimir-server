@@ -33,7 +33,7 @@ use crate::settings::store as settings;
 
 /// The setting that holds the rented GPU's config; sealed, like every
 /// "cloud." setting.
-const SETTING: &str = "cloud.gpu";
+pub const SETTING: &str = "cloud.gpu";
 
 /// The setting that says whether this server trains runs itself.
 const TRAINING: &str = "training";
@@ -478,6 +478,8 @@ fn changed(old: Config, req: &pb::UpdateCloudGpuRequest) -> Config {
         capacity: i64::from(req.capacity),
         program_url: typed(&req.program_url),
         machines: i64::from(req.machines),
+        // Turned on, it finds the machines that are its own from now on.
+        copied: old.copied && !req.enabled,
         ..old
     };
     if c.provider != provider {
@@ -495,6 +497,15 @@ fn changed(old: Config, req: &pb::UpdateCloudGpuRequest) -> Config {
         c.token_secret.clear(); // The console's own environment, then.
     }
     c.with_defaults()
+}
+
+/// The setting as a backup's copy is to have it, where renting is off, and
+/// whether it was on.
+pub fn copied(raw: &str) -> serde_json::Result<(String, bool)> {
+    let mut c: Config = serde_json::from_str(raw)?;
+    let rented = c.enabled;
+    (c.enabled, c.copied) = (false, true);
+    Ok((serde_json::to_string(&c)?, rented))
 }
 
 /// What the audit log says of a config.
@@ -536,6 +547,7 @@ fn provider_proto(p: &gpu::Provider) -> pb::CloudGpuProvider {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -625,6 +637,41 @@ mod tests {
         );
         let c = changed(old, &asked("vast", "ak", " key "));
         assert_eq!((c.token_id.as_str(), c.token_secret.as_str()), ("", "key"));
+    }
+
+    /// What a backup's copy rents, it rents for the other console, until a
+    /// person turns it on here.
+    #[test]
+    fn a_copy_rents_nothing_until_it_is_turned_on() {
+        let old = Config {
+            enabled: true,
+            worker_id: "w".into(),
+            token_secret: "as-1".into(),
+            ..Config::default()
+        };
+        let raw = serde_json::to_string(&old).unwrap();
+        assert!(!raw.contains("copied"), "{raw}");
+        let (raw, rented) = copied(&raw).unwrap();
+        assert!(rented);
+        let copy: Config = serde_json::from_str(&raw).unwrap();
+        let off = Config {
+            enabled: false,
+            copied: true,
+            ..old.clone()
+        };
+        assert_eq!(copy, off);
+        assert_eq!(copied(&raw).unwrap(), (raw, false));
+        let save = |enabled| {
+            let asked = pb::UpdateCloudGpuRequest {
+                enabled,
+                ..pb::UpdateCloudGpuRequest::default()
+            };
+            let c = changed(copy.clone(), &asked);
+            (c.copied, c.worker_id)
+        };
+        assert_eq!(save(false), (true, "w".into()));
+        assert_eq!(save(true), (false, "w".into()));
+        assert!(copied("nothing").is_err());
     }
 
     #[test]

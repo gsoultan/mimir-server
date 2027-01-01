@@ -67,15 +67,14 @@ its tokens cached and wrote its first word in 0.13 s instead of 0.66 s.
 OpenAI-style answers count those tokens in
 `usage.prompt_tokens_details.cached_tokens`.
 
-On a GPU, a model is converted with four slots in one cache and the
-server reads the next token of every chat being answered in one run
-(continuous batching), which a GPU does in about the time of one. On
-processors that was slower (28 tokens a second in all for four chats,
-against 35 for four separate caches), so there each chat keeps a cache of
-its own. The same file runs at 14
-tokens/s in `mim-run` from mimir-model; the gap is in mimir's runtime,
+A model converted here keeps a cache of its own for each chat. A file made
+for several at once (`mim-import -graph -ctx 4096 -slots 4`) has them all in
+one, and the server reads the next token of every chat being answered in one
+run (continuous batching). On processors that was slower: 28 tokens a second
+in all for four chats, against 35 for four separate caches. The same file runs
+at 14 tokens/s in `mim-run` from mimir-model; the gap is in mimir's runtime,
 which rewrites the whole key-value cache for every token (see below).
-Run language models on workers to keep them off the console.
+Language models run on the console itself, never on workers.
 
 ## Memory
 
@@ -117,7 +116,7 @@ container's memory limit, else 85% of the machine's memory.
 | --- | --- |
 | under 80% of the budget | everything runs |
 | 80% (high) | half of the loaded models are let go, and the passages of every collection of documents but the one asked last; no new training run starts here, and a worker this high is given none |
-| 92% (critical) | all loaded models but the last used are let go, and the passages of all collections, which the next question reads again; added documents wait to be read; training keeps going, with less memory for each step: a batch that no longer fits runs in smaller pieces that add up to the same step; no new model is loaded and no upload is read into memory (both answer "try again in a minute"), while loaded models keep answering |
+| 92% (critical) | all loaded models but the last used are let go, and the passages of all collections, which the next question reads again; added documents wait to be read; training keeps going, with less memory for each step: a batch that no longer fits runs in smaller pieces that add up to the same step; no new model is loaded and no upload is read into memory (both answer "try again in a minute"), while loaded models keep answering; a chat that needs more memory than is left waits for up to 30 seconds, and is then asked to try again in a minute |
 
 Levels ease off 5 points under where they start. Training runs within
 three quarters of the budget, and a quarter of that while memory is
@@ -132,10 +131,14 @@ Whatever the console sends to a worker, such as a run with its rows or a
 model, is in the console's memory once until it has left, and counts
 against the budget. A run or a new model is sent only while it fits under
 80%, and a model that someone is asking under 92%; workers that share a run
-get it one after another where there isn't room for all at once. A run there
-is no room for waits in the queue. It fails with an explanation if it could
-never fit, or if there was no room for half an hour in which nothing else
-trained.
+get it one after another where there isn't room for all at once. Where there
+is no room, the console first lets go of what it only keeps for later: what
+ended chats have read, lists that no solution uses just then, and the
+passages of every collection but the one asked last. A run there is still no
+room for waits in the queue. It fails with an explanation if it could never
+fit. If there was no room for half an hour in which nothing else trained, the
+console teaches it itself where training is on there and the run doesn't need
+a worker, and otherwise it fails with an explanation.
 
 You can watch it in `/metrics` (`mimir_memory_used_bytes`,
 `mimir_memory_limit_bytes`, `mimir_memory_pressure`), in `/readyz`, which
@@ -144,10 +147,11 @@ and by alert: owners hear when the console turns critical, at most once
 an hour.
 
 A panic in one request, prediction, model load, training run, webhook or
-background loop fails only that piece of work: it is logged with its
-stack, counted in `mimir_panics_recovered_total`, and the process carries
-on. A worker that loses its link reconnects with backoff, and a run it was
-training goes back in the queue and resumes from its checkpoint.
+background loop fails only that piece of work: it is logged with the place
+in the code where it happened, counted in `mimir_panics_recovered_total`, and
+the process carries on. A worker that loses its link reconnects with backoff,
+and a run it was training goes back in the queue and resumes from its
+checkpoint.
 
 ## Database connections
 

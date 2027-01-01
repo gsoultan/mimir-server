@@ -48,5 +48,10 @@ export default defineConfig({
     proxy: Object.fromEntries([...api, wasm].map((p) => [p, apiTarget])),
   },
   worker: { format: "es" },
-  build: { target: "es2024" },
+  build: {
+    target: "es2024",
+    // Fonts stay files, however small: the server lets the browser load them
+    // from itself only, not from inside a stylesheet.
+    assetsInlineLimit: (file) => (/\.woff2?$/.test(file) ? false : undefined),
+  },
 });

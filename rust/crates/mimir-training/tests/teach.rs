@@ -346,6 +346,38 @@ fn a_checkpoint_of_another_network_is_thrown_away() {
     assert!(got.weights == taught("table-mlp", &src, s).weights);
 }
 
+/// A run may be carried on after its table changed, or after a benchmark was
+/// made, whose rows it mustn't know: then also the model it went on from does.
+/// What it learned until then goes.
+#[test]
+fn a_checkpoint_of_other_lessons_is_thrown_away() {
+    let s = settings(5, 32, 0.01, 0.2);
+    let [less, more] = [200, 220].map(|n| table(signs(n, "label", false), "label"));
+    let known = taught("table-mlp", &less, s.clone());
+    let base = Base {
+        weights: Map::from_bytes(&known.weights).unwrap(),
+        labels: known.spec.labels.clone(),
+        features: known.features.clone(),
+        adapter: Vec::new(),
+    };
+    for (name, src, from) in [("rows", &less, None), ("base", &more, Some(&base))] {
+        let dir = Folder::new(&format!("other-{name}"));
+        let mut t = task("table-mlp", src, s.clone());
+        t.checkpoints = Some(&dir.0);
+        t.base = from;
+        let until = Until(3, Default::default());
+        assert_eq!(fit(&t, &until).unwrap_err(), Error::Stopped);
+
+        let mut t = task("table-mlp", &more, s.clone());
+        t.checkpoints = Some(&dir.0);
+        t.history = until.1.into_inner().unwrap();
+        let got = fit(&t, &Nobody).unwrap();
+        let anew = taught("table-mlp", &more, s.clone());
+        assert!(got.weights == anew.weights, "{name}");
+        assert_eq!(got.history.len(), anew.history.len());
+    }
+}
+
 #[test]
 fn a_big_batch_is_taken_in_parts_when_memory_is_short() {
     let src = table(large(1200), "label");

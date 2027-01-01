@@ -150,15 +150,18 @@ impl Datasets {
         keep::file_path(&self.data, d)
     }
 
-    /// A table's rows as they came, before any fixes. Whether there is a file
-    /// of them decides, not what the row says: where a change was broken off
-    /// the dataset's own file may have fixes that its row knows nothing of.
+    /// A table's rows as they came, before any fixes. A row that lists none may
+    /// have a file of them all the same, left by a first fix that was broken
+    /// off: the dataset's own file may then have fixes its row knows nothing
+    /// of. They are as long as the row says. Of another length they are from
+    /// before rows that came since, on an older server, which left that file
+    /// where it was.
     pub(crate) async fn read_raw(&self, d: &tables::Dataset) -> std::io::Result<Vec<u8>> {
+        let fixed = !cleanup::fixes_of(&d.fixes).is_empty();
         match files::read(keep::raw_path(&self.data, &d.id)).await {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                files::read(self.file_path(d)).await
-            }
-            read => read,
+            Ok(raw) if fixed || i64::try_from(raw.len()) == Ok(d.size_bytes) => Ok(raw),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => files::read(self.file_path(d)).await,
         }
     }
 

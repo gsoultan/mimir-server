@@ -1208,6 +1208,10 @@ export type DatasetFix = Message<"mimir.v1.DatasetFix"> & {
   column: string;
 
   /**
+   * values are those that "code" reads as empty. For "fill" it is the one
+   * that empty cells get: leave it out for the usual value, which the server
+   * sets here and keeps when more rows come.
+   *
    * @generated from field: repeated string values = 3;
    */
   values: string[];

@@ -269,18 +269,16 @@ struct Within<'a> {
 impl<'a> Within<'a> {
     /// For a run of t that holds read bytes of what it made of the upload
     /// beside it. What the run may use for what it learns from and for its
-    /// steps is its budget less what the server takes for any run and the
-    /// upload itself.
+    /// steps is its budget less what the server takes for any run, half of
+    /// the budget at most, and the upload itself.
     fn new(t: &Task<'_>, follow: &'a dyn Follow, read: usize) -> Within<'a> {
         let budget = usize::try_from(t.settings.budget).ok().filter(|&b| b > 0);
         let base = usize::try_from(need_memory(t.arch, 0, 0)).unwrap_or(usize::MAX);
-        let held = base
-            .saturating_add(t.source.file.len())
-            .saturating_add(read);
+        let held = t.source.file.len().saturating_add(read);
         Within {
             follow,
             ticks: Ticks::new(follow),
-            budget: budget.map(|b| b.saturating_sub(held)),
+            budget: budget.map(|b| (b - base.min(b / 2)).saturating_sub(held)),
         }
     }
 }
@@ -420,6 +418,10 @@ mod tests {
         assert_eq!(watch.room(), Some(42));
         assert_eq!(Within::new(&task(0), &Quiet, 500).budget(), None);
         assert_eq!(Within::new(&task(1000), &Quiet, 0).budget(), Some(0));
+        // A small server has room for small runs.
+        let small = task(base as i64 + 1000);
+        let left = Within::new(&small, &Quiet, 500).budget();
+        assert_eq!(left, Some((base + 1000) / 2 - 1000 - 500));
 
         let cells = Cells {
             rows: vec![vec!["ab".into(), String::new()]],

@@ -10,11 +10,16 @@
 //! were searched; no more models are loaded, computations take smaller
 //! pieces, and the owners are told. Uploads are turned away by
 //! [`crate::uploads::Gate`].
+//!
+//! Something that needs a lot at once, as a run does on its way to a worker,
+//! may find no room long before that, while most of what is in use is only
+//! kept for later. Then that much of it makes way.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use mimir_os::cpus;
+use mimir_os::{cpus, heap};
 use mimir_runtime::Cache;
 
 use crate::alerts::Notifier;
@@ -33,6 +38,9 @@ const ALERT_EVERY: Duration = Duration::from_secs(60 * 60);
 /// while it is. Of the collections only the one searched last stays when it
 /// is high, and none when it is critical. What this gives is kicked when it
 /// turns critical, for [`alert`].
+///
+/// What is only kept for later makes way, too, for what says that it lacks
+/// memory ([`Guard::lacks`]).
 pub fn watch(memory: &Guard, cache: &Cache, indexes: &Indexes) -> Kick {
     let critical = Kick::default();
     if memory.limit() <= 0 {
@@ -44,6 +52,7 @@ pub fn watch(memory: &Guard, cache: &Cache, indexes: &Indexes) -> Kick {
     }));
     let normal = compute_share(memory.limit());
     mimir_runtime::set_compute_budget(normal);
+    give_way(memory, indexes);
     let (cache, indexes, kick) = (cache.clone(), indexes.clone(), critical.clone());
     memory.watch(move |level| {
         mimir_runtime::set_compute_budget_at(level == Level::Critical, normal);
@@ -54,17 +63,55 @@ pub fn watch(memory: &Guard, cache: &Cache, indexes: &Indexes) -> Kick {
         if level == Level::Critical {
             kick.kick();
         }
-        // Letting gigabytes go takes a while, and this is called on a core.
-        // Without a thread to be had, the next change of level does it.
         let (cache, indexes) = (cache.clone(), indexes.clone());
-        let _ = std::thread::Builder::new()
-            .name("shed".to_owned())
-            .spawn(move || {
-                cpus::roam();
-                shed(&cache, &indexes, level);
-            });
+        beside(move || shed(&cache, &indexes, level));
     });
     critical
+}
+
+/// Has what is only kept for later make way for whoever says that it lacks
+/// memory, one after another: who finds another at it says so again in a few
+/// seconds.
+fn give_way(memory: &Guard, indexes: &Indexes) {
+    let (indexes, busy) = (indexes.clone(), Arc::new(AtomicBool::new(false)));
+    memory.on_lack(move |bytes| {
+        let Some(busy) = Busy::begin(&busy) else {
+            return;
+        };
+        let indexes = indexes.clone();
+        beside(move || {
+            let _busy = busy;
+            make_way(&indexes, bytes);
+        });
+    });
+}
+
+/// Lets go of memory on a thread of its own: gigabytes of it take a while,
+/// and whoever finds it short is a core. Without a thread to be had nothing
+/// goes until it is next asked for.
+fn beside(let_go: impl FnOnce() + Send + 'static) {
+    let _ = std::thread::Builder::new()
+        .name("shed".to_owned())
+        .spawn(move || {
+            cpus::roam();
+            let_go();
+        });
+}
+
+/// What only one does at a time, until this is dropped.
+struct Busy(Arc<AtomicBool>);
+
+impl Busy {
+    fn begin(busy: &Arc<AtomicBool>) -> Option<Busy> {
+        let was = busy.swap(true, Ordering::SeqCst);
+        (!was).then(|| Busy(busy.clone()))
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 /// The part of a memory budget that computations may hold at once; the rest is
@@ -114,6 +161,42 @@ fn shed(cache: &Cache, indexes: &Indexes, level: Level) {
             &[("bytes", freed.into()), ("level", level.to_string().into())],
         );
     }
+}
+
+/// Has what is only kept for later make way for so many bytes, and says how
+/// many went: first what is soon read again, then the caches of chats that
+/// have ended, from the one used longest ago on, and last the collections
+/// but the one searched last. Nothing goes when all of it wouldn't do, or
+/// one that waits in vain would have it go again and again.
+fn make_way(indexes: &Indexes, bytes: u64) -> u64 {
+    type LetGo<'a> = &'a dyn Fn(u64) -> u64;
+    let kept: [(u64, LetGo<'_>); 4] = [
+        (lookup::held() as u64, &|_| lookup::let_go() as u64),
+        (shared::unused() as u64, &|_| shared::let_go() as u64),
+        (
+            mimir_runtime::kept_for_later(),
+            &mimir_runtime::let_go_of_kept,
+        ),
+        (indexes.beside_the_last() as u64, &|_| {
+            indexes.let_go(false) as u64
+        }),
+    ];
+    if kept.iter().map(|(held, _)| held).sum::<u64>() < bytes {
+        return 0;
+    }
+    let mut freed = 0;
+    for (_, let_go) in kept {
+        if freed < bytes {
+            freed += let_go(bytes - freed);
+        }
+    }
+    // Much of it lies in small pieces.
+    heap::give_back();
+    log::info(
+        "memory: let go of what was kept for later",
+        &[("bytes", freed.into()), ("missing", bytes.into())],
+    );
+    freed
 }
 
 /// Tells the owners when `critical` is kicked, at most once an hour, until
@@ -213,6 +296,31 @@ mod tests {
         assert_eq!(shared::tests::count(&list), 1);
         shed(&Cache::new(0), &Indexes::default(), Level::High);
         assert_eq!(shared::let_go(), 0, "they are still there");
+    }
+
+    /// It makes way long before memory is short, but not when all of it
+    /// wouldn't do. Other tests keep things too, which count here.
+    #[test]
+    fn what_is_kept_makes_way_for_what_lacks_memory() {
+        let indexes = kinetio::block_on(searched(&["a", "b", "c"]));
+        let there = || ["a", "b", "c"].map(|c| indexes.held(c).is_some());
+        let all = |of: usize| {
+            let others = lookup::held() + shared::unused() + of;
+            others as u64 + mimir_runtime::kept_for_later()
+        };
+        let collections = indexes.beside_the_last();
+        assert!(collections > 0);
+        assert_eq!(make_way(&indexes, all(collections) + (1 << 40)), 0);
+        assert_eq!(there(), [true; 3]);
+        let memory = Guard::reading(1 << 30, || 0);
+        give_way(&memory, &indexes);
+        let began = Instant::now();
+        while there() != [false, false, true] {
+            assert!(began.elapsed() < Duration::from_secs(10), "{:?}", there());
+            memory.lacks(all(collections));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(indexes.beside_the_last(), 0);
     }
 
     #[test]

@@ -22,7 +22,9 @@
 //! those nobody used for [`UNUSED`] go by themselves, and all that nobody uses
 //! go when memory runs short ([`let_go`]). Whoever wants one there is no room
 //! for reads it for itself, into as much memory again that one call has at a
-//! time.
+//! time. A run holds its lists for as long as it takes, which may be hours, so
+//! it reads them for itself too, as far as they fit there, and leaves the room
+//! to the calls.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -188,8 +190,8 @@ impl Call {
         }
     }
 
-    /// Of a run. One goes at a time and may take hours, so it doesn't take the
-    /// turn from the calls.
+    /// Of a run. One goes at a time and may take hours, so it takes neither
+    /// the turn from the calls nor, unless it has to, the room they share.
     pub fn run() -> Call {
         Call {
             by: By::Run,
@@ -359,6 +361,12 @@ pub fn let_go() -> usize {
     SHARED.0.make_way(usize::MAX)
 }
 
+/// How many bytes [`let_go`] would free now.
+pub fn unused() -> usize {
+    let lists = SHARED.0.lock();
+    lists.kept.values().filter_map(Kept::unused_bytes).sum()
+}
+
 /// The most memory one call may have for lists beside what is shared.
 pub(super) fn most_beside() -> usize {
     SHARED.0.limits.beside
@@ -410,7 +418,8 @@ impl Shared {
             },
             joins: joins.into(),
         };
-        let came = timeout(wait, self.wait_for(asked, &mut call.own)).await;
+        let run = call.is_run();
+        let came = timeout(wait, self.wait_for(asked, &mut call.own, run)).await;
         if !query {
             call.waited += at.elapsed();
         }
@@ -420,17 +429,25 @@ impl Shared {
         })
     }
 
-    async fn wait_for(&self, mut asked: Asked, own: &mut Option<Room>) -> Came {
+    async fn wait_for(&self, mut asked: Asked, own: &mut Option<Room>, run: bool) -> Came {
         if let ReadFrom::File(path) = &asked.from {
             let file = Version::of(path).await;
             asked.file = Some(file.ok_or(NotRead::List(Unread::Gone))?);
+        }
+        if run {
+            match self.beside(&asked, own).await {
+                Err(NotRead::List(Unread::TooLarge(_))) => {}
+                came => return came,
+            }
         }
         let came = match asked.is_for_now() {
             true => self.read(&asked).await.came,
             false => self.with_others(&asked).await,
         };
         match came {
-            Err(NotRead::List(Unread::TooLarge(bytes))) if bytes <= self.0.limits.beside => {
+            Err(NotRead::List(Unread::TooLarge(bytes)))
+                if !run && bytes <= self.0.limits.beside =>
+            {
                 self.beside(&asked, own).await
             }
             came => came,
@@ -532,8 +549,7 @@ impl Shared {
                     if let Some(file) = file {
                         heads::remember(&path, file, &table);
                     }
-                    make_ready(&table, &joins, &room)?;
-                    Ok(Arc::new(table))
+                    ready(table, &joins, &room)
                 });
                 read.await.map_err(NotRead::List)
             }
@@ -559,11 +575,7 @@ impl Shared {
             return Err(NotRead::TooMuch);
         }
         let table = rows.table.unwrap_or(Err(Unread::NoHeader));
-        let made = self.aside(move || {
-            let table = table?.done()?;
-            make_ready(&table, &joins, &room)?;
-            Ok(Arc::new(table))
-        });
+        let made = self.aside(move || ready(table?.done()?, &joins, &room));
         made.await.map_err(NotRead::List)
     }
 
@@ -611,6 +623,18 @@ impl Shared {
             drop(gone);
         }
         left
+    }
+}
+
+/// A list that was just read, made ready for `joins`. That these take too much
+/// says nothing of the list: others may look up less in it.
+fn ready(table: Table, joins: &[Join], room: &Room) -> Result<Arc<Table>, Unread> {
+    match make_ready(&table, joins, room) {
+        Ok(()) => Ok(Arc::new(table)),
+        Err(_) => {
+            table.free();
+            Err(Unread::TooLarge(0))
+        }
     }
 }
 
@@ -981,6 +1005,69 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_list_stays_for_others_when_too_much_is_looked_up_in_it() {
+        kinetio::block_on(async {
+            let row = |i: usize| format!("A{i},B{i},C{i},{i}\n");
+            let rows: String = (0..1000).map(row).collect();
+            let list = Listed::new(&format!("a,b,c,name\n{rows}"));
+            let all = [by("a"), by("b"), by("c")];
+            let ask = async |shared: &Shared, joins: &[Join]| {
+                let mut call = Call::default();
+                let read = shared.get(&list.from, joins.to_vec(), &mut call);
+                timeout(LONG, read).await.unwrap()
+            };
+            let takes = ask(&Shared::new(Limits::of(0)), &all).await.unwrap();
+            let shared = Shared::new(Limits {
+                room: takes.bytes() - 1,
+                beside: takes.bytes() - 1,
+                ..Limits::of(0)
+            });
+            let table = ask(&shared, &all[..1]).await.unwrap();
+            let too_large = |read: Came| match read {
+                Err(NotRead::List(why)) => matches!(why, Unread::TooLarge(_)),
+                _ => false,
+            };
+            assert!(too_large(ask(&shared, &all).await));
+            assert!(Arc::ptr_eq(&ask(&shared, &all[..1]).await.unwrap(), &table));
+            // Neither is it held against one that is read anew.
+            list.replace(&format!("a,b,c,name\n{rows}"));
+            assert!(too_large(ask(&shared, &all).await));
+            assert_eq!(ask(&shared, &all[..1]).await.unwrap().count(), 1000);
+        });
+    }
+
+    #[test]
+    fn a_run_leaves_the_room_to_the_calls() {
+        kinetio::block_on(async {
+            // A thousand rows take 14 KB, so there is room for one such list.
+            let csv = "shop,name\n".to_owned() + &"A,B\n".repeat(1000);
+            let lists = [(); 3].map(|()| Listed::new(&csv));
+            let shared = Shared::new(Limits {
+                room: 20 << 10,
+                ..Limits::of(0)
+            });
+            let has = || lists.each_ref().map(|list| shared.has(&list.from));
+            let own = |bytes: usize| Call {
+                own: Some(Room::own(bytes)),
+                ..Call::run()
+            };
+            let mut run = own(20 << 10);
+            let held = shared.get(&lists[0].from, Vec::new(), &mut run);
+            let held = held.await.unwrap();
+            assert_eq!(has(), [false; 3]);
+            let mut call = Call::default();
+            let read = shared.get(&lists[1].from, Vec::new(), &mut call);
+            assert_eq!(read.await.unwrap().count(), 1000);
+            assert!(has() == [false, true, false] && call.own.is_none());
+
+            // What doesn't fit beside the others it holds goes there.
+            let more = shared.get(&lists[2].from, Vec::new(), &mut run);
+            assert_eq!(more.await.unwrap().count(), held.count());
+            assert_eq!(has(), [false, false, true]);
+        });
+    }
+
+    #[test]
     fn lists_make_way_when_nobody_uses_them() {
         kinetio::block_on(async {
             // Each takes 1.2 MB, so there is room for three.
@@ -1158,10 +1245,10 @@ pub(crate) mod tests {
             }
             // Rows that were asked for before them don't take their place.
             assert_eq!(time(shared.answer(&api.from).await), "2");
-            // A run asks too, and what it read is for the answers after it.
+            // A run asks too, for itself alone.
             let run = shared.read_for(&api.from, Call::run());
             assert_eq!(time(api.told(run, "200 OK").await), "3");
-            assert_eq!(time(shared.answer(&api.from).await), "3");
+            assert_eq!(time(shared.answer(&api.from).await), "2");
             assert_eq!(api.asked(), 3);
         });
     }

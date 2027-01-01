@@ -188,12 +188,8 @@ pub fn add_rows(old: &[u8], newer: &[u8]) -> Result<Added> {
 ///   and most of them, when its run picked those it kept aside another way (see
 ///   `comparable`).
 ///
-/// A network goes on from what the base learned. Where that knew rows kept
-/// aside now, the pass itself does a little too well on them. After a base from
-/// before there were tickets this wears off, as every pass from then on leaves
-/// the same rows out. Where every pass learns from every row in the end it
-/// stays: their scores can be compared with each other, but say too much of new
-/// rows.
+/// A network goes on from what the base learned. Where that may know rows kept
+/// aside now, the pass learns from scratch instead (see `past.rs`).
 pub fn score_base(
     src: &Source,
     a: &Architecture,

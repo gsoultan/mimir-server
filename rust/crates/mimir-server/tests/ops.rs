@@ -14,6 +14,9 @@ mod process;
 
 use common::{model, tables, Crud, Model, PgDb};
 use mimir_server::models::keep;
+use mimir_server::secret::{self, SecretBox};
+use mimir_server::settings::store as settings;
+use mimir_server::workers::gpu;
 use process::{base, command, Folder, Fresh};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
@@ -131,6 +134,15 @@ fn backup_and_restore() {
     let (db, log) = (Fresh::new(&base, "from"), Fresh::new(&base, "fromlog"));
     let data = set_up(&db, Some(&log));
     std::fs::write(format!("{}/models/a.mim", data.0), "weights").unwrap();
+    let key = secret::load(None, None, &data.0).unwrap();
+    let secrets = SecretBox::new(&key.unwrap());
+    let rents = r#"{"enabled":true,"provider":"vast","worker_id":"w"}"#;
+    tables::Setting {
+        key: gpu::SETTING.to_owned(),
+        value: settings::seal(Some(&secrets), gpu::SETTING, rents).unwrap(),
+    }
+    .insert(&PgDb::connect(&db.url).unwrap())
+    .unwrap();
     let out = format!("{}/backups", data.0);
     let (ok, dir, said) = run(&["backup", "-data", &data.0, "-out", &out], &[]);
     assert!(ok, "{said}");
@@ -201,6 +213,19 @@ fn backup_and_restore() {
     );
     let model = format!("{}/models/a.mim", to.0);
     assert_eq!(std::fs::read_to_string(&model).unwrap(), "weights");
+    // It leaves the machines that the other console rents alone.
+    assert!(said.contains("It rents no GPUs now: "), "{said}");
+    let setting = tables::Setting::query();
+    let setting = setting.filter(tables::Setting::KEY.eq(gpu::SETTING.to_owned()));
+    let value = setting.first(&there).unwrap().unwrap().value;
+    let raw = settings::open(Some(&secrets), gpu::SETTING, value).unwrap();
+    for want in [
+        r#""enabled":false"#,
+        r#""worker_id":"w""#,
+        r#""copied":true"#,
+    ] {
+        assert!(raw.contains(want), "{want} in {raw}");
+    }
 
     // Again only with -replace, which brings back what was there.
     let (ok, _, said) = restore(&into_log, &[]);

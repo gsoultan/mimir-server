@@ -11,6 +11,10 @@
 //! rest of the table, so it knows answers that others have to work out. It can
 //! take the test all the same, but its score is marked, comes after the honest
 //! ones and is never called the best. Teaching it again makes it honest.
+//!
+//! A network went on from the version before, and with it from what that one
+//! knew, up to version 0.7.1. Now one learns from scratch where that matters,
+//! and its run says so.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -22,6 +26,9 @@ use chrono::{DateTime, Utc};
 use kakarot::Result;
 use mimir_store as tables;
 use mimir_training::frozen::in_common;
+use mimir_training::jobs::JobStatus;
+use mimir_training::{goes_on, DatasetKind};
+use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
@@ -65,6 +72,19 @@ struct Run {
     dataset: String,
     began: DateTime<Utc>,
     ended: Option<DateTime<Utc>>,
+    /// The model it went on from, whose weights may hold what that one learned.
+    from: Option<String>,
+}
+
+impl Run {
+    /// The benchmarks this run says it left out, which must hold for what it
+    /// went on from as well.
+    fn left_out(&self, report: &Value) -> Vec<String> {
+        if self.from.is_some() && report["new_to_it"] != true {
+            return Vec::new();
+        }
+        family::named(report)
+    }
 }
 
 /// Where weights are from.
@@ -96,12 +116,18 @@ fn verdict<'a>(b: &tables::Benchmark, from: &'a Origin, family: &HashSet<String>
         Origin::Gone(kept) if *kept < made => Verdict::Yes,
         Origin::Gone(_) => Verdict::No,
         Origin::Run(r) if !family.contains(&r.dataset) => Verdict::No,
-        Origin::Run(r) if r.dataset == b.dataset_id && r.began >= made => Verdict::No,
+        Origin::Run(r) if since(r, b) && r.from.is_none() => Verdict::No,
         Origin::Run(r) if r.ended.is_some_and(|ended| ended < made) => Verdict::Yes,
-        // It was reading its rows about then, or learned from a copy of the
-        // table, whose runs didn't always leave a test's rows out.
+        // It was reading its rows about then, went on from what another model
+        // knew, or learned from a copy of the table, whose runs didn't always
+        // leave a test's rows out.
         Origin::Run(r) => Verdict::Unless(r),
     }
+}
+
+/// Whether a run read the benchmark's table once the benchmark was there.
+fn since(r: &Run, b: &tables::Benchmark) -> bool {
+    r.dataset == b.dataset_id && r.began >= b.create_time
 }
 
 /// What finished runs left out, by run. It never changes, as a run keeps its
@@ -112,10 +138,10 @@ pub struct LeftOut(Rc<RefCell<HashMap<String, Rc<[String]>>>>);
 
 impl LeftOut {
     /// The benchmarks that each of these runs left out.
-    async fn of(
+    async fn of<'r>(
         &self,
         db: &AsyncPgDb,
-        runs: impl IntoIterator<Item = &Run>,
+        runs: impl IntoIterator<Item = &'r Run>,
     ) -> Result<HashMap<String, Rc<[String]>>> {
         type J = tables::TrainingJob;
         let (mut out, mut unread) = (HashMap::new(), HashMap::new());
@@ -123,7 +149,7 @@ impl LeftOut {
             if let Some(known) = self.0.borrow().get(&r.id) {
                 out.insert(r.id.clone(), known.clone());
             } else {
-                unread.insert(r.id.clone(), r.ended.is_some());
+                unread.insert(r.id.clone(), r);
             }
         }
         let ids: Vec<String> = unread.keys().cloned().collect();
@@ -133,12 +159,13 @@ impl LeftOut {
                 .project_async(db, (J::ID, J::REPORT))
                 .await
                 .map_err(|e| internal("what runs left out", e))?;
-            for (run, report) in read {
-                let named: Rc<[String]> = family::named(&report).into();
-                if unread.get(&run) == Some(&true) {
-                    self.keep(&run, &named);
+            for (id, report) in read {
+                let Some(run) = unread.get(&id) else { continue };
+                let named: Rc<[String]> = run.left_out(&report).into();
+                if run.ended.is_some() {
+                    self.keep(&id, &named);
                 }
-                out.insert(run, named);
+                out.insert(id, named);
             }
         }
         Ok(out)
@@ -196,8 +223,14 @@ impl<'a> Judge<'a> {
         }
         let asked = unless.iter().map(|(_, run)| *run);
         let left_out = self.left_out.of(self.db, asked).await?;
+        unless.retain(|(_, run)| !left_out.get(&run.id).is_some_and(|l| l.contains(&b.id)));
+        // No run told up to version 0.7.1. What went on from a model that only
+        // ever learned since then is honest too.
+        let from = |run: &'_ Run| run.from.clone().filter(|_| since(run, b));
+        let bases = unless.iter().filter_map(|(_, run)| from(run));
+        let older = older(self.db, bases.collect(), b.create_time).await?;
         for (w, run) in unless {
-            if !left_out.get(&run.id).is_some_and(|l| l.contains(&b.id)) {
+            if from(run).is_none_or(|m| older.contains(&m)) {
                 out.insert(w);
             }
         }
@@ -250,6 +283,40 @@ impl<'a> Judge<'a> {
     }
 }
 
+/// Whether model `m` would get an honest score by learning the same examples,
+/// the rows of `dataset`, once more: it learned from rows of a benchmark there,
+/// and the next run leaves those out. Not when its newest run did so already,
+/// and did worse than the version that answers.
+pub async fn would_be_honest(
+    db: &AsyncPgDb,
+    data: &str,
+    m: &tables::MlModel,
+    dataset: &str,
+) -> Result<bool> {
+    type J = tables::TrainingJob;
+    let tests = store::of_dataset(db, dataset).await?;
+    if tests.is_empty() {
+        return Ok(false);
+    }
+    let newest = J::query()
+        .filter(J::MODEL_ID.eq(m.id.clone()))
+        .filter(J::STATUS.eq(JobStatus::Succeeded as i32))
+        .order_by(J::CREATE_TIME.desc())
+        .limit(1)
+        .pluck_async(db, J::REPORT)
+        .await
+        .map_err(|e| internal("what a model left out", e))?;
+    let left_out = newest.first().map(family::named).unwrap_or_default();
+    let known = LeftOut::default();
+    let mut judge = Judge::new(db, data, &known);
+    for b in tests.iter().filter(|b| !left_out.contains(&b.id)) {
+        if !judge.learned(b, [live(m)]).await?.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The runs that made some weights, "" for those somebody uploaded, and when
 /// each was kept. Weights that no version of their model has any more are
 /// taken for those it answers with now, and those of a model that is gone are
@@ -296,24 +363,70 @@ async fn made_by(
 /// What is known of some runs, by id.
 async fn runs(db: &AsyncPgDb, of: impl Iterator<Item = &String>) -> Result<HashMap<String, Run>> {
     type J = tables::TrainingJob;
+    let failed = |e| internal("runs of models", e);
     let of: HashSet<&String> = of.filter(|run| !run.is_empty()).collect();
+    let of: Vec<String> = of.into_iter().cloned().collect();
     let when = (J::START_TIME, J::CREATE_TIME, J::END_TIME);
     let found = J::query()
-        .filter(J::ID.is_in(of.into_iter().cloned()))
+        .filter(J::ID.is_in(of.clone()))
         .project_async(db, (J::ID, J::DATASET_ID, when.0, when.1, when.2))
         .await
-        .map_err(|e| internal("runs of models", e))?;
+        .map_err(failed)?;
+    let none = String::new;
+    let went_on = J::query()
+        .filter(J::ID.is_in(of))
+        .filter(J::FRESH.eq(false))
+        .filter(J::BASE_MODEL_ID.ne(none()).or(J::START_FROM.ne(none())))
+        .project_async(
+            db,
+            (J::ID, J::ARCHITECTURE, J::BASE_MODEL_ID, J::START_FROM),
+        )
+        .await
+        .map_err(failed)?;
+    let mut from: HashMap<String, String> = went_on
+        .into_iter()
+        .filter(|(_, kind, ..)| {
+            let kind = mimir_arch::lookup(kind);
+            // One of somebody's own making is a network.
+            kind.is_none_or(|a| goes_on(a, DatasetKind::Table))
+        })
+        .map(|(id, _, base, start)| match base.is_empty() {
+            true => (id, start),
+            false => (id, base),
+        })
+        .collect();
     let run = |(id, dataset, started, asked, ended): (String, _, Option<_>, _, _)| {
-        let began = started.unwrap_or(asked);
         let run = Run {
             id: id.clone(),
             dataset,
-            began,
+            began: started.unwrap_or(asked),
             ended,
+            from: from.remove(&id),
         };
         (id, run)
     };
     Ok(found.into_iter().map(run).collect())
+}
+
+/// Those of some models that had a run before this, or went on from one that
+/// may have had.
+async fn older(
+    db: &AsyncPgDb,
+    models: HashSet<String>,
+    than: DateTime<Utc>,
+) -> Result<HashSet<String>> {
+    type J = tables::TrainingJob;
+    if models.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let another = J::START_FROM.ne(String::new());
+    let found = J::query()
+        .filter(J::MODEL_ID.is_in(models))
+        .filter(J::CREATE_TIME.lt(than).or(another))
+        .count_by_async(db, J::MODEL_ID)
+        .await
+        .map_err(|e| internal("runs of models", e))?;
+    Ok(found.into_iter().map(|(model, _)| model).collect())
 }
 
 /// Lets one benchmark's table be looked through at a time, as it is held whole
@@ -395,24 +508,28 @@ mod tests {
         assert_eq!(says(Origin::Upload), "no");
         assert_eq!(says(Origin::Gone(at(99))), "yes");
         assert_eq!(says(Origin::Gone(at(100))), "no");
-        for (dataset, began, ended, said) in [
-            ("another", 1, Some(2), "no"),
-            ("table", 1, Some(99), "yes"),
+        for (dataset, began, ended, said, went_on) in [
+            ("another", 1, Some(2), "no", "no"),
+            ("table", 1, Some(99), "yes", "yes"),
             // It may have read its rows before the benchmark was there, or
             // after.
-            ("table", 99, Some(100), "unless"),
-            ("table", 99, None, "unless"),
-            ("table", 100, Some(200), "no"),
-            ("copy", 1, Some(99), "yes"),
-            ("copy", 100, Some(200), "unless"),
+            ("table", 99, Some(100), "unless", "unless"),
+            ("table", 99, None, "unless", "unless"),
+            ("table", 100, Some(200), "no", "unless"),
+            ("copy", 1, Some(99), "yes", "yes"),
+            ("copy", 100, Some(200), "unless", "unless"),
         ] {
-            let run = Run {
-                id: "run".into(),
-                dataset: dataset.into(),
-                began: at(began),
-                ended: ended.map(at),
-            };
-            assert_eq!(says(Origin::Run(run)), said, "{dataset} {began} {ended:?}");
+            for (from, said) in [(None, said), (Some("model".to_owned()), went_on)] {
+                let case = format!("{dataset} {began} {ended:?} {from:?}");
+                let run = Run {
+                    id: "run".into(),
+                    dataset: dataset.into(),
+                    began: at(began),
+                    ended: ended.map(at),
+                    from,
+                };
+                assert_eq!(says(Origin::Run(run)), said, "{case}");
+            }
         }
     }
 

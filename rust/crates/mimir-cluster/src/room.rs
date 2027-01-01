@@ -11,7 +11,8 @@
 //! is made only once there is room for it. It waits while others have that
 //! room, for as long as its caller lets it, and what could never have it is
 //! refused at once: either way the server says so rather than run out of
-//! memory.
+//! memory. What the server only keeps for later is asked to make way
+//! meanwhile ([`Memory::ease`]), for that wouldn't end by itself.
 //!
 //! What was allowed but isn't made yet is added up here, so that two don't
 //! count on the same room. From when it is made it is part of the memory in
@@ -34,6 +35,12 @@ use crate::parcel::LARGE;
 /// How often memory is looked at while someone waits for it. What was sent
 /// frees it without a word.
 pub(crate) const LOOK: Duration = Duration::from_millis(250);
+
+/// How long something waits before the rest of the process is asked to make
+/// way for it, as others may be done in a moment, and how long before it is
+/// asked again.
+const MOMENT: Duration = Duration::from_secs(1);
+const AGAIN: Duration = Duration::from_secs(5);
 
 /// Who waits for something that is to be sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +67,11 @@ pub trait Memory: Send + Sync {
     /// What there is for something of this need. It is measured then and
     /// there, by a core or any other thread, so it may not take long.
     fn spare(&self, need: Need) -> Spare;
+
+    /// Says that something of this need has found no room for so many bytes
+    /// for a while. What is only kept for later should make way for it. This
+    /// returns at once, whatever comes of it: memory is measured again soon.
+    fn ease(&self, _need: Need, _bytes: u64) {}
 }
 
 /// Lets what is large in, one after another when there isn't room for all.
@@ -150,6 +162,7 @@ impl Room {
             return Ok(self.promise(0));
         }
         let bytes = bytes as u64;
+        let mut asks = Instant::now() + MOMENT;
         loop {
             let heard = self.eased.rings();
             if let Some(promise) = self.take(bytes, need)? {
@@ -159,9 +172,23 @@ impl Room {
             if now >= until {
                 return Err(Error::NoRoom(bytes));
             }
+            if now >= asks {
+                asks = now + AGAIN;
+                self.ease(bytes, need);
+            }
             let look = sleep_until(until.min(now + LOOK));
             select(pin!(self.eased.after(heard)), pin!(look)).await;
         }
+    }
+
+    /// Has what is only kept for later make way for `bytes` beside all that
+    /// was promised.
+    fn ease(&self, bytes: u64, need: Need) {
+        let Some(memory) = &self.memory else {
+            return;
+        };
+        let promised = *lock(&self.promised);
+        memory.ease(need, promised.saturating_add(bytes));
     }
 }
 
@@ -178,7 +205,11 @@ mod tests {
 
     /// Ten megabytes, or twelve for what someone waits for.
     #[derive(Default)]
-    struct Ten(AtomicU64);
+    struct Ten {
+        used: AtomicU64,
+        /// How much of it is only kept for later.
+        kept: AtomicU64,
+    }
 
     impl Memory for Ten {
         fn spare(&self, need: Need) -> Spare {
@@ -186,14 +217,26 @@ mod tests {
                 Need::Later => 10 << 20,
                 Need::Now => 12 << 20,
             };
-            let free = most - self.0.load(Ordering::Relaxed);
+            let free = most - self.used.load(Ordering::Relaxed);
             Spare { free, most }
+        }
+
+        fn ease(&self, need: Need, bytes: u64) {
+            let missing = bytes.saturating_sub(self.spare(need).free);
+            if missing <= self.kept.load(Ordering::Relaxed) {
+                self.kept.fetch_sub(missing, Ordering::Relaxed);
+                self.used.fetch_sub(missing, Ordering::Relaxed);
+            }
         }
     }
 
     impl Ten {
         fn used(&self, megabytes: u64) {
-            self.0.store(megabytes << 20, Ordering::Relaxed);
+            self.used.store(megabytes << 20, Ordering::Relaxed);
+        }
+
+        fn kept(&self, megabytes: u64) {
+            self.kept.store(megabytes << 20, Ordering::Relaxed);
         }
     }
 
@@ -253,6 +296,34 @@ mod tests {
             };
             let third = select(pin!(room.wait(6 * MB, Need::Later, long)), pin!(freed)).await;
             assert!(matches!(third, kinetio::future::Either::Left(Ok(_))));
+        });
+    }
+
+    /// It takes what it needs and no more, and only once it has waited a
+    /// moment.
+    #[test]
+    fn what_is_only_kept_makes_way_for_who_waits() {
+        kinetio::block_on(async {
+            let (memory, room) = room();
+            let began = Instant::now();
+            let long = began + Duration::from_secs(60);
+            memory.used(9);
+            memory.kept(8);
+            let first = room.wait(MB, Need::Later, long).await.unwrap();
+            assert!(!there_is(&room, 2, Need::Later).await);
+            let second = room.wait(2 * MB, Need::Later, long).await.unwrap();
+            assert!(began.elapsed() >= MOMENT);
+            // One megabyte was promised, two more were asked for and only
+            // one was free.
+            assert_eq!(memory.kept.load(Ordering::Relaxed), 6 << 20);
+            drop((first, second));
+            // All of it wouldn't do, so it stays.
+            memory.used(9);
+            memory.kept(4);
+            let soon = Instant::now() + 2 * MOMENT;
+            let why = room.wait(6 * MB, Need::Later, soon).await.unwrap_err();
+            assert_eq!(why, Error::NoRoom(6 << 20));
+            assert_eq!(memory.kept.load(Ordering::Relaxed), 4 << 20);
         });
     }
 

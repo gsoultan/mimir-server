@@ -168,6 +168,34 @@ fn no_more_run_at_once_than_asked() {
     assert_eq!(ends(&o, &ids), HashSet::from([JobStatus::Succeeded]));
 }
 
+/// A second server on the same database puts runs back in the queue that it
+/// doesn't know of. The one that teaches them doesn't begin again.
+#[test]
+fn a_run_put_back_by_another_server_isnt_taught_twice() {
+    let o = office();
+    o.local.store(false, Ordering::SeqCst);
+    let id = o.queue("table-mlp", |_| {});
+    let runs = Arc::new(AtomicUsize::new(0));
+    let (n, other) = (Arc::clone(&runs), Arc::clone(&o));
+    let w = pool(move |_: &dyn Follow| {
+        n.fetch_add(1, Ordering::SeqCst);
+        other.reset_running(&[]).unwrap();
+        let looks = other.looks.load(Ordering::SeqCst);
+        wait_for(|| other.looks.load(Ordering::SeqCst) > looks + 1);
+        on_w1()
+    });
+    let r = o.runner(Some(w)).jobs_at_once(3);
+    thread::scope(|s| {
+        s.spawn(|| r.run());
+        let _stops = Stops(&r);
+        wait_for(|| {
+            r.kick();
+            o.status(&id) == JobStatus::Succeeded
+        });
+    });
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
 /// Stopping the server waits for the runs, which stop and go back in the
 /// queue.
 #[test]
@@ -811,10 +839,50 @@ fn a_run_never_sent_for_lack_of_memory_fails() {
     assert!(says.starts_with(begins), "{says}");
     assert!(left.iter().all(|end| *end == again), "{left:?}");
 
-    // One that waited for something else meanwhile has only begun to.
+    // One that was sent meanwhile has only begun to. One that found no
+    // worker for a moment still waits for the same.
     let half = vec![no_room(); tries / 2 + 1];
-    let left = left_by([half.clone(), vec![Error::NoWorker], half].concat());
-    assert!(left.iter().all(|end| *end == again), "{left:?}");
+    let failed = |between: Error| {
+        let left = left_by([half.clone(), vec![between], half.clone()].concat());
+        left.iter().any(|(status, _)| *status == JobStatus::Failed)
+    };
+    assert!(!failed(Error::LetGo));
+    assert!(failed(Error::NoWorker));
+}
+
+/// Where runs are taught on the server too, one that never gets that memory
+/// is, once it has waited as long. One that is to run on a certain worker
+/// isn't.
+#[test]
+fn a_run_never_sent_for_lack_of_memory_is_taught_here() {
+    for (run_on, ends) in [("", JobStatus::Succeeded), ("w1", JobStatus::Failed)] {
+        let o = office();
+        let id = o.queue("table-mlp", |j| j.run_on = run_on.into());
+        let sent = Arc::new(AtomicUsize::new(0));
+        let n = Arc::clone(&sent);
+        let w = pool(move |_: &dyn Follow| {
+            n.fetch_add(1, Ordering::SeqCst);
+            fails_on_w1(no_room())
+        });
+        let r = o.runner(Some(w)).taught_by(Box::new(|_, _| Ok(made())));
+        let tick = || {
+            r.tick();
+            o.later(Duration::from_secs(6));
+            (o.status(&id), sent.load(Ordering::SeqCst))
+        };
+        assert_eq!(tick(), (JobStatus::Queued, 1));
+        o.later(MAX_WITHOUT_ROOM / 2);
+        assert_eq!(tick(), (JobStatus::Queued, 2));
+        o.later(MAX_WITHOUT_ROOM / 2);
+        if run_on.is_empty() {
+            assert_eq!(tick(), (JobStatus::Queued, 3));
+            // It waits for memory here as any other does.
+            o.free.store(false, Ordering::SeqCst);
+            assert_eq!(tick(), (JobStatus::Queued, 3));
+            o.free.store(true, Ordering::SeqCst);
+        }
+        assert_eq!(tick(), (ends, 3), "on {run_on:?}");
+    }
 }
 
 /// What a run that learns keeps in memory comes free when it is done, so

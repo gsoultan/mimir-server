@@ -161,8 +161,9 @@ impl Runner {
             }
             Ok(Some(sol)) => {
                 let tries = store::tries_path(data, run);
+                let tried = tries::another(&tries).await;
                 let work = caught(&what, async {
-                    tries::another(&tries).await?;
+                    tried?;
                     self.solve(db, &sol, run).await
                 });
                 let done = self.stop.or(going.unless_cut(work)).await.flatten();

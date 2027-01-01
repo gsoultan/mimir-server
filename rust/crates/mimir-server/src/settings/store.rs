@@ -30,7 +30,8 @@ fn no_key() -> Error {
     internal("settings", "no secret key")
 }
 
-fn open(secrets: Option<&SecretBox>, key: &str, value: String) -> Result<String, Error> {
+/// The setting under `key` from its `value` in the table.
+pub fn open(secrets: Option<&SecretBox>, key: &str, value: String) -> Result<String, Error> {
     if !sealed(key) || value.is_empty() {
         return Ok(value);
     }
@@ -45,7 +46,8 @@ fn open(secrets: Option<&SecretBox>, key: &str, value: String) -> Result<String,
         .map_err(|e| internal(&format!("open setting {key}"), format!("{e:?}")))
 }
 
-fn seal(secrets: Option<&SecretBox>, key: &str, value: &str) -> Result<String, Error> {
+/// What the table holds of the setting `value` under `key`.
+pub fn seal(secrets: Option<&SecretBox>, key: &str, value: &str) -> Result<String, Error> {
     if !sealed(key) {
         return Ok(value.to_owned());
     }

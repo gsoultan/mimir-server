@@ -56,9 +56,10 @@ pub const MAX_LOW_MEMORY_STOPS: usize = 3;
 /// the server let go itself doesn't count, nor does the server stopping.
 pub const MAX_LOST_WORKERS: usize = 3;
 
-/// How long a run may find no memory to be sent to a worker before it
-/// fails: there may never be as much. The time that other runs learn doesn't
-/// count, for what they hold comes free when they end.
+/// How long a run may find no memory to be sent to a worker: there may never
+/// be as much. From then on it is taught here, or fails where that isn't
+/// wanted. The time that other runs learn doesn't count, for what they hold
+/// comes free when they end.
 pub const MAX_WITHOUT_ROOM: Duration = Duration::from_secs(30 * 60);
 
 /// How long nothing new is taught here after a run was stopped for memory,
@@ -156,6 +157,8 @@ struct Stops {
     worker: usize,
     /// There was no memory to send it to one, for the first time then.
     no_room: Option<SystemTime>,
+    /// There never was, so this process teaches it.
+    stays_here: bool,
 }
 
 /// A while that began at some time.
@@ -590,6 +593,9 @@ impl Runner {
             // come back while this goes on, so they are read each time.
             let mut but = self.cooling();
             but.extend_from_slice(aside);
+            // Another server started on this database by mistake puts what
+            // runs here back in the queue.
+            but.extend(self.state().running.keys().cloned());
             let j = match self.at.jobs.claim(&but) {
                 Ok(Some(j)) => j,
                 Ok(None) => return true,
@@ -615,8 +621,16 @@ impl Runner {
     /// Whether someone can run j now. Else it stays queued for when a
     /// worker connects or comes free, or there is memory here.
     fn can_run(&self, j: &Job) -> bool {
-        let there = |w: &Arc<dyn Workers>| w.can_train(&j.architecture, &j.run_on);
-        (j.run_on.is_empty() && self.ready_here()) || self.at.workers.as_ref().is_some_and(there)
+        let workers = self.workers_for(&j.id);
+        (j.run_on.is_empty() && self.ready_here())
+            || workers.is_some_and(|w| w.can_train(&j.architecture, &j.run_on))
+    }
+
+    /// The workers that may teach a job, if there are any.
+    pub(crate) fn workers_for(&self, job: &str) -> Option<&dyn Workers> {
+        let workers = self.at.workers.as_deref()?;
+        let stays_here = self.state().stops.get(job).is_some_and(|s| s.stays_here);
+        (!stays_here).then_some(workers)
     }
 
     /// Whether a run may start in this process now.
@@ -827,6 +841,20 @@ impl Runner {
                 if without_room < MAX_WITHOUT_ROOM {
                     return soon(Level::Info, "no memory to send it to a worker");
                 }
+                // Slower, but better than never. The code of a custom kind
+                // is only on the workers.
+                let known = mimir_arch::lookup(&j.architecture).is_some();
+                if known && j.run_on.is_empty() && self.at.host.trains_here() {
+                    self.state()
+                        .stops
+                        .entry(j.id.clone())
+                        .or_default()
+                        .stays_here = true;
+                    return soon(
+                        Level::Warn,
+                        "never memory to send it to a worker, so it is taught here",
+                    );
+                }
                 let what = "failed: no memory to send it to a worker";
                 self.log(Level::Error, &j.id, what);
                 End::new(JobStatus::Failed, format!("Sending this run to a worker takes about {need} of the server's memory, and there hasn't been that much for half an hour. Raise -memory-limit or give the server more memory, or use fewer rows or a smaller model, then train again."))
@@ -867,11 +895,18 @@ impl Runner {
     fn without_room(&self, job: &str, e: &Error) -> Duration {
         let now = self.at.host.now();
         let mut state = self.state();
-        if !matches!(e, Error::NoRoom(_)) {
-            if let Some(stops) = state.stops.get_mut(job) {
-                stops.no_room = None;
+        match e {
+            Error::NoRoom(_) => {}
+            // A worker that leaves before it is asked for room says nothing
+            // about that: machines that come and go would have it wait for
+            // ever.
+            Error::NoWorker => return Duration::ZERO,
+            _ => {
+                if let Some(stops) = state.stops.get_mut(job) {
+                    stops.no_room = None;
+                }
+                return Duration::ZERO;
             }
-            return Duration::ZERO;
         }
         let mut others = state.running.iter().filter(|(id, _)| *id != job);
         let learns = others.any(|(_, run)| run.learns.load(Ordering::Relaxed));

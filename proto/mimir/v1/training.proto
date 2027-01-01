@@ -512,6 +512,9 @@ message DatasetFix {
   // value); "drop" leaves column out.
   string kind = 1;
   string column = 2;
+  // values are those that "code" reads as empty. For "fill" it is the one
+  // that empty cells get: leave it out for the usual value, which the server
+  // sets here and keeps when more rows come.
   repeated string values = 3;
   // changed counts the cells, or for duplicates the rows, the fix changed
   // when the rows were last read. Set by the server.

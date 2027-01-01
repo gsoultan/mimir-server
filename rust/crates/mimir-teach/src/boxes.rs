@@ -16,9 +16,10 @@ use mimir_arch::learner::go_on;
 use mimir_arch::media::{scene, SCENE_SIZE};
 use mimir_arch::{How, Learner, Watch};
 use mimir_data::csv::{Read, Reader};
+use mimir_data::dates::Style;
 use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::schema::{go_lower, parse_number};
-use mimir_data::tidy;
+use mimir_data::{plain, tidy};
 
 use crate::boxreport::box_report;
 use crate::error::{bad_table, Error, Result};
@@ -116,9 +117,16 @@ impl Columns {
         })
     }
 
-    /// The box a row says; None when it doesn't say a whole one.
-    fn read(&self, row: &[String]) -> Option<RawBox> {
-        let number = |at| parse_number(cell(row, at));
+    /// The box a row says; None when it doesn't say a whole one. `commas` are
+    /// the columns with a comma before the decimals.
+    fn read(&self, row: &[String], commas: &[bool]) -> Option<RawBox> {
+        let number = |at: usize| {
+            let v = cell(row, at);
+            match commas.get(at) {
+                Some(true) => parse_number(&plain::number(v, true)?),
+                _ => parse_number(v),
+            }
+        };
         let (x1, y1) = (number(self.left)?, number(self.top)?);
         let (mut x2, mut y2) = (number(self.end.0)?, number(self.end.1)?);
         if self.sized {
@@ -133,6 +141,15 @@ impl Columns {
             y2,
         })
     }
+}
+
+/// Which columns of a table have a comma before the decimals, as Excel writes
+/// them in many countries. Only where its cells leave no doubt: 112.125 isn't
+/// taken for a hundred thousand dots.
+fn with_commas(table: &[u8]) -> Vec<bool> {
+    let columns = tidy::columns(table).into_iter();
+    let sure = columns.map(|c| c.reads == tidy::style_name(Style::Comma) && c.doubt.is_empty());
+    sure.collect()
 }
 
 /// Reads the table of boxes in a ZIP: one row a thing, its photo, what it is,
@@ -150,6 +167,7 @@ pub fn read_boxes(files: &dyn Files) -> Result<BoxTable> {
             "{name} needs the columns photo, what, left, top, width and height"
         ));
     };
+    let commas = with_commas(&table);
     let mut t = BoxTable::default();
     let mut labels = BTreeSet::new();
     let mut missing = HashSet::new();
@@ -182,7 +200,7 @@ pub fn read_boxes(files: &dyn Files) -> Result<BoxTable> {
         if cell(&row, columns.what).is_empty() {
             continue;
         }
-        let Some(thing) = columns.read(&row) else {
+        let Some(thing) = columns.read(&row, &commas) else {
             return bad_table(format!(
                 "line {line} of {name} doesn't say where the box is: left and top, \
                  then a width and height above 0"

@@ -84,6 +84,13 @@ pub struct Job {
     pub trained_rows: i64,
 }
 
+impl Job {
+    /// Whether it was to go on from what another model had learned.
+    pub fn goes_on_from_a_model(&self) -> bool {
+        !self.fresh && !(self.base_model_id.is_empty() && self.start_from.is_empty())
+    }
+}
+
 /// How a query's rows were picked, when it gave more than are kept.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

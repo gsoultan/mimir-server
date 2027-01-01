@@ -129,9 +129,11 @@ pub fn fine_tune(
     }
     let tokens: usize = lessons.iter().map(|(ids, _)| ids.len()).sum();
     let longest = lessons.iter().map(|(ids, _)| ids.len()).max().unwrap_or(0);
+    let most = |(_, learn): &Lesson| learn.iter().skip(1).filter(|l| **l).count();
+    let learned = lessons.iter().map(most).max().unwrap_or(0);
     // Each token of the examples is held as its id and whether it is learned.
     let room = watch.budget().map(|b| b.saturating_sub(tokens * 5));
-    fit(&mut run.model, longest, room)?;
+    fit(&mut run.model, (longest, learned), room)?;
     let batch = settings.batch.max(1);
     let steps = train.len().div_ceil(batch);
     told(history.len(), 0, steps, &history);
@@ -188,14 +190,19 @@ pub fn fine_tune(
     })
 }
 
-/// Has the model keep less of a step when one example of so many tokens
-/// would need more than room bytes, by working each block out again on
-/// the way back; fails with [`TOO_BIG`](crate::error::TOO_BIG) when even
-/// that needs more. What a step needs is reckoned from the model's shape:
-/// each block keeps about ten numbers of its width, three of its hidden
-/// width and one for each head and token of each token, and the logits
-/// and their gradients two of the vocabulary's.
-fn fit(model: &mut Pretrained, tokens: usize, room: Option<usize>) -> Result<()> {
+/// Has the model keep less of a step when one example of so many tokens, so
+/// many of them learned, would need more than room bytes, by working each
+/// block out again on the way back; fails with
+/// [`TOO_BIG`](crate::error::TOO_BIG) when even that needs more. What a step
+/// needs is reckoned from the model's shape: each block keeps about ten
+/// numbers of its width, three of its hidden width and one for each head and
+/// token of each token, and the logits and their gradients two of the
+/// vocabulary's for each token that is learned, as the others have none.
+fn fit(
+    model: &mut Pretrained,
+    (tokens, learned): (usize, usize),
+    room: Option<usize>,
+) -> Result<()> {
     let Some(room) = room else {
         return Ok(());
     };
@@ -203,7 +210,7 @@ fn fit(model: &mut Pretrained, tokens: usize, room: Option<usize>) -> Result<()>
     let n = tokens as f64;
     let width = (c.embed as f64).max((c.heads * c.head_dim) as f64);
     let block = 4.0 * n * (10.0 * width + 3.0 * c.hidden as f64 + c.heads as f64 * n);
-    let logits = 8.0 * n * c.vocab as f64;
+    let logits = 8.0 * learned as f64 * c.vocab as f64;
     let room = room as f64;
     if c.layers as f64 * block + logits <= room {
         return Ok(());
@@ -534,12 +541,20 @@ mod tests {
         let model = tiny(&lines()).unwrap();
         let mut model = open(&Map::from_bytes(&model).unwrap()).unwrap();
         // The small model: 128 wide, 2 layers of 344 hidden, 4 heads, a
-        // vocabulary of 2,000. Whole, a step of 512 tokens needs about
-        // 25 MB; working its blocks out again, about 17 MB.
-        assert!(fit(&mut model, 512, None).is_ok());
-        assert!(fit(&mut model, 512, Some(64 << 20)).is_ok());
-        assert!(fit(&mut model, 512, Some(20 << 20)).is_ok());
-        let e = fit(&mut model, 512, Some(8 << 20)).unwrap_err();
+        // vocabulary of 2,000. Whole, a step of 512 tokens that are all
+        // learned needs about 25 MB; working its blocks out again, about
+        // 17 MB. An answer of 60 in as many has logits for those alone, and
+        // needs 7 MB less.
+        let mut fit = |learned, mb: Option<usize>| {
+            let room = mb.map(|mb| mb << 20);
+            super::fit(&mut model, (512, learned), room)
+        };
+        assert!(fit(511, None).is_ok());
+        assert!(fit(511, Some(64)).is_ok());
+        assert!(fit(511, Some(20)).is_ok());
+        assert!(fit(60, Some(12)).is_ok());
+        assert!(fit(511, Some(12)).is_err());
+        let e = fit(60, Some(8)).unwrap_err();
         assert_eq!(e, crate::error::too_big());
         assert!(
             e.to_string().contains("use fewer or shorter examples"),

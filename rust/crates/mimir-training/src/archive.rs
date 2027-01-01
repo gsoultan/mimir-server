@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use mimir_arch::media;
 use mimir_data::schema::{ext, is_photo_name, Column};
-use mimir_data::tidy;
+use mimir_data::{csv, tidy};
 
 use crate::error::{Error, Result};
 use crate::paths;
@@ -205,11 +205,14 @@ pub fn tidy_archive(b: &[u8], known: &[Column]) -> Result<(Option<Vec<u8>>, Vec<
     let (name, table) = a.table()?;
     let t = tidy::read(&table, false, known);
     let columns = keep_picks(t.known(), known);
-    if t.csv.is_empty() || t.csv == table {
+    // Workers of an earlier version take the mark for a part of the first
+    // name.
+    let plain = t.csv.strip_prefix(csv::BYTE_ORDER_MARK).unwrap_or(&t.csv);
+    if plain.is_empty() || plain == table.as_slice() {
         return Ok((None, columns));
     }
     let entry = a.files.get(&name).ok_or_else(not_zip)?;
-    let zip = zip::replace(b, &entry.name, &t.csv).map_err(|_| not_zip())?;
+    let zip = zip::replace(b, &entry.name, plain).map_err(|_| not_zip())?;
     Ok((Some(zip), columns))
 }
 
@@ -339,6 +342,15 @@ mod tests {
         assert!(table.starts_with("photo,price\np0.png,0.5\n"), "{table}");
         assert_eq!(a.read("photos/p1.png", 10).unwrap(), b"x");
         assert_eq!(columns.len(), 2);
+        assert_eq!(tidy_archive(&new, &[]).unwrap().0, None);
+
+        // The mark a spreadsheet begins it with goes too, and nothing else.
+        let csv = "\"photo\",price\np1.png,5\n";
+        let marked = format!("\u{feff}{csv}");
+        let z = zip(&[("photos/p1.png", b"x"), ("data.csv", marked.as_bytes())]);
+        let new = tidy_archive(&z, &[]).unwrap().0.unwrap();
+        let a = Archive::open(&new).unwrap();
+        assert_eq!(a.table().unwrap().1, csv.as_bytes());
         assert_eq!(tidy_archive(&new, &[]).unwrap().0, None);
     }
 }

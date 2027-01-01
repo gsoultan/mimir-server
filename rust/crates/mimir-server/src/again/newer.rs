@@ -48,6 +48,8 @@ pub struct Newer {
     pub last: Option<(String, String)>,
     /// Whether the examples are those the model's first run learned from.
     pub first: bool,
+    /// Whether the model learns something else from the same file now.
+    pub again: bool,
 }
 
 /// A newer file that was checked.
@@ -81,7 +83,7 @@ impl Newer {
             let file = std::mem::take(&mut self.file);
             (self.file, known) = tidied(file, &was, false);
         }
-        if self.old.as_ref() == Some(&self.file) {
+        if !self.again && self.old.as_ref() == Some(&self.file) {
             return Err(same_file());
         }
         let mut check = pb::RenewCheck {
@@ -92,7 +94,7 @@ impl Newer {
         if let Some((last, name)) = self.last.take() {
             // Once rows were added the examples hold more than the file
             // sent, so the file itself is compared too.
-            if last == sum {
+            if !self.again && last == sum {
                 return Err(same_file());
             }
             check.previous_file_name = name;
@@ -167,7 +169,7 @@ impl Newer {
         let mut t = parse(&self.file).map_err(invalid)?;
         let change =
             compare_tables(old.unwrap_or_default(), &self.file, &target).map_err(bad_table)?;
-        if change.identical {
+        if !self.again && change.identical {
             return Err(same_file());
         }
         c.rows = count(t.rows);

@@ -7,6 +7,7 @@
 //! Teaching a neural network, a batch at a time.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::ops::ControlFlow;
 use std::path::Path;
 
@@ -21,7 +22,7 @@ use mimir_arch::layers::{self, Layer};
 use mimir_arch::{Spec, Tensors};
 
 use crate::error::{Error, Result};
-use crate::examples::{Examples, Pass};
+use crate::examples::{fnv1a, Examples, Pass};
 use crate::group::{Group, SYNC_STEPS};
 use crate::load::Loaded;
 use crate::score::{score, score_taught, Judged, Sums};
@@ -54,6 +55,8 @@ const BEST_FILE: &str = "best.mim";
 const EPOCH_NOTE: &str = "mimir.epoch";
 /// The file ferrostat's trainer keeps its checkpoint in.
 const CHECKPOINT_FILE: &str = "checkpoint.fst";
+/// The file beside them that says what they learned from.
+const LESSON_FILE: &str = "learns-from";
 
 /// Teaches a network on examples already loaded.
 ///
@@ -276,6 +279,7 @@ impl<'a> Run<'a> {
             average(&mut run.tape, g, if g.rank() == 0 { 1.0 } else { 0.0 })?;
         }
         if let Some(dir) = run.checkpoints {
+            only_of(dir, t)?;
             run.restore(dir);
         }
         Ok(run)
@@ -479,6 +483,30 @@ fn lay(t: &Task<'_>, spec: &Spec, features: &[String]) -> Result<(Tape<f32>, Net
         (tape, net) = new()?;
     }
     Ok((tape, net, true))
+}
+
+/// Throws away what is kept in dir of a run that learned from other examples
+/// than t's, or went on from a model where t doesn't. A run may be carried on
+/// after a benchmark was made, whose rows it then mustn't know, or after its
+/// dataset changed.
+fn only_of(dir: &Path, t: &Task<'_>) -> Result<()> {
+    let (src, goes_on) = (t.source, t.base.is_some());
+    let what = [src.kind as i32, i32::from(goes_on)].map(i32::to_le_bytes);
+    let what = what.iter().flatten().chain(src.target.as_bytes());
+    let what = what.chain(&[0]).chain(&src.file).copied();
+    let lesson = format!("{:016x}", fnv1a(what));
+    let note = dir.join(LESSON_FILE);
+    if fs::read(&note).is_ok_and(|was| was == lesson.as_bytes()) {
+        return Ok(());
+    }
+    for old in [CHECKPOINT_FILE, BEST_FILE] {
+        match fs::remove_file(dir.join(old)) {
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    fs::create_dir_all(dir)?;
+    Ok(fs::write(note, lesson)?)
 }
 
 /// Replaces a file whole, so a crash leaves the old one or the new one.

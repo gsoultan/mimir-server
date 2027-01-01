@@ -164,6 +164,38 @@ fn lists_a_spreadsheet_saved_are_read() {
     }
 }
 
+/// Where Excel writes a comma before the decimals, it puts semicolons between
+/// the cells. A dot before them is read in such a file too, as some tools
+/// write it.
+#[test]
+fn boxes_with_decimal_commas_are_where_they_are_said_to_be() {
+    let boxes_of = |list: &str| {
+        let mut files = Upload::new(vec![("cat.jpg".to_owned(), Vec::new())]);
+        files.0.insert("boxes.csv".to_owned(), list.into());
+        let mut t = boxes::read_boxes(&files).unwrap();
+        let boxes = t.boxes.remove(0).into_iter();
+        boxes.map(|b| [b.x1, b.y1, b.x2, b.y2]).collect::<Vec<_>>()
+    };
+    let sized = "photo;what;left;top;width;height\n";
+    let row = |numbers: &str| format!("{sized}cat.jpg;cat;{numbers}\n");
+    let commas = row("12,5;30,25;100,5;80,75");
+    let there = vec![[12.5, 30.25, 113.0, 111.0]];
+    assert_eq!(boxes_of(&commas), there);
+    assert_eq!(boxes_of(&commas.replace(',', ".")), there);
+    // Three digits after either mark, as tools write them.
+    let there = vec![[12.125, 30.0, 112.125, 80.0]];
+    let to = "photo;what;left;top;right;bottom\ncat.jpg;cat;12,125;30;112,125;80\n";
+    assert_eq!(boxes_of(to), there);
+    assert_eq!(boxes_of(&to.replace(',', ".")), there);
+    // Each column is read by all of its cells.
+    let two = format!("{commas}cat.jpg;cat;1.200,5;7;20;30,5\n");
+    assert_eq!(boxes_of(&two)[1], [1200.5, 7.0, 1220.5, 37.5]);
+    // Where a comma stands between the cells, one in a number is between its
+    // thousands.
+    let wide = "photo,what,left,top,width,height\ncat.jpg,cat,\"1,250\",2,30,40\n";
+    assert_eq!(boxes_of(wide), [[1250.0, 2.0, 1280.0, 42.0]]);
+}
+
 /// A list of colours is no longer read once there are too many of them: the
 /// broken line after them isn't reached.
 #[test]

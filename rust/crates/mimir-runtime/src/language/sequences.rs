@@ -163,7 +163,7 @@ impl Sequences {
                 Ok((length, engine.takes(length)?))
             }
             Runs::Together(_, takes) => {
-                takes.fits(self.context, true)?;
+                takes.fits(self.context)?;
                 Ok((self.context, takes.bytes()))
             }
         }

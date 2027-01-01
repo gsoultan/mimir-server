@@ -161,6 +161,11 @@ impl Kept {
         self.0.keys.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// How many bytes they take.
+    fn bytes(&self) -> usize {
+        self.lock().iter().map(|(_, keys)| keys.bytes()).sum()
+    }
+
     /// Lets go of them all, and says how many bytes they took.
     fn let_go(&self) -> usize {
         let kept = std::mem::take(&mut *self.lock());
@@ -345,6 +350,11 @@ pub async fn find(
 /// they are asked for. Says how many bytes they took.
 pub fn let_go() -> usize {
     KEPT.let_go()
+}
+
+/// How many bytes [`let_go`] would free now.
+pub fn held() -> usize {
+    KEPT.bytes()
 }
 
 /// The keys file read, lines that don't read skipped.

@@ -20,6 +20,7 @@ use crate::frozen::{without_tests, LeftOut};
 use crate::jobs::{Dataset, Datasets, Job, Level, Model, Ran, Workers};
 use crate::load::Source;
 use crate::memory::BUDGET_SHARE;
+use crate::past::Past;
 use crate::refresh::fetch_need;
 use crate::renew::score_base;
 use crate::runner::{Following, Runner};
@@ -30,6 +31,8 @@ use crate::task::{go_on, resolve, Base, Follow, Outcome, Task};
 #[derive(Default)]
 struct Start {
     base: Option<Base>,
+    /// The run that made the model it is of, "" when someone uploaded that.
+    made_by: String,
     /// The model the pass becomes a version of.
     replaces: Option<Model>,
     /// The language model, or the fine-tune of one, a fine-tune starts
@@ -53,8 +56,9 @@ struct Pass<'a> {
     dataset: &'a Dataset,
     source: &'a Source,
     /// The version answering now, as it was read when the run began; None
-    /// for one that learned from scratch.
+    /// when the run was asked to learn from scratch.
     base: Option<&'a Base>,
+    past: &'a Past,
     was: &'a Model,
     /// The model the pass made.
     now: &'a Model,
@@ -89,6 +93,8 @@ impl Runner {
             _ => LeftOut::default(),
         };
         let start = self.start_from(j, a)?;
+        let from = start.base.as_ref().map(|_| start.made_by.as_str());
+        let past = Past::of(&*self.at.jobs, j, a, &source, &benchmarked, from)?;
         let folder = self.at.jobs.folder(&j.id);
         let task = Task {
             arch: a,
@@ -96,12 +102,12 @@ impl Runner {
             settings: self.settings_here(j),
             history: j.history.clone(),
             checkpoints: folder.as_deref(),
-            base: start.base.as_ref(),
+            base: start.base.as_ref().filter(|_| !past.knows()),
             group: None,
         };
         let mut made = self.teach(j, &d, &task, follow)?;
         let follow = &follow.storing();
-        self.keep_report(j, &d, benchmarked, &mut made);
+        self.keep_report(j, &d, benchmarked, &past, &mut made);
         if !j.study_of.is_empty() {
             // A study's report is all it makes; the run it studies keeps
             // its model.
@@ -118,6 +124,7 @@ impl Runner {
                 dataset: &d,
                 source: &source,
                 base: start.base.as_ref(),
+                past: &past,
                 was,
                 now: &now,
                 made: &made,
@@ -129,6 +136,7 @@ impl Runner {
         go_on(follow)?;
         if start.replaces.is_none() && start.tunes.is_none() && !j.start_from.is_empty() {
             self.set_note(j, &made, match made.fresh {
+                _ if past.knows() => "The model to start from may know some of the examples this one is scored or tested on, so this one learned from scratch.",
                 true => "The model to start from reads other columns or can't take new answers, so this one learned from scratch.",
                 false => "Started from what the chosen model had learned.",
             });
@@ -175,6 +183,7 @@ impl Runner {
             let base = (!j.fresh).then(|| base(&was, WHAT)).transpose()?;
             return Ok(Start {
                 base,
+                made_by: was.job_id.clone(),
                 replaces: Some(was),
                 tunes: None,
             });
@@ -187,6 +196,7 @@ impl Runner {
                 .map_err(|e| e.during("the model to start from is gone"))?;
             return Ok(Start {
                 base: Some(base(&from, "couldn't read the model to start from")?),
+                made_by: from.job_id,
                 ..Start::default()
             });
         }
@@ -226,6 +236,7 @@ impl Runner {
                 features: Vec::new(),
                 adapter,
             }),
+            made_by: from.job_id.clone(),
             replaces: None,
             tunes: Some(from),
         })
@@ -233,7 +244,7 @@ impl Runner {
 
     /// Has t taught by a worker, or several together, or else here.
     fn teach(&self, j: &Job, d: &Dataset, t: &Task<'_>, follow: &Following<'_>) -> Result<Outcome> {
-        let ran = self.at.workers.as_deref().and_then(|w| {
+        let ran = self.workers_for(&j.id).and_then(|w| {
             let _waits = follow.waits();
             let together = self.teach_together(w, j, d, t, follow);
             together.or_else(|| w.train(&j.id, &j.run_on, t, follow))
@@ -282,11 +293,19 @@ impl Runner {
     }
 
     /// Stores the run's report, with what only the queue knows.
-    fn keep_report(&self, j: &Job, d: &Dataset, benchmarked: LeftOut, made: &mut Outcome) {
+    fn keep_report(
+        &self,
+        j: &Job,
+        d: &Dataset,
+        benchmarked: LeftOut,
+        past: &Past,
+        made: &mut Outcome,
+    ) {
         let Some(r) = &mut made.report else {
             return;
         };
         (r.benchmark, r.benchmarks) = (benchmarked.rows, benchmarked.benchmarks);
+        r.new_to_it = *past != Past::Anew && (made.fresh || !past.spoilt(r));
         r.skipped = d.skipped;
         if let Some(s) = &d.sample {
             (r.query_seen, r.query_kept) = (s.seen, s.kept);
@@ -425,6 +444,20 @@ impl Runner {
                 "Learned from scratch, as asked.",
             );
         }
+        if *p.past == Past::Flattered {
+            return live(
+                "This pass learned from scratch and replaced the model. The version before may have known some of the examples it was scored on, so the two can't be compared.",
+                "Learned from scratch: the version before may have known some of the examples it was scored on.",
+            );
+        }
+        let report = p.made.report.as_ref();
+        if !p.made.fresh && report.is_some_and(|r| p.past.spoilt(r)) {
+            return Verdict {
+                live: false,
+                note: "Kept the previous version: an older worker taught this pass and scored it on examples the model already knew. Update that worker.".to_owned(),
+                kept: "Not put live: an older worker scored it on examples the model already knew.",
+            };
+        }
         let same = match p.base {
             Some(base) if !p.made.fresh => self.score_base(p, base, follow),
             _ => None,
@@ -448,6 +481,12 @@ impl Runner {
             return live(
                 "The columns or answers changed, so it learned from scratch and replaced the model.",
                 "Learned from scratch: the columns or answers changed.",
+            );
+        }
+        if p.past.knows() {
+            return live(
+                "This pass learned from scratch, as the version before may know some of the examples it is scored or tested on. It did at least as well and replaced the model.",
+                "Learned from scratch: the version before may know some of the examples it is scored or tested on.",
             );
         }
         match same {

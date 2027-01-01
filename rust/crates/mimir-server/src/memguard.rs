@@ -77,6 +77,7 @@ pub const EVERY: Duration = Duration::from_millis(250);
 const HYSTERESIS: f64 = 0.05;
 
 type Watcher = Box<dyn Fn(Level) + Send + Sync>;
+type Giver = Box<dyn Fn(u64) + Send + Sync>;
 type Read = Box<dyn Fn() -> i64 + Send + Sync>;
 
 struct State {
@@ -90,6 +91,7 @@ struct State {
     used: AtomicI64,
     peak: AtomicI64,
     watchers: Mutex<Vec<Watcher>>,
+    givers: Mutex<Vec<Giver>>,
 }
 
 /// Watches memory against a budget. One that is off always says there is
@@ -174,7 +176,8 @@ impl Guard {
             changes: AtomicI64::new(0),
             used: AtomicI64::new(0),
             peak: AtomicI64::new(0),
-            watchers: Mutex::new(Vec::new()),
+            watchers: Mutex::default(),
+            givers: Mutex::default(),
         })))
     }
 
@@ -268,6 +271,25 @@ impl Guard {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(Box::new(f));
+        }
+    }
+
+    /// Calls `f` with how many bytes are missing whenever something finds no
+    /// room for itself ([`Guard::lacks`]), however much is left of the
+    /// budget. `f` must not wait, nor add another.
+    pub fn on_lack(&self, f: impl Fn(u64) + Send + Sync + 'static) {
+        if let Some(state) = &self.0 {
+            let mut givers = state.givers.lock().unwrap_or_else(PoisonError::into_inner);
+            givers.push(Box::new(f));
+        }
+    }
+
+    /// Says that so many bytes are missing for something that waits. Whoever
+    /// keeps anything for later may let go of it, soon after this returns.
+    pub fn lacks(&self, bytes: u64) {
+        if let Some(state) = &self.0 {
+            let givers = state.givers.lock().unwrap_or_else(PoisonError::into_inner);
+            givers.iter().for_each(|f| f(bytes));
         }
     }
 

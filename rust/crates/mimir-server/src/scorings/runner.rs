@@ -136,8 +136,9 @@ async fn run_one(runs: &Rc<Runs>, queue: &Queue, stop: &Stop, row: tables::Scori
     let going = queue.list(&id);
     let what = format!("scoring {id}");
     let tries = store::tries_path(&runs.data, &id);
+    let tried = tries::another(&tries).await;
     let work = caught(&what, async {
-        tries::another(&tries).await?;
+        tried?;
         score(runs, row).await
     });
     let done = stop.or(going.unless_cut(work)).await.flatten();

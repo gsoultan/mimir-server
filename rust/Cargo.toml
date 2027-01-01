@@ -99,7 +99,7 @@ opt-level = 1
 #   worker's link falls back to behind a proxy without HTTP/2
 #   (github.com/gsoultan/kinetio-http/pull/37 to 39).
 [patch.crates-io]
-kinetio = { git = "https://github.com/gsoultan/kinetio", rev = "36315b9153e61d7785145f67e588013b94cc5f90" }
+kinetio = { git = "https://github.com/gsoultan/kinetio", rev = "d3e5a25513a036899d25e54a8bb2035a48553125" }
 kinetio-http = { git = "https://github.com/gsoultan/kinetio-http", rev = "665e9f016faee5f89a905f6fe22c86ba8d53f27e" }
 kinetio-http-build = { git = "https://github.com/gsoultan/kinetio-http", rev = "665e9f016faee5f89a905f6fe22c86ba8d53f27e" }
 kinetio-http-service = { git = "https://github.com/gsoultan/kinetio-http", rev = "665e9f016faee5f89a905f6fe22c86ba8d53f27e" }

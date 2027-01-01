@@ -64,6 +64,17 @@ impl Source {
         Ok(t)
     }
 
+    /// The date column whose latest rows a run keeps aside for scoring, "" when
+    /// it picks them by their tickets (see [`crate::tickets`]).
+    pub(crate) fn dated(&self) -> Result<String> {
+        let t = match self.kind {
+            DatasetKind::Table => self.table()?,
+            DatasetKind::PhotoTable => self.parse(&Archive::open(&self.file)?.table()?.1)?,
+            _ => return Ok(String::new()),
+        };
+        Ok(t.date_column)
+    }
+
     fn parse(&self, b: &[u8]) -> Result<Table> {
         table::read_table(b, &self.target, &self.hints(), &self.columns).map_err(Error::Table)
     }

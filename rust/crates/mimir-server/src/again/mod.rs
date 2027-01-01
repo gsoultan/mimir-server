@@ -51,6 +51,8 @@ pub struct Again {
     models: Models,
     datasets: Datasets,
     turns: Turns,
+    /// The data folder.
+    data: String,
 }
 
 impl Again {
@@ -62,6 +64,7 @@ impl Again {
             models: Models::new(db(), shared.data.clone(), record()),
             datasets: Datasets::new(db(), shared.secrets.clone(), shared.data.clone(), record()),
             turns: shared.turns.clone(),
+            data: shared.data.clone(),
         }
     }
 

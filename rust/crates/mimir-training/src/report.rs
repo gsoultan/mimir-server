@@ -83,6 +83,11 @@ pub struct Report {
     /// picked at random, and for a run from before there were tickets.
     #[serde(skip_serializing_if = "empty")]
     pub kept_by: String,
+    /// The model a network went on from, if any, had learned from none of the
+    /// examples this one was scored on, as far as anyone can tell, so the score
+    /// says how it does on new ones. No run looked into that up to version 0.7.1.
+    #[serde(skip_serializing_if = "empty")]
+    pub new_to_it: bool,
     /// How many workers each learned a model from a share of the rows, merged
     /// into this one; 0 when one learned it all.
     #[serde(skip_serializing_if = "empty")]

@@ -287,8 +287,9 @@ docker run -p 8080:8080 -v mimir-data:/data --stop-timeout 60 \
 `--stop-timeout 60` (`stop_grace_period: 60s` in a compose file) gives the
 server the time it needs to stop: up to 15 seconds for the answers it is
 giving, and up to 30 more for training runs, lists and documents to stop
-where they are. Docker ends it after ten seconds otherwise. What was cut off
-carries on at the next start either way.
+where they are. Docker ends it after ten seconds otherwise. Runs, lists and
+documents that were cut off carry on at the next start either way. An answer
+has to be asked for again, and a benchmark scored again.
 
 The image has no `pg_dump`, so download backups with `pg_dump` from
 elsewhere.
@@ -657,7 +658,11 @@ out in later passes, however many are added. Either way both versions are
 scored on rows neither learned from. A version that learned from every row in
 the end, or was taught by mimir 0.7.1 or before, is held to the score it had
 when it was made. If the columns or answers changed, the pass learns from
-scratch.
+scratch. So does a network's when the version before knows some of the rows
+that the new one is scored or tested on, as what it learned goes along: that
+happens once after an update from 0.7.1 or before and once after a benchmark
+was made from its table, and in every pass of a network that learns from every
+row in the end.
 The run page shows the schedule, the next pass and what each pass did,
 and the schedule can be changed or turned off there.
 

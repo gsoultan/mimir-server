@@ -586,6 +586,9 @@ fn metadata(o: &Options, tokens: &[String]) -> Metadata {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::error::over;
     use crate::parts::parts_of;
     use crate::parts::tests::{apart, Budget};
     use crate::weights::golden::same_as_go;
@@ -666,6 +669,70 @@ mod tests {
         parts_of(usize::MAX);
         let d = apart(&whole, &parts);
         assert!(d < 2e-4, "{d} apart");
+    }
+
+    /// A run that may use so much, and how often it asked whether to go on.
+    struct Counted(usize, AtomicUsize);
+
+    impl Watch for Counted {
+        fn budget(&self) -> Option<usize> {
+            Some(self.0)
+        }
+
+        fn stopped(&self) -> bool {
+            self.1.fetch_add(1, Ordering::Relaxed);
+            false
+        }
+    }
+
+    /// A run that one recording fits isn't refused on the way, though its
+    /// parts need buffers of other sizes each: what the texts of different
+    /// lengths leave on the tape isn't in the way of the next.
+    #[test]
+    fn a_run_is_refused_before_it_begins_or_not_at_all() {
+        let said = [
+            "go",
+            "stop",
+            "turn left",
+            "turn right now",
+            "go on to the next one",
+            "wait for the others to come",
+        ];
+        let sounds: Vec<Vec<f32>> = (0..12)
+            .map(|i| vec![0.1 * (i % 5) as f32; 4000 + 2000 * i])
+            .collect();
+        let recs: Vec<Recording<'_>> = sounds
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.as_slice(), said[i % 6]))
+            .collect();
+        let o = Options {
+            embed: 32,
+            encoder_layers: 2,
+            decoder_layers: 2,
+            heads: 2,
+            hidden: 64,
+            vocab: 280,
+            text_context: 32,
+            seconds: 2,
+            epochs: 1,
+            batch: 4,
+            seed: 42,
+        };
+        // From one that is refused up, 2% more at a time.
+        let (mut budget, mut went) = (4_500_000, 0);
+        while went < 8 {
+            let watch = Counted(budget, AtomicUsize::new(0));
+            let got = teach(&recs, &o, &watch);
+            let asked = watch.1.into_inner();
+            if let Err(e) = got {
+                assert!(over(&e) && asked == 0 && went == 0, "{budget} {asked} {e}");
+            } else {
+                went += 1;
+            }
+            budget += budget / 50;
+        }
+        assert!(budget < 7_000_000, "{budget}");
     }
 
     #[test]

@@ -249,14 +249,27 @@ async fn finish<T>(
     }
 }
 
+/// The documents that wait for a while, by their ids, and the collections
+/// whose documents all do.
+#[derive(Debug, Default)]
+pub struct Later {
+    pub documents: Vec<String>,
+    pub collections: Vec<String>,
+}
+
 /// Takes the document queued first to be read, if there is one that no other
-/// server has taken.
-pub async fn claim_document(db: &AsyncPgDb) -> Result<Option<tables::Document>, Error> {
+/// server has taken and that isn't for later.
+pub async fn claim_document(
+    db: &AsyncPgDb,
+    later: Later,
+) -> Result<Option<tables::Document>, Error> {
     type D = tables::Document;
     let tx = db.begin().await.map_err(db_err("claim document"))?;
     let done = async {
         let found = D::query()
             .filter(D::STATUS.eq(QUEUED))
+            .filter(D::ID.not_in(later.documents))
+            .filter(D::COLLECTION_ID.not_in(later.collections))
             .order_by(D::CREATE_TIME.asc())
             .order_by(D::ID.asc())
             .limit(1)

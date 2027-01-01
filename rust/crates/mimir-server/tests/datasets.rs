@@ -1409,7 +1409,7 @@ impl Repeated {
         let data = std::env::temp_dir().join(format!("mimir-repeated-{}", id()));
         std::fs::create_dir_all(data.join("datasets")).unwrap();
         let mut d = dataset(&team.id, name, 1, "2026-02-01T00:00:00Z");
-        (d.rows, d.columns) = (11, json!([]));
+        (d.rows, d.columns, d.size_bytes) = (11, json!([]), CAME.len() as i64);
         d.insert(&db).unwrap();
         let made = Repeated {
             db,
@@ -1507,6 +1507,32 @@ fn rows_from_before_the_fixes_outlive_a_change_broken_off() {
             t.fix(&front, &json!([])).await;
             assert_eq!(t.kept(), as_it_came(), "{fixes}");
         }
+    });
+}
+
+/// An older server left the rows from before a fix that was broken off where
+/// they were, and went on with the dataset's own file: what came since stays.
+#[test]
+fn rows_that_came_after_a_fix_broken_off_stay() {
+    let _one_at_a_time = serial();
+    let Some(t) = Repeated::new("added since") else {
+        return;
+    };
+    let (came, fixed) = (format!("{CAME}11,yes\n"), format!("{FIXED}11,yes\n"));
+    std::fs::write(t.file(), &came).unwrap();
+    std::fs::write(t.raw(), CAME).unwrap();
+    let row = tables::Dataset::query().filter(tables::Dataset::ID.eq(t.id.clone()));
+    let set = vec![
+        tables::Dataset::ROWS.set(12),
+        tables::Dataset::SIZE_BYTES.set(came.len() as i64),
+    ];
+    row.update(&t.db, set).unwrap();
+    kinetio::Runtime::new().unwrap().block_on(async {
+        let front = t.front();
+        t.fix(&front, &json!([{"kind": "duplicates"}])).await;
+        assert_eq!(t.kept(), (11, 1, fixed, Some(came.clone())));
+        t.fix(&front, &json!([])).await;
+        assert_eq!(t.kept(), (12, 0, came, None));
     });
 }
 

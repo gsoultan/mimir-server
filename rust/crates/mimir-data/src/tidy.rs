@@ -101,6 +101,17 @@ pub fn commas(b: &[u8]) -> Vec<u8> {
     rewrite(b.get(from..).unwrap_or_default(), sep, None).unwrap_or_else(|| b.to_vec())
 }
 
+/// How each column of b is written, in order; none when a record is broken.
+/// Columns past the most a table may have are left out.
+pub fn columns(b: &[u8]) -> Vec<TidyColumn> {
+    let (sep, from) = separator(b);
+    let cols = look(b.get(from..).unwrap_or_default(), sep, false, &[]);
+    cols.unwrap_or_default()
+        .into_iter()
+        .map(|c| c.col)
+        .collect()
+}
+
 /// Reads the records of b, whatever stands between its cells, without the
 /// spaces before one.
 pub fn records(b: &[u8]) -> csv::Reader<'_> {

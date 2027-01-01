@@ -269,6 +269,42 @@ async fn a_machine_left_running_is_found() {
     assert_eq!((b.starts(), status.machine.as_str()), (0, "sb-old"));
 }
 
+/// A console put back from a backup of another leaves that one's machines
+/// alone, until a person has it rent.
+#[kinetio::test]
+async fn a_copy_leaves_the_machines_of_the_console_it_is_of() {
+    let b = Bench::new();
+    b.cloud.borrow_mut().found = Some("sb-old");
+    b.set(1, false);
+    let copied = Config {
+        enabled: false,
+        copied: true,
+        ..config()
+    };
+    // Not even looked for; turned off as usual, it is removed.
+    let b = Bench {
+        fleet: Fleet::new(Options::default()),
+        ..b
+    };
+    b.fleet.configure(copied.clone());
+    assert_eq!(b.step().await.state, State::Off);
+    b.fleet.stop(&b.cloud).await.unwrap();
+    b.step().await;
+    assert_eq!((b.starts(), b.stops()), (0, 0));
+    b.fleet.configure(Config {
+        enabled: true,
+        copied: false,
+        ..copied.clone()
+    });
+    assert_eq!(b.step().await.machine, "sb-old");
+    b.fleet.configure(Config {
+        copied: false,
+        ..copied
+    });
+    b.step().await;
+    assert_eq!((b.starts(), b.stops()), (0, 1));
+}
+
 /// A machine that stays when its worker stops, as on RunPod, is removed
 /// once the worker has been gone a while, or when it runs too long.
 #[kinetio::test]

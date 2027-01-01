@@ -361,21 +361,21 @@ fn a_plan_a_stopped_server_left_is_made_at_the_next_start() {
         .filter(tables::VisitPlan::ID.eq(id.clone()))
         .update(&s.h.db, vec![tables::VisitPlan::STATUS.set(2)])
         .unwrap();
-    // That server didn't stop by itself, and neither did the one before it
-    // while it made the other.
+    // That server didn't stop by itself, and neither did the two before it
+    // while they made the other.
     let body = json!({"name": "Heavy", "settings": s.settings(json!({}))});
     let made = s.visit("CreateVisitPlan", &body).unwrap();
     let heavy = text(&made["plan"]["id"]);
     let tries = |id: &str| s.h.data.0.join(format!("visit_plans/{id}.tries"));
     std::fs::write(tries(&id), "1").unwrap();
-    std::fs::write(tries(&heavy), "2").unwrap();
+    std::fs::write(tries(&heavy), "3").unwrap();
     let mut loops = Loops::default();
     let start = loops.own("visit plans", &s.shared, visits::planner::serve);
     start.unwrap();
     until("the plan", || s.plan(&id).status == SUCCEEDED);
     until("the other plan", || s.plan(&heavy).status == FAILED);
     let why = s.plan(&heavy).error;
-    let says = "The server stopped twice during this, so it wasn't tried again.";
+    let says = "The server stopped three times during this, so it wasn't tried again.";
     assert!(why.starts_with(says), "{why}");
     assert!(!tries(&id).exists() && !tries(&heavy).exists());
     // Whoever makes it again has it tried.
@@ -548,6 +548,40 @@ fn what_is_added_is_whole_though_whoever_adds_it_leaves() {
             whole(&s, folder).await;
         }
     });
+}
+
+/// A scoring that is to be done every day is that from its first moment, also
+/// when whoever makes it leaves.
+#[test]
+fn a_scoring_has_its_schedule_though_whoever_makes_it_leaves() {
+    let _one = serial();
+    let Some(s) = site() else { return };
+    clear(&s.h.db);
+    let from = json!({"driver": "postgres", "dsn": with_database(&url_of_test(), "postgres")});
+    let daily = json!({
+        "modelId": s.h.ids["both_chance"], "connection": from, "repeatSeconds": "86400",
+        "query": "select 'C-0001' as customer_id, 7 as visit_window_days",
+    });
+    let front = app::front(&Core::serving(&s.shared));
+    kinetio::Runtime::new().unwrap().block_on(async {
+        let stayed = Cell::new(0);
+        let ask = async || {
+            answered(&front, &s.cookie, "ScoringService/CreateScoring", &daily).await;
+            stayed.set(stayed.get() + 1);
+        };
+        let went_on = async || {
+            let list = "DatasetService/ListDatasets";
+            answered(&front, &s.cookie, list, &json!({})).await;
+            shortly(|| listed(&s, "scorings").len() > stayed.get()).await
+        };
+        leave_everywhere(ask, went_on).await;
+    });
+    let theirs = tables::Scoring::TEAM_ID.eq(Some(s.h.team.clone()));
+    let made = tables::Scoring::query().filter(theirs).all(&s.h.db);
+    for made in made.unwrap() {
+        let next = made.next_run.map(|t| (t - made.create_time).num_seconds());
+        assert_eq!((made.repeat_seconds, next), (86_400, Some(86_400)));
+    }
 }
 
 /// And it goes with both or not at all, wherever whoever deletes it leaves.

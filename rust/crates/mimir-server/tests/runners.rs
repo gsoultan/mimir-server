@@ -414,7 +414,7 @@ fn a_scoring_is_cancelled_or_waits_again_after_a_stop() {
     });
 }
 
-/// The server went down twice while it answered this one, and would again.
+/// The server went down three times while it answered this one, and would again.
 #[test]
 fn a_scoring_the_server_keeps_going_down_with_fails() {
     with_db(|db, cores| async move {
@@ -450,12 +450,13 @@ fn a_scoring_the_server_keeps_going_down_with_fails() {
             assert!(!tries.exists());
             read()
         };
-        let once = after("1").await;
-        assert_eq!((once.status, once.error.as_str()), (3, ""));
+        // A training run that did it twice is given up by now.
         let twice = after("2").await;
-        assert_eq!(twice.status, 4);
-        let says = "The server stopped twice during this, so it wasn't tried again.";
-        assert!(twice.error.starts_with(says), "{}", twice.error);
+        assert_eq!((twice.status, twice.error.as_str()), (3, ""));
+        let often = after("3").await;
+        assert_eq!(often.status, 4);
+        let says = "The server stopped three times during this, so it wasn't tried again.";
+        assert!(often.error.starts_with(says), "{}", often.error);
         // Whoever runs it again has it tried.
         assert!(queue::requeue(&pg, &sc.id).await.unwrap());
         waiting.kick();
