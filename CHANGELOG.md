@@ -215,9 +215,9 @@ There is no Go left.
   and every dot of a large photo counts when it is made small. A photo model
   taught before is shown photos as it learned them: teach it again to have
   this too.
-- **Faster and smaller.** On the same computer it answers about twice as many
-  predictions a second as 0.7.1, trains more than twice as fast and starts in
-  half the memory. [capacity.md](docs/capacity.md) has the measurements.
+- **Faster and smaller.** On the same computer it answers more than twice as
+  many predictions a second as 0.7.1, trains twice as fast and starts in half
+  the memory. [capacity.md](docs/capacity.md) has the measurements.
 - **Solutions with long lists answer at once.** A list that a solution looks
   things up in is read once and kept in memory, not read again for every
   question an app asks.
