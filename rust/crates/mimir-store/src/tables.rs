@@ -792,6 +792,9 @@ pub struct Answer {
     pub shadow_of: String,
     #[storm(default = "false")]
     pub agrees: bool,
+    /// How the photo or sound that was asked about looked or sounded, in a few
+    /// numbers.
+    pub looks: Option<serde_json::Value>,
 }
 
 /// The `api_key_models` table.

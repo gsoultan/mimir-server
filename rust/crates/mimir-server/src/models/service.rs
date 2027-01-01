@@ -445,6 +445,10 @@ impl Models {
                         a_lot,
                         score: c["score"].as_f64().unwrap_or(0.0),
                         summary: c["summary"].as_str().unwrap_or("").to_owned(),
+                        of: c["of"].as_str().unwrap_or("").to_owned(),
+                        way: c["way"].as_str().unwrap_or("").to_owned(),
+                        was: c["was"].as_f64().unwrap_or(0.0),
+                        now: c["now"].as_f64().unwrap_or(0.0),
                     });
                     res.data_changed = res.data_changed || a_lot;
                 }

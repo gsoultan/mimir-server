@@ -65,6 +65,10 @@ fn row(a: &Answer) -> A {
         correct: false,
         shadow_of: a.shadow_of.clone(),
         agrees: a.agrees,
+        looks: (!a.looks.is_empty()).then(|| {
+            let looks = a.looks.iter().map(|(k, v)| ((*k).to_owned(), (*v).into()));
+            serde_json::Value::Object(looks.collect())
+        }),
     }
 }
 
@@ -457,6 +461,54 @@ pub async fn questions(
         .await
         .map_err(failed("recent questions"))?;
     Ok(rows.iter().filter_map(fields).collect())
+}
+
+/// The answers a model's version gave about photos or sounds since a time,
+/// newest first, at most `limit`, each with what was told of those.
+pub async fn looks(
+    db: &AsyncPgDb,
+    model: &str,
+    version: &str,
+    since: DateTime<Utc>,
+    limit: usize,
+) -> Result<Vec<(String, serde_json::Value)>, Error> {
+    let rows = A::query()
+        .filter(A::MODEL_ID.eq(model.to_owned()))
+        .filter(A::VERSION_ID.eq(version.to_owned()))
+        .filter(A::CREATE_TIME.ge(since))
+        .filter(A::LOOKS.is_not_null())
+        .order_by(A::CREATE_TIME.desc())
+        .limit(limit as u64)
+        .project_async(db, (A::LABEL, A::LOOKS))
+        .await
+        .map_err(failed("recent photos and sounds"))?;
+    let told = |(label, looks): (String, Option<serde_json::Value>)| Some((label, looks?));
+    Ok(rows.into_iter().filter_map(told).collect())
+}
+
+/// The answers a model's version gave and how sure it was of them: its first
+/// ones, or with a time the newest since then.
+pub async fn sure(
+    db: &AsyncPgDb,
+    model: &str,
+    version: &str,
+    since: Option<DateTime<Utc>>,
+    limit: usize,
+) -> Result<Vec<(String, f64)>, Error> {
+    let q = A::query()
+        .filter(A::MODEL_ID.eq(model.to_owned()))
+        .filter(A::VERSION_ID.eq(version.to_owned()))
+        .filter(A::LABEL.ne(String::new()));
+    let q = match since {
+        Some(at) => q
+            .filter(A::CREATE_TIME.ge(at))
+            .order_by(A::CREATE_TIME.desc()),
+        None => q.order_by(A::CREATE_TIME.asc()),
+    };
+    q.limit(limit as u64)
+        .project_async(db, (A::LABEL, A::CONFIDENCE))
+        .await
+        .map_err(failed("how sure it was"))
 }
 
 /// Writes a model's data check over its last one.

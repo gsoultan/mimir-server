@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Hear when photos or sounds stop looking like the examples
+
+A camera gets dirty, a light breaks or a microphone is changed, and a model
+goes on answering, only worse. The model's page and an alert now say so for
+models of photos and sounds, as they did for tables.
+
+- **In plain words, with what to check first:** "Darker than the examples: 14%
+  on average, against 40%. Check the light." It watches how light, colourful,
+  tinted and sharp photos are and how much contrast they have, and how loud,
+  high and silent sounds are.
+- **Less sure than at first.** When something turns up that the model doesn't
+  know, its answers become less sure. The last week's are weighed against
+  the first ones it gave.
+- **Tried with four models on 19,600 photos** of flowers and from a satellite.
+  Of the 23 ways of spoiling photos that cost a model 10 or more points it
+  warned of 22. Good photos raised no warning, not even when nine in ten were
+  of one kind.
+- **Nothing to set up, and photos aren't kept:** a few numbers stay with each
+  answer. Answers from before this version have none, so the first check
+  waits for 100 new ones.
+- The API: `of`, `way`, `was` and `now` in `DataChange`.
+
 ### Check your writing before a language model learns from it
 
 **Check the writing first**, where you fine-tune a language model, looks

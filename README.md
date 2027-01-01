@@ -1081,9 +1081,27 @@ examples it learned from; mostly 150 to 400 in recent questions", alerts
 owners and sends a `model.data_changed` webhook. Each change alerts once,
 and again after a week if it lasts. `GetModelQuality` returns the check
 in its `data_*` fields. Uploaded models, whose examples the server never
-saw, aren't checked. When no app sends answers back, the model's page
-says plainly that how often it is right in use is unknown; when some do,
-it shows how many points above or below its score when trained it is.
+saw, aren't checked.
+
+Photos and sounds are compared too. A photo isn't kept with its answer,
+only five numbers told of it as the model is given it: how light it is,
+its contrast, how colourful it is, whether it is redder or bluer, and
+how sharp it is. For a sound they are how loud it is, its pitch and how
+much of it is silence. The same numbers are told of up to 1,000 of the
+examples, and each photo is compared with the examples of the answer it
+got, so asking more about one kind of thing is no change. A dirty lens,
+a light that broke or another microphone shows as "Darker than the
+examples: 21% on average, against 60%", with what to check first. Tried
+with four models, it warned of 22 of the 23 ways of spoiling photos
+that cost a model 10 or more points, and never about good photos. The
+numbers can't tell what is in a photo, so for these models the server
+also watches how sure they are: when the answers of the last week are
+much less sure than the version's first 1,000 (it takes 300 to begin),
+something it doesn't know may have turned up.
+
+When no app sends answers back, the model's page says plainly that how
+often it is right in use is unknown; when some do, it shows how many
+points above or below its score when trained it is.
 
 Either alert can also teach the model again on its own. Turn on **Teach
 it again on its own when it gets worse** under *How it does in use*

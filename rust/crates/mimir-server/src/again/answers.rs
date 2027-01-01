@@ -145,6 +145,7 @@ mod tests {
             correct: false,
             shadow_of: String::new(),
             agrees: false,
+            looks: None,
         }
     }
 

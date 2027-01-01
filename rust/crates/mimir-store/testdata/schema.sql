@@ -1,4 +1,4 @@
--- schema 56
+-- schema 57
 CREATE TABLE "teams" (
     "id" text PRIMARY KEY,
     "name" text NOT NULL,
@@ -214,6 +214,7 @@ CREATE TABLE "answers" (
     "correct" boolean NOT NULL DEFAULT false,
     "shadow_of" text NOT NULL DEFAULT ''::text,
     "agrees" boolean NOT NULL DEFAULT false,
+    "looks" jsonb,
     CONSTRAINT "fk_answers_model_id" FOREIGN KEY ("model_id") REFERENCES "models" ("id") ON DELETE CASCADE,
     CONSTRAINT "ck_answers_length_label_200" CHECK ((length(label) <= 200)),
     CONSTRAINT "ck_answers_length_truth_label_200" CHECK ((length(truth_label) <= 200))

@@ -25,6 +25,7 @@ pub mod gpu;
 pub mod kinds;
 pub mod layers;
 pub mod learner;
+pub mod looks;
 pub mod media;
 pub mod module;
 pub mod picture;
