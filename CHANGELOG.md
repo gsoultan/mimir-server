@@ -13,6 +13,9 @@ shrunk to 48 by 48 pixels, where a scratch a few pixels wide disappears.
   learn what the box says; the rest of each photo learns to be "normal".
   Rows with an empty `what` add photos with nothing wrong. The piece size
   fits the boxes, or you set it.
+- **Draw the boxes in mimir.** No boxes.csv? "Draw the boxes here" on the
+  teach page lets you pick photos and drag a box over each defect; a photo
+  with no box counts as one with nothing wrong.
 - **Or on folders,** with "Look closely" under the teaching settings, for
   things that fill much of a photo.
 - **The answer says where.** A photo is as far from normal as its least

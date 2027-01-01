@@ -1,9 +1,9 @@
 import { useMutation, useQuery as useRPC } from "@connectrpc/connect-query";
-import { Alert, Anchor, Badge, Button, Card, Checkbox, Collapse, Group, MultiSelect, NumberInput, Radio, SegmentedControl, Select, SimpleGrid, Stack, Stepper, Switch, Table, Text, Textarea, TextInput, UnstyledButton } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Checkbox, Collapse, Group, Modal, MultiSelect, NumberInput, Radio, SegmentedControl, Select, SimpleGrid, Stack, Stepper, Switch, Table, Text, Textarea, TextInput, UnstyledButton } from "@mantine/core";
 import { Dropzone, type FileWithPath } from "@mantine/dropzone";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconAlertTriangle, IconBucket, IconCheck, IconDatabase, IconFileSpreadsheet, IconFileZip, IconFolder, IconNumbers, IconSparkles, IconTable } from "@tabler/icons-react";
+import { IconAlertCircle, IconAlertTriangle, IconBoxMultiple, IconBucket, IconCheck, IconDatabase, IconFileSpreadsheet, IconFileZip, IconFolder, IconNumbers, IconSparkles, IconTable } from "@tabler/icons-react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
@@ -38,6 +38,7 @@ import { categoryLabel, dataTypeOf, dataTypeOfKind, dataTypes, datasetKindOf, ki
 import { layersOf, type Size, type Step } from "../../../lib/shape";
 import { repeatChoices, repeatChoicesFor } from "../../../lib/training";
 import { pathOf, zip } from "../../../lib/zip";
+import { BoxMarker } from "../../../components/BoxMarker";
 import { t } from "../../../i18n";
 
 export const Route = createFileRoute("/_app/models/teach")({
@@ -191,6 +192,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const [description, setDescription] = useState(tpl?.question ?? "");
   const [preset, setPreset] = useState("normal");
   const [expert, { toggle }] = useDisclosure(false);
+  // The screen for drawing boxes over the things in photos.
+  const [marking, { open: openMarker, close: closeMarker }] = useDisclosure(false);
   // The other kinds of model wait behind a button, so the step is one
   // clear choice.
   const [moreKinds, { toggle: toggleKinds }] = useDisclosure(false);
@@ -543,6 +546,15 @@ function Wizard({ data: dataType }: { data: DataType }) {
                         <>
                           <input ref={folder} type="file" multiple hidden {...{ webkitdirectory: "" }} onChange={(e) => { const fs = Array.from(e.currentTarget.files ?? []); void pick(fs as FileWithPath[]); e.currentTarget.value = ""; }} />
                           <Button variant="default" leftSection={<IconFolder size={18} />} className="self-start" onClick={() => folder.current?.click()}>{t("Choose a folder instead")}</Button>
+                          {dataType === "boxes" && (
+                            <>
+                              <Button variant="light" leftSection={<IconBoxMultiple size={18} />} className="self-start" onClick={openMarker}>{t("Draw the boxes here")}</Button>
+                              <Text size="xs" c="dimmed">{t("No boxes.csv? Pick your photos and drag a box over each defect, right here.")}</Text>
+                              <Modal opened={marking} onClose={closeMarker} title={t("Draw a box over each defect")} size="xl" keepMounted>
+                                <BoxMarker onDone={(bytesOf, summary) => { reset(); setFileError(undefined); setUpload({ name: "boxes.zip", size: bytesOf.length, bytes: bytesOf, columns: [], rows: [], summary, zip: true }); closeMarker(); }} />
+                              </Modal>
+                            </>
+                          )}
                         </>
                       )}
                       {fileError && <Alert color="red" icon={<IconAlertCircle />}>{fileError}</Alert>}
