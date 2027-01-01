@@ -121,6 +121,32 @@ fn a_photo_is_shown_as_the_model_learned_them() {
     assert_ne!(said[0], said[1]);
 }
 
+/// A large network comes in 8 bits, a quarter of the size.
+#[test]
+fn a_model_in_eight_bits_answers_as_it_did() {
+    let (m, weights, asked) = model("photo-cnn");
+    let m = Model::from_json(&m).unwrap();
+    let small = Tensors::read(&weights).unwrap().in_eight_bits();
+    let small = small.write().unwrap();
+    assert!(small.len() * 3 < weights.len());
+    let photo = BASE64_STANDARD.decode(asked[0]["file"].as_str().unwrap());
+    let q = Question {
+        photo: photo.unwrap(),
+        ..Question::default()
+    };
+    let guesses = |weights| {
+        let model = Loaded::open(m.clone(), weights).unwrap();
+        model.ask(&q).unwrap().guesses
+    };
+    for (now, was) in guesses(&small).iter().zip(guesses(&weights)) {
+        assert_eq!(now.label, was.label);
+        assert!(
+            (now.probability - was.probability).abs() < 0.01,
+            "{now:?} {was:?}"
+        );
+    }
+}
+
 #[test]
 fn a_cut_off_answers_as_the_server_does() {
     let (m, weights, asked) = model("table-linear");

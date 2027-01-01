@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Photo models take a quarter of the room
+
+- **A photo model of 45 MB is now 11 MB.** A network whose file comes to a
+  megabyte or more is kept with 8 bits for each weight in place of 32. It
+  downloads sooner onto someone's device and into the pack that runs on its
+  own, and each version takes less room on the server.
+- **It answers as well.** Six models were asked 500 satellite photos or up to
+  1,020 photos of flowers they never saw. In 8 bits at most 0.4 points fewer
+  came out right (81.1% for 81.5%), and once 0.2 points more. Every run checks
+  this on the examples it held back, and keeps a network as it is when more
+  than half a point of them would come out wrong. The score in the report is
+  that of the model as it is kept.
+- Models made before stay as they are. An app with a copy of the browser
+  runtime of its own needs the new one to read these models.
+
 ### Small folders of photos are learned too, and copies don't flatter the score
 
 - **Learn the small folders as well as the big ones.** A model taught with 290

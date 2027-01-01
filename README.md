@@ -448,7 +448,10 @@ mimir: the machine that teaches downloads them the first time (47 MB, from
 huggingface.co), checks their SHA-256 and keeps them in `starting/` in its
 data folder, and they come under their own license, BSD 3-Clause, which the
 teach page shows together with ImageNet's terms. A machine without internet
-finds them there if you put the file in that folder yourself. Sounds are read
+finds them there if you put the file in that folder yourself. A network whose
+file comes to a megabyte or more is kept with 8 bits for each weight in place
+of 32 when it answers as well so, which the run tries on the examples it held
+back: 11 MB for that ResNet in place of 45. Sounds are read
 by `sound`, a small convolutional network over each second's log mel
 spectrogram; a sound is asked about as a WAV
 file in Predict's `sound` field. `find-things` finds things in photos, as

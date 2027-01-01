@@ -64,6 +64,16 @@ pub const PLATEAU_AFTER: usize = 3;
 /// makes, so a photo or sound network could answer every question alike.
 const PRECISE_BATCHES: usize = 50;
 
+/// Weights that take less than this, in bytes, aren't made smaller.
+const SMALL: usize = 1 << 20;
+
+/// The share of the examples that may come out wrong, when they came out right
+/// before, for a network to be kept in 8 bits.
+const FEWER: f64 = 0.005;
+
+/// How much its loss may grow for that: by this share of it, and this much.
+const SURE: (f64, f64) = (0.02, 0.002);
+
 /// How much AdamW pulls weights towards 0.
 const WEIGHT_DECAY: f64 = 0.01;
 
@@ -181,6 +191,10 @@ pub(crate) fn teach(
         sureness::note(&mut made, by);
     }
     network::note_design(&mut made, &spec.layers);
+    let real = l.train.real_only();
+    if lead {
+        made = smaller(t, &spec, made, held.unwrap_or(&real), follow)?;
+    }
     let weights = made
         .write()
         .map_err(|e| Error::from(e).during("couldn't save the model"))?;
@@ -188,7 +202,6 @@ pub(crate) fn teach(
         // A report that can't be made leaves the run without one; the
         // model is still good.
         let model = mimir_arch::module::build(t.arch, &spec, &made)?;
-        let real = l.train.real_only();
         let set = test.unwrap_or(&real);
         let report = score(&*model, set, t.arch, &spec.labels, follow);
         go_on(follow)?;
@@ -223,6 +236,37 @@ pub(crate) fn teach(
         report,
         devices: 0,
     })
+}
+
+/// The weights made in 8 bits (see [`Tensors::in_eight_bits`]), a quarter of
+/// their size, when they answer as well so. That is when of these examples no
+/// more than half a point fewer come out right, or one, and it is as sure of the
+/// right answers as it was. Weights that are small anyway stay as they are.
+///
+/// A ready-made network taught to tell photos apart takes 45 MB as it is and 11
+/// in 8 bits. It is then sooner on someone's phone, and each version of a model
+/// takes less room here.
+fn smaller(
+    t: &Task<'_>,
+    spec: &Spec,
+    made: Tensors,
+    examples: &Examples,
+    follow: &dyn Follow,
+) -> Result<Tensors> {
+    if made.bytes() < SMALL {
+        return Ok(made);
+    }
+    let small = made.in_eight_bits();
+    let spread = if t.number() { spec.target_std } else { 0.0 };
+    let judged = |made: &Tensors| {
+        let model = network::build(t.arch, spec, made)?;
+        judge(&*model, examples, spread, follow)
+    };
+    let (was, now) = (judged(&made)?, judged(&small)?);
+    let all = examples.len() as f64;
+    let as_many = (was.accuracy - now.accuracy) * all <= (all * FEWER).max(1.0) + 1e-6;
+    let as_sure = now.loss <= was.loss * SURE.0 + SURE.1;
+    Ok(if as_many && as_sure { small } else { made })
 }
 
 /// Whether runs of kind a on photos or sounds can learn the rarer answers as
@@ -994,6 +1038,53 @@ mod tests {
         assert_eq!(found(false), 0.0);
         let found = found(true);
         assert!(found > 0.5, "{found}");
+    }
+
+    #[test]
+    fn a_network_is_kept_in_eight_bits_when_it_answers_as_well() {
+        let task = Task {
+            arch: mimir_arch::lookup("photo-cnn").unwrap(),
+            source: &colours(120, true),
+            settings: Settings {
+                batch_size: 8,
+                ..PHOTO_DEFAULTS
+            },
+            history: Vec::new(),
+            checkpoints: None,
+            base: None,
+            ready: None,
+            group: None,
+        };
+        let made = fit(&task, &Nobody).unwrap();
+        let small = Tensors::read(&made.weights).unwrap();
+        // It would take 1.3 MB.
+        assert!(made.weights.len() < SMALL / 3, "{}", made.weights.len());
+        let report = made.report.unwrap();
+        assert_eq!(report.size_bytes, made.weights.len() as i64);
+        assert!(report.accuracy > 0.9, "{}", report.accuracy);
+
+        // The same as it was before, with one thing it looks for that is never
+        // there. However much that would say, it says nothing; but in 8 bits
+        // there is no room beside it for what the others say.
+        let mut full = small.clone();
+        for of in ["Layers.4.Weight", "Layers.7.Weight", "Layers.11.Weight"] {
+            let dims: Vec<usize> = small.tensors[of].dims.iter().map(|&d| d as usize).collect();
+            full.tensors.remove(&format!("{of}.Steps"));
+            full.put_floats(of, &dims, &small.floats(of).unwrap());
+        }
+        let ticks = Ticks::new(&Nobody);
+        let l = crate::load::load(task.source, task.arch, &task.settings, SEED, &ticks).unwrap();
+        let kept =
+            |full: &Tensors| smaller(&task, &made.spec, full.clone(), &l.train, &Nobody).unwrap();
+        assert_eq!(kept(&full).bytes(), small.bytes());
+        let mut never = full.floats("Layers.7.Bias").unwrap();
+        never[0] = -1e9;
+        full.put_floats("Layers.7.Bias", &[never.len()], &never);
+        let mut says = full.floats("Layers.11.Weight").unwrap();
+        let each = says.len() / 128;
+        says.chunks_mut(each).for_each(|row| row[0] = 1e9);
+        full.put_floats("Layers.11.Weight", &[128, each], &says);
+        assert!(kept(&full) == full, "it answers worse in 8 bits");
     }
 
     /// Each label counts the same together, and an example 1 on average.
