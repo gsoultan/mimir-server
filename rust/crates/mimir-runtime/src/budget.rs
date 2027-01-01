@@ -115,6 +115,14 @@ impl Budget {
         held.saturating_sub(bytes_of(self.now))
     }
 
+    /// Whether this many bytes are free beside what all those in line start
+    /// with. Each of them stands there for a moment, even with plenty free,
+    /// so that someone is in line doesn't say that room is short.
+    fn can_spare(&self, bytes: usize) -> bool {
+        let wanted = self.line.iter().map(|w| w.bytes);
+        self.missing(wanted.fold(bytes, usize::saturating_add)) == 0
+    }
+
     /// Gives away bytes that were looked for.
     fn give(&mut self, bytes: usize) -> Share {
         self.held = self.held.saturating_add(bytes);
@@ -414,10 +422,10 @@ pub(crate) fn shed() {
     }
 }
 
-/// Bytes that are free, unless someone waits for them. It never waits.
+/// Bytes that are free and that nobody in line needs. It never waits.
 pub(crate) fn spare(bytes: usize) -> Option<Share> {
     let mut b = BUDGET.lock();
-    (b.line.is_empty() && b.missing(bytes) == 0).then(|| b.give(bytes))
+    b.can_spare(bytes).then(|| b.give(bytes))
 }
 
 /// A place in the line of conversations about to start.
@@ -604,6 +612,29 @@ mod tests {
         b.line.pop_front();
         assert_eq!(go(&b, 0, 300), Some(3));
         assert!(b.is_held_up(4, begun + Duration::from_secs(300)));
+    }
+
+    /// Bytes are only spare when those in line have room beside them.
+    #[test]
+    fn what_those_in_line_need_is_not_spare() {
+        let waits = |bytes| Waiting {
+            place: 1,
+            bytes,
+            since: Instant::now(),
+        };
+        let mut b = Budget {
+            now: 1000,
+            held: 500,
+            ..Budget::default()
+        };
+        assert!(b.can_spare(500) && !b.can_spare(501));
+        b.line.push_back(waits(300));
+        assert!(b.can_spare(200) && !b.can_spare(201));
+        // One that waits for more than there is gets all that is free.
+        b.line.push_back(waits(600));
+        assert!(!b.can_spare(0));
+        b.line.push_back(waits(usize::MAX));
+        assert!(!b.can_spare(1));
     }
 
     #[test]
