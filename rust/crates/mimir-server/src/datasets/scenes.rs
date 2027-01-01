@@ -16,13 +16,14 @@ use kakarot::{Code, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_arch::media::SCENE_SIZE;
 use mimir_arch::Unwatched;
-use mimir_teach::boxes::read_boxes;
+use mimir_teach::boxes::{read_boxes, RawBox};
 use mimir_teach::masks::{has_masks, read_masks};
 use mimir_teach::writing;
 use mimir_training::archive::Archive;
 
 use super::archives::bad_table;
 use super::check::{plural, Check, MAX_MISSING_PHOTOS, WARN};
+use super::framing;
 use super::table::Described;
 
 /// The answer of a ZIP whose things are outlined rather than boxed.
@@ -48,7 +49,15 @@ pub fn boxes(zip: &[u8]) -> Result<(Described, pb::DataCheck)> {
     for one in t.boxes.iter().flatten() {
         *things.entry(one.label.clone()).or_default() += 1;
     }
-    let check = check_boxes(t.photos.len(), &things, &t.missing);
+    let boxed: Vec<(&str, &[RawBox])> = t
+        .photos
+        .iter()
+        .zip(&t.boxes)
+        .map(|(name, b)| (name.as_str(), b.as_slice()))
+        .collect();
+    let shots = framing::sizes(&zip, t.photos.iter().map(String::as_str));
+    let mut check = check_boxes(t.photos.len(), &things, &t.missing);
+    check = framed(check, |c| framing::check_scenes(c, &shots, &boxed));
     Ok((scenes(t.photos.len(), t.labels, t.missing.len()), check))
 }
 
@@ -74,6 +83,13 @@ fn scenes(photos: usize, labels: Vec<String>, missing: usize) -> Described {
         input_shape: vec![3, side, side],
         ..Described::default()
     }
+}
+
+/// A check with more notes added, in their places by how bad they are.
+fn framed(d: pb::DataCheck, more: impl FnOnce(&mut Check)) -> pb::DataCheck {
+    let mut c = Check(d);
+    more(&mut c);
+    c.finish()
 }
 
 /// How many times each kind of thing is there, by its name.

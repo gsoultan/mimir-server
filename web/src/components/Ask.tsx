@@ -238,7 +238,7 @@ export function Ask({ model, arch, answer, where, explainable, sample }: { model
                   clearable
                 />
               )}
-              {preview && !finds && !outlines && <img src={preview} alt={t("The photo you picked")} className="max-h-48 self-start rounded-lg object-contain" />}
+              {preview && !finds && !outlines && (arch?.input === "image" ? <Framed src={preview} piece={model.piece} side={arch.name === "photo-pretrained" ? 160 : 48} /> : <img src={preview} alt={t("The photo you picked")} className="max-h-48 self-start rounded-lg object-contain" />)}
               <SimpleGrid cols={{ base: 1, sm: columns.length > 3 ? 2 : 1 }} spacing="md" verticalSpacing="sm">
                 {columns.map((c) => (
                   <div key={c.name} className={c.kind === "text" ? "sm:col-span-2" : undefined}>
@@ -424,6 +424,44 @@ export function Ask({ model, arch, answer, where, explainable, sample }: { model
         )}
       </Stack>
     </div>
+  );
+}
+
+// Framed shows a photo as a photo model reads it: one that reads the
+// middle square darkens the ends it cuts off, so a defect there shows as
+// unseen before it is asked about.
+export function Framed({ src, piece, side }: { src: string; piece: number; side: number }) {
+  const [size, setSize] = useState<{ w: number; h: number }>();
+  const cut = size && piece === 0 ? 1 - Math.min(size.w, size.h) / Math.max(size.w, size.h) : 0;
+  const wide = size ? size.w >= size.h : true;
+  const end = `${(cut / 2) * 100}%`;
+  const shade = "absolute bg-black/55";
+  return (
+    <Stack gap={4} className="self-start">
+      <div className="relative self-start">
+        <img src={src} alt={t("The photo you picked")} className="block max-h-48 rounded-lg" onLoad={(e) => setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
+        {cut > 0.01 && (wide ? (
+          <>
+            <div className={`${shade} inset-y-0 left-0 rounded-l-lg`} style={{ width: end }} />
+            <div className={`${shade} inset-y-0 right-0 rounded-r-lg`} style={{ width: end }} />
+          </>
+        ) : (
+          <>
+            <div className={`${shade} inset-x-0 top-0 rounded-t-lg`} style={{ height: end }} />
+            <div className={`${shade} inset-x-0 bottom-0 rounded-b-lg`} style={{ height: end }} />
+          </>
+        ))}
+      </div>
+      {size && (
+        <Text size="xs" c="dimmed" maw={420}>
+          {piece > 0
+            ? t("It looks at the whole photo closely, in pieces of {n} by {n} pixels.", { n: piece })
+            : cut > 0.01
+              ? t("It sees only the middle square, shrunk to {side} by {side} pixels: the dark ends, {n}% of the photo, are cut off. Crop the photo around the part if something is there.", { side, n: Math.round(cut * 100) })
+              : t("It sees the whole photo, shrunk to {side} by {side} pixels.", { side })}
+        </Text>
+      )}
+    </Stack>
   );
 }
 

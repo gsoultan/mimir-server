@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Photos checked for cropping and resizing mistakes
+
+How photos are cut and shrunk decides what a photo model can see, so
+mimir now checks it for you.
+
+- **On upload,** a photos or boxes ZIP is checked for photos smaller than
+  48 pixels a side (blown up and blurred), photos that aren't square (a
+  picture classifier reads the middle square, so their ends are cut off,
+  and the note says how much), and photos taken at very different sizes.
+- **Boxes in the wrong pixels** are caught: boxes past the edge of their
+  photo, boxes drawn on a phone photo as saved on its side rather than the
+  right way up, and boxes that all lie in the top left, as boxes drawn on a
+  shrunk copy do.
+- **When you ask,** the photo is shown as the model reads it: the ends a
+  picture classifier cuts off are darkened, with how much of the photo that
+  is. A model that looks closely says the size of its pieces.
+- The API: `Model.piece`.
 ### Good photo models from few photos
 
 A new model type, **Picture classifier (ready-made start)**

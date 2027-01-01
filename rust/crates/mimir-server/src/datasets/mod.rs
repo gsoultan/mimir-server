@@ -11,6 +11,7 @@ pub mod archs;
 pub mod check;
 mod create;
 pub mod fixes;
+mod framing;
 pub mod keep;
 mod makerows;
 pub mod pictures;

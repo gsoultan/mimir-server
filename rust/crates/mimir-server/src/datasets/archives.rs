@@ -24,6 +24,7 @@ use mimir_training::archive::{
 
 use super::archs;
 use super::check::{balance, check_table, parse_matched, plural, Check, BAD, INFO, WARN};
+use super::framing;
 use super::pictures::pictures;
 use super::scenes;
 use super::schema::{self, Column};
@@ -229,7 +230,8 @@ fn photos(file: &[u8], tpl: Option<&Template>) -> Result<(Described, pb::DataChe
     let (folders, loose) = zip.folders();
     // One folder of good photos teaches a model that spots odd ones.
     let labels = good_photo_labels(&folders).map_err(bad_table)?;
-    let check = check_folders(tpl, &folders, loose, "photo", "photos");
+    let shots = framing::sizes(&zip, folders.values().flatten().map(String::as_str));
+    let check = check_folders(tpl, &folders, loose, "photo", "photos", Some(&shots));
     let shape = vec![3, schema::PHOTO_SIZE, schema::PHOTO_SIZE];
     Ok((described(&check, labels, loose, shape), check))
 }
@@ -244,7 +246,7 @@ fn sounds(file: &[u8]) -> Result<(Described, pb::DataCheck)> {
     let zip = Archive::open(file).map_err(bad_table)?;
     let (folders, loose) = zip.folders_of(schema::is_sound_name);
     let labels = sound_labels(&folders).map_err(bad_table)?;
-    let check = check_folders(None, &folders, loose, "sound", "sounds");
+    let check = check_folders(None, &folders, loose, "sound", "sounds", None);
     Ok((described(&check, labels, loose, vec![SOUND_SAMPLES]), check))
 }
 
@@ -271,6 +273,7 @@ fn check_folders(
     loose: usize,
     one: &str,
     many: &str,
+    shots: Option<&[framing::Shot]>,
 ) -> pb::DataCheck {
     let mut c = Check(pb::DataCheck::default());
     c.0.rows = folders.values().map(|files| count(files.len())).sum();
@@ -337,6 +340,9 @@ fn check_folders(
             format!("{what} in a folder."),
             format!("They are left out, since a {one}'s folder is its answer."),
         );
+    }
+    if let Some(shots) = shots {
+        framing::check_photos(&mut c, shots);
     }
     c.finish()
 }
