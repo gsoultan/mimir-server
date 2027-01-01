@@ -52,6 +52,7 @@ pub mod password;
 pub mod predict;
 pub mod proxies;
 pub mod quality;
+pub(crate) mod recent;
 pub mod refusal;
 pub mod rows;
 pub mod scorings;

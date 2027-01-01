@@ -8,11 +8,10 @@
 //! one again reads nothing from the database.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use kakarot::Result;
 use mimir_arch::Architecture;
@@ -24,13 +23,14 @@ use super::engine::Engine;
 use super::model::Ready;
 use crate::auth::internal;
 use crate::models::{archs::custom, keep, store};
+use crate::recent::Recent;
 use crate::seen::Changes;
 
 /// How long a model's row is trusted: how late a change made by another
 /// server on the same database is seen. One made here is seen at once.
 const KEEP: Duration = Duration::from_secs(2);
-/// Most models remembered; past it, it starts again empty.
-const MOST: usize = 10_000;
+/// How long a model that nobody asks any more is remembered.
+const HELD: Duration = Duration::from_secs(10);
 
 /// A model's row, the file of the weights it answers with and, unless its type
 /// is gone from this server, the model ready to be asked.
@@ -41,19 +41,13 @@ pub struct Shelved {
     pub ready: Option<Rc<Ready>>,
 }
 
-struct Entry {
-    model: Rc<Shelved>,
-    state: u64,
-    at: Instant,
-}
-
 /// The models one core remembers, and the engine that answers with them:
 /// what a service needs to ask models.
 #[derive(Clone)]
 pub struct Shelf {
     engine: Engine,
     changes: Arc<Changes>,
-    models: Rc<RefCell<HashMap<String, Entry>>>,
+    models: Rc<RefCell<Recent<Shelved>>>,
 }
 
 /// The type a model's row names: a built-in one, or one people described to
@@ -75,7 +69,7 @@ impl Shelf {
         Shelf {
             engine,
             changes,
-            models: Rc::default(),
+            models: Rc::new(RefCell::new(Recent::new(HELD))),
         }
     }
 
@@ -104,30 +98,15 @@ impl Shelf {
     /// there is none. The caller checks whose it is.
     pub async fn get(&self, db: &AsyncPgDb, id: &str) -> Result<Option<Rc<Shelved>>> {
         let state = self.changes.count();
-        if let Some(e) = self.models.borrow().get(id) {
-            if e.state == state && e.at.elapsed() < KEEP {
-                return Ok(Some(e.model.clone()));
-            }
+        if let Some(model) = self.models.borrow().get(id, state, KEEP) {
+            return Ok(Some(model));
         }
         // Boxed: this is rare and large, and every question makes room for
         // what it awaits.
         let Some(model) = Box::pin(self.read(db, id)).await? else {
             return Ok(None);
         };
-        let mut models = self.models.borrow_mut();
-        if models.len() >= MOST {
-            models.clear();
-        }
-        // Kept under the count from before it was read: if something
-        // changed meanwhile it is read again.
-        models.insert(
-            id.to_owned(),
-            Entry {
-                model: model.clone(),
-                state,
-                at: Instant::now(),
-            },
-        );
+        self.models.borrow_mut().put(id, state, model.clone());
         Ok(Some(model))
     }
 }
