@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -18,13 +18,15 @@ use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_arch::answer::{of_pieces, Found};
 use mimir_arch::ask::{encode, Files};
-use mimir_arch::media::{floats, pieces, PHOTO_PIXELS, SCENE_SIZE};
+use mimir_arch::media::{floats, pieces, SCENE_SIZE};
 use mimir_arch::registry::output;
 use mimir_data::gofmt::duration;
+use mimir_os::cpus;
 use mimir_runtime::{Answer, Cancel};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::media::unpacked;
+use super::places::Places;
 use super::Asks;
 use crate::asking::{reason, Fault, Ready, Shelved, Stopping, MAX_TOP_K};
 use crate::auth::{internal, rate_limited, Principal};
@@ -321,16 +323,13 @@ impl Asks {
             return Err(invalid("This model looks at a photo. Send one."));
         };
         let piece = m.piece;
+        // Held until the last piece is answered, as the photo is.
+        let _place = CLOSELY.take().await;
         let cut = unpacked(media, |s| &s.photo, move |s| pieces(&s.photo, piece)).await;
         let cut =
             cut.map_err(|e| invalid(&format!("That photo can't be looked at closely: {}.", e.0)))?;
-        let inputs = cut
-            .pixels
-            .as_chunks::<PHOTO_PIXELS>()
-            .0
-            .iter()
-            .map(|p| floats(p))
-            .collect();
+        // Each becomes numbers, four times its bytes, when its turn comes.
+        let inputs = (0..cut.len()).map(|i| floats(&cut.piece(i)));
         let most = self.engine().timeout()
             * u32::try_from(cut.len().div_ceil(CLOSELY_AT_ONCE)).unwrap_or(u32::MAX);
         let stop = Stopping(Cancel::until(Instant::now() + most.min(CLOSELY_MOST)));
@@ -560,6 +559,10 @@ fn named(values: &[f32], labels: &[String]) -> Vec<pb::NamedValue> {
 /// the time it may take is counted, and the most it may take.
 const CLOSELY_AT_ONCE: usize = 256;
 const CLOSELY_MOST: Duration = Duration::from_secs(10 * 60);
+
+/// How many photos are looked at closely at once: one for each CPU. Up to 35 MB
+/// of each stay in memory for as long as its pieces are asked about.
+static CLOSELY: LazyLock<Places> = LazyLock::new(|| Places::new(cpus::count()));
 
 /// A thing found, as the answer says it.
 fn boxed(f: Found) -> pb::Box {

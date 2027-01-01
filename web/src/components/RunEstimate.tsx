@@ -101,10 +101,36 @@ function rowsMade(m: MemoryPlan) {
   return t("There is memory for {made} of the {wanted} extra rows of the rarer answers.", { made: m.made.toLocaleString(), wanted: m.wanted.toLocaleString() });
 }
 
+// Kinds offers the kinds that the memory here is enough for.
+function Kinds({ of, titleOf, onPick }: { of: string[]; titleOf: (name: string) => string; onPick?: (name: string) => void }) {
+  return (
+    <Group gap="xs">
+      {of.map((n) => onPick
+        ? <Button key={n} size="compact-sm" variant="light" onClick={() => onPick(n)}>{t("Use {name}", { name: titleOf(n) })}</Button>
+        : <Text key={n} size="sm" fw={600}>{titleOf(n)}</Text>)}
+    </Group>
+  );
+}
+
 // Memory says whether the run fits the memory a run here may use, and if
 // not, how many rows mimir learns from and which kinds would take them
 // all.
 function Memory({ m, rows, titleOf, onPick }: { m: MemoryPlan; rows: bigint; titleOf: (name: string) => string; onPick?: (name: string) => void }) {
+  if (m.tooLittle) {
+    return (
+      <Alert mt="lg" maw={560} color="yellow" icon={<IconAlertTriangle />} title={t("This server has too little memory for this kind of model")}>
+        <Stack gap="xs">
+          <Text size="sm">{t("It needs about {need} of memory to learn, and a run on this server may use {have}.", { need: bytes(m.need), have: bytes(m.have) })}{m.fitAll.length === 0 && <>{" "}{t("Train it on a worker with more memory.")}</>}</Text>
+          {m.fitAll.length > 0 && (
+            <>
+              <Text size="sm">{m.fitAll.length === 1 ? t("Train it on a worker with more memory, or pick the kind that can learn here:") : t("Train it on a worker with more memory, or pick a kind that can learn here:")}</Text>
+              <Kinds of={m.fitAll} titleOf={titleOf} onPick={onPick} />
+            </>
+          )}
+        </Stack>
+      </Alert>
+    );
+  }
   const made = rowsMade(m);
   if (m.keep === 0n) {
     return (
@@ -124,11 +150,7 @@ function Memory({ m, rows, titleOf, onPick }: { m: MemoryPlan; rows: bigint; tit
         {m.fitAll.length > 0 ? (
           <>
             <Text size="sm">{m.fitAll.length === 1 ? t("This kind learns from every row here:") : t("These kinds learn from every row here:")}</Text>
-            <Group gap="xs">
-              {m.fitAll.map((n) => onPick
-                ? <Button key={n} size="compact-sm" variant="light" onClick={() => onPick(n)}>{t("Use {name}", { name: titleOf(n) })}</Button>
-                : <Text key={n} size="sm" fw={600}>{titleOf(n)}</Text>)}
-            </Group>
+            <Kinds of={m.fitAll} titleOf={titleOf} onPick={onPick} />
           </>
         ) : (
           <Text size="sm">{t("To learn from every row, train on a worker with more memory, or leave out columns the model doesn't need.")}</Text>

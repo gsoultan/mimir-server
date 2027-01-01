@@ -26,6 +26,8 @@ pub enum Error {
     Weights(String),
     /// Numbers of the wrong shape were given to a model.
     Input(String),
+    /// Teaching a model takes more memory than there is for it.
+    Memory,
     /// Someone stopped the work.
     Stopped,
     /// Anything else, such as a fit that failed.
@@ -33,6 +35,10 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// What [`Error::Memory`] says to whoever started a run.
+const TOO_LARGE: &str = "this kind of model takes more memory to teach than there is here; \
+     pick a smaller kind, or teach it on a worker with more memory";
 
 impl Error {
     /// The message alone, without what kind of error it is.
@@ -45,6 +51,7 @@ impl Error {
             | Error::Weights(m)
             | Error::Input(m)
             | Error::Other(m) => m,
+            Error::Memory => TOO_LARGE,
             Error::Stopped => "stopped",
         }
     }
@@ -68,6 +75,7 @@ impl fmt::Display for Error {
             Error::Question(m) => write!(f, "ask: bad question: {m}"),
             Error::Weights(m) => write!(f, "runtime: weights do not fit the model: {m}"),
             Error::Input(m) => write!(f, "runtime: input does not fit the model: {m}"),
+            Error::Memory => f.write_str(TOO_LARGE),
             Error::Stopped => f.write_str("context canceled"),
             Error::Other(m) => f.write_str(m),
         }
@@ -80,6 +88,7 @@ impl From<StatError> for Error {
     fn from(e: StatError) -> Error {
         match e {
             StatError::Stopped => Error::Stopped,
+            StatError::MemoryBudget => Error::Memory,
             e => Error::Other(e.to_string()),
         }
     }

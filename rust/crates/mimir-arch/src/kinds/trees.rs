@@ -914,10 +914,10 @@ mod tests {
     fn trees_are_measured_with_what_isnt_kept_of_them() {
         let d = puzzle(600, 0);
         let mut x = Vec::new();
-        for of in d.x.chunks_exact(4) {
+        for &[which, one, other, _] in d.x.as_chunks().0 {
             // Which of five values it has, and two numbers.
-            x.extend((0..5).map(|v| f64::from(u8::from(v == of[0] as usize / 200))));
-            x.extend(of[1..3].iter().map(|&v| f64::from(v)));
+            x.extend((0..5).map(|v| f64::from(u8::from(v == which as usize / 200))));
+            x.extend([one, other].map(f64::from));
         }
         let x = Matrix::from_vec(600, 7, x).unwrap();
         for cats in [vec![], vec![Category::one_hot(0, 5)]] {

@@ -17,6 +17,7 @@ use super::network::Net;
 use crate::error::{Error, Result};
 use crate::learner::{go_on, Learned, Watch};
 use crate::media::{SCENE_PIXELS, SCENE_SIZE};
+use crate::room::{smaller, Steps};
 
 /// How many dots a mask of one photo has.
 pub const MASK_DOTS: usize = SCENE_SIZE * SCENE_SIZE;
@@ -65,6 +66,11 @@ impl Boxed {
     /// How many photos there are.
     pub fn photos(&self) -> usize {
         self.truth.len()
+    }
+
+    /// The bytes they take.
+    fn bytes(&self) -> usize {
+        self.pixels.len() + self.masks.len()
     }
 
     /// How many of them are learned from; an error when none is.
@@ -136,26 +142,59 @@ fn flipped(d: Detection) -> Detection {
 }
 
 /// How a network learns from photos.
-pub(super) struct Lessons {
+pub(super) struct Lessons<'a> {
     /// How big its steps are.
     pub rate: f64,
     /// How many photos it learns from at a time.
     pub at_a_time: usize,
     /// What its random choices start from.
     pub seed: u64,
+    /// Lays out another network like it on an empty tape.
+    pub another: &'a dyn Fn(&mut Tape<f32>) -> Result<Net>,
+}
+
+/// The fewest photos it learns from at a time: its averages over the dots of
+/// one alone say too little.
+const LEAST: usize = 2;
+
+/// How much memory its steps take and may take, where that is limited.
+fn steps(
+    b: &Boxed,
+    how: &Lessons<'_>,
+    w: &dyn Watch,
+    loss: &mut impl FnMut(&mut Tape<f32>, Var, &Batch) -> Result<Var>,
+) -> Result<Option<(Steps, usize)>> {
+    let Some(most) = w.budget() else {
+        return Ok(None);
+    };
+    let mut tape = Tape::new();
+    let mut net = (how.another)(&mut tape)?;
+    // Beside its steps there are the photos, and the two numbers that the
+    // optimizer keeps of each weight.
+    let most = most.saturating_sub(b.bytes() + 2 * tape.memory());
+    let n = LEAST.min(b.learned_from()?);
+    let mut batch = Batch::default();
+    b.fill(&(0..n).collect::<Vec<_>>(), None, &mut batch);
+    let steps = Steps::measure(&mut tape, n, Some(most), |tape| {
+        let y = ask(tape, &mut net, &batch)?;
+        loss(tape, y, &batch)
+    })?;
+    Ok(Some((steps, most)))
 }
 
 /// Teaches net from b's photos, going over them epochs times; loss says how
-/// far off its answers to a batch are. net is left ready to answer.
+/// far off its answers to a batch are. A batch that doesn't fit the memory
+/// there is for it is taken in parts. net is left ready to answer.
 pub(super) fn teach(
     (tape, net): (&mut Tape<f32>, &mut Net),
     b: &Boxed,
-    how: &Lessons,
+    how: &Lessons<'_>,
     epochs: usize,
     w: &dyn Watch,
     mut loss: impl FnMut(&mut Tape<f32>, Var, &Batch) -> Result<Var>,
 ) -> Result<()> {
     let n = b.learned_from()?;
+    let steps = steps(b, how, w, &mut loss)?;
     let mut opt = Optimizer::adam(how.rate).clip_grad_norm(10.0);
     let mut r = Rand::new(Pcg::new(how.seed, b.photos() as u64));
     let mut order: Vec<usize> = (0..n).collect();
@@ -165,13 +204,19 @@ pub(super) fn teach(
     net.set_training(true);
     for _ in 0..epochs.max(1) {
         r.shuffle(&mut order);
-        for part in order.chunks(how.at_a_time.max(1)) {
-            go_on(w)?;
-            b.fill(part, Some(&mut r), &mut batch);
-            tape.reset();
-            let y = ask(tape, net, &batch)?;
-            let off = loss(tape, y, &batch)?;
-            tape.backward(off)?;
+        for whole in order.chunks(how.at_a_time.max(1)) {
+            let some = steps.map_or(whole.len(), |(steps, most)| {
+                steps.part(whole.len(), smaller(most, w.room()))
+            });
+            for part in whole.chunks(some) {
+                go_on(w)?;
+                b.fill(part, Some(&mut r), &mut batch);
+                tape.reset();
+                let y = ask(tape, net, &batch)?;
+                let off = loss(tape, y, &batch)?;
+                let share = part.len() as f32 / whole.len() as f32;
+                tape.backward_with(off, &[share])?;
+            }
             opt.step(tape)?;
             tape.clear_grads();
             done += 1;
@@ -188,10 +233,43 @@ pub(super) fn ask(tape: &mut Tape<f32>, net: &mut Net, batch: &Batch) -> Result<
     Ok(net.forward(tape, x)?)
 }
 
+/// Photos with something in each, for tests: squares of the class that their
+/// colour says, on grey.
+#[cfg(test)]
+pub(super) fn squares(photos: usize, labels: usize) -> Boxed {
+    let mut b = Boxed {
+        labels: (0..labels).map(|i| format!("thing {i}")).collect(),
+        ..Boxed::default()
+    };
+    for i in 0..photos {
+        let (class, at) = (i % labels, 16 + 8 * (i % 9));
+        for c in 0..3 {
+            for dot in 0..MASK_DOTS {
+                let (y, x) = (dot / SCENE_SIZE, dot % SCENE_SIZE);
+                let inside = (at..at + 30).contains(&x) && (at..at + 30).contains(&y);
+                b.pixels
+                    .push(if inside { (80 * c + class) as u8 } else { 128 });
+                if c == 0 {
+                    b.masks.push(if inside { class as u8 + 1 } else { 0 });
+                }
+            }
+        }
+        let (from, to) = (at as f64, at as f64 + 30.0);
+        b.truth.push(vec![Detection {
+            bbox: BBox::new(from, from, to, to),
+            class,
+            score: 0.0,
+        }]);
+    }
+    b
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use super::super::{find, outline};
     use super::*;
+    use crate::learner::How;
 
     #[test]
     fn a_flipped_photo_keeps_its_boxes_around_its_things() {
@@ -236,6 +314,36 @@ mod tests {
             }
         }
         assert!(kept > 0 && turned > 0);
+    }
+
+    /// A run that may hold so much.
+    struct Room(usize);
+
+    impl Watch for Room {
+        fn budget(&self) -> Option<usize> {
+            Some(self.0)
+        }
+    }
+
+    /// What a run is said to take at least is enough for it, and a quarter less
+    /// isn't.
+    #[test]
+    fn a_run_takes_about_what_it_is_said_to() {
+        type Takes = fn(usize) -> usize;
+        for (learner, takes) in [
+            (&find::FINDER, find::takes as Takes),
+            (&outline::OUTLINER, outline::takes),
+        ] {
+            let How::Boxes(fit) = learner.how else {
+                unreachable!("they learn from photos");
+            };
+            for labels in [2, 40] {
+                let b = squares(2, labels);
+                let of = |all: usize| fit(&b, 1, &Room(b.bytes() + all)).err();
+                assert_eq!(of(takes(labels)), None, "{labels} kinds of thing");
+                assert_eq!(of(takes(labels) / 4 * 3), Some(Error::Memory));
+            }
+        }
     }
 
     #[test]

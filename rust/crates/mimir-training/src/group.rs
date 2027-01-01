@@ -315,7 +315,7 @@ pub(crate) fn gather(g: &dyn Group, blob: &[u8]) -> Result<Vec<Vec<u8>>> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 #[path = "../tests/common/room.rs"]
-mod room;
+pub(crate) mod room;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

@@ -482,6 +482,49 @@ struct Place<'a> {
     name: &'a str,
 }
 
+/// The types for dataset `d` that take the least memory, lightest first and
+/// three at most. `takes` says how much a type does, None for those left out.
+async fn lightest(
+    db: &AsyncPgDb,
+    d: &tables::Dataset,
+    takes: impl Fn(&Architecture) -> Option<i64>,
+) -> Result<Vec<String>> {
+    let mut fit = Vec::new();
+    for name in learners(d, &datasets::customs(db).await?) {
+        let a = asking::kind(db, &name).await?;
+        if let Some(need) = a.as_ref().and_then(&takes) {
+            fit.push((need, name));
+        }
+    }
+    fit.sort_by_key(|(need, _)| *need);
+    Ok(fit.into_iter().take(3).map(|(_, name)| name).collect())
+}
+
+/// What to say of a type that learns from photos or sounds when a run `here` has
+/// too little memory to teach it, whatever it is given. None when it has enough.
+async fn too_little(
+    db: &AsyncPgDb,
+    d: &tables::Dataset,
+    a: &Architecture,
+    here: &foresee::Place,
+) -> Result<Option<pb::MemoryPlan>> {
+    let least = |a: &Architecture| foresee::least(a, d.labels.len(), d.size_bytes);
+    let need = least(a).filter(|&need| here.budget > 0 && need > here.budget);
+    let Some(need) = need else { return Ok(None) };
+    let like = |a: &Architecture| (a.input.clone(), a.answers.clone(), a.learned);
+    let fits = |other: &Architecture| {
+        let need = least(other).unwrap_or_default();
+        (need <= here.budget && like(other) == like(a)).then_some(need)
+    };
+    Ok(Some(pb::MemoryPlan {
+        need,
+        have: here.budget,
+        too_little: true,
+        fit_all: lightest(db, d, fits).await?,
+        ..pb::MemoryPlan::default()
+    }))
+}
+
 impl Training {
     /// This server and each connected worker, by the names paces use.
     /// `names` has the workers' names, by id.
@@ -536,17 +579,7 @@ impl Training {
         plan.keep = count(keep);
         plan.picked = picked(foreseen.picked).to_owned();
         plan.split_workers = run.split_to_fit(here).map_or(0, |k| k as i32);
-        let mut fit = Vec::new();
-        for other in learners(d, &datasets::customs(db).await?) {
-            let Some(o) = asking::kind(db, &other).await? else {
-                continue;
-            };
-            if let Some(need) = run.instead(&o, here) {
-                fit.push((need, other));
-            }
-        }
-        fit.sort_by_key(|(need, _)| *need);
-        plan.fit_all = fit.into_iter().take(3).map(|(_, name)| name).collect();
+        plan.fit_all = lightest(db, d, |other| run.instead(other, here)).await?;
         Ok(Some(plan))
     }
 
@@ -672,9 +705,11 @@ impl Training {
                 out.splits = splits(&t, a, work, &able, rented);
             }
         }
-        if let Some(run) = &run {
-            out.memory = self.memory_plan(&db, &d, run, &here).await?;
-        }
+        out.memory = match (&run, &a) {
+            (Some(run), _) => self.memory_plan(&db, &d, run, &here).await?,
+            (None, Some(a)) => too_little(&db, &d, a, &here).await?,
+            (None, None) => None,
+        };
         Ok(out)
     }
 }

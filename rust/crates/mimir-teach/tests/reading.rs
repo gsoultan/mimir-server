@@ -260,14 +260,16 @@ fn zips_are_loaded() {
         } else {
             boxes::load(&files, 0.25, 42, &Unwatched)
         };
-        let Some((b, skipped)) = outcome(got, &case) else {
+        let Some(l) = outcome(got, &case) else {
             continue;
         };
+        let b = l.photos;
         assert_eq!(b.labels, list(&case["Labels"], text));
         assert_eq!(b.truth, detections(&case["Truth"]));
         assert_eq!(b.pixels.len() as u64, case["Pixels"].as_u64().unwrap());
         assert_eq!(b.held as u64, case["Held"].as_u64().unwrap());
-        assert_eq!(skipped as u64, case["Skipped"].as_u64().unwrap());
+        assert_eq!(l.skipped as u64, case["Skipped"].as_u64().unwrap());
+        assert_eq!(l.left, 0);
         let sums = |v: &[u8]| -> Vec<u64> {
             let one = (v.len() / b.truth.len()).max(1);
             let sum = |c: &[u8]| c.iter().map(|&v| u64::from(v)).sum();

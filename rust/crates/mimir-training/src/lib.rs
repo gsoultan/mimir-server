@@ -63,6 +63,7 @@ pub mod recommend;
 pub mod refresh;
 pub mod renew;
 pub mod report;
+mod room;
 pub mod runner;
 pub mod score;
 pub mod settings;

@@ -155,13 +155,17 @@ pub const PIECE_STEP: usize = PHOTO_SIZE / 2;
 pub const MIN_PIECE: usize = 16;
 pub const MAX_PIECE: usize = 4096;
 
-/// A photo cut into overlapping pieces, each [`PHOTO_PIXELS`] bytes as
-/// [`photo`] gives them, so a small thing in a big photo stays big enough
-/// to see.
+/// A photo cut into overlapping pieces, so a small thing in a big photo stays
+/// big enough to see.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pieces {
-    /// The pieces end to end, red, green and blue planes each.
-    pub pixels: Vec<u8>,
+    /// The photo, shrunk until a piece of it is [`PHOTO_SIZE`] dots a side: the
+    /// red, green and blue of each dot, row by row. Cut up, it would take four
+    /// times as much.
+    small: Vec<u8>,
+    /// How many dots wide it is, and where in it the corner of each piece is.
+    wide: usize,
+    corners: Vec<[usize; 2]>,
     /// Where each piece is, in the photo's own dots: left, top, width and
     /// height.
     pub places: Vec<[u32; 4]>,
@@ -179,6 +183,20 @@ impl Pieces {
     /// Whether there are none.
     pub fn is_empty(&self) -> bool {
         self.places.is_empty()
+    }
+
+    /// The i-th piece, [`PHOTO_PIXELS`] bytes as [`photo`] gives them; empty
+    /// when there is none.
+    pub fn piece(&self, i: usize) -> Vec<u8> {
+        let Some(&[x, y]) = self.corners.get(i) else {
+            return Vec::new();
+        };
+        let mut one = Vec::with_capacity(PHOTO_PIXELS);
+        for row in y..y + PHOTO_SIZE {
+            let from = 3 * (row * self.wide + x);
+            one.extend_from_slice(&self.small[from..from + 3 * PHOTO_SIZE]);
+        }
+        planes(&one)
     }
 }
 
@@ -250,20 +268,16 @@ pub fn pieces(b: &[u8], piece: usize) -> Result<Pieces, Unreadable> {
         .map_err(not)?;
     let (sx, sy) = (width as f64 / nw as f64, height as f64 / nh as f64);
     let mut out = Pieces {
-        pixels: Vec::with_capacity(count * PHOTO_PIXELS),
+        small,
+        wide: nw,
+        corners: Vec::with_capacity(count),
         places: Vec::with_capacity(count),
         width,
         height,
     };
-    let mut one = Vec::with_capacity(3 * PHOTO_SIZE * PHOTO_SIZE);
     for &y in &starts(nh) {
         for &x in &starts(nw) {
-            one.clear();
-            for r in y..y + PHOTO_SIZE {
-                let from = 3 * (r * nw + x);
-                one.extend_from_slice(&small[from..from + 3 * PHOTO_SIZE]);
-            }
-            out.pixels.extend(planes(&one));
+            out.corners.push([x, y]);
             let at = |v: usize, s: f64| (v as f64 * s).round() as u32;
             out.places.push([
                 at(x, sx),
@@ -641,17 +655,13 @@ mod tests {
         // the edge.
         assert_eq!((p.width, p.height), (1000, 600));
         assert_eq!(p.len(), 20 * 12);
-        assert_eq!(p.pixels.len(), p.len() * PHOTO_PIXELS);
+        assert_eq!((p.piece(0).len(), p.piece(240).len()), (PHOTO_PIXELS, 0));
         assert_eq!(p.places[0], [0, 0, 96, 96]);
         assert_eq!(*p.places.last().unwrap(), [904, 504, 96, 96]);
         // The dot is still there, 3 dots wide, in the pieces over it and in
         // no other.
         let bright: Vec<[u32; 4]> = (0..p.len())
-            .filter(|&i| {
-                p.pixels[i * PHOTO_PIXELS..][..PHOTO_PIXELS]
-                    .iter()
-                    .any(|&v| v > 100)
-            })
+            .filter(|&i| p.piece(i).iter().any(|&v| v > 100))
             .map(|i| p.places[i])
             .collect();
         assert!(!bright.is_empty());

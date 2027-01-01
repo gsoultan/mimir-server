@@ -22,6 +22,7 @@ use crate::group::splittable;
 use crate::load::Source;
 use crate::memory::{fit, learns_every_row, wanted, Plan, Shares, Size};
 use crate::narrow::{Narrow, Picked};
+use crate::room;
 use crate::settings::Settings;
 use crate::task::{go_on, Follow};
 
@@ -148,6 +149,13 @@ pub fn split_to_fit(
         fit.rows == known.rows
     };
     (2..=most).find(fits)
+}
+
+/// The least memory a run of kind a has to have when it learns from a file of
+/// photos or sounds of so many bytes, with so many labels. None when it learns
+/// however little there is, and for kinds that learn from tables or texts.
+pub fn least(a: &Architecture, labels: usize, file: i64) -> Option<i64> {
+    room::least(a, labels, file)
 }
 
 /// What a run of a kind that learns from a table's cells does in each place.

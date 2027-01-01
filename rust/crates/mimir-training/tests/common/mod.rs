@@ -18,6 +18,7 @@ use mimir_training::{
 };
 
 pub mod example;
+pub mod media;
 mod room;
 #[allow(unused_imports)] // not every test has a group
 pub use room::together;

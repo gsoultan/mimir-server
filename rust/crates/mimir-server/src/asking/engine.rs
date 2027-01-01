@@ -344,10 +344,10 @@ impl Engine {
     pub async fn answer_all(
         &self,
         m: &Ready,
-        inputs: Vec<Vec<f32>>,
+        inputs: impl IntoIterator<Item = Vec<f32>>,
         stop: &Cancel,
     ) -> Vec<Result<Answer, Fault>> {
-        let mut out = Vec::with_capacity(inputs.len());
+        let mut out = Vec::new();
         let at_once = if self.away(m).is_some() {
             AWAY_AT_ONCE
         } else {

@@ -397,16 +397,14 @@ fn boosting(made: &Makes, answers: usize, cpus: usize) -> f64 {
     let whole = if made.folded.numbers > 0 { 8.0 } else { 0.0 };
     let seen = made.width.saturating_sub(made.folded.numbers).max(1) as f64;
     // Trees are split by sums that they hold for as long as they grow, and lines
-    // are found from others, which are gone by then: of trees that grow at the
-    // same time about two find theirs at once.
+    // are found from others, which are gone by then. All trees that grow at the
+    // same time may find theirs at once; of many numbers about two do.
     let splits = (seen * MB / 16.0).min(SUMS);
-    let lines = |rows: f64| {
-        let parts = (rows / 256.0).clamp(1.0, 64.0);
-        (6144.0 * width * parts).min(LINES).max(9500.0 * width)
-    };
     let sums = |rows: f64, at_once: f64| {
+        let parts = (rows / 256.0).clamp(1.0, 64.0);
+        let all = at_once * (6144.0 * width * parts).min(LINES).max(splits);
         let some = at_once.min(2.0);
-        some * lines(rows).max(splits) + (at_once - some) * splits
+        all.max(some * (9500.0 * width).max(splits) + (at_once - some) * splits)
     };
     let scores = if answers > 2 { answers as f64 } else { 0.4 } * 25.0;
     let tried = |most: f64, at_once: f64| {

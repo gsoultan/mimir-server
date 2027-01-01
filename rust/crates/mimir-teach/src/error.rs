@@ -63,6 +63,7 @@ impl From<mimir_arch::Error> for Error {
     fn from(e: mimir_arch::Error) -> Error {
         match e {
             mimir_arch::Error::Stopped => Error::Stopped,
+            mimir_arch::Error::Memory => too_big(),
             mimir_arch::Error::Weights(m) => Error::Weights(m),
             e => Error::Other(e.to_string()),
         }

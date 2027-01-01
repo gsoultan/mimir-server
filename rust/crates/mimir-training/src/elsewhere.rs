@@ -25,8 +25,8 @@ use mimir_teach::{boxes, language, lora, masks, media, search, writing, BoxRepor
 use crate::archive::{photo_labels, sound_labels, Archive};
 use crate::cells::read_cells;
 use crate::error::{Error, Result};
-use crate::memory::need_memory;
 use crate::report::{ClassScore, Report};
+use crate::room::beside;
 use crate::settings::{DatasetKind, Epoch};
 use crate::task::{millis, Base, Follow, Outcome, Task, Ticks};
 
@@ -268,17 +268,13 @@ struct Within<'a> {
 
 impl<'a> Within<'a> {
     /// For a run of t that holds read bytes of what it made of the upload
-    /// beside it. What the run may use for what it learns from and for its
-    /// steps is its budget less what the server takes for any run, half of
-    /// the budget at most, and the upload itself.
+    /// beside it.
     fn new(t: &Task<'_>, follow: &'a dyn Follow, read: usize) -> Within<'a> {
-        let budget = usize::try_from(t.settings.budget).ok().filter(|&b| b > 0);
-        let base = usize::try_from(need_memory(t.arch, 0, 0)).unwrap_or(usize::MAX);
         let held = t.source.file.len().saturating_add(read);
         Within {
             follow,
             ticks: Ticks::new(follow),
-            budget: budget.map(|b| (b - base.min(b / 2)).saturating_sub(held)),
+            budget: beside(&t.settings, held),
         }
     }
 }
@@ -335,6 +331,9 @@ pub(crate) fn boxes(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
     };
     let history = one_epoch(start, made.accuracy);
     follow.progress(1, 0, 1, &history);
+    // Outlines aren't scored one by one, but what was left out is always said.
+    let scored = made.report.map(found_report);
+    let report = scored.or_else(|| (made.left > 0).then(Report::default));
     Ok(Outcome {
         weights: made.file,
         history,
@@ -343,7 +342,10 @@ pub(crate) fn boxes(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
             labels: made.labels,
             ..Spec::default()
         },
-        report: made.report.map(found_report),
+        report: report.map(|r| Report {
+            left: made.left,
+            ..r
+        }),
         ..Outcome::default()
     })
 }
@@ -404,16 +406,12 @@ mod tests {
             ready: None,
             group: None,
         };
-        let base = need_memory(mimir_arch::lookup(RERANKER).unwrap(), 0, 0) as usize;
         let roomy = task(1 << 30);
         let watch = Within::new(&roomy, &Quiet, 500);
-        assert_eq!(watch.budget(), Some((1 << 30) - base - 1000 - 500));
+        let all = beside(&roomy.settings, 0).unwrap();
+        assert_eq!(watch.budget(), Some(all - 1000 - 500));
         assert_eq!(watch.room(), Some(42));
         assert_eq!(Within::new(&task(0), &Quiet, 500).budget(), None);
         assert_eq!(Within::new(&task(1000), &Quiet, 0).budget(), Some(0));
-        // A small server has room for small runs.
-        let small = task(base as i64 + 1000);
-        let left = Within::new(&small, &Quiet, 500).budget();
-        assert_eq!(left, Some((base + 1000) / 2 - 1000 - 500));
     }
 }

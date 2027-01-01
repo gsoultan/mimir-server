@@ -26,6 +26,7 @@ use crate::examples::{split, Answers, Examples, Inputs, Parting, Pool};
 use crate::group::{agreed, Group};
 use crate::holdout::go_by_no_date;
 use crate::memory::{fit_table, keep, narrow, Plan, Shares, Size};
+use crate::room::{most, picked};
 use crate::settings::{DatasetKind, Settings};
 use crate::tickets;
 use crate::{closely, digits};
@@ -141,19 +142,17 @@ pub(crate) fn load_together(
     watch: &dyn Watch,
     group: Option<&dyn Group>,
 ) -> Result<Loaded> {
-    // A model that learns from good photos alone tells good from odd.
-    let good = a.name == ODD_PHOTO;
     match src.kind {
         DatasetKind::Table => load_table(src, a, s, seed, group),
         DatasetKind::Photos if s.look_closely > 0 => {
-            closely::from_folders(src, s, seed, good, watch)
+            closely::from_folders(src, a, s, seed, watch, group)
         }
-        DatasetKind::Photos => load_photos(src, a.photo_size(), s, seed, good, watch),
+        DatasetKind::Photos => load_photos(src, a, s, seed, watch, group),
         DatasetKind::Boxes if a.input == input::IMAGE => {
-            closely::from_boxes(src, s, seed, good, watch)
+            closely::from_boxes(src, a, s, seed, watch, group)
         }
-        DatasetKind::Sounds => load_sounds(src, s, seed, watch),
-        DatasetKind::PhotoTable => load_photo_table(src, a, s, seed, watch),
+        DatasetKind::Sounds => load_sounds(src, a, s, seed, watch, group),
+        DatasetKind::PhotoTable => load_photo_table(src, a, s, seed, watch, group),
         DatasetKind::Mnist => load_digits(src, s, seed),
         k => Err(Error::Other(format!(
             "training: unknown dataset kind {}",
@@ -208,6 +207,7 @@ fn load_photo_table(
     s: &Settings,
     seed: u64,
     watch: &dyn Watch,
+    group: Option<&dyn Group>,
 ) -> Result<Loaded> {
     let zip = Archive::open(&src.file)?;
     let (name, csv) = zip.table()?;
@@ -218,14 +218,23 @@ fn load_photo_table(
     if schema::photo_column(&t.columns).is_none() {
         return Err(Error::table("no column of data.csv names the photos"));
     }
+    let row = t.features.len();
+    let like = Spec {
+        input_shape: vec![PHOTO_PIXELS + row],
+        labels: t.classes.clone().unwrap_or_default(),
+        ..Spec::default()
+    };
+    let size = (t.rows, PHOTO_PIXELS + row * size_of::<f32>());
+    let rows = match most(src, a, &like, s, size, group)? {
+        fit if fit < t.rows => Shares::of(&t.y, t.rows).pick(fit),
+        _ => (0..t.rows).collect(),
+    };
     let mut kept = Vec::new();
     let mut pixels = Vec::new();
-    for (i, cell) in t.photos.iter().enumerate() {
+    for &i in &rows {
         go_on(watch)?;
-        let Some(photo) = zip
-            .find(&name, cell)
-            .and_then(|p| zip.photo(p, PHOTO_SIZE).ok())
-        else {
+        let cell = t.photos.get(i).and_then(|cell| zip.find(&name, cell));
+        let Some(photo) = cell.and_then(|p| zip.photo(p, PHOTO_SIZE).ok()) else {
             continue;
         };
         kept.push(i);
@@ -234,7 +243,7 @@ fn load_photo_table(
             return Err(Error::Table(format!("at most {MAX_PHOTOS} photos")));
         }
     }
-    let skipped = t.rows - kept.len();
+    let (skipped, left) = (rows.len() - kept.len(), t.rows - rows.len());
     let x = t.numbers(&csv, kept.iter().copied());
     keep(&mut t, &kept);
     t.skipped += skipped;
@@ -251,7 +260,10 @@ fn load_photo_table(
         width: t.features.len(),
     };
     let tickets = tickets::of_photo_table(&t, &csv, &kept, &inputs, s, seed)?;
-    from_table(&mut t, a, s, seed, inputs, &tickets)
+    Ok(Loaded {
+        left,
+        ..from_table(&mut t, a, s, seed, inputs, &tickets)?
+    })
 }
 
 /// Splits a table for a model of kind a, taking its answers; inputs are its
@@ -338,52 +350,81 @@ pub(crate) fn go_on(watch: &dyn Watch) -> Result<()> {
     Ok(())
 }
 
-/// Reads every file of the folders called labels, in order: their numbers
-/// end to end, the place of each one's label, and how many couldn't be
-/// read.
-fn read_folders<T>(
-    folders: &Folders,
-    labels: &[String],
-    watch: &dyn Watch,
-    read: impl Fn(&str) -> Result<Vec<T>>,
-) -> Result<(Vec<T>, Vec<usize>, usize)> {
-    let (mut all, mut classes, mut skipped) = (Vec::new(), Vec::new(), 0);
-    for (c, label) in labels.iter().enumerate() {
-        for name in folders.get(label).into_iter().flatten() {
-            go_on(watch)?;
-            match read(name) {
-                Ok(one) => {
-                    all.extend(one);
-                    classes.push(c);
-                }
-                Err(_) => skipped += 1,
-            }
-        }
-    }
-    Ok((all, classes, skipped))
+/// The files of the folders called labels, in order, each with the place of its
+/// label.
+pub(crate) fn files_of<'a>(folders: &'a Folders, labels: &[String]) -> Vec<(&'a str, usize)> {
+    let of = |(c, label)| {
+        let names = folders.get(label).into_iter().flatten();
+        names.map(move |name| (name.as_str(), c))
+    };
+    labels.iter().enumerate().flat_map(of).collect()
 }
 
-/// Reads a ZIP of photos sorted into one folder per answer, each photo `side`
-/// dots wide and high.
+/// Of files, each with the place of its label, as many as there is room for:
+/// every label keeps its share of them. They stay in order.
+pub(crate) fn some_of(files: &mut Vec<(&str, usize)>, most: usize) {
+    let classes: Vec<usize> = files.iter().map(|f| f.1).collect();
+    narrow(files, &picked(&classes, most));
+}
+
+/// What is read from files that each have one answer.
+struct Read<T> {
+    /// Their numbers, end to end, and the place of each one's label.
+    all: Vec<T>,
+    classes: Vec<usize>,
+    /// How many couldn't be read.
+    skipped: usize,
+}
+
+fn read_files<T>(
+    files: &[(&str, usize)],
+    watch: &dyn Watch,
+    read: impl Fn(&str) -> Result<Vec<T>>,
+) -> Result<Read<T>> {
+    let mut out = Read {
+        all: Vec::new(),
+        classes: Vec::new(),
+        skipped: 0,
+    };
+    for &(name, c) in files {
+        go_on(watch)?;
+        match read(name) {
+            Ok(one) => {
+                out.all.extend(one);
+                out.classes.push(c);
+            }
+            Err(_) => out.skipped += 1,
+        }
+    }
+    Ok(out)
+}
+
+/// Reads a ZIP of photos sorted into one folder per answer.
 fn load_photos(
     src: &Source,
-    side: usize,
+    a: &Architecture,
     s: &Settings,
     seed: u64,
-    good: bool,
     watch: &dyn Watch,
+    group: Option<&dyn Group>,
 ) -> Result<Loaded> {
     let zip = Archive::open(&src.file)?;
     let (folders, _) = zip.folders();
-    let labels = match good {
-        true => good_photo_labels(&folders)?,
-        false => photo_labels(&folders)?,
+    let labels = labels_of(a, &folders)?;
+    let side = a.photo_size();
+    let like = Spec {
+        input_shape: vec![3, side, side],
+        labels: labels.clone(),
+        ..Spec::default()
     };
-    let (pixels, classes, skipped) =
-        read_folders(&folders, &labels, watch, |n| zip.photo(n, side))?;
-    let (labels, classes) = match good {
-        true => good_or_odd(&labels, &classes)?,
-        false => (labels, classes),
+    let size = like.size();
+    let mut files = files_of(&folders, &labels);
+    let all = files.len();
+    some_of(&mut files, most(src, a, &like, s, (all, size), group)?);
+    let read = read_files(&files, watch, |n| zip.photo(n, side))?;
+    let (labels, classes) = match a.name == ODD_PHOTO {
+        true => good_or_odd(&labels, &read.classes)?,
+        false => (labels, read.classes),
     };
     if classes.len() < MIN_ROWS {
         return Err(Error::Table(format!(
@@ -392,13 +433,25 @@ fn load_photos(
         )));
     }
     let inputs = Inputs::Photos {
-        pixels,
-        size: 3 * side * side,
+        pixels: read.all,
+        size,
         x: Vec::new(),
         width: 0,
     };
-    let shape = vec![3, side, side];
-    from_folders(inputs, classes, labels, shape, s, seed, skipped)
+    Ok(Loaded {
+        skipped: read.skipped,
+        left: all - files.len(),
+        ..from_files(inputs, classes, labels, like.input_shape, s, seed)?
+    })
+}
+
+/// The folders of photos that a model of kind a learns from. One that learns
+/// from good photos alone may find them in a single folder.
+pub(crate) fn labels_of(a: &Architecture, folders: &Folders) -> Result<Vec<String>> {
+    match a.name == ODD_PHOTO {
+        true => good_photo_labels(folders),
+        false => photo_labels(folders),
+    }
 }
 
 /// The name of the kind that learns from good photos alone.
@@ -422,40 +475,52 @@ pub(crate) fn good_or_odd(
 }
 
 /// Reads a ZIP of sounds sorted into one folder per answer.
-fn load_sounds(src: &Source, s: &Settings, seed: u64, watch: &dyn Watch) -> Result<Loaded> {
+fn load_sounds(
+    src: &Source,
+    a: &Architecture,
+    s: &Settings,
+    seed: u64,
+    watch: &dyn Watch,
+    group: Option<&dyn Group>,
+) -> Result<Loaded> {
     let zip = Archive::open(&src.file)?;
     let (folders, _) = zip.folders_of(schema::is_sound_name);
     let labels = sound_labels(&folders)?;
-    let (samples, classes, skipped) = read_folders(&folders, &labels, watch, |n| zip.sound(n))?;
-    if classes.len() < MIN_ROWS {
+    let like = Spec {
+        input_shape: vec![SOUND_SAMPLES],
+        labels: labels.clone(),
+        ..Spec::default()
+    };
+    let mut files = files_of(&folders, &labels);
+    let all = files.len();
+    let size = (all, SOUND_SAMPLES * size_of::<i16>());
+    some_of(&mut files, most(src, a, &like, s, size, group)?);
+    let read = read_files(&files, watch, |n| zip.sound(n))?;
+    if read.classes.len() < MIN_ROWS {
         return Err(Error::Table(format!(
             "only {} sounds could be read; at least {MIN_ROWS} are needed. Sounds must be WAV files",
-            classes.len()
+            read.classes.len()
         )));
     }
     let inputs = Inputs::Sounds {
-        samples,
+        samples: read.all,
         size: SOUND_SAMPLES,
     };
-    from_folders(
-        inputs,
-        classes,
-        labels,
-        vec![SOUND_SAMPLES],
-        s,
-        seed,
-        skipped,
-    )
+    Ok(Loaded {
+        skipped: read.skipped,
+        left: all - files.len(),
+        ..from_files(inputs, read.classes, labels, like.input_shape, s, seed)?
+    })
 }
 
-fn from_folders(
+/// Splits photos or sounds that each have one answer.
+fn from_files(
     inputs: Inputs,
     classes: Vec<usize>,
     labels: Vec<String>,
     shape: Vec<usize>,
     s: &Settings,
     seed: u64,
-    skipped: usize,
 ) -> Result<Loaded> {
     let tickets = tickets::of_files(&inputs, s, seed);
     let pool = Pool {
@@ -463,10 +528,7 @@ fn from_folders(
         answers: Answers::Labels(classes),
     };
     let (train, test) = split(pool, shape.clone(), &parting(s, seed, &tickets))?;
-    Ok(Loaded {
-        skipped,
-        ..Loaded::plain(train, test, shape, labels)
-    })
+    Ok(Loaded::plain(train, test, shape, labels))
 }
 
 fn load_digits(src: &Source, s: &Settings, seed: u64) -> Result<Loaded> {
@@ -702,7 +764,7 @@ mod tests {
             let part = |of: &[i16], folder: fn(i16) -> usize| {
                 let classes = of.iter().map(|&v| folder(v)).collect();
                 let labels = vec!["cat".into(), "dog".into()];
-                let l = from_folders(read(of), classes, labels, vec![1], &s, 42, 0).unwrap();
+                let l = from_files(read(of), classes, labels, vec![1], &s, 42).unwrap();
                 let named = |e: &Examples| e.rows().iter().map(|&i| of[i]).collect();
                 (named(&l.train), named(&l.test.unwrap()))
             };

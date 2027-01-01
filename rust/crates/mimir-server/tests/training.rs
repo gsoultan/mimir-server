@@ -121,6 +121,24 @@ impl School {
         made.unwrap()["dataset"]["id"].as_str().unwrap().to_owned()
     }
 
+    /// Uploads so many photos of each of two colours and gives the dataset's
+    /// id.
+    fn colours(&self, each: usize) -> String {
+        let mut zip = Writer::new();
+        for (name, of) in [("red", RED), ("blue", BLUE)] {
+            for i in 0..each {
+                let b = photo(of, i);
+                zip.add(&format!("{name}/{i}.jpg"), 0, &b, &b);
+            }
+        }
+        let zip = base64::engine::general_purpose::STANDARD.encode(zip.finish());
+        let made = self.call(
+            "DatasetService/CreateDataset",
+            &json!({"name": "Colours", "kind": "DATASET_KIND_PHOTOS", "archive": zip}),
+        );
+        made.unwrap()["dataset"]["id"].as_str().unwrap().to_owned()
+    }
+
     fn queue(&self, dataset: &str, arch: &str, settings: Value) -> Result<String, Value> {
         let made = self.call(
             "TrainingService/CreateJob",
@@ -161,10 +179,15 @@ impl School {
         }
     }
 
-    fn finished(&self, id: &str) -> Value {
-        let j = self.wait(id, |j| {
+    /// Waits until a run is over, and gives it.
+    fn over(&self, id: &str) -> Value {
+        self.wait(id, |j| {
             !["JOB_STATUS_QUEUED", "JOB_STATUS_RUNNING"].contains(&j["status"].as_str().unwrap())
-        });
+        })
+    }
+
+    fn finished(&self, id: &str) -> Value {
+        let j = self.over(id);
         assert_eq!(j["status"], "JOB_STATUS_SUCCEEDED", "{j}");
         j
     }
@@ -381,6 +404,42 @@ fn a_run_leaves_out_as_many_rows_as_was_said() {
     }
 }
 
+/// A server with too little memory for a large network says so before a run of
+/// one and names types it can teach instead. The run then ends with the same
+/// words, and the server goes on.
+#[test]
+fn a_type_that_takes_too_much_memory_is_said_to() {
+    let _one = serial();
+    let Some(mut school) = School::new("Tiny") else {
+        return;
+    };
+    school.stop();
+    school.memory = Guard::new(400 << 20, "tests");
+    school.start();
+    let colours = school.colours(24);
+    let said = |kind: &str| {
+        let ask = json!({"architecture": kind, "datasetId": colours});
+        let mut told = school.call("TrainingService/EstimateJob", &ask).unwrap();
+        told["memory"].take()
+    };
+    let told = said("photo-resnet");
+    assert_eq!(told["tooLittle"], true, "{told}");
+    assert!(large(&told["need"]) > large(&told["have"]), "{told}");
+    let others = told["fitAll"].as_array().unwrap();
+    assert!(others.contains(&json!("photo-cnn")), "{told}");
+    for other in others {
+        assert!(said(other.as_str().unwrap()).is_null(), "{other}");
+    }
+
+    let run = school.queue(&colours, "photo-resnet", json!({})).unwrap();
+    let j = school.over(&run);
+    assert_eq!(j["status"], "JOB_STATUS_FAILED", "{j}");
+    let why = j["error"].as_str().unwrap();
+    assert!(why.contains("takes more memory to teach than"), "{why}");
+    let few = json!({"epochs": 2, "batchSize": 8});
+    school.finished(&school.queue(&colours, "photo-cnn", few).unwrap());
+}
+
 /// What homes of a size sell for.
 fn homes(rows: usize) -> String {
     let mut csv = String::from("size,rooms,price\n");
@@ -506,23 +565,8 @@ fn numbers_words_and_photos_are_taught_and_asked() {
         assert_eq!(said["guesses"][0]["label"], liked, "{said}");
     }
 
-    let mut zip = Writer::new();
-    for (name, of) in [("red", RED), ("blue", BLUE)] {
-        for i in 0..24 {
-            let b = photo(of, i);
-            zip.add(&format!("{name}/{i}.jpg"), 0, &b, &b);
-        }
-    }
-    let zip = base64::engine::general_purpose::STANDARD.encode(zip.finish());
-    let made = school.call(
-        "DatasetService/CreateDataset",
-        &json!({"name": "Colours", "kind": "DATASET_KIND_PHOTOS", "archive": zip}),
-    );
-    let colours = made.unwrap()["dataset"]["id"].take();
     let few = json!({"epochs": 2, "batchSize": 8});
-    let run = school
-        .queue(colours.as_str().unwrap(), "photo-cnn", few)
-        .unwrap();
+    let run = school.queue(&school.colours(24), "photo-cnn", few).unwrap();
     let j = school.finished(&run);
     let model = j["modelId"].as_str().unwrap();
     for (name, of) in [("red", RED), ("blue", BLUE)] {

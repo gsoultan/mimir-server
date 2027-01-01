@@ -172,6 +172,10 @@ a backup before you update; going back to a Go version means restoring it.
   one of the others could take it down. The page says beforehand how many rows a
   run will learn from and how they are picked, and the run says how many it left
   out.
+- The same goes for photos and sounds: each answer keeps its share of those that
+  fit. Networks take a batch of them in parts where the whole would need more
+  memory than there is. The ResNet and MobileNet kinds need a server of about 1 GB
+  for that; on a smaller one the page offers the kinds that can learn there.
 - Where memory is short, boosted trees that pick one of many answers grow one
   tree a round for all answers together instead of one for each, and the trees of
   a forest stay smaller.

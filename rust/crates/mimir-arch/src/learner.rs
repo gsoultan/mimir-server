@@ -417,12 +417,18 @@ pub struct Learned {
     pub report: serde_json::Map<String, serde_json::Value>,
 }
 
+/// A photo to learn from, as [`crate::media::photo`] reads one, and the class
+/// it is of.
+pub type Shot<'a> = (&'a [u8], usize);
+
 /// How a kind learns.
 pub enum How {
     /// From a table's numbers and answers.
     Table(fn(&Data, Task, &Inputs<'_>, &dyn Watch) -> Result<Made>),
     /// From its cells.
     Cells(ByCells),
+    /// From photos alone.
+    Photos(fn(&[Shot<'_>], &dyn Watch) -> Result<Made>),
     /// From photos and what is where in them, gone over so many times.
     Boxes(fn(&Boxed, usize, &dyn Watch) -> Result<Scored>),
 }

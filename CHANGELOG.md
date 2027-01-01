@@ -219,10 +219,12 @@ There is no Go left.
   are refused, large uploads take turns, and a document, training run, scoring,
   visit plan or run of a solution that the server goes down with again and
   again is left alone, instead of taking it down at every start.
-- **Large tables on small servers.** A run of any model type learns from as many
-  rows as fit the server's memory, where a large table could take it down
-  before. The last step of teaching says how many rows that is and which types
-  would learn from all of them, and the run says how many it left out.
+- **Large tables and photo sets on small servers.** A run of any model type
+  learns from as many rows, photos or sounds as fit the server's memory, where a
+  large table or a large photo network could take it down before. The last step
+  of teaching says how many rows that is and which types would learn from all of
+  them, and when a server is too small for a type of photo model at all. The run
+  says how many it left out.
 - **Files from Excel.** "CSV UTF-8" files and tables with semicolons are read
   everywhere a table is taken, also in ZIPs of photos. A fix to a column works
   when its name in the file has a space beside it. Workers of 0.7.1 and before
@@ -286,7 +288,8 @@ questions. mimir now does more to catch that, and to put it right:
   network kept and whether boosted trees or a network won, and were then
   scored on, so the score came out a little better than in use. Those
   choices now go by some of the rows it learns from, held back for them; a
-  small table's model then learns once more from those too. Average and
+  small table's model then learns once more from those too, and one of up to
+  500 photos or sounds goes over all of them a little longer. Average and
   spread, which numbers are put on one scale with, also come from the rows
   it learns from alone. Scores can come out a little lower than before for
   the same model: they are nearer to what it does in use.

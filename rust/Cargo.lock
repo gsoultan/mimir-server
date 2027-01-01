@@ -535,7 +535,7 @@ dependencies = [
 [[package]]
 name = "ferrostat"
 version = "0.1.0"
-source = "git+https://github.com/gsoultan/ferrostat?rev=3019d89b7a64806e240978595dfc1c5453acc8c3#3019d89b7a64806e240978595dfc1c5453acc8c3"
+source = "git+https://github.com/gsoultan/ferrostat?rev=4fa963ced902bab43b1e2baf996af101d555b362#4fa963ced902bab43b1e2baf996af101d555b362"
 dependencies = [
  "looma",
  "mim",

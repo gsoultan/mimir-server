@@ -10,10 +10,10 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ferrostat::vision::{BBox, Detection};
-use mimir_arch::kinds::find::FINDER;
+use mimir_arch::kinds::find::{takes, FINDER};
 use mimir_arch::kinds::scenes::{Boxed, Scored};
 use mimir_arch::learner::go_on;
-use mimir_arch::media::{scene, SCENE_SIZE};
+use mimir_arch::media::{scene, SCENE_PIXELS, SCENE_SIZE};
 use mimir_arch::{How, Learner, Watch};
 use mimir_data::csv::{Read, Reader};
 use mimir_data::dates::Style;
@@ -232,18 +232,36 @@ pub(crate) fn held(photos: usize, hold_out: f64) -> usize {
     ((photos as f64 * hold_out + 0.5) as usize).min(photos)
 }
 
+/// The photos of a ZIP that a run learns from and is scored on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Loaded {
+    pub photos: Boxed,
+    /// How many couldn't be used, and how many there was no memory for.
+    pub skipped: usize,
+    pub left: usize,
+}
+
+/// So many bytes of photos are learned from however little memory there is.
+const FEW: usize = 16 << 20;
+
+/// How many of so many photos, of so many bytes each, there is room for beside
+/// what teaching takes.
+pub(crate) fn fit(photos: usize, bytes: usize, takes: usize, watch: &dyn Watch) -> usize {
+    let Some(room) = watch.budget() else {
+        return photos;
+    };
+    photos.min(room.saturating_sub(takes).max(FEW) / bytes)
+}
+
 /// Reads the photos of a ZIP and their boxes, shuffled the same way for the
-/// same seed, with the hold_out share of them kept aside. It also says how
-/// many photos couldn't be read.
-pub fn load(
-    files: &dyn Files,
-    hold_out: f64,
-    seed: u64,
-    watch: &dyn Watch,
-) -> Result<(Boxed, usize)> {
+/// same seed, with the hold_out share of them kept aside. The last of them are
+/// left out where there isn't room for all.
+pub fn load(files: &dyn Files, hold_out: f64, seed: u64, watch: &dyn Watch) -> Result<Loaded> {
     let t = read_boxes(files)?;
     let mut photos: Vec<(&String, &Vec<RawBox>)> = t.photos.iter().zip(&t.boxes).collect();
     Rand::new(Pcg::new(seed, 0x62_6f78)).shuffle(&mut photos);
+    let all = photos.len();
+    photos.truncate(fit(all, SCENE_PIXELS, takes(t.labels.len()), watch));
     let count = photos.len();
     let mut b = Boxed::default();
     let mut skipped = 0;
@@ -288,7 +306,11 @@ pub fn load(
     }
     b.held = held(b.photos(), hold_out);
     b.labels = t.labels;
-    Ok((b, skipped))
+    Ok(Loaded {
+        photos: b,
+        skipped,
+        left: all - count,
+    })
 }
 
 /// About how many photos a run looks at in all; fewer photos are
@@ -304,11 +326,11 @@ pub(crate) fn epochs(n: usize, seen: usize, least: usize) -> usize {
 /// Teaches a model that finds things, keeping the hold_out share of the
 /// photos aside to score it on.
 pub fn find(files: &dyn Files, hold_out: f64, watch: &dyn Watch) -> Result<Scenes> {
-    let (boxed, skipped) = load(files, hold_out, SEED, watch)?;
-    let epochs = epochs(boxed.photos() - boxed.held, SEEN, 10);
-    let scored = learn(&FINDER, &boxed, epochs, watch)?;
+    let l = load(files, hold_out, SEED, watch)?;
+    let epochs = epochs(l.photos.photos() - l.photos.held, SEEN, 10);
+    let scored = learn(&FINDER, &l.photos, epochs, watch)?;
     let report = box_report(&scored.found, &scored.truth, &scored.learned.labels);
-    finish(scored, report, skipped)
+    finish(scored, report, &l)
 }
 
 /// Runs a learner of boxes or masks.
@@ -325,7 +347,7 @@ pub(crate) fn learn(
 }
 
 /// The finished file and how it did.
-pub(crate) fn finish(scored: Scored, report: Option<BoxReport>, skipped: usize) -> Result<Scenes> {
+pub(crate) fn finish(scored: Scored, report: Option<BoxReport>, of: &Loaded) -> Result<Scenes> {
     let file = scored.learned.model.write()?;
     Ok(Scenes {
         report: report.map(|mut r| {
@@ -335,6 +357,33 @@ pub(crate) fn finish(scored: Scored, report: Option<BoxReport>, skipped: usize) 
         file,
         labels: scored.learned.labels,
         accuracy: scored.learned.accuracy,
-        skipped,
+        skipped: of.skipped,
+        left: of.left,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A run that may hold so much, or as much as it likes.
+    struct Room(Option<usize>);
+
+    impl Watch for Room {
+        fn budget(&self) -> Option<usize> {
+            self.0
+        }
+    }
+
+    #[test]
+    fn as_many_photos_are_learned_from_as_fit() {
+        let of = |room, photos| fit(photos, 1000, takes(3), &Room(room));
+        assert_eq!(of(None, 1_000_000), 1_000_000);
+        let room = takes(3) + 50_000_000;
+        assert_eq!(of(Some(room), 1_000_000), 50_000);
+        assert_eq!(of(Some(room), 40_000), 40_000);
+        // A few are however little there is.
+        assert_eq!(of(Some(0), 1_000_000), FEW / 1000);
+        assert_eq!(of(Some(0), 300), 300);
+    }
 }

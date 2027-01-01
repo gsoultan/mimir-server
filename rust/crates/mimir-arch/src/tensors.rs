@@ -12,6 +12,7 @@
 //! [`Tensors::put`] puts one in.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 
 use mim::{DType, Metadata, Value};
 
@@ -125,6 +126,13 @@ impl Tensors {
 
     /// Writes them as a Mimir Model file.
     pub fn write(&self) -> Result<Vec<u8>> {
+        let mut file = Vec::new();
+        self.write_to(&mut file)?;
+        Ok(file)
+    }
+
+    /// The same, a piece at a time.
+    pub fn write_to(&self, out: impl Write) -> Result<()> {
         let mut about = Metadata::new();
         for (k, v) in &self.notes {
             about.insert(k.as_str(), Value::String(v.clone()));
@@ -137,7 +145,8 @@ impl Tensors {
         if !self.notes.is_empty() {
             w.add_section(mim::SectionKind::METADATA, false, &about)?;
         }
-        Ok(w.to_vec()?)
+        w.write_to(out)?;
+        Ok(())
     }
 
     /// The shape noted (see [`SHAPE`]).

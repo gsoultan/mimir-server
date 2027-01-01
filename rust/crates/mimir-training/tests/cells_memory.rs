@@ -4,8 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The kinds that learn from a table in one go keep to the memory they plan
-//! with, which is what [`mimir_training::memory`] says they take.
+//! Runs keep to the memory they may use: the kinds that learn from a table in
+//! one go to what they plan with, which is what [`mimir_training::memory`] says
+//! they take, and networks that see and hear to what is left for them.
 //!
 //! The system says how much a process held at most, so each run is measured in
 //! one of its own: this program started again. To measure any run,
@@ -22,11 +23,14 @@ mod common;
 use std::process::Command;
 
 use common::example::{example, Shape};
+use common::media::{self, Many};
 use common::{kind, task};
+use mimir_arch::kinds::oddphoto;
+use mimir_arch::Architecture;
 use mimir_os::{cpus, heap};
 use mimir_training::foresee::{by_reading, by_record, made_up_beside, reads_cells, Known, Place};
 use mimir_training::memory::{need_memory, Size};
-use mimir_training::{fit, Nobody};
+use mimir_training::{fit, Nobody, Settings, Source};
 use serde::{Deserialize, Serialize};
 
 /// A run to measure.
@@ -41,12 +45,18 @@ struct Run {
     balance: bool,
     #[serde(default)]
     learn_all: bool,
+    /// Photos or sounds to learn from in place of a table, and how many
+    /// megabytes their file and the run may take; 0 when there is no limit.
+    #[serde(default)]
+    media: Option<Many>,
+    #[serde(default)]
+    room: i64,
 }
 
 /// What it took, in bytes beside what any run may take.
 #[derive(Debug, Serialize, Deserialize)]
 struct Took {
-    /// What it takes to learn from all of the rows, and what it may use.
+    /// What it takes to learn from all of a table's rows, and what it may use.
     all: i64,
     may: i64,
     took: i64,
@@ -78,42 +88,61 @@ fn taking<T>(f: impl FnOnce() -> T) -> (T, i64) {
 }
 
 fn measured(run: &Run) -> Took {
-    let (src, mut s) = example(&run.kind, run.table);
+    let (src, mut s) = match run.media {
+        Some(of) => media::example(&run.kind, of),
+        None => example(&run.kind, run.table),
+    };
     (s.balance, s.learn_all) = (run.balance, run.learn_all);
     let a = kind(&run.kind);
-    let nowhere = Place {
-        budget: 1,
-        cpus: cpus::count(),
-    };
-    let all = if reads_cells(a) {
-        by_reading(&src, a, &s, &[nowhere], &Nobody).unwrap()[0]
-    } else {
-        let t = src.table().unwrap();
-        let answers = t.classes.as_ref().map_or(0, Vec::len);
-        let known = Known {
-            rows: t.rows,
-            size: Size::of(a, &t.columns, t.features.len(), answers),
-            wanted: made_up_beside(&src, a, &s).unwrap(),
-        };
-        by_record(a, &s, &known, &nowhere)
-    };
     let base = need_memory(a, 0, 0);
-    let all = all.need - base;
-    let may = (all as f64 * run.share) as i64;
-    s.budget = if run.share > 0.0 { base + may } else { 0 };
+    let all = match run.media {
+        Some(_) => 0,
+        None => takes(a, &src, &s) - base,
+    };
+    let (may, file) = match run.media {
+        Some(_) => (run.room << 20, src.file.len() as i64),
+        None => ((all as f64 * run.share) as i64, 0),
+    };
+    // Of a small budget a run on photos may take half.
+    s.budget = match run.media {
+        Some(_) => may + may.min(base),
+        None if may > 0 => base + may,
+        None => 0,
+    };
     let began = std::time::Instant::now();
     let (o, took) = taking(|| fit(&task(&run.kind, &src, s), &Nobody).unwrap());
     let report = o.report.unwrap_or_default();
     Took {
         all,
         may,
-        took,
+        took: took + file,
         left: report.left,
         made: report.made,
         right: o.history.last().map_or(0.0, |e| e.accuracy),
         file: o.weights.len(),
         millis: began.elapsed().as_millis(),
     }
+}
+
+/// What a run has to have to learn from all of a table's rows.
+fn takes(a: &Architecture, src: &Source, s: &Settings) -> i64 {
+    let nowhere = Place {
+        budget: 1,
+        cpus: cpus::count(),
+    };
+    let all = if reads_cells(a) {
+        by_reading(src, a, s, &[nowhere], &Nobody).unwrap()[0]
+    } else {
+        let t = src.table().unwrap();
+        let answers = t.classes.as_ref().map_or(0, Vec::len);
+        let known = Known {
+            rows: t.rows,
+            size: Size::of(a, &t.columns, t.features.len(), answers),
+            wanted: made_up_beside(src, a, s).unwrap(),
+        };
+        by_record(a, s, &known, &nowhere)
+    };
+    all.need
 }
 
 /// Measures the run that $RUN says.
@@ -148,6 +177,8 @@ fn run(kind: &str, table: Shape, share: f64) -> Run {
         share,
         balance: false,
         learn_all: false,
+        media: None,
+        room: 0,
     }
 }
 
@@ -257,4 +288,46 @@ fn what_is_learned_from_beside_the_rows_is_kept_to_as_well() {
         ..Shape::new(3000, 2, 2)
     };
     leaves_some_out(&run("table-boost", words, 0.7));
+}
+
+/// A run of this kind on so many photos of so many dots a side, or sounds, that
+/// may take so many megabytes with their file.
+fn seen(kind: &str, files: usize, side: usize, room: i64) -> Run {
+    Run {
+        media: Some(Many::new(files, side)),
+        room,
+        ..run(kind, Shape::new(1, 1, 1), 0.0)
+    }
+}
+
+#[test]
+fn photos_and_sounds_are_left_out_where_they_dont_fit() {
+    leaves_some_out(&seen("photo-cnn", 6000, 24, 45));
+    leaves_some_out(&seen("photo-table", 5000, 24, 48));
+    leaves_some_out(&seen("sound", 800, 0, 72));
+    // Of photos looked at closely, pieces are.
+    let closely = Many {
+        piece: 48,
+        ..Many::new(200, 192)
+    };
+    let run = Run {
+        media: Some(closely),
+        ..seen("photo-cnn", 0, 0, 60)
+    };
+    keeps_to_it(&run);
+}
+
+/// A large network takes less of a batch at a time where all of it wouldn't
+/// fit, and what it takes however few it takes is what is said before.
+#[test]
+fn large_networks_keep_to_the_memory_there_is() {
+    // What its threads work with is beside that.
+    let threads = cpus::count() as i64 * 7 / 2;
+    for (kind, most) in [("photo-resnet", 296), ("photo-mobilenet", 221)] {
+        let got = keeps_to_it(&seen(kind, 64, 48, most + threads));
+        assert!(got.took > got.may * 3 / 4, "{kind}: {got:?}");
+    }
+    let takes = (oddphoto::TAKES >> 20) as i64 + 1;
+    let got = keeps_to_it(&seen("odd-photo", 40, 48, takes));
+    assert!(got.took > got.may * 3 / 4, "{got:?}");
 }

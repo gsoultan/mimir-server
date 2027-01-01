@@ -26,11 +26,16 @@ use crate::tensors::Tensors;
 const BASE: usize = 16;
 const DEPTH: usize = 3;
 
-const LESSONS: Lessons = Lessons {
-    rate: 2e-3,
-    at_a_time: 4,
-    seed: 17,
-};
+/// How many photos it learns from at a time, and what its random choices start
+/// from.
+const AT_A_TIME: usize = 4;
+const SEED: u64 = 17;
+
+/// The bytes that teaching it these many kinds of thing takes at least, beside
+/// the photos and their masks.
+pub fn takes(labels: usize) -> usize {
+    (72 << 20) + labels * (1450 << 10)
+}
 
 pub static OUTLINER: Learner = Learner {
     how: How::Boxes(fit),
@@ -110,18 +115,24 @@ fn fit(b: &Boxed, epochs: usize, w: &dyn Watch) -> Result<Scored> {
         ));
     }
     b.learned_from()?;
+    let another = |tape: &mut Tape<f32>| lay(tape, shape, &mut Rng::seed_from_u64(SEED));
     let mut tape = Tape::new();
-    let mut net = lay(&mut tape, shape, &mut Rng::seed_from_u64(LESSONS.seed))?;
+    let mut net = another(&mut tape)?;
     teach(
         (&mut tape, &mut net),
         b,
-        &LESSONS,
+        &Lessons {
+            rate: 2e-3,
+            at_a_time: AT_A_TIME,
+            seed: SEED,
+            another: &another,
+        },
         epochs,
         w,
         |tape, y, batch| off(tape, y, batch, shape.classes + 1),
     )?;
     let mut share = Shares::new(shape.classes + 1);
-    b.held(LESSONS.at_a_time, |batch| {
+    b.held(AT_A_TIME, |batch| {
         tape.reset();
         let y = ask(&mut tape, &mut net, batch)?;
         let mut said = vec![0.0; batch.n * MASK_DOTS];

@@ -31,6 +31,7 @@ pub mod media;
 pub mod module;
 pub mod picture;
 pub mod registry;
+pub mod room;
 pub mod rules;
 pub mod sheet;
 pub mod starting;

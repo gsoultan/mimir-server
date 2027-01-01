@@ -208,14 +208,14 @@ function Run() {
             <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
           </Alert>
         )}
-        {j.leftRows > 0n && (!j.report || j.report.kind === "groups" || j.report.kind === "map") && <Text size="sm" c="dimmed" mb="md">{leftOut(j.leftRows)}</Text>}
+        {j.leftRows > 0n && (!j.report || j.report.kind === "groups" || j.report.kind === "map") && <Text size="sm" c="dimmed" mb="md">{leftOut(j.leftRows, arch?.input)}</Text>}
         {j.report?.kind !== "plan" && (active(j) || j.history.length > 1) && <TrainingChart history={j.history} epochs={epochs} number={number} />}
       </Card>
 
       {j.report && (
         <Card withBorder radius="lg" padding="lg">
           <Title order={3} fz="lg" mb="sm">{j.report.kind === "groups" ? t("How the groups came out") : t("How it did")}</Title>
-          <RunReport report={j.report} answering={answering} regroup={regroup} />
+          <RunReport report={j.report} input={arch?.input} answering={answering} regroup={regroup} />
         </Card>
       )}
 

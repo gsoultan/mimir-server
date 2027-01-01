@@ -6,8 +6,8 @@
 
 //! Teaching a neural network, a batch at a time.
 
-use std::fs;
-use std::io::ErrorKind;
+use std::fs::{self, File};
+use std::io::{BufWriter, ErrorKind, IntoInnerError};
 use std::ops::ControlFlow;
 use std::path::Path;
 
@@ -27,8 +27,9 @@ use crate::error::{Error, Result};
 use crate::examples::{fnv1a, Examples, Pass};
 use crate::group::{Group, SYNC_STEPS};
 use crate::load::Loaded;
+use crate::room::{beside, Limit};
 use crate::score::{judge, score, score_taught, sure, Judged, Sums};
-use crate::settings::{DatasetKind, Epoch};
+use crate::settings::{DatasetKind, Epoch, Settings};
 use crate::task::{go_on, rows_taught, Base, Follow, Nobody, Outcome, Passed, Task, Ticks, SEED};
 
 /// How many epochs a table's network goes on without doing better on the
@@ -39,6 +40,11 @@ pub const STOP_AFTER: usize = 8;
 /// to choose by included. A few hundred rows are missed if they stay out, above
 /// all the latest of a table with dates; in a large table the rest say the same.
 pub(crate) const LEARNS_AGAIN: usize = 20_000;
+
+/// Up to this many photos or sounds to learn from, the network goes over them
+/// all a little longer once those held back have chosen. Of more of them only a
+/// tenth is held back.
+const SEES_AGAIN: usize = 500;
 
 /// A table's network halves its learning rate each time the rows held
 /// back go this many epochs without doing better. The cosine schedule
@@ -71,8 +77,9 @@ const LESSON_FILE: &str = "learns-from";
 /// from is the one kept: on a small table later epochs can learn the rows by
 /// heart and grow surer of wrong answers. On a tie the later epoch is kept. A
 /// run in a group, one being studied, or one with too few examples to hold any
-/// back keeps its last. A small table's network then learns once more, for as
-/// many epochs, from the examples held back too.
+/// back keeps its last. Of a small set none go unused: a table's network then
+/// learns once more, for as many epochs, from the examples held back too, and
+/// one of photos or sounds goes on with them for a while.
 ///
 /// The examples kept aside for scoring choose nothing, so the score is the one
 /// to expect of examples nobody has seen.
@@ -100,7 +107,14 @@ pub(crate) fn teach(
         Some((train, held)) => (train, Some(held)),
         None => (&l.train, None),
     };
-    let mut run = Run::start(t, l, train, &spec, follow, shown)?;
+    let limit = match beside(&t.settings, t.source.file.len()) {
+        Some(room) => {
+            let (batch, held) = (l.train.batch(), l.train.bytes());
+            Some(Limit::of(t.arch, &spec, batch, room, held)?)
+        }
+        None => None,
+    };
+    let mut run = Run::start(t, l, train, &spec, limit, (follow, shown))?;
     let fresh = run.fresh;
     let steady = held.is_some();
     let mut course = (steady && t.source.kind == DatasetKind::Table)
@@ -150,7 +164,13 @@ pub(crate) fn teach(
     // Once they have chosen, it learns from them too.
     let again = steady && small(t, l);
     if again {
-        made = same_again(t, l, &spec, passes_kept(&history), follow)?;
+        made = match t.source.kind {
+            DatasetKind::Table => {
+                drop(made);
+                same_again(t, l, &spec, limit, passes_kept(&history), follow)?
+            }
+            _ => on_with_all(t, l, &spec, limit, made, follow)?,
+        };
     }
     if let Some(by) = even {
         sureness::note(&mut made, by);
@@ -200,10 +220,14 @@ pub(crate) fn teach(
     })
 }
 
-/// Whether a run is over quickly enough, and the rows held back of it few
-/// enough to miss, for its network to learn once more with them.
+/// Whether a run has so few examples that those held back of it are missed, and
+/// is over quickly enough to learn from them too.
 fn small(t: &Task<'_>, l: &Loaded) -> bool {
-    t.source.kind == DatasetKind::Table && l.train.len() <= LEARNS_AGAIN
+    let most = match t.source.kind {
+        DatasetKind::Table => LEARNS_AGAIN,
+        _ => SEES_AGAIN,
+    };
+    l.train.len() <= most
 }
 
 /// The epochs of a run that kept its best up to that one.
@@ -220,6 +244,7 @@ fn same_again(
     t: &Task<'_>,
     l: &Loaded,
     spec: &Spec,
+    limit: Option<Limit>,
     passes: &[Epoch],
     follow: &dyn Follow,
 ) -> Result<Tensors> {
@@ -227,12 +252,52 @@ fn same_again(
         checkpoints: None,
         ..t.clone()
     };
-    let mut run = Run::start(t, l, &l.train, spec, follow, &Nobody)?;
+    let mut run = Run::start(t, l, &l.train, spec, limit, (follow, &Nobody))?;
     for taken in 0..passes.len() {
         let before = passes.get(..taken).unwrap_or_default();
         let rate = (t.source.kind == DatasetKind::Table)
             .then(|| Course::of(t.settings.learning_rate, before).rate);
         let Some(e) = run.epoch(rate)? else {
+            break;
+        };
+        run.keep(e, false)?;
+    }
+    Ok(run.finish()?.0)
+}
+
+/// Goes on teaching the network with these weights, now from all of l's
+/// examples to learn from, and gives its weights then: for three epochs to every
+/// ten, from half the rate down.
+///
+/// A network that looks or listens is far from done after the few steps a small
+/// set makes. Taught once more from the start, one in six found nothing the
+/// second time, where the first had. Going on from there did better than either:
+/// of 400 photos of stripes it told 90% of new ones, and from the start 86%; of
+/// 200 photos 68% and 63%. Before, it told 89% and 55%.
+fn on_with_all(
+    t: &Task<'_>,
+    l: &Loaded,
+    spec: &Spec,
+    limit: Option<Limit>,
+    from: Tensors,
+    follow: &dyn Follow,
+) -> Result<Tensors> {
+    let s = &t.settings;
+    let t = &Task {
+        checkpoints: None,
+        base: None,
+        settings: Settings {
+            epochs: (s.epochs * 3).div_ceil(10),
+            learning_rate: s.learning_rate / 2.0,
+            ..s.clone()
+        },
+        ..t.clone()
+    };
+    let mut run = Run::start(t, l, &l.train, spec, limit, (follow, &Nobody))?;
+    run.net.load(&mut run.tape, &from)?;
+    drop(from);
+    while run.history.len() < t.settings.epochs {
+        let Some(e) = run.epoch(None)? else {
             break;
         };
         run.keep(e, false)?;
@@ -312,6 +377,8 @@ struct Run<'a> {
     spread: f32,
     group: Option<&'a dyn Group>,
     checkpoints: Option<&'a Path>,
+    /// What its steps may take, where there is a limit.
+    limit: Option<Limit>,
     /// Who may stop the run, and who is told how far it is.
     follow: &'a dyn Follow,
     shown: &'a dyn Follow,
@@ -335,8 +402,8 @@ impl<'a> Run<'a> {
         l: &'a Loaded,
         train: &'a Examples,
         spec: &Spec,
-        follow: &'a dyn Follow,
-        shown: &'a dyn Follow,
+        limit: Option<Limit>,
+        (follow, shown): (&'a dyn Follow, &'a dyn Follow),
     ) -> Result<Run<'a>> {
         let (tape, net, fresh) = lay(t, spec, &l.features)?;
         let group = t.together();
@@ -346,6 +413,7 @@ impl<'a> Run<'a> {
             spread: if t.number() { spec.target_std } else { 0.0 },
             group,
             checkpoints: t.checkpoints.filter(|_| group.is_none()),
+            limit,
             follow,
             shown,
             ticks: Ticks::new(shown),
@@ -371,7 +439,7 @@ impl<'a> Run<'a> {
     /// Goes back to where the checkpoint in dir left off. One that can't
     /// be read, or is of another network, is thrown away.
     fn restore(&mut self, dir: &Path) {
-        let loss = loss_of(self.t, self.spread);
+        let loss = loss_of(self.t.number(), self.spread);
         let read = Trainer::new(loss).epochs(0).checkpoint(dir).fit(
             &mut self.net,
             &mut self.tape,
@@ -451,7 +519,7 @@ impl<'a> Run<'a> {
         let done = self.uncounted();
         let (follow, shown, steps) = (self.follow, self.shown, self.steps);
         let (ticks, history) = (&self.ticks, &self.history);
-        let mut trainer = Trainer::new(loss_of(self.t, self.spread))
+        let mut trainer = Trainer::new(loss_of(self.t.number(), self.spread))
             .epochs(s.epochs.saturating_sub(done))
             .schedule(move |epoch| {
                 let (lr, epoch) = (s.learning_rate, done + epoch);
@@ -475,7 +543,14 @@ impl<'a> Run<'a> {
         if let Some(dir) = self.checkpoints {
             trainer = trainer.checkpoint(dir);
         }
-        if let Some(bytes) = follow.room() {
+        if let Some(limit) = &self.limit {
+            // Less than a whole batch at a time where that wouldn't fit.
+            let (part, bytes) = limit.part(self.train.batch(), follow.room());
+            if part < self.train.batch() {
+                trainer = trainer.micro_batch(part);
+            }
+            trainer = trainer.memory_budget(bytes);
+        } else if let Some(bytes) = follow.room() {
             trainer = trainer.memory_budget(bytes);
         }
         let got = trainer.fit(&mut self.net, &mut self.tape, &mut self.opt, part)?;
@@ -497,9 +572,11 @@ impl<'a> Run<'a> {
         if !best || e.val_loss.is_nan() || !better {
             return Ok(());
         }
-        let weights = self.net.save(&self.tape)?;
+        // Never two of them at a time: they can be as large as all else.
+        self.best = None;
+        let mut weights = self.net.save(&self.tape)?;
         if let Some(dir) = self.checkpoints {
-            write_best(dir, &weights, e.epoch)?;
+            write_best(dir, &mut weights, e.epoch)?;
         }
         self.best = Some(Best {
             loss: e.val_loss,
@@ -514,6 +591,7 @@ impl<'a> Run<'a> {
         let judged = self.answers(set);
         self.net.set_training(true);
         self.tape.reset();
+        self.tape.set_memory_budget(None);
         judged
     }
 
@@ -522,13 +600,22 @@ impl<'a> Run<'a> {
         // In the same batches after every epoch, so that only what the
         // network learned tells two epochs apart.
         set.set_epoch(0);
+        // Questions take less than half of what lessons do: what a step made on
+        // the way is let go of at once, and there are no gradients.
+        let mut some = usize::MAX;
+        if let Some(limit) = &self.limit {
+            let (part, bytes) = limit.part(set.batch(), self.follow.room());
+            some = (2 * part).max(1);
+            self.tape.set_memory_budget(Some(bytes));
+        }
         let mut pass = set.pass();
         while let Some(b) = pass.batch()? {
-            go_on(self.follow)?;
-            self.tape.reset();
-            let x = self.tape.input_slice(b.shape.dims(), b.x)?;
-            let y = self.net.forward(&mut self.tape, x)?;
-            sums.add(self.tape.value(y)?.data(), b.y);
+            for from in (0..b.len()).step_by(some) {
+                go_on(self.follow)?;
+                let part = b.rows(from..b.len().min(from.saturating_add(some)))?;
+                let y = self.net.answer(&mut self.tape, part.x)?;
+                sums.add(self.tape.value(y)?.data(), part.y);
+            }
         }
         Ok(sums.judged())
     }
@@ -623,22 +710,26 @@ fn only_of(dir: &Path, t: &Task<'_>, examples: usize) -> Result<()> {
 }
 
 /// Replaces a file whole, so a crash leaves the old one or the new one.
-fn write_best(dir: &Path, weights: &Tensors, epoch: usize) -> Result<()> {
-    let mut noted = weights.clone();
-    noted.notes.insert(EPOCH_NOTE.to_owned(), epoch.to_string());
+fn write_best(dir: &Path, weights: &mut Tensors, epoch: usize) -> Result<()> {
     let new = dir.join(".best.new");
-    fs::write(&new, noted.write()?)?;
+    let mut file = BufWriter::new(File::create(&new)?);
+    weights
+        .notes
+        .insert(EPOCH_NOTE.to_owned(), epoch.to_string());
+    let written = weights.write_to(&mut file);
+    weights.notes.remove(EPOCH_NOTE);
+    written?;
+    file.into_inner().map_err(IntoInnerError::into_error)?;
     Ok(fs::rename(&new, dir.join(BEST_FILE))?)
 }
 
 /// What a network learns to lower: how surprised it is by the right
 /// labels, or for numbers the squared miss, measured in the answers'
 /// spread so prices and counts learn alike.
-fn loss_of(
-    t: &Task<'_>,
+pub(crate) fn loss_of(
+    number: bool,
     spread: f32,
 ) -> impl Fn(&mut Tape<f32>, Var, Targets<'_>) -> ferrostat::Result<Var> + Sync {
-    let number = t.number();
     let scale = 1.0 / spread.max(1e-6);
     move |tape, out, y| {
         if !number {
@@ -726,7 +817,6 @@ mod tests {
 
     use super::*;
     use crate::load::Source;
-    use crate::settings::Settings;
     use crate::task::fit;
 
     /// Photos of two colours, in a folder each.
