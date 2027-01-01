@@ -11,20 +11,22 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use mimir_arch::media::{PHOTO_PIXELS, PHOTO_SIZE, SOUND_SAMPLES};
-use mimir_arch::registry::output;
+use mimir_arch::registry::{input, output};
 use mimir_arch::{Architecture, Spec, Watch};
 use mimir_data::csv;
 use mimir_data::schema::{self, Column};
 use mimir_data::table::{self, Table, MIN_ROWS};
 
-use crate::archive::{photo_labels, sound_labels, Archive, Folders, MAX_PHOTOS};
+use mimir_arch::kinds::oddphoto;
+
+use crate::archive::{good_photo_labels, photo_labels, sound_labels, Archive, Folders, MAX_PHOTOS};
 use crate::balance::balance;
-use crate::digits;
 use crate::error::{Error, Result};
 use crate::examples::{split, Answers, Examples, Inputs, Parting, Pool};
 use crate::memory::{keep, narrow, rows_that_fit};
 use crate::settings::{DatasetKind, Settings};
 use crate::tickets;
+use crate::{closely, digits};
 
 /// Where a job's examples come from: a table, a ZIP, or writing held in
 /// memory, or the built-in handwritten digits in a folder.
@@ -109,6 +111,9 @@ pub struct Loaded {
     /// Rows left out so the run fits the memory it may use (see
     /// `Settings::budget`).
     pub left: usize,
+    /// Above 0, how many of a photo's own dots a side the pieces are that
+    /// the photos were cut into (see [`crate::closely`]).
+    pub piece: usize,
 }
 
 /// A source's examples for learning and scoring a model of kind a, and the
@@ -121,9 +126,17 @@ pub fn load(
     seed: u64,
     watch: &dyn Watch,
 ) -> Result<Loaded> {
+    // A model that learns from good photos alone tells good from odd.
+    let good = a.name == ODD_PHOTO;
     match src.kind {
         DatasetKind::Table => load_table(src, a, s, seed),
-        DatasetKind::Photos => load_photos(src, s, seed, watch),
+        DatasetKind::Photos if s.look_closely > 0 => {
+            closely::from_folders(src, s, seed, good, watch)
+        }
+        DatasetKind::Photos => load_photos(src, s, seed, good, watch),
+        DatasetKind::Boxes if a.input == input::IMAGE => {
+            closely::from_boxes(src, s, seed, good, watch)
+        }
         DatasetKind::Sounds => load_sounds(src, s, seed, watch),
         DatasetKind::PhotoTable => load_photo_table(src, a, s, seed, watch),
         DatasetKind::Mnist => load_digits(src, s, seed),
@@ -272,10 +285,11 @@ pub(crate) fn from_table(
         held_out_by,
         made: 0,
         left: 0,
+        piece: 0,
     })
 }
 
-fn parting<'a>(s: &Settings, seed: u64, tickets: &'a [u64]) -> Parting<'a> {
+pub(crate) fn parting<'a>(s: &Settings, seed: u64, tickets: &'a [u64]) -> Parting<'a> {
     Parting {
         when: &[],
         tickets,
@@ -319,11 +333,24 @@ fn read_folders<T>(
 }
 
 /// Reads a ZIP of photos sorted into one folder per answer.
-fn load_photos(src: &Source, s: &Settings, seed: u64, watch: &dyn Watch) -> Result<Loaded> {
+fn load_photos(
+    src: &Source,
+    s: &Settings,
+    seed: u64,
+    good: bool,
+    watch: &dyn Watch,
+) -> Result<Loaded> {
     let zip = Archive::open(&src.file)?;
     let (folders, _) = zip.folders();
-    let labels = photo_labels(&folders)?;
+    let labels = match good {
+        true => good_photo_labels(&folders)?,
+        false => photo_labels(&folders)?,
+    };
     let (pixels, classes, skipped) = read_folders(&folders, &labels, watch, |n| zip.photo(n))?;
+    let (labels, classes) = match good {
+        true => good_or_odd(&labels, &classes)?,
+        false => (labels, classes),
+    };
     if classes.len() < MIN_ROWS {
         return Err(Error::Table(format!(
             "only {} photos could be read; at least {MIN_ROWS} are needed",
@@ -338,6 +365,26 @@ fn load_photos(src: &Source, s: &Settings, seed: u64, watch: &dyn Watch) -> Resu
     };
     let shape = vec![3, PHOTO_SIZE, PHOTO_SIZE];
     from_folders(inputs, classes, labels, shape, s, seed, skipped)
+}
+
+/// The name of the kind that learns from good photos alone.
+pub(crate) const ODD_PHOTO: &str = "odd-photo";
+
+/// Photos' labels and classes as a model that learns from good photos alone
+/// has them: [`oddphoto::labels`], good and odd, with the photos of the good
+/// folder good and the rest odd.
+pub(crate) fn good_or_odd(
+    labels: &[String],
+    classes: &[usize],
+) -> Result<(Vec<String>, Vec<usize>)> {
+    let Some(g) = oddphoto::good_folder(labels) else {
+        return Err(Error::Table(
+            "put the good photos in a folder named normal or good, or all of them in one folder"
+                .into(),
+        ));
+    };
+    let classes = classes.iter().map(|&c| usize::from(c != g)).collect();
+    Ok((oddphoto::labels(), classes))
 }
 
 /// Reads a ZIP of sounds sorted into one folder per answer.
@@ -420,7 +467,7 @@ impl Loaded {
     }
 
     /// Examples that aren't from a table.
-    fn plain(
+    pub(crate) fn plain(
         train: Examples,
         test: Option<Examples>,
         shape: Vec<usize>,
@@ -440,6 +487,7 @@ impl Loaded {
             held_out_by: String::new(),
             made: 0,
             left: 0,
+            piece: 0,
         }
     }
 }

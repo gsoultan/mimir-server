@@ -1,9 +1,9 @@
 import { useMutation, useQuery as useRPC } from "@connectrpc/connect-query";
-import { Alert, Anchor, Badge, Button, Card, Checkbox, Collapse, Group, MultiSelect, NumberInput, Radio, SegmentedControl, Select, SimpleGrid, Stack, Stepper, Switch, Table, Text, Textarea, TextInput, UnstyledButton } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Checkbox, Collapse, Group, Modal, MultiSelect, NumberInput, Radio, SegmentedControl, Select, SimpleGrid, Stack, Stepper, Switch, Table, Text, Textarea, TextInput, UnstyledButton } from "@mantine/core";
 import { Dropzone, type FileWithPath } from "@mantine/dropzone";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconAlertTriangle, IconBucket, IconCheck, IconDatabase, IconFileSpreadsheet, IconFileZip, IconFolder, IconNumbers, IconSparkles, IconTable } from "@tabler/icons-react";
+import { IconAlertCircle, IconAlertTriangle, IconBoxMultiple, IconBucket, IconCheck, IconDatabase, IconFileSpreadsheet, IconFileZip, IconFolder, IconNumbers, IconSparkles, IconTable } from "@tabler/icons-react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
@@ -38,6 +38,7 @@ import { categoryLabel, dataTypeOf, dataTypeOfKind, dataTypes, datasetKindOf, ki
 import { layersOf, type Size, type Step } from "../../../lib/shape";
 import { repeatChoices, repeatChoicesFor } from "../../../lib/training";
 import { pathOf, zip } from "../../../lib/zip";
+import { BoxMarker } from "../../../components/BoxMarker";
 import { t } from "../../../i18n";
 
 export const Route = createFileRoute("/_app/models/teach")({
@@ -191,6 +192,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const [description, setDescription] = useState(tpl?.question ?? "");
   const [preset, setPreset] = useState("normal");
   const [expert, { toggle }] = useDisclosure(false);
+  // The screen for drawing boxes over the things in photos.
+  const [marking, { open: openMarker, close: closeMarker }] = useDisclosure(false);
   // The other kinds of model wait behind a button, so the step is one
   // clear choice.
   const [moreKinds, { toggle: toggleKinds }] = useDisclosure(false);
@@ -211,6 +214,10 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const [holdOut, setHoldOut] = useState<number | string>(20);
   const [balance, setBalance] = useState(false);
   const [learnAll, setLearnAll] = useState(false);
+  // Looking at photos closely, piece by piece, and the size of a piece in
+  // the photo's own pixels: empty fits it to the boxes, or is 96.
+  const [closely, setClosely] = useState(false);
+  const [piece, setPiece] = useState<number | string>("");
   const [runWorkers, setRunWorkers] = useState(0);
   // The saved connection the rows are read through, and its kind.
   const [connId, setConnId] = useState("");
@@ -458,11 +465,16 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const balanceable = dataset?.kind === DatasetKind.TABLE && dataset.labels.length >= 2 && !dataset.numberTarget && chosenArch?.input === "table" && chosenArch.output === "class" && !chosenArch.target;
   // A table model can learn once more from every row once it is scored.
   const learnsAll = dataset?.kind === DatasetKind.TABLE && chosenArch?.input === "table" && (chosenArch.output === "class" || chosenArch.output === "number") && (!expert || Number(holdOut) > 0);
+  // A picture classifier can look at photos closely; photos with boxes
+  // always are, as the boxes mark the pieces.
+  const boxed = dataset?.kind === DatasetKind.BOXES;
+  const closeable = (dataset?.kind === DatasetKind.PHOTOS || boxed) && chosenArch?.input === "image" && chosenArch.output === "class";
+  const lookClosely = !closeable || (!boxed && !closely) ? 0 : Number(piece) || (boxed ? 0 : 96);
   const start = () => dataset && createJob.mutate({
     name, description, architecture: arch, datasetId: dataset.id, repeatSeconds: fromQuery ? BigInt(repeat) : 0n, minNewRows: fromQuery && repeat !== "0" ? BigInt(waitRows) : 0n, workerId: runOn, startFromModelId: earlier.some((m) => m.id === startFrom) ? startFrom : "",
     // Outside the expert settings, zero lets the server pick what suits the examples.
     settings: {
-      epochs: chosenEpochs, batchSize: expert ? Number(batch) : 0, learningRate: expert ? Number(rate) : 0, holdOut: expert ? Number(holdOut) / 100 : 0.2, balance: balanceable && balance, learnAll: learnsAll && learnAll,
+      epochs: chosenEpochs, batchSize: expert ? Number(batch) : 0, learningRate: expert ? Number(rate) : 0, holdOut: expert ? Number(holdOut) / 100 : 0.2, balance: balanceable && balance, learnAll: learnsAll && learnAll, lookClosely,
       layers: chosenArch?.designable ? layersOf(size, shapeSteps, inputs) : [],
       rules: chosenRules,
       also: chosenAlso,
@@ -477,7 +489,9 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const uploadHint = {
     table: t("A .csv file with a header row, exported from Excel, Google Sheets or your app. One column holds the answer."),
     text: t("A .csv file with a header row. Each text sits in one cell, next to its answer."),
-    photos: t("A ZIP file, or drop the top folder with one folder per answer inside."),
+    photos: search.arch === "odd-photo"
+      ? t("A ZIP file, or drop the folder of good photos. Bad ones in their own folders are optional; then name the good folder normal or good.")
+      : t("A ZIP file, or drop the top folder with one folder per answer inside."),
     photo_table: t("The table as data.csv and a photos folder, zipped together. Or drop the folder that holds both."),
     sounds: t("A ZIP file of WAV recordings, or drop the top folder with one folder per answer inside."),
     boxes: search.arch === "outline-things"
@@ -534,6 +548,15 @@ function Wizard({ data: dataType }: { data: DataType }) {
                         <>
                           <input ref={folder} type="file" multiple hidden {...{ webkitdirectory: "" }} onChange={(e) => { const fs = Array.from(e.currentTarget.files ?? []); void pick(fs as FileWithPath[]); e.currentTarget.value = ""; }} />
                           <Button variant="default" leftSection={<IconFolder size={18} />} className="self-start" onClick={() => folder.current?.click()}>{t("Choose a folder instead")}</Button>
+                          {dataType === "boxes" && (
+                            <>
+                              <Button variant="light" leftSection={<IconBoxMultiple size={18} />} className="self-start" onClick={openMarker}>{t("Draw the boxes here")}</Button>
+                              <Text size="xs" c="dimmed">{t("No boxes.csv? Pick your photos and drag a box over each defect, right here.")}</Text>
+                              <Modal opened={marking} onClose={closeMarker} title={t("Draw a box over each defect")} size="xl" keepMounted>
+                                <BoxMarker onDone={(bytesOf, summary) => { reset(); setFileError(undefined); setUpload({ name: "boxes.zip", size: bytesOf.length, bytes: bytesOf, columns: [], rows: [], summary, zip: true }); closeMarker(); }} />
+                              </Modal>
+                            </>
+                          )}
                         </>
                       )}
                       {fileError && <Alert color="red" icon={<IconAlertCircle />}>{fileError}</Alert>}
@@ -803,6 +826,31 @@ function Wizard({ data: dataType }: { data: DataType }) {
                   {t("Once it is scored on the rows kept aside, it learns once more from all the rows, those too, so none go unused. The scores stay the ones from before. It takes about twice as long, and isn't done when the run is split between workers.")}
                   {!chosenArch?.learned && <>{" "}{t("When it keeps learning, each pass then starts from scratch, as the version before knows the rows it is scored on.")}</>}
                 </>}
+              />
+            )}
+            {closeable && !boxed && (
+              <Switch
+                mt="lg"
+                checked={closely}
+                onChange={(e) => setClosely(e.currentTarget.checked)}
+                label={t("Look closely")}
+                description={t("For small things in big photos, such as scratches, dents or stains. The model looks at each photo piece by piece at full detail, instead of the whole photo shrunk to 48 by 48 pixels. A photo's answer is then its pieces' answers together. Teaching and answers take longer.")}
+              />
+            )}
+            {closeable && boxed && (
+              <Text mt="lg" size="sm" c="dimmed">{t("The model looks at each photo closely, piece by piece at full detail, and your boxes say which pieces show a thing. The rest of each photo learns to be \"normal\". A photo's answer is its least normal piece, with boxes around the pieces that show something.")}</Text>
+            )}
+            {closeable && (boxed || closely) && (
+              <NumberInput
+                mt="sm"
+                maw={320}
+                label={t("Piece size, in pixels")}
+                description={boxed ? t("Leave it empty to fit the pieces to your boxes: twice the size of a usual box.") : t("About twice the size of the smallest thing to find. Empty is 96.")}
+                min={16}
+                max={4096}
+                allowDecimal={false}
+                value={piece}
+                onChange={setPiece}
               />
             )}
             <UnstyledButton mt="md" onClick={toggle} className="text-sm text-[var(--mantine-color-teal-7)] underline">{expert ? t("Hide expert settings") : t("Expert settings")}</UnstyledButton>

@@ -484,6 +484,7 @@ pub fn job_proto(j: &tables::TrainingJob, dataset_name: &str) -> pb::Job {
             layers: layers(&j.layers),
             balance: j.balance,
             learn_all: j.learn_all,
+            look_closely: j.look_closely as i32,
             rules: rules(&j.rules),
             groups: j.groups as i32,
             workers: j.workers as i32,

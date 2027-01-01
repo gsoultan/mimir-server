@@ -456,6 +456,7 @@ impl People {
     pub fn model(&self, name: &str, architecture: &str) -> tables::MlModel {
         let now = at("2026-03-01T00:00:00Z");
         let mut m = tables::MlModel {
+            piece: 0,
             id: id(),
             name: name.into(),
             description: String::new(),

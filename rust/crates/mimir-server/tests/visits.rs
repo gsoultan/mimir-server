@@ -57,6 +57,7 @@ fn home(models: &[&str]) -> Home {
 
 fn model(team: &str, name: &str) -> tables::MlModel {
     tables::MlModel {
+        piece: 0,
         id: id(),
         name: name.into(),
         description: String::new(),

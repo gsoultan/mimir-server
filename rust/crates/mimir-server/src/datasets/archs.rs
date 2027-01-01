@@ -9,6 +9,7 @@
 
 use std::sync::LazyLock;
 
+use mimir_arch::kinds::oddphoto;
 use mimir_arch::registry::{input, output, target};
 use mimir_arch::Architecture;
 use regex::Regex;
@@ -30,6 +31,8 @@ pub struct Shape<'a> {
 pub const TABLE: i32 = 1;
 pub const MNIST: i32 = 2;
 pub const PHOTOS: i32 = 3;
+/// The kind that learns from good photos alone.
+const ODD_PHOTO: &str = "odd-photo";
 pub const PHOTO_TABLE: i32 = 4;
 pub const TEXT: i32 = 5;
 pub const SOUNDS: i32 = 6;
@@ -184,16 +187,24 @@ fn fits(a: &Architecture, d: &Shape) -> bool {
                 labels >= 2 && (a.custom || a.any_text || a.text == has_text(d.columns))
             }
         }
+        // One folder of photos only shows what good looks like; a model
+        // that spots odd photos learns from that, or from good photos in a
+        // folder named so beside bad ones.
+        PHOTOS if a.name == ODD_PHOTO => oddphoto::good_folder(d.labels).is_some(),
+        PHOTOS if labels == 1 => false,
         PHOTOS => {
             a.input == input::IMAGE && !a.fixed() || a.from_folders && a.input == "photos_words"
         }
         SOUNDS => a.input == input::SOUND || a.from_folders && a.input == "recording",
-        // Photos with masks are outlined; photos with boxes, found.
+        // Photos with masks are outlined; photos with boxes, found, or
+        // looked at closely by a picture classifier, whose pieces the boxes
+        // mark.
         BOXES => {
             a.input == input::SCENE && (a.answers == output::OUTLINE) == (d.target == "outline")
+                || a.input == input::IMAGE && !a.fixed() && !a.custom && d.target != "outline"
         }
         PHOTO_TABLE => a.input == input::PHOTO_TABLE,
-        MNIST => a.input == input::IMAGE && same_shape(a, d.input_shape),
+        MNIST => a.input == input::IMAGE && same_shape(a, d.input_shape) && a.name != ODD_PHOTO,
         TEXT => a.answers == output::WRITTEN && !a.custom,
         _ => false,
     }

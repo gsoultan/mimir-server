@@ -9,6 +9,8 @@
 use kakarot::Result;
 use mimir_api::mimir::v1 as pb;
 use mimir_arch::layers::{self, Layer};
+use mimir_arch::media::{MAX_PIECE, MIN_PIECE};
+use mimir_arch::registry::input;
 use mimir_arch::rules::{self, Rules};
 use mimir_arch::Architecture;
 use mimir_store as tables;
@@ -48,6 +50,7 @@ pub fn settings(
         hold_out: st.hold_out,
         balance: balance(a, d, st.balance)?,
         learn_all: st.learn_all,
+        look_closely: look_closely(a, d, st.look_closely)?,
         layers: design(a, &st.layers)?,
         groups: groups(a, d, st.groups)?,
         workers: workers(a, st.workers)?,
@@ -142,6 +145,31 @@ fn workers(a: &Architecture, asked: i32) -> Result<usize> {
     if n > 1 && !a.splits {
         return refuse(format!(
             "{} models learn on one worker; they can't be split between several.",
+            a.title
+        ));
+    }
+    Ok(n)
+}
+
+/// The size of the pieces a photo model looks at closely, in a photo's own
+/// dots; 0 looks at photos whole, or, with boxes, picks a size.
+fn look_closely(a: &Architecture, d: &tables::Dataset, asked: i32) -> Result<usize> {
+    if asked == 0 {
+        return Ok(0);
+    }
+    let n = usize::try_from(asked).unwrap_or(0);
+    if !(MIN_PIECE..=MAX_PIECE).contains(&n) {
+        return refuse(format!(
+            "Pieces to look closely at are {MIN_PIECE} to {MAX_PIECE} dots a side."
+        ));
+    }
+    let photos = matches!(
+        DatasetKind::of(d.kind),
+        Some(DatasetKind::Photos | DatasetKind::Boxes)
+    );
+    if a.input != input::IMAGE || !photos {
+        return refuse(format!(
+            "{} models don't look at photos closely; only picture classifiers taught on photos do.",
             a.title
         ));
     }

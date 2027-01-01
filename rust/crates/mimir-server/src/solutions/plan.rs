@@ -1047,6 +1047,7 @@ mod tests {
             cutoff_percent: 0,
             review_below: 0,
             retrain_on_alert: false,
+            piece: 0,
         };
         let kind = mimir_arch::lookup(arch).unwrap();
         let weights = std::path::PathBuf::from(format!("{id}.mim"));

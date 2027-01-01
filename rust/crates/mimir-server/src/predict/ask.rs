@@ -11,21 +11,22 @@
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::answer::{of_pieces, Found};
 use mimir_arch::ask::{encode, Files};
-use mimir_arch::media::SCENE_SIZE;
+use mimir_arch::media::{floats, pieces, PHOTO_PIXELS, SCENE_SIZE};
 use mimir_arch::registry::output;
 use mimir_data::gofmt::duration;
-use mimir_runtime::Answer;
+use mimir_runtime::{Answer, Cancel};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::media::unpacked;
 use super::Asks;
-use crate::asking::{reason, Fault, Ready, Shelved, MAX_TOP_K};
+use crate::asking::{reason, Fault, Ready, Shelved, Stopping, MAX_TOP_K};
 use crate::auth::{internal, rate_limited, Principal};
 use crate::log;
 use crate::models::service::{caller, invalid, precondition};
@@ -256,6 +257,10 @@ impl Asks {
         let top_k = top_k(m, req.top_k)?;
         let start = Instant::now();
         let (q, input) = Question::taken(&mut req);
+        if m.piece > 0 && q.media.as_ref().is_some_and(|s| !s.photo.is_empty()) {
+            self.admit(&ctx, &db, p).await?;
+            return Box::pin(self.closely(&db, m, q, top_k, start)).await;
+        }
         // Unpacking a photo or a sound is work, so whoever is over a limit
         // is told before it.
         let media = q.media.is_some();
@@ -289,6 +294,54 @@ impl Asks {
                 self.shadow(&shelved, copy, said, id);
             }
         }))
+    }
+
+    /// Answers a photo the way a model that looks closely does: cut into
+    /// pieces, each answered, the photo's answer theirs together, with the
+    /// pieces that show a thing as boxes. The live version answers all of
+    /// it, as a trial compares answers to whole questions.
+    async fn closely(
+        &self,
+        db: &AsyncPgDb,
+        m: &Ready,
+        q: Question,
+        top_k: usize,
+        start: Instant,
+    ) -> Result<pb::PredictResponse> {
+        let Some(media) = q.media.clone() else {
+            return Err(invalid("This model looks at a photo. Send one."));
+        };
+        let piece = m.piece;
+        let cut = unpacked(media, |s| &s.photo, move |s| pieces(&s.photo, piece)).await;
+        let cut =
+            cut.map_err(|e| invalid(&format!("That photo can't be looked at closely: {}.", e.0)))?;
+        let inputs = cut
+            .pixels
+            .as_chunks::<PHOTO_PIXELS>()
+            .0
+            .iter()
+            .map(|p| floats(p))
+            .collect();
+        let most = self.engine().timeout()
+            * u32::try_from(cut.len().div_ceil(CLOSELY_AT_ONCE)).unwrap_or(u32::MAX);
+        let stop = Stopping(Cancel::until(Instant::now() + most.min(CLOSELY_MOST)));
+        let mut chances = Vec::with_capacity(cut.len());
+        for a in self.engine().answer_all(m, inputs, &stop.0).await {
+            match a {
+                Ok(a) => chances.push(a.probability),
+                Err(f) => return Err(Box::pin(self.refusal(db, m, f)).await),
+            }
+        }
+        let labels = &m.spec.labels;
+        let (photo, found) = of_pieces(&chances, &cut.places, (cut.width, cut.height), labels);
+        let a = Answer {
+            output: photo.clone(),
+            probability: photo,
+        };
+        let mut res = self.reply(m, m, a, top_k, q, start, |_, _| {});
+        res.boxes = found.into_iter().map(boxed).collect();
+        res.duration_micros = micros(start);
+        Ok(res)
     }
 
     /// The numbers the live version reads.
@@ -491,19 +544,28 @@ fn named(values: &[f32], labels: &[String]) -> Vec<pb::NamedValue> {
         .collect()
 }
 
+/// How many pieces of a photo looked at closely count as one question when
+/// the time it may take is counted, and the most it may take.
+const CLOSELY_AT_ONCE: usize = 256;
+const CLOSELY_MOST: Duration = Duration::from_secs(10 * 60);
+
+/// A thing found, as the answer says it.
+fn boxed(f: Found) -> pb::Box {
+    pb::Box {
+        label: f.label,
+        score: f.score,
+        left: f.left,
+        top: f.top,
+        width: f.width,
+        height: f.height,
+    }
+}
+
 /// The things found in a photo, surest first.
 fn boxes(out: &[f32], labels: &[String]) -> Vec<pb::Box> {
-    let found = mimir_runtime::found(out, labels);
-    found
+    mimir_runtime::found(out, labels)
         .into_iter()
-        .map(|f| pb::Box {
-            label: f.label,
-            score: f.score,
-            left: f.left,
-            top: f.top,
-            width: f.width,
-            height: f.height,
-        })
+        .map(boxed)
         .collect()
 }
 

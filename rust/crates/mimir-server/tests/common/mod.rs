@@ -439,6 +439,7 @@ pub fn run_on(team: &str, dataset: &str, status: i32) -> tables::TrainingJob {
         fresh: false,
         forecast_id: String::new(),
         learn_all: false,
+        look_closely: 0,
     }
 }
 
@@ -479,6 +480,7 @@ pub fn model(team: &str, name: &str, job: &str, version: &str) -> tables::MlMode
         cutoff_percent: 0,
         review_below: 0,
         retrain_on_alert: false,
+        piece: 0,
     }
 }
 

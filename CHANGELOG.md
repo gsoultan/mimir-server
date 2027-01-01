@@ -2,6 +2,54 @@
 
 ## Unreleased
 
+### Small defects in big photos
+
+Picture classifiers can now **look closely**: each photo is cut into
+pieces at full detail, overlapping by half, instead of the whole photo
+shrunk to 48 by 48 pixels, where a scratch a few pixels wide disappears.
+
+- **Teach it on photos with boxes.** Upload photos and a boxes.csv, as for
+  "Find things", and pick a picture classifier. The pieces with a box
+  learn what the box says; the rest of each photo learns to be "normal".
+  Rows with an empty `what` add photos with nothing wrong. The piece size
+  fits the boxes, or you set it.
+- **Draw the boxes in mimir.** No boxes.csv? "Draw the boxes here" on the
+  teach page lets you pick photos and drag a box over each defect; a photo
+  with no box counts as one with nothing wrong.
+- **Or on folders,** with "Look closely" under the teaching settings, for
+  things that fill much of a photo.
+- **The answer says where.** A photo is as far from normal as its least
+  normal piece, and the answer has boxes around the pieces that show
+  something, drawn on the photo in the Ask panel.
+- A photo's pieces are all learned from or all kept aside for scoring, so
+  the score is of photos the model never saw. Teaching takes up to 64
+  pieces of each photo; answering looks at every piece, which takes longer
+  on big photos.
+- The API: `TrainingSettings.look_closely`, and `PredictResponse.boxes`
+  for such a model.
+
+### Learn from good photos only
+
+A new model type, **Spot the odd photo** (`odd-photo`), learns what good
+looks like from good photos alone and says whether a new one is normal or
+odd: a scratch, a stain or a missing part it has never seen. Flaws are
+often too rare to collect, and this needs none.
+
+- **One folder of good photos is enough.** A photos ZIP with a single
+  folder can now be uploaded; only this model type learns from it. Folders
+  of bad photos beside one named `normal` or `good` are optional: they are
+  never learned from, only used to check the model and to pick where odd
+  begins.
+- **How it works.** A small convolutional autoencoder, trained from
+  scratch, squeezes each photo through a narrow middle and draws it again.
+  It draws good photos well and anything else badly. A photo's oddness is
+  its worst 8 by 8 window of error, so a small flaw counts as much as a big
+  one. Good photos kept aside set where odd begins.
+- **With Look closely, or on photos with boxes,** it works piece by piece
+  and the answer boxes the pieces least like the good photos.
+- Answers are the chance of `normal` and of `odd`, so they read like any
+  picture classifier's.
+
 ### The server is written in Rust
 
 The console, its workers, `mimir-one` and the browser runtime are now one

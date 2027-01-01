@@ -101,6 +101,136 @@ pub fn photo(b: &[u8]) -> Result<Vec<u8>, Unreadable> {
     fitted(&img, |r, i, out| r.middle_square(i, PHOTO_SIZE, out))
 }
 
+/// The most pieces a photo is cut into when it is looked at closely.
+pub const MAX_PIECES: usize = 20_000;
+/// How far apart pieces start: half a piece, so each part of a photo lies
+/// whole inside one piece even when it is on another's edge.
+pub const PIECE_STEP: usize = PHOTO_SIZE / 2;
+/// The smallest and largest piece, in the photo's own dots.
+pub const MIN_PIECE: usize = 16;
+pub const MAX_PIECE: usize = 4096;
+
+/// A photo cut into overlapping pieces, each [`PHOTO_PIXELS`] bytes as
+/// [`photo`] gives them, so a small thing in a big photo stays big enough
+/// to see.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pieces {
+    /// The pieces end to end, red, green and blue planes each.
+    pub pixels: Vec<u8>,
+    /// Where each piece is, in the photo's own dots: left, top, width and
+    /// height.
+    pub places: Vec<[u32; 4]>,
+    /// The photo's own width and height, turned upright.
+    pub width: usize,
+    pub height: usize,
+}
+
+impl Pieces {
+    /// How many there are.
+    pub fn len(&self) -> usize {
+        self.places.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.places.is_empty()
+    }
+}
+
+/// Where pieces `PHOTO_SIZE` long start along a side `n` long: every
+/// [`PIECE_STEP`], and the last against the end so none of it is missed.
+fn starts(n: usize) -> Vec<usize> {
+    if n <= PHOTO_SIZE {
+        return vec![0];
+    }
+    let last = n - PHOTO_SIZE;
+    let mut v: Vec<usize> = (0..last).step_by(PIECE_STEP).collect();
+    v.push(last);
+    v
+}
+
+/// How many pieces of `piece` dots a photo `w` by `h` is cut into.
+pub fn piece_count(w: usize, h: usize, piece: usize) -> usize {
+    let (nw, nh) = piece_sides(w, h, piece);
+    starts(nw).len() * starts(nh).len()
+}
+
+/// The size a photo is resized to so that `piece` of its dots become
+/// [`PHOTO_SIZE`]: never bigger than it is, unless it is smaller than a
+/// piece.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn piece_sides(w: usize, h: usize, piece: usize) -> (usize, usize) {
+    let scale = (PHOTO_SIZE as f64 / piece.max(1) as f64).min(1.0);
+    let side = |n: usize| ((n as f64 * scale).round() as usize).max(PHOTO_SIZE);
+    (side(w), side(h))
+}
+
+/// Reads a JPG, PNG or GIF and cuts it into pieces of `piece` of its own
+/// dots, each shrunk to [`PHOTO_SIZE`] square, overlapping by half.
+///
+/// Fails when the photo would make more than [`MAX_PIECES`]: a bigger piece
+/// or a photo cropped to what matters is needed then. A big photo makes
+/// thousands, so a model learning from many takes some of each at a time.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+pub fn pieces(b: &[u8], piece: usize) -> Result<Pieces, Unreadable> {
+    if !(MIN_PIECE..=MAX_PIECE).contains(&piece) {
+        return Err(Unreadable(format!(
+            "a piece is {MIN_PIECE} to {MAX_PIECE} dots a side"
+        )));
+    }
+    let img = decode(b)?;
+    let (width, height) = (img.width() as usize, img.height() as usize);
+    let count = piece_count(width, height, piece);
+    if count > MAX_PIECES {
+        return Err(Unreadable(format!(
+            "a photo of {width} by {height} dots makes {count} pieces of {piece}, more than {MAX_PIECES}; look for bigger things or crop the photos"
+        )));
+    }
+    let (nw, nh) = piece_sides(width, height, piece);
+    let rgb = rgb_of(&img);
+    drop(img);
+    let not = |e: ferrostat::StatError| Unreadable(format!("{NOT_PHOTO}: {e}"));
+    let image = Image::new(&rgb, width, height).map_err(not)?;
+    let mut small = Vec::new();
+    Resizer::new()
+        .resize(&image, nw, nh, &mut small)
+        .map_err(not)?;
+    let (sx, sy) = (width as f64 / nw as f64, height as f64 / nh as f64);
+    let mut out = Pieces {
+        pixels: Vec::with_capacity(count * PHOTO_PIXELS),
+        places: Vec::with_capacity(count),
+        width,
+        height,
+    };
+    let mut one = Vec::with_capacity(3 * PHOTO_SIZE * PHOTO_SIZE);
+    for &y in &starts(nh) {
+        for &x in &starts(nw) {
+            one.clear();
+            for r in y..y + PHOTO_SIZE {
+                let from = 3 * (r * nw + x);
+                one.extend_from_slice(&small[from..from + 3 * PHOTO_SIZE]);
+            }
+            out.pixels.extend(planes(&one));
+            let at = |v: usize, s: f64| (v as f64 * s).round() as u32;
+            out.places.push([
+                at(x, sx),
+                at(y, sy),
+                at(PHOTO_SIZE, sx).min(width as u32),
+                at(PHOTO_SIZE, sy).min(height as u32),
+            ]);
+        }
+    }
+    Ok(out)
+}
+
 /// A photo to find things in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scene {
@@ -449,5 +579,58 @@ mod tests {
         let row = &s.pixels[60 * SCENE_SIZE..61 * SCENE_SIZE];
         assert!(row[..60].iter().all(|&v| v == 255));
         assert!(row[68..].iter().all(|&v| v == 0));
+    }
+
+    #[test]
+    fn a_big_photo_is_cut_into_overlapping_pieces() {
+        // A white dot 6 by 6 on black, in a photo 1000 by 600.
+        let img = RgbaImage::from_fn(1000, 600, |x, y| {
+            if (700..706).contains(&x) && (400..406).contains(&y) {
+                Rgba([255, 255, 255, 255])
+            } else {
+                Rgba([0, 0, 0, 255])
+            }
+        });
+        let p = pieces(&png(&img), 96).unwrap();
+        // Shrunk by half to 500 by 300: 20 by 12 starts, the last against
+        // the edge.
+        assert_eq!((p.width, p.height), (1000, 600));
+        assert_eq!(p.len(), 20 * 12);
+        assert_eq!(p.pixels.len(), p.len() * PHOTO_PIXELS);
+        assert_eq!(p.places[0], [0, 0, 96, 96]);
+        assert_eq!(*p.places.last().unwrap(), [904, 504, 96, 96]);
+        // The dot is still there, 3 dots wide, in the pieces over it and in
+        // no other.
+        let bright: Vec<[u32; 4]> = (0..p.len())
+            .filter(|&i| {
+                p.pixels[i * PHOTO_PIXELS..][..PHOTO_PIXELS]
+                    .iter()
+                    .any(|&v| v > 100)
+            })
+            .map(|i| p.places[i])
+            .collect();
+        assert!(!bright.is_empty());
+        for [x, y, w, h] in bright {
+            assert!(x <= 706 && x + w >= 700 && y <= 406 && y + h >= 400);
+        }
+        // Whole in a piece even though pieces have edges.
+        assert!((0..p.len()).any(|i| {
+            let [x, y, w, h] = p.places[i];
+            x + 8 <= 700 && 706 + 8 <= x + w && y + 8 <= 400 && 406 + 8 <= y + h
+        }));
+    }
+
+    #[test]
+    fn small_photos_make_one_piece_and_too_many_pieces_are_refused() {
+        let img = RgbaImage::from_pixel(30, 20, Rgba([9, 9, 9, 255]));
+        let p = pieces(&png(&img), 64).unwrap();
+        assert_eq!(p.len(), 1);
+        assert_eq!(p.places[0], [0, 0, 30, 20]);
+        let big = RgbaImage::from_pixel(4000, 3000, Rgba([9, 9, 9, 255]));
+        let e = pieces(&png(&big), 16).unwrap_err();
+        assert!(e.0.contains("more than 20000"), "{e}");
+        assert!(pieces(&png(&img), 8).is_err());
+        // 1200 by 900 once shrunk.
+        assert_eq!(piece_count(4000, 3000, 160), 49 * 37);
     }
 }

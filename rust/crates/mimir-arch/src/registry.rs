@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn every_kind_is_read() {
-        assert_eq!(all().len(), 60);
+        assert_eq!(all().len(), 61);
         assert!(all().is_sorted_by(|a, b| a.name < b.name));
         for a in all() {
             assert!(

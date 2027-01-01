@@ -104,6 +104,13 @@ pub struct Settings {
     /// Teaches the run's model again on parts of its examples instead of
     /// making a model (see [`crate::study`]).
     pub study: bool,
+    /// Above 0, a photo model looks at photos closely: each is cut into
+    /// pieces this many of its own dots a side, overlapping by half, so a
+    /// small thing in a big photo stays big enough to see. A photo's answer
+    /// is then its pieces' answers together. 0 looks at each photo whole,
+    /// except photos with boxes, which are always cut, into pieces that fit
+    /// the boxes when this is 0.
+    pub look_closely: usize,
     /// Lets how many examples there are say which are kept aside, as it did
     /// before they drew tickets for it (`tickets.rs`), to part them as a run
     /// from then did. It is never kept.
@@ -128,6 +135,7 @@ impl Settings {
             workers: 0,
             days_off: Vec::new(),
             study: false,
+            look_closely: 0,
             by_count: false,
         }
     }

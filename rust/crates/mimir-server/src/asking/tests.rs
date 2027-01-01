@@ -74,6 +74,7 @@ fn taught(name: &str, at: &Folder) -> Taught {
     }
     assert!(!rows.is_empty());
     let model = Rc::new(Ready {
+        piece: 0,
         id: name.to_owned(),
         name: name.to_owned(),
         version_id: "v1".to_owned(),

@@ -178,6 +178,7 @@ pub fn put(m: &tables::MlModel, weights: &[u8]) {
 /// Keeps `from`, a taught model, as version `number` of model `of`.
 pub fn version(db: &PgDb, of: &str, number: i32, from: &Taught) -> tables::ModelVersion {
     let mut v = tables::ModelVersion {
+        piece: 0,
         id: id(),
         create_time: Utc::now(),
         model_id: of.into(),

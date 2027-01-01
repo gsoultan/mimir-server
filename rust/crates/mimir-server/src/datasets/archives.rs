@@ -19,7 +19,7 @@ use kakarot::{Code, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
 use mimir_training::archive::{
-    photo_labels, sound_labels, tidy_archive, Archive, Folders, MAX_PHOTOS,
+    good_photo_labels, sound_labels, tidy_archive, Archive, Folders, MAX_PHOTOS,
 };
 
 use super::archs;
@@ -227,7 +227,8 @@ fn photos(file: &[u8], tpl: Option<&Template>) -> Result<(Described, pb::DataChe
     }
     let zip = Archive::open(file).map_err(bad_table)?;
     let (folders, loose) = zip.folders();
-    let labels = photo_labels(&folders).map_err(bad_table)?;
+    // One folder of good photos teaches a model that spots odd ones.
+    let labels = good_photo_labels(&folders).map_err(bad_table)?;
     let check = check_folders(tpl, &folders, loose, "photo", "photos");
     let shape = vec![3, schema::PHOTO_SIZE, schema::PHOTO_SIZE];
     Ok((described(&check, labels, loose, shape), check))
@@ -312,6 +313,11 @@ fn check_folders(
             BAD,
             format!("No {many} in folders."),
             format!("Put the {many} of each answer in a folder named after it, then zip the folders together."),
+        ),
+        (Some(_), None) if many == "photos" => c.note(
+            INFO,
+            "All photos are in one folder.",
+            "Only Spot the odd photo learns from one folder: it learns what these photos look like and spots ones unlike them. To teach a picture classifier, add a folder for each other answer.",
         ),
         (Some(only), None) => c.note(
             BAD,

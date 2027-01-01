@@ -21,6 +21,9 @@ use crate::error::{Error, Result};
 pub const SHAPE: &str = "mimir.shape";
 /// The note that holds a designed model's layers.
 pub const LAYERS: &str = "mimir.layers";
+/// The note that holds how many of a photo's own dots a side the pieces are
+/// that a photo model looks at closely (see [`crate::media::pieces`]).
+pub const PIECE: &str = "mimir.piece";
 /// The note that names a model's outputs.
 pub const LABELS: &str = "mimir.labels";
 
@@ -141,6 +144,12 @@ impl Tensors {
     pub fn with_shape(mut self, shape: impl Into<String>) -> Tensors {
         self.notes.insert(SHAPE.to_owned(), shape.into());
         self
+    }
+
+    /// The size of the pieces a photo model looks at, if it looks closely
+    /// (see [`PIECE`]).
+    pub fn piece(&self) -> Option<usize> {
+        self.notes.get(PIECE)?.parse().ok().filter(|&n| n > 0)
     }
 
     /// The part kept under name: its tensors, with `name.` taken off.

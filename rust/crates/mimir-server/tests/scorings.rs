@@ -15,6 +15,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 fn model(team: &str, name: &str, arch: &str, features: &[&str]) -> tables::MlModel {
     let now = at("2026-03-01T00:00:00Z");
     tables::MlModel {
+        piece: 0,
         id: id(),
         name: name.into(),
         description: String::new(),

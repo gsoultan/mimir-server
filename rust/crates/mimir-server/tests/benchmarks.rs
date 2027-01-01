@@ -168,6 +168,7 @@ impl School {
     /// Weights a model has or had, from this run.
     fn version(&self, m: &tables::MlModel, number: i32, run: &str, kept: DateTime<Utc>) {
         let mut v = tables::ModelVersion {
+            piece: 0,
             id: id(),
             create_time: kept,
             model_id: m.id.clone(),
@@ -270,6 +271,7 @@ fn minutes(n: i64) -> chrono::Duration {
 fn model(team: &str, name: &str, arch: &str, features: &[&str]) -> tables::MlModel {
     let now = at("2026-03-01T00:00:00Z");
     tables::MlModel {
+        piece: 0,
         id: id(),
         name: name.into(),
         description: String::new(),

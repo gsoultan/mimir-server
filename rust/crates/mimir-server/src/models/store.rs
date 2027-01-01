@@ -162,6 +162,7 @@ light! {
         cutoff_percent: i32,
         review_below: i32,
         retrain_on_alert: bool,
+        piece: i64,
     } without {
         columns: Value::Null,
         features: Vec::new(),
@@ -241,6 +242,7 @@ light! {
         job_id: String,
         accuracy: f64,
         note: String,
+        piece: i64,
     } without {
         columns: Value::Null,
         features: Vec::new(),
@@ -363,6 +365,7 @@ where
         job_id: r.job_id.clone(),
         accuracy: r.accuracy,
         note: String::new(),
+        piece: r.piece,
     };
     v.insert_async(tx).await.map_err(db_err("insert version"))?;
     tables::MlModel::query()
@@ -852,6 +855,7 @@ light! {
         fresh: bool,
         forecast_id: String,
         learn_all: bool,
+        look_closely: i64,
     } without {
         history: Value::Null,
         report: Value::Null,

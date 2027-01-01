@@ -52,6 +52,7 @@ pub fn settings(s: pb::TrainingSettings) -> Settings {
         layers: layers::format(&layers),
         balance: s.balance,
         learn_all: s.learn_all,
+        look_closely: count(s.look_closely),
         rules: rules::format(&rules),
         also: s.also.join("\n"),
         groups: count(s.groups),

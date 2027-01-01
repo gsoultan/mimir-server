@@ -178,14 +178,15 @@ function Kind({ icon, title, hint }: { icon: ReactNode; title: string; hint: str
 // table: what the table holds, an example of one, and where to start.
 function Learn({ goal }: { goal: Goal }) {
   const l = goal.learn!;
-  const sample = goal.sample!;
+  const sample = goal.sample;
   const data = goal.data ?? "table";
   const boxes = data === "boxes";
+  const photos = boxes || data === "photos";
   return (
     <Page title={goal.title} crumbs={[{ label: t("Build a model"), to: "/models/build" }, { label: goal.title }]} intro={goal.intro}>
       <PathOption
         best
-        title={boxes ? t("Start from your own photos") : t("Start from your own table")}
+        title={photos ? t("Start from your own photos") : t("Start from your own table")}
         hint={l.data}
         action={<ButtonLink to="/models/teach" search={{ data, arch: goal.arch }}>{t("Start")}</ButtonLink>}
       >
@@ -195,6 +196,17 @@ function Learn({ goal }: { goal: Goal }) {
           <Stat k={t("You'll get")} v={l.answer} />
         </SimpleGrid>
       </PathOption>
+      {goal.files && (
+        <Card withBorder radius="lg" padding="lg">
+          <Text fw={700} mb={4}>{t("A ZIP laid out like this")}</Text>
+          <Stack gap={2}>
+            {goal.files.map((f) => (
+              <Text key={f.path} size="sm"><span className="font-mono">{f.path}</span>{f.note && <Text span c="dimmed" size="sm">{" "}{f.note}</Text>}</Text>
+            ))}
+          </Stack>
+        </Card>
+      )}
+      {sample && (
       <Card withBorder radius="lg" padding="lg">
         <Text fw={700} mb={4}>{boxes ? t("A boxes.csv shaped like this, next to the photos") : t("A table shaped like this")}</Text>
         <div className="overflow-x-auto">
@@ -207,6 +219,7 @@ function Learn({ goal }: { goal: Goal }) {
         </div>
         <Button variant="default" size="sm" mt="sm" className="self-start" leftSection={<IconDownload size={16} />} onClick={() => download(sample.name, "text/csv", csv(sample))}>{t("Download example CSV")}</Button>
       </Card>
+      )}
       <PathOption
         title={t("Write your own model")}
         hint={t("Need something this doesn't do? A developer can write the model in Rust and connect it as a worker.")}

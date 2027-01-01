@@ -16,6 +16,7 @@ use common::*;
 
 fn model(team: &str, job: &str, labels: &[&str], columns: serde_json::Value) -> tables::MlModel {
     tables::MlModel {
+        piece: 0,
         id: id(),
         name: "Churn".into(),
         description: String::new(),

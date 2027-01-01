@@ -184,6 +184,9 @@ pub struct Model {
     /// Above 0, a new version is first tried on so many in 100 of the
     /// questions.
     pub new_version_share: i32,
+    /// Above 0, the size of the pieces it cuts photos into (see
+    /// [`crate::closely`]).
+    pub piece: usize,
 }
 
 impl Model {

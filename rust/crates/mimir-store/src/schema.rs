@@ -16,7 +16,7 @@ use stormbreaker::schema::TableDef;
 /// The number of this schema. Backups and the About page name it, and a
 /// backup of a newer one isn't restored. It goes up by one with each change
 /// to the models: a test compares them with `testdata/schema.sql`.
-pub const SCHEMA_VERSION: i32 = 54;
+pub const SCHEMA_VERSION: i32 = 55;
 
 /// The `audit_events` table as a separate log database keeps it: the same
 /// columns and indexes as [`AuditEvent`](crate::AuditEvent), with the team

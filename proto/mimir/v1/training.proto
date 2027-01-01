@@ -893,6 +893,16 @@ message TrainingSettings {
   // row, the ones kept aside for scoring too. Its scores stay the ones on
   // the rows kept aside. Tables only.
   bool learn_all = 14;
+  // look_closely, above 0, has a photo model look at photos closely: each
+  // is cut into pieces this many of its own dots a side, overlapping by
+  // half, so a small thing in a big photo, such as a scratch, stays big
+  // enough to see. A photo's answer is then the likeliest of its pieces'
+  // answers other than "normal", with where each such piece is. From 16
+  // to 4096. Photos with boxes (DatasetKind BOXES) are always cut, into
+  // pieces twice the size of the usual box when this is 0; their pieces
+  // that show no box answer "normal". Only for model types whose input is
+  // "image".
+  int32 look_closely = 15;
 }
 
 // DayOff is a day, or days in a row, nobody works; or, with

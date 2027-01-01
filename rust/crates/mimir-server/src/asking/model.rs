@@ -39,6 +39,9 @@ pub struct Ready {
     /// Changes with the weights.
     pub weights: String,
     pub file: PathBuf,
+    /// Above 0, the size of the pieces it cuts a photo into, each of which
+    /// it answers (see [`mimir_arch::answer::of_pieces`]).
+    pub piece: usize,
 }
 
 fn sizes(shape: &[i64]) -> Vec<usize> {
@@ -129,6 +132,7 @@ impl Ready {
             key: m.id.clone(),
             weights: m.sha256.clone(),
             file,
+            piece: usize::try_from(m.piece).unwrap_or(0),
             kind: kind.clone(),
             spec,
         }

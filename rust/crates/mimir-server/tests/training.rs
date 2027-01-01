@@ -441,6 +441,148 @@ fn numbers_words_and_photos_are_taught_and_asked() {
     }
 }
 
+/// A grey photo 480 by 480 with, when at is given, a dark scratch 16 dots
+/// a side there: too small to see in the whole photo shrunk to 48.
+fn scratched(at: Option<(usize, usize)>, i: usize) -> Vec<u8> {
+    let mut m = Rgba::new(480, 480);
+    for x in 0..480 {
+        for y in 0..480 {
+            let grey = 150 - ((x * 7 + y * 3 + i * 13) % 30) as u8;
+            let dark =
+                at.is_some_and(|(ax, ay)| (ax..ax + 16).contains(&x) && (ay..ay + 16).contains(&y));
+            let v = if dark { 20 } else { grey };
+            m.set(x, y, [v, v, v, 255]);
+        }
+    }
+    jpeg::encode(&m, 92)
+}
+
+#[test]
+fn a_small_scratch_is_found_by_looking_closely() {
+    let _one = serial();
+    let Some(school) = School::new("Look closely") else {
+        return;
+    };
+    let mut zip = Writer::new();
+    let mut csv = String::from("photo,what,left,top,width,height\n");
+    for i in 0..30 {
+        let name = format!("p{i}.jpg");
+        let b = if i % 3 == 0 {
+            writeln!(csv, "{name},,,,,").unwrap();
+            scratched(None, i)
+        } else {
+            let (x, y) = ((i * 53) % 440 + 8, (i * 97) % 440 + 8);
+            writeln!(csv, "{name},scratch,{x},{y},16,16").unwrap();
+            scratched(Some((x, y)), i)
+        };
+        zip.add(&name, 0, &b, &b);
+    }
+    zip.add("boxes.csv", 0, csv.as_bytes(), csv.as_bytes());
+    let zip = base64::engine::general_purpose::STANDARD.encode(zip.finish());
+    let made = school.call(
+        "DatasetService/CreateDataset",
+        &json!({"name": "Scratches", "kind": "DATASET_KIND_BOXES", "archive": zip}),
+    );
+    let scratches = made.unwrap()["dataset"]["id"].take();
+    let scratches = scratches.as_str().unwrap();
+    // Only picture classifiers look closely.
+    let e = school.queue(scratches, "find-things", json!({"lookClosely": 64}));
+    assert!(e.unwrap_err()["message"]
+        .as_str()
+        .unwrap()
+        .contains("don't look at photos closely"));
+    let e = school.queue(scratches, "photo-cnn", json!({"lookClosely": 8}));
+    assert_eq!(
+        e.unwrap_err()["message"],
+        "Pieces to look closely at are 16 to 4096 dots a side."
+    );
+    let run = school
+        .queue(
+            scratches,
+            "photo-cnn",
+            json!({"epochs": 6, "batchSize": 16}),
+        )
+        .unwrap();
+    let j = school.finished(&run);
+    let model = j["modelId"].as_str().unwrap();
+    let ask = |b: Vec<u8>| {
+        let photo = base64::engine::general_purpose::STANDARD.encode(b);
+        asked(&school, model, json!({ "photo": photo }))
+    };
+    let said = ask(scratched(Some((300, 120)), 99));
+    assert_eq!(said["guesses"][0]["label"], "scratch", "{said}");
+    let found = said["boxes"].as_array().unwrap();
+    assert!(!found.is_empty(), "{said}");
+    let (left, top) = (
+        found[0]["left"].as_f64().unwrap(),
+        found[0]["top"].as_f64().unwrap(),
+    );
+    let (w, h) = (
+        found[0]["width"].as_f64().unwrap(),
+        found[0]["height"].as_f64().unwrap(),
+    );
+    // The surest piece shown holds some of the scratch.
+    assert!(left * 480.0 < 316.0 && 300.0 < (left + w) * 480.0, "{said}");
+    assert!(top * 480.0 < 136.0 && 120.0 < (top + h) * 480.0, "{said}");
+    let said = ask(scratched(None, 98));
+    assert_eq!(said["guesses"][0]["label"], "normal", "{said}");
+    assert!(said["boxes"].as_array().is_none_or(Vec::is_empty), "{said}");
+}
+
+#[test]
+fn an_odd_photo_is_spotted_from_good_ones_alone() {
+    let _one = serial();
+    let Some(school) = School::new("Spot the odd photo") else {
+        return;
+    };
+    // Good photos only, all in one folder.
+    let mut zip = Writer::new();
+    for i in 0..24 {
+        let b = scratched(None, i);
+        zip.add(&format!("plates/p{i}.jpg"), 0, &b, &b);
+    }
+    let zip = base64::engine::general_purpose::STANDARD.encode(zip.finish());
+    let made = school.call(
+        "DatasetService/CreateDataset",
+        &json!({"name": "Good plates", "kind": "DATASET_KIND_PHOTOS", "archive": zip}),
+    );
+    let made = made.unwrap();
+    let plates = made["dataset"]["id"].as_str().unwrap().to_owned();
+    // A picture classifier has nothing to tell apart.
+    let e = school.queue(&plates, "photo-cnn", json!({})).unwrap_err();
+    assert!(e["message"]
+        .as_str()
+        .unwrap()
+        .ends_with("Pick a model type that fits these examples."));
+    let run = school
+        .queue(&plates, "odd-photo", json!({"lookClosely": 96}))
+        .unwrap();
+    let j = school.finished(&run);
+    let model = j["modelId"].as_str().unwrap();
+    let ask = |b: Vec<u8>| {
+        let photo = base64::engine::general_purpose::STANDARD.encode(b);
+        asked(&school, model, json!({ "photo": photo }))
+    };
+    let said = ask(scratched(Some((300, 120)), 99));
+    assert_eq!(said["guesses"][0]["label"], "odd", "{said}");
+    let found = said["boxes"].as_array().unwrap();
+    assert!(!found.is_empty(), "{said}");
+    let (left, top) = (
+        found[0]["left"].as_f64().unwrap(),
+        found[0]["top"].as_f64().unwrap(),
+    );
+    let (w, h) = (
+        found[0]["width"].as_f64().unwrap(),
+        found[0]["height"].as_f64().unwrap(),
+    );
+    // The oddest piece shown holds some of the scratch.
+    assert!(left * 480.0 < 316.0 && 300.0 < (left + w) * 480.0, "{said}");
+    assert!(top * 480.0 < 136.0 && 120.0 < (top + h) * 480.0, "{said}");
+    let said = ask(scratched(None, 98));
+    assert_eq!(said["guesses"][0]["label"], "normal", "{said}");
+    assert!(said["boxes"].as_array().is_none_or(Vec::is_empty), "{said}");
+}
+
 #[test]
 fn rows_are_made_up_like_a_tables_own() {
     let _one = serial();
