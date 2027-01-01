@@ -22,6 +22,7 @@ use crate::layers::{self, Layer};
 use crate::media::SOUND_SAMPLES;
 use crate::module::{questions, Module, Spec};
 use crate::registry::{output, Architecture};
+use crate::starting;
 use crate::tensors::{Tensors, LAYERS};
 
 /// The length of a side of the photos the networks read, and how many
@@ -268,7 +269,7 @@ fn eighths(c: f64) -> usize {
 pub fn headed(a: &Architecture) -> bool {
     matches!(
         a.name.as_str(),
-        "photo-resnet" | "photo-mobilenet" | "sound"
+        "photo-pretrained" | "photo-resnet" | "photo-mobilenet" | "sound"
     )
 }
 
@@ -342,6 +343,15 @@ impl Net {
                 Net::of(named("", steps), PIXELS, answers)
             }
             "photo-table" => on.photo_beside_row(s)?,
+            "photo-pretrained" => {
+                let (body, wide) = on.resnet("Net", 1.0, false)?;
+                let head = on.head("Net.Head.Linear", wide, labels, false)?;
+                let side = a.photo_size();
+                let mut all = vec![plain(Step::Picture(side))];
+                all.extend(body);
+                all.extend(head);
+                Net::of(all, 3 * side * side, answers)
+            }
             "photo-resnet" => {
                 let (body, wide) = on.resnet("Net", 1.0, true)?;
                 let head = on.head("Net.Head.Linear", wide, labels, false)?;
@@ -393,7 +403,7 @@ impl Net {
         };
         let fits = if base.labels == s.labels {
             net.load(tape, base.weights)
-        } else if headed(a) && !base.labels.is_empty() {
+        } else if headed(a) && (!base.labels.is_empty() || starting::of(&a.name).is_some()) {
             net.load_body(tape, base.weights)
         } else {
             return Ok((net, false));

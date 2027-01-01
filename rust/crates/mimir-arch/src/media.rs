@@ -17,6 +17,10 @@ use image::{DynamicImage, ImageDecoder, ImageReader};
 /// green and blue dots in turn.
 pub const PHOTO_SIZE: usize = 48;
 pub const PHOTO_PIXELS: usize = 3 * PHOTO_SIZE * PHOTO_SIZE;
+/// The width and height of the photos a network taught on ImageNet before
+/// reads. It learned from ones of 224; at 160 it does as well on a few
+/// hundred photos, in half the time.
+pub const PICTURE_SIZE: usize = 160;
 /// The width and height a photo to find things in is stretched to, whole.
 pub const SCENE_SIZE: usize = 128;
 pub const SCENE_PIXELS: usize = 3 * SCENE_SIZE * SCENE_SIZE;
@@ -97,8 +101,14 @@ fn swaps_sides(turn: Orientation) -> bool {
 /// it taught networks better than nearest-neighbour, bilinear or bicubic of
 /// a fixed width, and than the averages of a few dots used before.
 pub fn photo(b: &[u8]) -> Result<Vec<u8>, Unreadable> {
+    photo_of(b, PHOTO_SIZE)
+}
+
+/// The same for a kind that reads photos of another size, `side` dots each
+/// way (see [`Architecture::photo_size`](crate::Architecture::photo_size)).
+pub fn photo_of(b: &[u8], side: usize) -> Result<Vec<u8>, Unreadable> {
     let img = decode(b)?;
-    fitted(&img, |r, i, out| r.middle_square(i, PHOTO_SIZE, out))
+    fitted(&img, |r, i, out| r.middle_square(i, side, out))
 }
 
 /// The most pieces a photo is cut into when it is looked at closely.

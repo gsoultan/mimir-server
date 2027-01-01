@@ -14,6 +14,9 @@
 
 #![allow(clippy::unwrap_used, clippy::panic)]
 
+#[path = "common/resnet.rs"]
+mod resnet;
+
 use std::collections::BTreeMap;
 
 use ferrostat::audio::{filterbank, Mel};
@@ -24,7 +27,7 @@ use mimir_arch::kinds::learner;
 use mimir_arch::kinds::network::{Base, Net};
 use mimir_arch::kinds::scenes::{Boxed, MASK_DOTS};
 use mimir_arch::media::SCENE_PIXELS;
-use mimir_arch::{lookup, open, How, Spec, Tensors, Unwatched};
+use mimir_arch::{lookup, open, starting, How, Spec, Tensors, Unwatched};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -227,6 +230,42 @@ fn a_network_goes_on_from_another() {
     let (t, goes_on) = start(&["a", "b", "c"], &features, &broken);
     let first = "Blocks.0.A.Weight";
     assert!(!goes_on && t.tensors[first].data != weights.tensors[first].data);
+}
+
+#[test]
+fn a_photo_network_starts_from_a_ready_made_one() {
+    let a = lookup("photo-pretrained").unwrap();
+    let side = a.photo_size();
+    let s = Spec {
+        input_shape: vec![3, side, side],
+        labels: labels(),
+        ..Spec::default()
+    };
+    let weights = starting::read(&resnet::resnet18()).unwrap();
+    // It answers other things than the one to start from does, so that one
+    // says nothing of what its answers are.
+    let base = Base {
+        weights: &weights,
+        labels: &[],
+        features: &[],
+    };
+    let mut tape = Tape::new();
+    let mut rng = Rng::seed_from_u64(7);
+    let (net, goes_on) = Net::starting(&mut tape, a, &s, &[], Some(base), &mut rng).unwrap();
+    assert!(goes_on);
+    let t = net.save(&tape).unwrap();
+    let (last, rest): (Vec<_>, Vec<_>) =
+        (t.tensors.iter()).partition(|(name, _)| name.starts_with("Net.Head."));
+    assert_eq!(last.len(), 2);
+    assert_eq!(rest.len(), weights.tensors.len());
+    for (name, w) in rest {
+        assert_eq!(&weights.tensors[name], w, "{name}");
+    }
+    // And it answers once it is opened from its file.
+    let model = open(a, &s, &t.write().unwrap()).unwrap();
+    assert_eq!(model.width(), 3 * side * side);
+    let said = model.ask(&vec![0.5; model.width()]).unwrap();
+    assert!(said.len() == 3 && said.iter().all(|v| v.is_finite()));
 }
 
 #[test]

@@ -6,6 +6,7 @@
 
 //! A run's settings and what its passes gave with a job.
 
+use mimir_arch::{starting, Architecture};
 use serde::{Deserialize, Serialize};
 
 use crate::json::{empty, or_empty};
@@ -173,6 +174,14 @@ impl Settings {
         s
     }
 
+    /// The defaults for a model of kind a on such a dataset.
+    pub fn for_kind(a: &Architecture, k: DatasetKind, rows: i64) -> Settings {
+        match starting::of(&a.name) {
+            Some(_) => READY_DEFAULTS,
+            None => Settings::for_rows(k, rows),
+        }
+    }
+
     /// The columns to learn beside the answer.
     pub(crate) fn also_columns(&self) -> Vec<String> {
         self.also
@@ -194,6 +203,9 @@ pub const TABLE_DEFAULTS: Settings = Settings::usual(40, 32, 5e-3, 0.2);
 /// These suit a few hundred photos per answer: smaller batches and a
 /// larger step than the digits need, so it settles in a few passes.
 pub const PHOTO_DEFAULTS: Settings = Settings::usual(10, 32, 3e-3, 0.2);
+/// These suit a network that already knows how things look: with steps as
+/// large as [`PHOTO_DEFAULTS`]' it forgets that again.
+pub const READY_DEFAULTS: Settings = Settings::usual(8, 32, 3e-4, 0.2);
 /// These suit fine-tuning a language model with LoRA: a few passes of
 /// small batches at the usual rate.
 pub const TEXT_DEFAULTS: Settings = Settings::usual(3, 4, 2e-4, 0.1);

@@ -19,6 +19,7 @@ use ferrostat::tensor::{Tape, Var};
 use ferrostat::train::{cross_entropy, Trainer};
 use mimir_arch::kinds::network::{self, Net};
 use mimir_arch::layers::{self, Layer};
+use mimir_arch::starting::{self, Starting};
 use mimir_arch::{sureness, Spec, Tensors};
 
 use crate::either;
@@ -549,7 +550,11 @@ impl<'a> Run<'a> {
 fn lay(t: &Task<'_>, spec: &Spec, features: &[String]) -> Result<(Tape<f32>, Net, bool)> {
     let new = || -> Result<(Tape<f32>, Net)> {
         let mut tape = Tape::new();
-        let net = Net::fresh(&mut tape, t.arch, spec, &mut Rng::seed_from_u64(SEED))?;
+        let mut rng = Rng::seed_from_u64(SEED);
+        let net = match starting::of(&t.arch.name) {
+            None => Net::fresh(&mut tape, t.arch, spec, &mut rng)?,
+            Some(known) => ready_made(t, spec, known, &mut tape, &mut rng)?,
+        };
         Ok((tape, net))
     };
     let (mut tape, mut net) = new()?;
@@ -565,6 +570,31 @@ fn lay(t: &Task<'_>, spec: &Spec, features: &[String]) -> Result<(Tape<f32>, Net
         (tape, net) = new()?;
     }
     Ok((tape, net, true))
+}
+
+/// Lays out t's network with what a ready-made one knows, and a last layer
+/// that knows nothing yet.
+fn ready_made(
+    t: &Task<'_>,
+    spec: &Spec,
+    known: &Starting,
+    tape: &mut Tape<f32>,
+    rng: &mut Rng,
+) -> Result<Net> {
+    let couldnt = |e: &dyn std::fmt::Display| {
+        Error::Other(format!("couldn't start from {}: {e}", known.name))
+    };
+    let file = t.ready.ok_or_else(|| couldnt(&"its file isn't here"))?;
+    let file = fs::read(file).map_err(|e| couldnt(&e))?;
+    let base = network::Base {
+        weights: &starting::read(&file).map_err(|e| couldnt(&e))?,
+        labels: &[],
+        features: &[],
+    };
+    match Net::starting(tape, t.arch, spec, &[], Some(base), rng)? {
+        (net, true) => Ok(net),
+        (_, false) => Err(couldnt(&"its file is of another network")),
+    }
 }
 
 /// Throws away what is kept in dir of a run that learned from other examples
@@ -682,4 +712,95 @@ fn average(tape: &mut Tape<f32>, g: &dyn Group, w: f64) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[path = "../../mimir-arch/tests/common/resnet.rs"]
+mod resnet;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use image::codecs::png::PngEncoder;
+    use image::{ImageEncoder, Rgb, RgbImage};
+
+    use super::*;
+    use crate::load::Source;
+    use crate::settings::Settings;
+    use crate::task::fit;
+
+    /// Photos of two colours, in a folder each.
+    fn colours() -> Source {
+        let png = |red: bool, i: u8| {
+            let colour = if red { [200, i, 30] } else { [30, i, 200] };
+            let mut b = Vec::new();
+            PngEncoder::new(&mut b)
+                .write_image(
+                    &RgbImage::from_pixel(32, 24, Rgb(colour)),
+                    32,
+                    24,
+                    image::ExtendedColorType::Rgb8,
+                )
+                .unwrap();
+            b
+        };
+        let files: Vec<(String, Vec<u8>)> = (0..24)
+            .map(|i| {
+                let red = i % 2 == 0;
+                let folder = if red { "red" } else { "blue" };
+                (format!("{folder}/{i}.png"), png(red, 9 * i))
+            })
+            .collect();
+        let named: Vec<(&str, &[u8])> = files.iter().map(|(n, b)| (&**n, &**b)).collect();
+        Source {
+            kind: DatasetKind::Photos,
+            file: crate::zip::tests::zip(&named),
+            ..Source::default()
+        }
+    }
+
+    #[test]
+    fn a_run_starts_from_the_ready_made_network() {
+        let folder = std::env::temp_dir().join(format!("mimir-ready-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let (file, source) = (folder.join("net.safetensors"), colours());
+        fs::write(&file, resnet::resnet18()).unwrap();
+        let task = |ready| Task {
+            arch: mimir_arch::lookup("photo-pretrained").unwrap(),
+            source: &source,
+            // So small a rate that what it knew is still there at the end.
+            settings: Settings {
+                epochs: 1,
+                batch_size: 8,
+                learning_rate: 1e-9,
+                hold_out: 0.25,
+                ..Settings::default()
+            },
+            history: Vec::new(),
+            checkpoints: None,
+            base: None,
+            ready,
+            group: None,
+        };
+        let made = fit(&task(Some(&file)), &Nobody).unwrap();
+        assert_eq!(made.spec.input_shape, [3, 160, 160]);
+        assert_eq!(made.spec.labels, ["blue", "red"]);
+        assert!(!made.fresh && made.report.is_some());
+        let knew = starting::read(&resnet::resnet18()).unwrap();
+        let knows = Tensors::read(&made.weights).unwrap();
+        let first = "Net.Stem.Layers.0.Conv.Weight";
+        let of = |t: &Tensors| t.floats_of(first, 64 * 3 * 7 * 7).unwrap();
+        let apart = of(&knew).into_iter().zip(of(&knows));
+        let apart = apart.map(|(a, b)| (a - b).abs());
+        assert!(apart.fold(0.0, f32::max) < 1e-6);
+
+        // Without its file, or with half of it, the run says so rather than
+        // learn from nothing.
+        let why = fit(&task(None), &Nobody).unwrap_err().to_string();
+        assert!(why.contains("couldn't start from ResNet-18"), "{why}");
+        fs::write(&file, &resnet::resnet18()[..1000]).unwrap();
+        let why = fit(&task(Some(&file)), &Nobody).unwrap_err().to_string();
+        assert!(why.contains("couldn't start from ResNet-18"), "{why}");
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

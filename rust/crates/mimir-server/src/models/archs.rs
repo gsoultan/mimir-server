@@ -12,6 +12,7 @@ use std::borrow::Cow;
 
 use mimir_api::mimir::v1 as pb;
 pub use mimir_arch::registry::output::{BOXES, CLASS, DETAILS, NUMBER, OUTLINE, RANKED, WRITTEN};
+use mimir_arch::starting::{self, Starting};
 use mimir_arch::Architecture;
 use mimir_store as tables;
 
@@ -19,6 +20,19 @@ use mimir_store as tables;
 fn shape_of(a: &Architecture) -> Vec<i64> {
     let size = |&n| i64::try_from(n).unwrap_or(i64::MAX);
     a.input_shape.iter().map(size).collect()
+}
+
+fn ready_made(s: &Starting) -> pb::ReadyMade {
+    pb::ReadyMade {
+        name: s.name.to_owned(),
+        made_by: s.made_by.to_owned(),
+        page: s.page.to_owned(),
+        size_bytes: i64::try_from(s.bytes).unwrap_or(i64::MAX),
+        license: s.license.to_owned(),
+        license_page: s.license_page.to_owned(),
+        learned_from: s.learned_from.to_owned(),
+        terms_page: s.terms_page.to_owned(),
+    }
 }
 
 pub fn proto(a: &Architecture) -> pb::Architecture {
@@ -45,6 +59,7 @@ pub fn proto(a: &Architecture) -> pb::Architecture {
         split_rows: a.split_rows,
         shares: a.shares,
         keeps_together: mimir_training::holdout::keeps_together(a),
+        starts_from: starting::of(&a.name).map(ready_made),
     }
 }
 

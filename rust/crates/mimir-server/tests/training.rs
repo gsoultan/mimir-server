@@ -485,12 +485,17 @@ fn a_small_scratch_is_found_by_looking_closely() {
     );
     let scratches = made.unwrap()["dataset"]["id"].take();
     let scratches = scratches.as_str().unwrap();
-    // Only picture classifiers look closely.
-    let e = school.queue(scratches, "find-things", json!({"lookClosely": 64}));
-    assert!(e.unwrap_err()["message"]
-        .as_str()
-        .unwrap()
-        .contains("don't look at photos closely"));
+    // Only picture classifiers look closely, and of those only the ones that
+    // start from nothing.
+    for (kind, says) in [
+        ("find-things", "don't look at photos closely"),
+        ("photo-pretrained", "can't learn from Scratches"),
+    ] {
+        let e = school.queue(scratches, kind, json!({"lookClosely": 64}));
+        let e = e.unwrap_err();
+        let why = e["message"].as_str().unwrap();
+        assert!(why.contains(says), "{kind}: {why}");
+    }
     let e = school.queue(scratches, "photo-cnn", json!({"lookClosely": 8}));
     assert_eq!(
         e.unwrap_err()["message"],

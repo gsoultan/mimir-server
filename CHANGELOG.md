@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Good photo models from few photos
+
+A new model type, **Picture classifier (ready-made start)**
+(`photo-pretrained`), starts from a network that already knows how things
+look rather than from nothing, so it needs far fewer photos. On photos no
+run saw, taught with the usual settings:
+
+| Photos | Ready-made start | Picture classifier (ResNet) | Picture classifier |
+| :--- | ---: | ---: | ---: |
+| 10 kinds of flowers, 30 photos of each | 98% right | 46% | 43% |
+| 10 kinds of land from a satellite, 50 of each | 91% right | 60% | 47% |
+| 102 kinds of flowers, 10 of each | 81% right | 17% | 9% |
+
+It teaches about as fast as the ResNet: a minute for the 300 flowers on 4
+processors.
+
+- **Recommended for few photos.** With fewer than 300 photos of each answer
+  the teach page picks it first; the other kinds are one click away.
+- **It is downloaded on first use,** not shipped with mimir: 47 MB from
+  huggingface.co, by the machine that teaches, which checks its SHA-256
+  and keeps it. A machine without internet says where to put the file.
+- **Its license is shown first.** The teach page says who made it, under
+  which license it comes and what it learned from, with links.
+- It reads photos at 160 by 160 pixels rather than 48 by 48, so it can't
+  look closely as well, and its models are 45 MB.
+- The API: `Architecture.starts_from`.
+
 ### Small defects in big photos
 
 Picture classifiers can now **look closely**: each photo is cut into
