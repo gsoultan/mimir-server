@@ -414,7 +414,7 @@ mod tests {
     use kinetio_http::protobuf::Message;
     use serde_json::{json, Value};
 
-    use super::super::check::tests::{same, settle};
+    use super::super::check::tests::{same, settle, since_go};
     use super::*;
     use crate::templates::{self, example, zip};
 
@@ -473,6 +473,7 @@ mod tests {
             assert_eq!("", text("Err"), "#{n}");
             let mut got = serde_json::from_slice(&check.encode_json_to_vec()).unwrap();
             let mut want = case["Check"].clone();
+            since_go(&mut got, &mut want);
             settle(&mut got);
             settle(&mut want);
             assert!(same(&got, &want), "#{n}: {got}\n   want {want}");

@@ -594,7 +594,8 @@ anything runs: which columns were found, the answer column and how its
 answers are spread, empty or unreadable cells, too few rows, missing
 photos. A column under another name can be matched to the template's
 from a list. Someone's own table also gets a list of how each column is
-read, and a note on any column that looks like an ID, never changes, or
+read, and a note on any column that looks like an ID (and whether it comes
+back, as a customer's does who orders again), never changes, or
 gives the answer away (every value of it goes with exactly one answer, so
 it is the answer under another name or only known once the answer is).
 The same check is in the API as `CheckDataset`, and the catalog as
@@ -1162,7 +1163,8 @@ alone sorts a yes-or-no answer right in 99.5% of rows (such as *days until close
 beside *closed*) or lies almost on a straight line with a number answer.
 Teaching waits until someone ticks that they checked such columns, and
 with *Stop teaching when the data has a serious problem* on, the server
-refuses the run.
+refuses the run. A number that goes along with the answer a little less
+closely, such as a total the answer is a part of, only gets a warning.
 
 ## Use it from your app
 

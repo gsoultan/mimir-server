@@ -9,6 +9,7 @@ import { DataShape, type AnswerLink, type ColumnProfile, type DataProfile as Pro
 import type { DatasetFix, RowMatch } from "../api/gen/mimir/v1/training_pb";
 import { profileDataset } from "../api/queries";
 import { locale, t } from "../i18n";
+import { uuid } from "../lib/csv";
 import { percent } from "../lib/format";
 import { number, short, span as spanOf } from "../lib/report";
 import { count } from "../lib/templates";
@@ -794,6 +795,7 @@ function sums(c: ColumnProfile) {
     case "date":
       return `${day(c.first)} – ${day(c.last)}`;
     case "text":
+      if (c.top.length > 0 && c.top.every((v) => uuid.test(v.value))) return c.distinctMore ? t("over {n} different codes", { n: n(c.distinct) }) : t("{n} different codes", { n: n(c.distinct) });
       return t("About {n} words each.", { n: c.words });
     case "id":
       return t("An ID, so models don't learn from it.");

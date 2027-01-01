@@ -173,13 +173,19 @@ export function DataCheck({ check, template, photos, sounds, onMatch, onDate, bu
 
 // How the server reads a column, in plain words.
 function holds(c: Check["columns"][number], rows: bigint): string {
-  const filled = rows - c.empty;
-  if (filled >= 20n && c.distinct >= (filled < 1001n ? filled : 1001n) && c.foundKind !== "number" && c.foundKind !== "date") return t("an ID, to tell rows apart");
+  const filled = Number(rows - c.empty);
+  // Checks made before all values were counted stop at 1,001.
+  const values = Number(c.values || c.distinct);
+  const n1 = values > 1000 ? (c.values ? t("about {n}", { n: values.toLocaleString() }) : "1,000+") : values.toLocaleString();
+  const each = values >= (values > 1000 ? 0.95 * filled : filled) || (!c.values && values > 1000);
+  const sentences = c.foundKind === "text" && c.words >= 3 && !c.codes;
+  if (filled >= 20 && each && c.foundKind !== "number" && c.foundKind !== "date" && !sentences) return t("an ID, to tell rows apart");
   switch (c.foundKind) {
-    case "number": return "numbers";
+    case "id": return each ? t("an ID, to tell rows apart") : t("an ID that comes back");
+    case "number": return t("numbers");
     case "yesno": return t("yes or no");
-    case "category": return c.distinct === 1n ? t("always the same") : t("one of {n1} values", { n1: c.distinct >= 1001n ? "1,000+" : c.distinct.toLocaleString() });
-    case "text": return t("text, about {words} words", { words: Math.round(c.words) });
+    case "category": return c.distinct === 1n ? t("always the same") : t("one of {n1} values", { n1 });
+    case "text": return c.codes ? t("one of {n1} codes", { n1 }) : t("text, about {words} words", { words: Math.round(c.words) });
     case "photo": return t("photo names");
     case "date": return t("dates");
   }
@@ -191,10 +197,12 @@ function holds(c: Check["columns"][number], rows: bigint): string {
 function Columns({ check }: { check: Check }) {
   const cols = check.columns.filter((c) => !c.answer);
   if (cols.length === 0) return null;
+  // IDs are listed, but nothing is learned from them.
+  const learned = cols.filter((c) => c.foundKind !== "id").length;
   const empty = (c: Check["columns"][number]) => check.rows > 0n ? Number(c.empty) / Number(check.rows) : 0;
   return (
     <Row level="ok">
-      <b>{t("The model learns from")}{" "}{count(cols.length, "column")}.</b>
+      <b>{t("The model learns from")}{" "}{count(learned, "column")}.</b>
       <Table.ScrollContainer minWidth={360} mt={6}>
         <Table fz="xs" withTableBorder verticalSpacing={4}>
           <Table.Thead><Table.Tr><Table.Th>{t("Column")}</Table.Th><Table.Th>{t("Read as")}</Table.Th><Table.Th>{t("Filled")}</Table.Th></Table.Tr></Table.Thead>

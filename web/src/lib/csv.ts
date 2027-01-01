@@ -65,7 +65,8 @@ export function parse(text: string, { maxRows = Infinity, cut = false } = {}): P
 // different in every row, or nothing at all.
 // uuid is a UUID, with or without dashes or braces; code is one word of
 // at most 64 characters with a letter and a digit, as codes look.
-const uuid = /^\{?[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}\}?$/i;
+// uuid is a long code such as 0191d2c5-ff2b-7659-959b-799f262dedb8.
+export const uuid = /^\{?[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}\}?$/i;
 const code = /^(?=[^\s]*\d)(?=[^\s]*\p{L})[^\s]{1,64}$/u;
 
 export type Kind = "number" | "yesno" | "category" | "text" | "date" | "id" | "empty";
@@ -87,6 +88,8 @@ export type Column = {
   comma?: boolean;
   // For text: words per cell.
   words?: number;
+  // codes is whether that text is long codes that come back, not words.
+  codes?: boolean;
   // samples are a few different values, in the order they appear.
   samples: string[];
   // alike groups values that are the same but for case or spacing, such
@@ -176,6 +179,7 @@ export function profile({ columns, rows }: Parsed): Column[] {
     let sentences = 0;
     let uuids = 0;
     let codes = 0;
+    let early = 0; // how many different values the first 2,000 cells hold
     let unknown = 0; // words such as "none", empty in all but a column of words
     const samples: string[] = [];
     for (const r of rows) {
@@ -183,6 +187,7 @@ export function profile({ columns, rows }: Parsed): Column[] {
       if (v === "") continue;
       filled++;
       count.set(v, (count.get(v) ?? 0) + 1);
+      if (filled <= 2000) early = count.size;
       if (samples.length < 3 && !samples.includes(v)) samples.push(v);
       const f = emptyWord(v) ? undefined : number(v, comma[j]);
       if (emptyWord(v)) unknown++;
@@ -207,15 +212,19 @@ export function profile({ columns, rows }: Parsed): Column[] {
     } else if (told === 0) numbers = yesno = false;
     const distinct = count.size;
     const top = [...count.entries()].map(([value, c]) => ({ value, count: c })).sort((a, b) => b.count - a.count || a.value.localeCompare(b.value)).slice(0, 5);
+    const long = filled > 0 && uuids >= 0.9 * filled;
+    const few = distinct <= 200 && (length / filled <= 30 || (long && distinct * 2 <= filled));
     let kind: Kind;
     if (filled === 0) kind = "empty";
     else if (dates * 10 >= filled * 9 && !(numbers && !dateName.test(name))) kind = "date";
     // As the server finds one: nearly all different, and named like an id,
-    // or UUIDs, or one-word codes with a digit such as INV-000123.
-    else if (filled >= 20 && distinct >= 0.98 * filled && (idName.test(name) || (!numbers && (uuids >= 0.9 * filled || codes >= 0.9 * filled)))) kind = "id";
+    // or one-word codes with a digit such as INV-000123; or UUIDs, half of
+    // which may have come before.
+    else if (filled >= 20 && distinct >= 0.98 * filled && (idName.test(name) || (!numbers && codes >= 0.9 * filled))) kind = "id";
+    else if (filled >= 20 && long && early >= 0.5 * Math.min(filled, 2000)) kind = "id";
     else if (numbers) kind = "number";
     else if (yesno) kind = "yesno";
-    else if (distinct <= 200 && length / filled <= 30 && !(sentences * 2 > filled)) kind = "category";
+    else if (few && (long || !(sentences * 2 > filled))) kind = "category";
     else kind = "text";
     const byKey = new Map<string, string[]>();
     for (const v of count.keys()) {
@@ -225,7 +234,7 @@ export function profile({ columns, rows }: Parsed): Column[] {
     const alike = [...byKey.values()].filter((g) => g.length > 1).slice(0, 5);
     const col: Column = { name, kind, filled, distinct, top, samples, alike };
     if (kind === "number" && filled > 0) { col.min = min; col.max = max; col.mean = sum / filled; col.comma = comma[j]; }
-    if (kind === "text") col.words = words / filled;
+    if (kind === "text") { col.words = words / filled; col.codes = long; }
     return col;
   });
 }
@@ -356,15 +365,19 @@ export function guess(cols: Column[], role: Role = "", want?: Shape): string {
 // describe says what a column holds, in a few words.
 export function describe(c: Column): string {
   switch (c.kind) {
-    case "empty": return "empty";
-    case "id": return t("an ID, different in every row");
-    case "date": return "dates";
+    case "empty": return t("empty");
+    case "id": return comesBack(c) ? t("an ID that comes back") : t("an ID, different in every row");
+    case "date": return t("dates");
     case "number": return c.min !== undefined && c.max !== undefined && c.min !== c.max ? t("numbers, {min} to {max}", { min: fmt(c.min), max: fmt(c.max) }) : t("numbers");
     case "yesno": return t("yes or no");
-    case "text": return t("text, about {n1} words", { n1: Math.round(c.words ?? 0) });
+    case "text": return c.codes ? t("one of {n1} codes", { n1: c.distinct.toLocaleString() }) : t("text, about {n1} words", { n1: Math.round(c.words ?? 0) });
     case "category": return c.distinct === 1 ? t("always {value}", { value: c.top[0]!.value }) : t("one of {n1} values", { n1: c.distinct.toLocaleString() });
   }
 }
+
+// comesBack says whether an ID is in several rows, as a customer's is who
+// orders again.
+const comesBack = (c: Column) => c.distinct < 0.95 * c.filled;
 
 // tips says what to know about the columns that aren't the answer.
 export function tips(cols: Column[], target: string): { column: string; text: string }[] {
@@ -372,6 +385,7 @@ export function tips(cols: Column[], target: string): { column: string; text: st
   for (const c of cols) {
     if (c.name === target) continue;
     if (c.kind === "empty") out.push({ column: c.name, text: t("is empty. It tells the model nothing.") });
+    else if (c.kind === "id" && comesBack(c)) out.push({ column: c.name, text: t("is an ID that comes back. The model doesn't learn from the ID itself, but it knows which rows belong together.") });
     else if (c.kind === "id") out.push({ column: c.name, text: t("looks like an ID, different in every row. It tells the model nothing about a new row, so the model leaves it out.") });
     else if (c.distinct === 1 && (c.kind === "category" || c.kind === "yesno")) out.push({ column: c.name, text: t("is {value} in every row, so it tells the model nothing.", { value: c.top[0]!.value }) });
   }

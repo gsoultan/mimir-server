@@ -81,8 +81,9 @@ const TO_DISK: &str = "/api/uploads";
 /// The API's calls that can carry a whole file: those whose request has
 /// bytes in it, by proto/, but for a worker's link, which lasts as long as
 /// the worker does.
-const CALLS: [&str; 23] = [
+const CALLS: [&str; 24] = [
     "BenchmarkService/CreateBenchmark",
+    "DatasetService/AddMedia",
     "DatasetService/CreateDataset",
     "DatasetService/ProfileData",
     "DatasetService/RenewExamples",

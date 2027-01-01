@@ -13,6 +13,7 @@ use std::sync::LazyLock;
 
 use crate::csv;
 use crate::dates;
+use crate::many::Many;
 use crate::schema::{self, Column, Detector};
 use crate::text::go_quote;
 
@@ -44,8 +45,16 @@ pub struct Profile {
     pub empty: usize,
     pub unreadable: usize,
     pub words: f64,
+    /// It is text, but of long codes that come back rather than of words.
+    pub codes: bool,
+    /// How many different values there are, counted up to MAX_DISTINCT.
     pub distinct: usize,
+    /// About how many there are beyond that too.
+    pub values: usize,
     pub tells_answer: bool,
+    /// How much a number goes along with an answer that is one too, from 0 to 1
+    /// for always in step, whichever way.
+    pub follows: f64,
 }
 
 /// A table as [`read_table`] finds it. [`Table::numbers`] gives the numbers
@@ -219,7 +228,7 @@ impl Table {
                 continue;
             }
             let xs: Vec<f64> = xs.iter().map(|&x| f64::from(x)).collect();
-            let mut tells = false;
+            let (mut tells, mut follows) = (false, 0.0);
             if two {
                 let is: Vec<bool> = rows
                     .iter()
@@ -229,11 +238,13 @@ impl Table {
             }
             if !tells {
                 if let Some(ys) = &ys {
-                    tells = line(&xs, ys);
+                    follows = in_step(&xs, ys);
+                    tells = follows >= STEPS;
                 }
             }
             if let Some(p) = self.profile.get_mut(j) {
                 p.tells_answer = tells;
+                p.follows = follows;
             }
         }
     }
@@ -428,6 +439,7 @@ pub fn read_table(
             Ok(())
         });
     });
+    let codes = detect.codes();
     drop(detect);
     if !reads.is_empty() {
         for (j, c) in t.columns.iter_mut().enumerate() {
@@ -495,6 +507,9 @@ pub fn read_table(
     // Second pass: how full each column is, and what its numbers say.
     let ncols = t.columns.len();
     t.profile = vec![Profile::default(); ncols];
+    for ((p, c), codes) in t.profile.iter_mut().zip(&t.columns).zip(codes) {
+        p.codes = codes && c.kind == schema::TEXT;
+    }
     let mut words = vec![0usize; ncols];
     let has_y = !t.y.is_empty();
     let mut distinct: Vec<Option<HashMap<String, i32>>> = Vec::with_capacity(ncols);
@@ -506,6 +521,7 @@ pub fn read_table(
             }
         }
     }
+    let mut many: Vec<Option<Many>> = (0..ncols).map(|_| None).collect();
     let date = t.pick_date(known);
     let stride = 1.max(t.rows.div_ceil(LEAK_ROWS));
     let kept = t.rows.div_ceil(stride);
@@ -557,11 +573,17 @@ pub fn read_table(
                     continue;
                 }
                 let Some(seen) = distinct.get_mut(j).and_then(Option::as_mut) else {
+                    if let Some(many) = many.get_mut(j).and_then(Option::as_mut) {
+                        many.add(v);
+                    }
                     continue;
                 };
                 let yr = y.get(row).copied().unwrap_or(-1);
                 match seen.get(v.as_str()).copied() {
                     None if seen.len() >= MAX_DISTINCT => {
+                        let all = many[j].insert(Many::default());
+                        seen.keys().for_each(|v| all.add(v));
+                        all.add(v);
                         distinct[j] = None;
                         p.tells_answer = false;
                     }
@@ -614,6 +636,8 @@ pub fn read_table(
             p.words = words[j] as f64 / n as f64;
         }
         p.distinct = distinct[j].as_ref().map_or(MAX_DISTINCT, HashMap::len);
+        let all = many[j].as_ref().map_or(0, Many::count);
+        p.values = all.max(p.distinct);
         if p.tells_answer && (p.distinct < 2 || p.distinct * 2 > n || n < 20) {
             p.tells_answer = false;
         }
@@ -662,8 +686,17 @@ pub fn cut(xs: &[f64], ys: &[bool]) -> bool {
     best as f64 >= 0.995 * n as f64
 }
 
+/// How much in step two numbers are when they lie almost on a straight line.
+const STEPS: f64 = 0.995;
+
 /// Xs and ys lie almost on a straight line.
 pub fn line(xs: &[f64], ys: &[f64]) -> bool {
+    in_step(xs, ys) >= STEPS
+}
+
+/// How much xs and ys go along with each other, whichever way: 0 when they
+/// don't or are too few to tell, 1 when they lie on a straight line.
+fn in_step(xs: &[f64], ys: &[f64]) -> f64 {
     let (mut n, mut sx, mut sy, mut sxx, mut syy, mut sxy) = (0f64, 0f64, 0f64, 0f64, 0f64, 0f64);
     for (i, &x) in xs.iter().enumerate() {
         let Some(&y) = ys.get(i) else { continue };
@@ -678,14 +711,13 @@ pub fn line(xs: &[f64], ys: &[f64]) -> bool {
         sxy += x * y;
     }
     if n < 50.0 {
-        return false;
+        return 0.0;
     }
     let (vx, vy) = (sxx - sx * sx / n, syy - sy * sy / n);
     if vx <= 0.0 || vy <= 0.0 {
-        return false;
+        return 0.0;
     }
-    let r = (sxy - sx * sy / n) / (vx * vy).sqrt();
-    r.abs() >= 0.995
+    ((sxy - sx * sy / n) / (vx * vy).sqrt()).abs()
 }
 
 #[cfg(test)]
@@ -858,14 +890,22 @@ mod tests {
                             words: p["Words"].as_f64().unwrap(),
                             distinct: p["Distinct"].as_u64().unwrap() as usize,
                             tells_answer: p["TellsAnswer"].as_bool().unwrap(),
+                            // Go's didn't have these.
+                            codes: false,
+                            values: 0,
+                            follows: 0.0,
                         })
                         .collect()
                 })
                 .unwrap_or_default();
-            if t.profile != want_profile {
+            let mut profile = t.profile.clone();
+            for p in &mut profile {
+                assert!(p.values >= p.distinct);
+                (p.codes, p.values, p.follows) = (false, 0, 0.0);
+            }
+            if profile != want_profile {
                 bad.push(format!(
-                    "#{n}: profile {:?}\n   want {want_profile:?}",
-                    t.profile
+                    "#{n}: profile {profile:?}\n   want {want_profile:?}"
                 ));
             }
             let opt = |v: &[String]| {
