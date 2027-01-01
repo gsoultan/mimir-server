@@ -88,7 +88,7 @@ export function DataCheck({ check, template, photos, sounds, onMatch, onDate, bu
       )}
       {pictures && tab === "pictures" ? <DataPictures check={check} /> : (
         <Stack gap="sm">
-          {photos || sounds ? (
+          {photos || sounds ? check.folders.length > 0 && (
             <>
               <Row level="ok"><b>{count(check.folders.length, "folder")}{" "}{t("found.")}</b>{" "}{t("Each folder becomes one answer.")}</Row>
               <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">

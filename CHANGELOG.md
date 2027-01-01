@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Add photos, and sort them with mimir's help
+
+Photos straight from a phone or a camera aren't in folders, and a model learns
+from nothing else. Now a heap of them can be saved as it is, and mimir helps
+to sort it.
+
+- **Add photos** or sounds to a dataset you have, from a ZIP or a folder. What
+  is there already isn't added twice, and a new folder can be one on purpose
+  or be taken apart again.
+- **Name the kinds and answer a few questions.** mimir asks about the photos
+  it knows least about and guesses where the others belong. Those it is sure
+  of go in together, after a look at the ones most likely to be wrong.
+- **Far fewer taps than photos:** 139 for 400 photos of 10 flowers, none of
+  them in a wrong folder, and 941 for 2,996 from a satellite, with 4 in a
+  wrong one. Each step can be undone.
+- Photos that are all in one folder can be taken out and sorted as well.
+- The API: `DatasetService.AddMedia` and `SortMedia`, and `no_folder` in
+  `MoveMediaRequest`.
+
 ### Hear when photos or sounds stop looking like the examples
 
 A camera gets dirty, a light breaks or a microphone is changed, and a model

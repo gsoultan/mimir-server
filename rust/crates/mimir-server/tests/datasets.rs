@@ -915,6 +915,9 @@ fn zips_are_created_shown_and_checked() {
     );
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.contains("Only photos can be"), "{body}");
+    let (status, body) = call(rust.addr, "DatasetService/SortMedia", &looked, &as_admin);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("Only photos can be sorted"), "{body}");
 
     // A template's example is made here too, of whatever kind it is.
     for (template, kind, end) in [
@@ -1434,6 +1437,201 @@ fn photos_are_shown_and_moved() {
         "{events:?}"
     );
     ask("DeleteDataset", json!({ "id": pets }));
+}
+
+#[test]
+fn photos_are_added_and_wait_to_be_sorted() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let home = Passing::new(&db, "Heap");
+    let admin = user(&db, &home.id, &format!("he-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let rust = server(url.clone());
+    let as_admin = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let send = |what: &str, req: Value| -> (StatusCode, Value) {
+        let (status, body) = call(rust.addr, what, &req.to_string(), &as_admin);
+        (status, serde_json::from_str(&body).unwrap())
+    };
+    let ask = |what: &str, req: Value| -> Value {
+        let (status, body) = send(&format!("DatasetService/{what}"), req);
+        assert_eq!(status, StatusCode::OK, "{what}: {body}");
+        body
+    };
+    use base64::Engine;
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    let zipped = |files: &[(String, [u8; 3])]| {
+        let mut zip = mimir_server::templates::zip::Writer::new();
+        for (name, rgb) in files {
+            let body = photo(*rgb);
+            zip.add(name, 0, &body, &body);
+        }
+        b64(&zip.finish())
+    };
+
+    // A heap of photos in no folder can be kept, and teaches nothing yet.
+    let heap: Vec<(String, [u8; 3])> = (0..6).map(|i| (format!("{i}.png"), [i, 50, 9])).collect();
+    let made = ask(
+        "CreateDataset",
+        json!({ "name": "heap", "kind": "DATASET_KIND_PHOTOS", "archive": zipped(&heap) }),
+    );
+    let heap = made["dataset"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        (&made["dataset"]["rows"], &made["dataset"]["skipped"]),
+        (&Value::Null, &json!("6")),
+        "{made}"
+    );
+    assert_eq!(made["dataset"]["architectures"], Value::Null, "{made}");
+    assert_eq!(
+        made["check"]["notes"][0]["title"], "None of these photos is in a folder yet.",
+        "{made}"
+    );
+    let (status, body) = send(
+        "TrainingService/CreateJob",
+        json!({ "datasetId": heap, "architecture": "photo-cnn", "name": "heap" }),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("can't learn from heap"),
+        "{body}"
+    );
+    let seen = ask(
+        "ListMedia",
+        json!({ "id": heap, "view": "MEDIA_VIEW_LOOSE", "limit": 1 }),
+    );
+    assert_eq!(
+        (&seen["total"], &seen["folders"]),
+        (&json!("6"), &Value::Null)
+    );
+
+    // Sorted one by one, and taken back.
+    let named = json!({ "id": heap, "names": ["0.png", "1.png"], "folder": "cat" });
+    let sorted = ask("MoveMedia", named);
+    assert_eq!(sorted["names"], json!(["cat/0.png", "cat/1.png"]));
+    assert_eq!(sorted["dataset"]["rows"], "2", "{sorted}");
+    let back = ask(
+        "MoveMedia",
+        json!({ "id": heap, "names": ["cat/0.png", "cat/1.png"], "noFolder": true }),
+    );
+    assert_eq!(back["names"], json!(["0.png", "1.png"]));
+    assert_eq!(back["dataset"]["labels"], Value::Null, "{back}");
+    ask(
+        "MoveMedia",
+        json!({ "id": heap, "names": ["0.png"], "folder": "cat" }),
+    );
+
+    // More of them: into the folders there are, and the others into none.
+    let more: Vec<(String, [u8; 3])> = [
+        ("new/Cat/0.png", [90, 1, 1]),
+        ("new/dog/7.png", [90, 2, 1]),
+        ("new/dog/8.png", [90, 3, 1]),
+        ("new/9.png", [90, 4, 1]),
+        ("new/3.png", [3, 50, 9]), // there already
+    ]
+    .map(|(name, rgb)| (name.to_owned(), rgb))
+    .into();
+    let added = ask("AddMedia", json!({ "id": heap, "archive": zipped(&more) }));
+    assert_eq!(
+        added["folders"],
+        json!([{ "name": "cat", "count": "1" }]),
+        "{added}"
+    );
+    assert_eq!(
+        (&added["loose"], &added["same"], &added["strange"]),
+        (&json!("3"), &json!("1"), &json!(["dog"]))
+    );
+    assert_eq!(
+        added["names"],
+        json!(["9.png", "cat/0 (2).png", "7.png", "8.png"])
+    );
+    assert_eq!(added["dataset"]["rows"], "2", "{added}");
+    assert_eq!(added["dataset"]["skipped"], "8", "{added}");
+    let again = ask(
+        "AddMedia",
+        json!({ "id": heap, "archive": zipped(&more), "newFolders": true }),
+    );
+    assert_eq!(
+        (&again["same"], &again["names"]),
+        (&json!("5"), &Value::Null),
+        "{again}"
+    );
+    let birds = [("bird/1.png".to_owned(), [7, 7, 7])];
+    let added = ask(
+        "AddMedia",
+        json!({ "id": heap, "archive": zipped(&birds), "newFolders": true }),
+    );
+    assert_eq!(
+        added["dataset"]["labels"],
+        json!(["bird", "cat"]),
+        "{added}"
+    );
+
+    // A whole folder is taken apart to be sorted, and isn't said to be moved.
+    ask(
+        "MoveMedia",
+        json!({ "id": heap, "from": "bird", "noFolder": true }),
+    );
+    let seen = ask("ListMedia", json!({ "id": heap }));
+    assert_eq!(
+        (&seen["loose"], &seen["moved"], &seen["folders"]),
+        (
+            &json!("9"),
+            &json!("1"),
+            &json!([{ "name": "cat", "count": "2" }])
+        ),
+        "{seen}"
+    );
+    for (archive, why) in [
+        (b64(b"no ZIP"), "That isn't a ZIP file."),
+        (
+            b64(&{
+                let mut zip = mimir_server::templates::zip::Writer::new();
+                zip.add("notes.txt", 0, b"x", b"x");
+                zip.finish()
+            }),
+            "There are no photos in that. JPG, PNG and GIF files work.",
+        ),
+    ] {
+        let (status, body) = send(
+            "DatasetService/AddMedia",
+            json!({ "id": heap, "archive": archive }),
+        );
+        assert_ne!(status, StatusCode::OK);
+        assert_eq!(body["message"], why);
+    }
+
+    // With everything in a folder there is nothing to sort.
+    let names: Vec<String> = ask(
+        "ListMedia",
+        json!({ "id": heap, "view": "MEDIA_VIEW_LOOSE" }),
+    )["media"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["name"].as_str().unwrap().to_owned())
+        .collect();
+    ask(
+        "MoveMedia",
+        json!({ "id": heap, "names": names, "folder": "dog" }),
+    );
+    assert_eq!(
+        ask("SortMedia", json!({ "id": heap })),
+        json!({ "looked": "11", "photos": "11" })
+    );
+
+    let events = audit_of(&db, &home.id, "dataset.add");
+    assert!(
+        events.iter().any(|e| e.detail == "4 photos added"),
+        "{events:?}"
+    );
+    ask("DeleteDataset", json!({ "id": heap }));
 }
 
 #[test]

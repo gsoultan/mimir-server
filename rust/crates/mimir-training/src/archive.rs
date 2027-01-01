@@ -56,6 +56,20 @@ pub enum Place<'a> {
     Back,
     /// Where they are, which someone says is right.
     Stay,
+    /// In no folder, to be sorted.
+    Loose,
+}
+
+/// A ZIP that photos or sounds were added to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Added {
+    pub zip: Vec<u8>,
+    /// The paths of the new ones there.
+    pub names: Vec<String>,
+    /// How many were there already, which weren't added again.
+    pub same: usize,
+    /// The folders the new ones came in that the ZIP had none of.
+    pub strange: Vec<String>,
 }
 
 /// An uploaded ZIP and what is in it.
@@ -208,7 +222,7 @@ impl<'a> Archive<'a> {
             let to = match folder(was) {
                 Some(LEFT_OUT) => Place::LeftOut,
                 Some(dir) => Place::Folder(dir),
-                None => return None,
+                None => Place::Loose,
             };
             Some((came.as_str(), to))
         });
@@ -240,6 +254,9 @@ impl<'a> Archive<'a> {
                 Place::Folder(f) if folder(came) == Some(f) => came.to_owned(),
                 Place::Folder(f) if folder(name) == Some(f) => name.to_owned(),
                 Place::Folder(f) => free(&taken, f, paths::base(came)),
+                Place::Loose if folder(came).is_none() => came.to_owned(),
+                Place::Loose if folder(name).is_none() => name.to_owned(),
+                Place::Loose => free(&taken, "", paths::base(came)),
                 Place::Stay => name.to_owned(),
             };
             now.push(path.clone());
@@ -277,6 +294,80 @@ impl<'a> Archive<'a> {
             ));
         }
         Ok((zip, now))
+    }
+
+    /// The ZIP with the files `is` picks of `more` added, each in the folder it
+    /// is in there when there is one of that name here. Those of other folders
+    /// are in none here, or in a new one where `new_folders` says so.
+    pub fn with_added(
+        &self,
+        more: &Archive,
+        is: impl Fn(&str) -> bool,
+        new_folders: bool,
+    ) -> Result<Added> {
+        let small = |name: &str| name.to_lowercase();
+        let ours = self.names().filter_map(folder);
+        let ours: HashMap<String, &str> = ours.map(|dir| (small(dir), dir)).collect();
+        let mut there: HashSet<(u64, u32)> = self
+            .files
+            .values()
+            .chain(self.left_out.values())
+            .map(Entry::stamp)
+            .collect();
+        let mut taken: HashSet<String> = self.names().map(str::to_owned).collect();
+        taken.extend(self.left_out().map(str::to_owned));
+        taken.extend(self.came.values().cloned());
+        let (mut names, mut entries) = (Vec::new(), Vec::new());
+        let (mut same, mut strange) = (0, BTreeMap::new());
+        for (name, e) in more.files.iter().filter(|(name, _)| is(name)) {
+            if !there.insert(e.stamp()) {
+                same += 1;
+                continue;
+            }
+            let dir = match folder(name) {
+                None => "",
+                Some(dir) => match (ours.get(&small(dir)), folder_name(dir)) {
+                    (Some(ours), _) => ours,
+                    (None, Ok(dir)) => {
+                        // Two that differ in their capitals are one folder.
+                        let one = *strange.entry(small(dir)).or_insert(dir);
+                        if new_folders {
+                            one
+                        } else {
+                            ""
+                        }
+                    }
+                    (None, Err(_)) => "",
+                },
+            };
+            let path = free(&taken, dir, paths::base(name));
+            taken.insert(path.clone());
+            entries.push((e, format!("{}{path}", self.top)));
+            names.push(path);
+        }
+        let room = entries.iter().map(|(e, _)| e.packed_len());
+        let size = room.fold(self.zip.len(), usize::saturating_add);
+        if size > MAX_ARCHIVE_BYTES {
+            return Err(Error::Table(format!(
+                "with these there would be {} MB, and up to {} MB work here. Add fewer, or make them smaller first",
+                size.div_ceil(1 << 20),
+                MAX_ARCHIVE_BYTES >> 20
+            )));
+        }
+        let zip = zip::join(self.zip, more.zip, &entries).map_err(|e| match e {
+            Bad::TooBig => Error::table("that is too many files for one dataset"),
+            _ => not_zip(),
+        })?;
+        let a = Archive::open(&zip)?;
+        if a.top != self.top || names.iter().any(|name| a.entry(name).is_err()) {
+            return Err(not_zip());
+        }
+        Ok(Added {
+            zip,
+            names,
+            same,
+            strange: strange.into_values().map(str::to_owned).collect(),
+        })
     }
 
     /// A file, one that was left out too.
@@ -440,15 +531,17 @@ fn stays(e: &Entry) -> bool {
     e.comment == STAYS
 }
 
-/// A path in folder `dir` for a file called `base` that nothing has yet.
+/// A path in folder `dir`, or in none when that is empty, for a file called
+/// `base` that nothing has yet.
 fn free(taken: &HashSet<String>, dir: &str, base: &str) -> String {
-    let first = format!("{dir}/{base}");
+    let slash = if dir.is_empty() { "" } else { "/" };
+    let first = format!("{dir}{slash}{base}");
     if !taken.contains(&first) {
         return first;
     }
     let (stem, end) = base.split_at(base.len() - ext(base).len());
     (2..)
-        .map(|n: u64| format!("{dir}/{stem} ({n}){end}"))
+        .map(|n: u64| format!("{dir}{slash}{stem} ({n}){end}"))
         .find(|path| !taken.contains(path))
         .unwrap_or(first)
 }
@@ -803,6 +896,78 @@ mod tests {
         let a = Archive::open(&z).unwrap();
         let e = a.with_moved(&list(&["b/1.png"]), Place::LeftOut);
         assert!(e.unwrap_err().to_string().contains("nothing to tell apart"));
+    }
+
+    #[test]
+    fn a_photo_goes_to_no_folder_and_back() {
+        let z = zip(&[("heap/a.jpg", b"1"), ("heap/b.jpg", b"2"), ("b.jpg", b"3")]);
+        let a = Archive::open(&z).unwrap();
+        let (z, now) = a
+            .with_moved(&list(&["heap/a.jpg", "heap/b.jpg"]), Place::Loose)
+            .unwrap();
+        assert_eq!(now, ["a.jpg", "b (2).jpg"]);
+        let a = Archive::open(&z).unwrap();
+        assert_eq!(a.folders(), (Folders::new(), 3));
+        assert_eq!(a.came_as("b (2).jpg"), Some("heap/b.jpg"));
+        // Sorted from there, and taken back to there.
+        let (z, now) = a
+            .with_moved(&list(&["a.jpg"]), Place::Folder("cat"))
+            .unwrap();
+        assert_eq!(now, ["cat/a.jpg"]);
+        let a = Archive::open(&z).unwrap();
+        let (z, now) = a.with_moved(&now, Place::Loose).unwrap();
+        assert_eq!(now, ["a.jpg"]);
+        let a = Archive::open(&z).unwrap();
+        // A newer ZIP of the same has them in none too.
+        let newer = zip(&[("heap/a.jpg", b"1"), ("heap/c.jpg", b"4"), ("b.jpg", b"3")]);
+        let newer = Archive::open(&newer).unwrap();
+        let (z, n) = newer.moved_as_in(&a).unwrap().unwrap();
+        assert_eq!(
+            (paths(&Archive::open(&z).unwrap()), n),
+            (list(&["a.jpg", "b.jpg", "heap/c.jpg"]), 1)
+        );
+        let (z, now) = a.with_moved(&now, Place::Back).unwrap();
+        assert_eq!(now, ["heap/a.jpg"]);
+        assert_eq!(Archive::open(&z).unwrap().came_as("heap/a.jpg"), None);
+    }
+
+    #[test]
+    fn photos_are_added_to_their_folders() {
+        let z = zip(&[("pets/Cat/1.jpg", b"1"), ("pets/dog/2.jpg", b"2")]);
+        let a = Archive::open(&z).unwrap();
+        let more = zip(&[
+            ("new/cat/1.jpg", b"5"),     // another with a name that is taken
+            ("new/cat/again.jpg", b"2"), // there already, under dog
+            ("new/bird/3.jpg", b"3"),    // in a folder there is none of
+            ("new/Bird/4.jpg", b"4"),
+            ("new/7.jpg", b"7"),
+            ("new/copy of 7.jpg", b"7"),
+            ("new/notes.txt", b"8"),
+        ]);
+        let more = Archive::open(&more).unwrap();
+        let added = a.with_added(&more, is_photo_name, false).unwrap();
+        assert_eq!(added.names, ["7.jpg", "4.jpg", "3.jpg", "Cat/1 (2).jpg"]);
+        assert_eq!(
+            (added.same, added.strange.as_slice()),
+            (2, &["Bird".to_owned()][..])
+        );
+        let now = Archive::open(&added.zip).unwrap();
+        assert_eq!(now.folders().1, 3);
+        assert_eq!(now.read("Cat/1 (2).jpg", 10).unwrap(), b"5");
+        assert_eq!(now.read("Cat/1.jpg", 10).unwrap(), b"1");
+        // They came this way, and were not moved.
+        assert_eq!(now.moved().count(), 0);
+
+        let added = a.with_added(&more, is_photo_name, true).unwrap();
+        assert_eq!(
+            added.names,
+            ["7.jpg", "Bird/4.jpg", "Bird/3.jpg", "Cat/1 (2).jpg"]
+        );
+        // What is there already comes to nothing.
+        let now = Archive::open(&added.zip).unwrap();
+        let again = now.with_added(&more, is_photo_name, true).unwrap();
+        assert_eq!((again.names.len(), again.same), (0, 6));
+        assert_eq!(again.zip, added.zip);
     }
 
     #[test]

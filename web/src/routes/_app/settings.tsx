@@ -324,6 +324,7 @@ const actions: Record<string, string> = {
   "connection.delete": t("deleted the connection"),
   "dataset.columns": t("changed the columns of"),
   "dataset.fix": t("fixed the examples"),
+  "dataset.add": t("added examples"),
   "dataset.make_rows": t("made up the examples"),
   "benchmark.created": t("made the benchmark"),
   "benchmark.deleted": t("deleted the benchmark"),

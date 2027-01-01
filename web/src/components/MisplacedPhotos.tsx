@@ -1,17 +1,15 @@
-import { Alert, Anchor, Button, Group, Progress, SimpleGrid, Stack, Text } from "@mantine/core";
+import { Alert, Button, Group, SimpleGrid, Stack, Text } from "@mantine/core";
 import { IconAlertCircle, IconArrowBackUp, IconCheck, IconFolder, IconInfoCircle } from "@tabler/icons-react";
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { message } from "../api/client";
 import type { FindMisplacedResponse, Media } from "../api/gen/mimir/v1/training_pb";
-import { listArchitectures } from "../api/queries";
 import { t } from "../i18n";
 import { either, type Step, type To } from "../lib/folders";
-import { bytes, duration } from "../lib/format";
 import { count } from "../lib/templates";
 import { Photo } from "./MediaTiles";
 import { MoveTo } from "./MoveTo";
+import { Either, Looking, LooksCredit } from "./PhotoLooks";
 
 // How many questions are asked at a time.
 export const asked = 12;
@@ -65,13 +63,7 @@ export function MisplacedPhotos({ found, settled, error, onRetry, folders, skipp
   };
   const go = (n: number) => { setNext(true); onSkip(n); };
 
-  const looks = useQuery(listArchitectures).data?.architectures.find((a) => a.startsFrom && a.input === "image")?.startsFrom;
-  const credit = looks && (
-    <Text size="xs" c="dimmed">
-      {t("They are looked at on your own server, with {name} by {maker}. It learned from {source}, which has terms of its own.", { name: looks.name, maker: looks.madeBy, source: looks.learnedFrom })}{" "}
-      <Anchor href={looks.page} target="_blank" rel="noreferrer" size="xs">{t("About {name}", { name: looks.name })}</Anchor>
-    </Text>
-  );
+  const credit = <LooksCredit />;
   if (error && !questions) {
     return (
       <Alert color="red" icon={<IconAlertCircle />}>
@@ -79,7 +71,7 @@ export function MisplacedPhotos({ found, settled, error, onRetry, folders, skipp
       </Alert>
     );
   }
-  if (!found || !questions) return <Stack gap="md"><Looking found={found} size={looks && bytes(looks.sizeBytes)} />{credit}</Stack>;
+  if (!found || !questions) return <Stack gap="md"><Looking found={found} />{credit}</Stack>;
   const all = count(found.photos, "photo");
   if (questions.length === 0) {
     return found.unclear ? (
@@ -106,7 +98,7 @@ export function MisplacedPhotos({ found, settled, error, onRetry, folders, skipp
                 </Text>
               </Either>
               <Either first={!to} end one={<MoveTo label={t("Neither")} folders={folders.filter((f) => f !== m.folder && f !== like)} busy={false} onPick={(f) => void answer(i, m, { case: "folder", value: f })} onLeaveOut={() => void answer(i, m, { case: "leaveOut", value: true })} />}>
-                <Button size="compact-sm" variant="subtle" color="gray" leftSection={<IconArrowBackUp size={14} />} loading={!steps} onClick={() => { if (steps) void undo(i, m, steps); }}>{t("Undo")}</Button>
+                <Button size="compact-sm" variant="subtle" color="gray" leftSection={<IconArrowBackUp size={14} />} loading={Boolean(to) && !steps} onClick={() => { if (steps) void undo(i, m, steps); }}>{t("Undo")}</Button>
               </Either>
             </Group>
             <SimpleGrid cols={3} spacing="xs" inert={Boolean(to)} style={{ opacity: to ? 0.35 : 1 }}>
@@ -127,13 +119,6 @@ export function MisplacedPhotos({ found, settled, error, onRetry, folders, skipp
   );
 }
 
-// Either shows one of two things where the larger of them fits, so that
-// nothing beside or under them moves when they change.
-function Either({ first, end, one, children }: { first: boolean; end?: boolean; one: ReactNode; children: ReactNode }) {
-  const place = (shown: boolean) => ({ className: `col-start-1 row-start-1 min-w-0 self-center ${end ? "justify-self-end" : ""}`, style: shown ? undefined : { visibility: "hidden" as const } });
-  return <div className={`grid ${end ? "shrink-0" : "min-w-0"}`}><div {...place(first)}>{one}</div><div {...place(!first)}>{children}</div></div>;
-}
-
 // Choice is a folder a photo may belong in, with what is mostly in it. The
 // photo can be tapped as well as the button under it.
 function Choice({ folder, of, onPick }: { folder: string; of?: Media; onPick: () => void }) {
@@ -143,27 +128,6 @@ function Choice({ folder, of, onPick }: { folder: string; of?: Media; onPick: ()
         <span className="flex aspect-square w-full items-center justify-center rounded-md" style={{ background: "var(--mantine-color-default-hover)" }}><IconFolder size={28} stroke={1.4} className="opacity-60" /></span>
       )}
       <Button fullWidth mt={4} size="compact-sm" variant="default" aria-label={t("It is {folder}", { folder })} title={folder}>{folder}</Button>
-    </div>
-  );
-}
-
-// Looking says how far looking at the photos is, and how long it still takes
-// at the speed so far.
-function Looking({ found, size }: { found?: FindMisplacedResponse; size?: string }) {
-  const began = useRef<{ at: number; looked: number }>(undefined);
-  const looked = Number(found?.looked ?? 0);
-  const photos = Number(found?.photos ?? 0);
-  if (looked > 0 && !began.current) began.current = { at: Date.now(), looked };
-  const since = began.current;
-  const left = since && looked > since.looked ? (photos - looked) * (Date.now() - since.at) / (looked - since.looked) / 1000 : undefined;
-  return (
-    <div role="status">
-      <Text size="sm" fw={650}>{found?.fetching ? (size ? t("Downloading what looks at your photos, {size}. This happens once.", { size }) : t("Downloading what looks at your photos. This happens once.")) : t("Looking at your photos…")}</Text>
-      <Progress mt="xs" size="lg" radius="xl" value={photos > 0 && !found?.fetching ? (100 * looked) / photos : 100} animated={!photos || found?.fetching || looked === 0} aria-label={t("How many photos mimir looked at")} />
-      <Text size="sm" c="dimmed" mt={6}>
-        {looked > 0 ? t("{looked} of {photos}", { looked: looked.toLocaleString(), photos: count(photos, "photo") }) : " "}
-        {left !== undefined && <> · {left < 60 ? t("less than a minute left") : t("about {time} left", { time: duration(left) })}</>}
-      </Text>
     </div>
   );
 }

@@ -228,8 +228,12 @@ fn photos(file: &[u8], tpl: Option<&Template>) -> Result<(Described, pb::DataChe
     }
     let zip = Archive::open(file).map_err(bad_table)?;
     let (folders, loose) = zip.folders();
-    // One folder of good photos teaches a model that spots odd ones.
-    let labels = good_photo_labels(&folders).map_err(bad_table)?;
+    let labels = match folders.is_empty() && loose > 0 {
+        // They can be sorted here.
+        true => Vec::new(),
+        // One folder of good photos teaches a model that spots odd ones.
+        false => good_photo_labels(&folders).map_err(bad_table)?,
+    };
     let shots = framing::sizes(&zip, folders.values().flatten().map(String::as_str));
     let check = check_folders(tpl, &folders, loose, "photo", "photos", Some(&shots));
     let shape = vec![3, schema::PHOTO_SIZE, schema::PHOTO_SIZE];
@@ -312,6 +316,11 @@ fn check_folders(
     }
     let mut names = folders.keys();
     match (names.next(), names.next()) {
+        (None, _) if many == "photos" && loose > 0 => c.note(
+            BAD,
+            "None of these photos is in a folder yet.",
+            "A photo's folder is the answer it teaches. mimir helps you sort them: it asks about a few, and then guesses where the others belong.",
+        ),
         (None, _) => c.note(
             BAD,
             format!("No {many} in folders."),
@@ -329,7 +338,7 @@ fn check_folders(
         ),
         _ => fewest(&mut c, t, folders, one, many),
     }
-    if loose > 0 {
+    if loose > 0 && !folders.is_empty() {
         let what = plural(
             count(loose),
             &format!("{one} isn't"),

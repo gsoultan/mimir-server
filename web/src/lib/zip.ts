@@ -74,3 +74,15 @@ export function pathOf(f: File): string {
   const p = (f as File & { path?: string }).path || f.webkitRelativePath || f.name;
   return p.replace(/^\.?\//, "");
 }
+
+// MaxZip is how large a ZIP can be, as the server checks too.
+export const MaxZip = 200 * 1024 * 1024;
+
+// packed is the one ZIP that files and folders make, or the one that was
+// picked as it is.
+export async function packed(files: File[]): Promise<Uint8Array> {
+  const read = async (f: File) => new Uint8Array(await f.arrayBuffer());
+  const one = files[0];
+  if (one && files.length === 1 && /\.zip$/i.test(one.name)) return read(one);
+  return zip(await Promise.all(files.map(async (f) => ({ path: pathOf(f), data: await read(f) }))));
+}
