@@ -57,6 +57,7 @@ pub fn task<'a>(name: &str, source: &'a Source, settings: Settings) -> Task<'a> 
         history: Vec::new(),
         checkpoints: None,
         base: None,
+        ready: None,
         group: None,
     }
 }

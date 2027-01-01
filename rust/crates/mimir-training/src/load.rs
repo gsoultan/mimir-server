@@ -134,7 +134,7 @@ pub fn load(
         DatasetKind::Photos if s.look_closely > 0 => {
             closely::from_folders(src, s, seed, good, watch)
         }
-        DatasetKind::Photos => load_photos(src, s, seed, good, watch),
+        DatasetKind::Photos => load_photos(src, a.photo_size(), s, seed, good, watch),
         DatasetKind::Boxes if a.input == input::IMAGE => {
             closely::from_boxes(src, s, seed, good, watch)
         }
@@ -197,7 +197,10 @@ fn load_photo_table(
     let mut pixels = Vec::new();
     for (i, cell) in t.photos.iter().enumerate() {
         go_on(watch)?;
-        let Some(photo) = zip.find(&name, cell).and_then(|p| zip.photo(p).ok()) else {
+        let Some(photo) = zip
+            .find(&name, cell)
+            .and_then(|p| zip.photo(p, PHOTO_SIZE).ok())
+        else {
             continue;
         };
         kept.push(i);
@@ -335,9 +338,11 @@ fn read_folders<T>(
     Ok((all, classes, skipped))
 }
 
-/// Reads a ZIP of photos sorted into one folder per answer.
+/// Reads a ZIP of photos sorted into one folder per answer, each photo `side`
+/// dots wide and high.
 fn load_photos(
     src: &Source,
+    side: usize,
     s: &Settings,
     seed: u64,
     good: bool,
@@ -349,7 +354,8 @@ fn load_photos(
         true => good_photo_labels(&folders)?,
         false => photo_labels(&folders)?,
     };
-    let (pixels, classes, skipped) = read_folders(&folders, &labels, watch, |n| zip.photo(n))?;
+    let (pixels, classes, skipped) =
+        read_folders(&folders, &labels, watch, |n| zip.photo(n, side))?;
     let (labels, classes) = match good {
         true => good_or_odd(&labels, &classes)?,
         false => (labels, classes),
@@ -362,11 +368,11 @@ fn load_photos(
     }
     let inputs = Inputs::Photos {
         pixels,
-        size: PHOTO_PIXELS,
+        size: 3 * side * side,
         x: Vec::new(),
         width: 0,
     };
-    let shape = vec![3, PHOTO_SIZE, PHOTO_SIZE];
+    let shape = vec![3, side, side];
     from_folders(inputs, classes, labels, shape, s, seed, skipped)
 }
 

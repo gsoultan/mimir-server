@@ -22,6 +22,7 @@
 
 pub mod builtin;
 pub mod digits;
+pub mod fetch;
 pub mod gpu;
 pub mod link;
 pub mod program;
@@ -30,6 +31,7 @@ pub mod remote;
 pub mod role;
 mod room;
 pub mod service;
+pub mod starting;
 pub mod store;
 pub mod tasks;
 pub mod warm;

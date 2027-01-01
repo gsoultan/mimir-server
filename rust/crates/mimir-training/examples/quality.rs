@@ -401,6 +401,7 @@ fn main() {
                 history: Vec::new(),
                 checkpoints: None,
                 base: None,
+                ready: None,
                 group: None,
             };
             let start = Instant::now();

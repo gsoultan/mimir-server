@@ -1,3 +1,5 @@
+import type { Architecture } from "../api/gen/mimir/v1/model_pb";
+import { DatasetKind, type Dataset } from "../api/gen/mimir/v1/training_pb";
 import { t } from "../i18n";
 
 // The kinds of model a table can learn with, in plain words, for people
@@ -121,7 +123,7 @@ export const isEither = (arch: string) => arch === "table-either" || arch === "n
 export function idea(arch: string): { idea: string; like: string } | undefined {
   if (isAuto(arch)) return { idea: t("It tries all the kinds of model for tables, each with a few settings, scores each on rows it didn't learn from, and keeps the best, or a mix of the best three when the mix does better."), like: t("Hiring by trial: give six candidates the same task and hire the best, or a small team of the best three.") };
   if (/-mlp$|^photo-table$/.test(arch)) return { idea: t("Layers of small calculators that adjust themselves a little after each example, until their answers match."), like: t("Learning to throw darts: after each throw you adjust your aim a little.") };
-  if (/cnn$|^photo-(resnet|mobilenet)$/.test(arch)) return { idea: t("Looks at a photo in small patches, first finding edges, then shapes, then whole things."), like: t("Recognising a friend's face from the eyes, the nose and the smile together.") };
+  if (/cnn$|^photo-(pretrained|resnet|mobilenet)$/.test(arch)) return { idea: t("Looks at a photo in small patches, first finding edges, then shapes, then whole things."), like: t("Recognising a friend's face from the eyes, the nose and the smile together.") };
   switch (arch) {
     case "table-either":
     case "number-either": return { idea: t("It teaches boosted trees and a neural network on the same rows, and keeps the one that does better on rows neither learned from."), like: t("Asking two experts with different habits, and hiring the one who was right more often.") };
@@ -153,6 +155,20 @@ export function idea(arch: string): { idea: string; like: string } | undefined {
     case "language-model": return { idea: t("Writes one word at a time, each picked from everything before it."), like: t("Your phone's next-word suggestion, but far better.") };
   }
   return undefined;
+}
+
+// fewPhotos says whether a dataset is photos, with few of each answer. A kind
+// that starts from a ready-made network then does far better than one that
+// starts from nothing. With more it may still do, but takes minutes where the
+// usual one takes seconds.
+export const fewPhotos = (d: Pick<Dataset, "kind" | "rows" | "labels">): boolean => d.kind === DatasetKind.PHOTOS && Number(d.rows) < 300 * d.labels.length;
+
+// usual is the kind to suggest for a dataset when nothing is known of its
+// rows: one that starts from a ready-made network for few photos, else trying
+// several and keeping the best, else what the server offers first.
+export function usual(d: Pick<Dataset, "kind" | "rows" | "labels"> | undefined, allowed: Architecture[]): string {
+  const ready = d && fewPhotos(d) ? allowed.find((a) => a.startsFrom) : undefined;
+  return (ready ?? allowed.find((a) => isAuto(a.name)) ?? allowed[0])?.name ?? "";
 }
 
 // learnsWith names the kind of model an architecture learns with, for

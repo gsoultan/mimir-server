@@ -865,6 +865,30 @@ message Architecture {
   // value in a column on one side when it keeps some aside for scoring
   // (TrainingSettings.keep_together).
   bool keeps_together = 22;
+  // starts_from is the ready-made network a model of this shape starts from,
+  // in place of from nothing: it then needs far fewer examples. The machine
+  // that teaches it downloads the network the first time. Unset for a shape
+  // that starts from nothing.
+  ReadyMade starts_from = 23;
+}
+
+// ReadyMade is a network someone else taught on a great many examples. It
+// isn't part of mimir: whoever uses it does so under its own licence.
+message ReadyMade {
+  // name is what it is called, for example "ResNet-18".
+  string name = 1;
+  // made_by says who made it, and page is where they tell of it.
+  string made_by = 2;
+  string page = 3;
+  // size_bytes is how much is downloaded, once.
+  int64 size_bytes = 4;
+  // license names its licence, and license_page is where to read it.
+  string license = 5;
+  string license_page = 6;
+  // learned_from names what it learned from, for example "ImageNet", and
+  // terms_page is where to read the terms of that.
+  string learned_from = 7;
+  string terms_page = 8;
 }
 
 // Column is one column a model reads and how it becomes numbers.

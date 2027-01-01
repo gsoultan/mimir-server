@@ -238,7 +238,7 @@ export function Ask({ model, arch, answer, where, explainable, sample }: { model
                   clearable
                 />
               )}
-              {preview && !finds && !outlines && (arch?.input === "image" ? <Framed src={preview} piece={model.piece} /> : <img src={preview} alt={t("The photo you picked")} className="max-h-48 self-start rounded-lg object-contain" />)}
+              {preview && !finds && !outlines && (arch?.input === "image" ? <Framed src={preview} piece={model.piece} side={arch.name === "photo-pretrained" ? 160 : 48} /> : <img src={preview} alt={t("The photo you picked")} className="max-h-48 self-start rounded-lg object-contain" />)}
               <SimpleGrid cols={{ base: 1, sm: columns.length > 3 ? 2 : 1 }} spacing="md" verticalSpacing="sm">
                 {columns.map((c) => (
                   <div key={c.name} className={c.kind === "text" ? "sm:col-span-2" : undefined}>
@@ -430,7 +430,7 @@ export function Ask({ model, arch, answer, where, explainable, sample }: { model
 // Framed shows a photo as a photo model reads it: one that reads the
 // middle square darkens the ends it cuts off, so a defect there shows as
 // unseen before it is asked about.
-export function Framed({ src, piece }: { src: string; piece: number }) {
+export function Framed({ src, piece, side }: { src: string; piece: number; side: number }) {
   const [size, setSize] = useState<{ w: number; h: number }>();
   const cut = size && piece === 0 ? 1 - Math.min(size.w, size.h) / Math.max(size.w, size.h) : 0;
   const wide = size ? size.w >= size.h : true;
@@ -457,8 +457,8 @@ export function Framed({ src, piece }: { src: string; piece: number }) {
           {piece > 0
             ? t("It looks at the whole photo closely, in pieces of {n} by {n} pixels.", { n: piece })
             : cut > 0.01
-              ? t("It sees only the middle square, shrunk to 48 by 48 pixels: the dark ends, {n}% of the photo, are cut off. Crop the photo around the part if something is there.", { n: Math.round(cut * 100) })
-              : t("It sees the whole photo, shrunk to 48 by 48 pixels.")}
+              ? t("It sees only the middle square, shrunk to {side} by {side} pixels: the dark ends, {n}% of the photo, are cut off. Crop the photo around the part if something is there.", { side, n: Math.round(cut * 100) })
+              : t("It sees the whole photo, shrunk to {side} by {side} pixels.", { side })}
         </Text>
       )}
     </Stack>

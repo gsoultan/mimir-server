@@ -12,6 +12,7 @@
 //! - [`tensors`]: a model file's weights and notes, read and written.
 //! - [`module`]: an opened model, which answers questions.
 //! - [`learner`]: teaching one from a whole table.
+//! - [`starting`]: networks taught elsewhere that one can start from.
 //! - [`sureness`]: making one as sure as it is right.
 //! - [`answer`]: what a model's numbers say.
 //! - [`ask`]: from a question's fields to the numbers a model reads.
@@ -29,6 +30,7 @@ pub mod module;
 pub mod picture;
 pub mod registry;
 pub mod rules;
+pub mod starting;
 pub mod sureness;
 pub mod tensors;
 

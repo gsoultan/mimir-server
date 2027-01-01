@@ -24,7 +24,7 @@ use mimir_runtime::{compute_budget_at, in_memory, set_compute_budget, Answer, Ca
 use mimir_training::memory::BUDGET_SHARE;
 use mimir_training::{DatasetKind, Epoch, Error, Follow, Task};
 
-use super::{digits, tasks};
+use super::{digits, starting, tasks};
 use crate::training::wire;
 
 /// How long the checkpoints of a run that was left half done are kept, for
@@ -37,7 +37,8 @@ const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// models stay loaded (`-model-cache-mb`), so the cache here has no limit
 /// of its own.
 pub struct Builtin {
-    /// The data folder: checkpoints and the handwritten digits go there.
+    /// The data folder: checkpoints, the handwritten digits and ready-made
+    /// networks go there.
     data: PathBuf,
     memory: Guard,
     cache: Cache,
@@ -254,6 +255,9 @@ impl Teaches for Builtin {
         if source.kind == DatasetKind::Mnist {
             digits::fetch(&digits, run.stop())?;
         }
+        let ready = mimir_arch::starting::of(&arch.name)
+            .map(|known| starting::fetch(&starting::folder(&self.data), known, run.stop()))
+            .transpose()?;
         let base = tasks::base(&mut task)?;
         let group = run.group().map(|group| Together { group, run });
         let mut settings = tasks::settings(task.settings.take().unwrap_or_default());
@@ -267,6 +271,7 @@ impl Teaches for Builtin {
                 history: wire::history(task.history),
                 checkpoints: checkpoints.as_deref(),
                 base: base.as_ref(),
+                ready: ready.as_deref(),
                 group: group.as_ref().map(|g| g as &dyn mimir_training::Group),
             },
             &Following {

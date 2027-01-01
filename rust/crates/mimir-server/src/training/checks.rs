@@ -10,7 +10,6 @@ use kakarot::Result;
 use mimir_api::mimir::v1 as pb;
 use mimir_arch::layers::{self, Layer};
 use mimir_arch::media::{MAX_PIECE, MIN_PIECE};
-use mimir_arch::registry::input;
 use mimir_arch::rules::{self, Rules};
 use mimir_arch::Architecture;
 use mimir_store as tables;
@@ -189,9 +188,9 @@ fn look_closely(a: &Architecture, d: &tables::Dataset, asked: i32) -> Result<usi
         DatasetKind::of(d.kind),
         Some(DatasetKind::Photos | DatasetKind::Boxes)
     );
-    if a.input != input::IMAGE || !photos {
+    if !a.looks_closely() || !photos {
         return refuse(format!(
-            "{} models don't look at photos closely; only picture classifiers taught on photos do.",
+            "{} models don't look at photos closely; only picture classifiers that start from nothing, taught on photos, do.",
             a.title
         ));
     }
@@ -359,7 +358,8 @@ fn with_defaults(
     st: &pb::TrainingSettings,
     mut s: Settings,
 ) -> Result<Settings> {
-    let usual = Settings::for_rows(DatasetKind::of(d.kind).unwrap_or_default(), d.rows);
+    let kind = DatasetKind::of(d.kind).unwrap_or_default();
+    let usual = Settings::for_kind(a, kind, d.rows);
     // A number below 0 fails the checks below as 0 does.
     let or = |asked: i32, usual: usize| match asked {
         0 => usual,
@@ -397,6 +397,7 @@ fn with_defaults(
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::datasets::archs::PHOTOS;
     use crate::datasets::blank;
     use serde_json::json;
 
@@ -429,6 +430,25 @@ mod tests {
         assert_eq!(s, Settings::for_rows(DatasetKind::Table, 200));
         let trees = settings(&arch("table-boost"), &d, &pb::TrainingSettings::default()).unwrap();
         assert_eq!(trees.epochs, 1, "trees learn in one go");
+    }
+
+    #[test]
+    fn a_network_that_starts_from_a_ready_made_one_takes_small_steps() {
+        let photos = blank(PHOTOS);
+        let of = |kind, closely| {
+            let asked = pb::TrainingSettings {
+                look_closely: closely,
+                ..pb::TrainingSettings::default()
+            };
+            settings(&arch(kind), &photos, &asked)
+        };
+        let (ready, resnet) = (of("photo-pretrained", 0), of("photo-resnet", 0));
+        assert_eq!(ready.unwrap().learning_rate, 3e-4);
+        assert_eq!(resnet.unwrap().learning_rate, 3e-3);
+        // It reads photos larger than the pieces others look closely at.
+        assert!(of("photo-resnet", 64).is_ok());
+        let why = of("photo-pretrained", 64).unwrap_err().message;
+        assert!(why.contains("don't look at photos closely"), "{why}");
     }
 
     #[test]

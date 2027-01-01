@@ -40,6 +40,10 @@ pub struct Task<'a> {
     pub checkpoints: Option<&'a Path>,
     /// A model to go on learning from.
     pub base: Option<&'a Base>,
+    /// The file of the ready-made network a kind starts from (see
+    /// [`starting::of`](mimir_arch::starting::of)), fetched and checked by
+    /// whoever asks for the run; None for a kind that starts from nothing.
+    pub ready: Option<&'a Path>,
     /// The workers that teach the run together, when it has more than one.
     /// They keep no checkpoints: a run that loses one starts again.
     pub group: Option<&'a dyn Group>,

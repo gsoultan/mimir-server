@@ -103,6 +103,7 @@ impl Runner {
             history: j.history.clone(),
             checkpoints: folder.as_deref(),
             base: start.base.as_ref().filter(|_| !past.knows()),
+            ready: None,
             group: None,
         };
         let mut made = self.teach(j, &d, &task, follow)?;

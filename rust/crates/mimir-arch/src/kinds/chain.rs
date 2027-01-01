@@ -17,6 +17,7 @@ use ferrostat::StatError;
 
 use crate::error::{Error, Result};
 use crate::media::{SOUND_RATE, SOUND_SAMPLES};
+use crate::starting;
 use crate::tensors::Tensors;
 
 /// One step of a network. Weights are parameters on a tape.
@@ -60,6 +61,9 @@ pub(super) enum Step {
     Flatten,
     /// A photo's numbers as channels of rows this long, from 0..1 to -2..2.
     Photo(usize),
+    /// The same as networks taught on ImageNet read them: each colour less
+    /// its average there, over its spread.
+    Picture(usize),
     /// A digit's numbers as one channel of rows.
     Digit,
     /// A second of sound as a picture of its pitches over time, evened out
@@ -528,6 +532,15 @@ impl Step {
                 let x = tape.shift(x, -0.5)?;
                 let x = tape.scale(x, 4.0)?;
                 tape.reshape(x, &[n, 3, *side, *side])
+            }
+            Step::Picture(side) => {
+                let n = rows(tape, x)?;
+                let x = tape.reshape(x, &[n, 3, *side, *side])?;
+                let mean = tape.input_slice(&[1, 3, 1, 1], &starting::MEAN)?;
+                let over = starting::SPREAD.map(|v| 1.0 / v);
+                let over = tape.input_slice(&[1, 3, 1, 1], &over)?;
+                let x = tape.sub(x, mean)?;
+                tape.mul(x, over)
             }
             Step::Digit => {
                 let n = rows(tape, x)?;

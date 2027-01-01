@@ -409,6 +409,7 @@ mod tests {
             history: Vec::new(),
             checkpoints: None,
             base: None,
+            ready: None,
             group: None,
         };
         let base = need_memory(mimir_arch::lookup(RERANKER).unwrap(), 0, 0) as usize;

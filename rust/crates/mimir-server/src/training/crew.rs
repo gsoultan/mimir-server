@@ -232,6 +232,7 @@ mod tests {
             history: Vec::new(),
             checkpoints: None,
             base: None,
+            ready: None,
             group: None,
         };
         let (worker, made) = crew.train("run", "", &task, &Nobody).unwrap();

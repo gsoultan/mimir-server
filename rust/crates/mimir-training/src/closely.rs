@@ -538,6 +538,7 @@ mod tests {
             history: Vec::new(),
             checkpoints: None,
             base: None,
+            ready: None,
             group: None,
         };
         let out = crate::task::fit(&t, &Never).unwrap();

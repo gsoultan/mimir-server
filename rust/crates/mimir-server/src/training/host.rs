@@ -6,10 +6,11 @@
 
 //! What this server allows the queue of runs, and what it is told of them.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use mimir_arch::starting::Starting;
 use mimir_cluster::{Stop, Why};
 use mimir_training::digits::missing;
 use mimir_training::jobs::{Job, Level};
@@ -20,7 +21,7 @@ use super::setting::Kept;
 use super::side::Side;
 use crate::log;
 use crate::memguard::{self, Guard};
-use crate::workers::digits;
+use crate::workers::{digits, starting};
 
 /// How long telling everyone that a run is over may take: the audit log,
 /// the webhooks and the alerts.
@@ -38,6 +39,33 @@ pub struct Here {
     pub memory: Guard,
     /// Whether this process runs models itself.
     pub standalone: bool,
+    /// Where ready-made networks to start from are kept.
+    pub ready_made: PathBuf,
+}
+
+/// Fetches something on a thread of its own, which is told to stop once
+/// `follow` says so.
+fn until_stopped<T: Send>(
+    follow: &dyn Follow,
+    fetch: impl FnOnce(&Stop) -> std::result::Result<T, String> + Send,
+) -> Result<T> {
+    let stop = Stop::new();
+    let fetched = std::thread::scope(|scope| {
+        let fetching = scope.spawn(|| fetch(&stop));
+        while !fetching.is_finished() {
+            if follow.stopped() {
+                stop.stop(Why::Asked);
+            }
+            std::thread::sleep(LOOK);
+        }
+        fetching.join()
+    });
+    match fetched {
+        Ok(Ok(got)) => Ok(got),
+        _ if follow.stopped() => Err(Error::Stopped),
+        Ok(Err(why)) => Err(Error::other(why)),
+        Err(_) => Err(Error::other("fetching what the run needs broke")),
+    }
 }
 
 impl Host for Here {
@@ -72,23 +100,13 @@ impl Host for Here {
         if missing(folder).is_empty() {
             return Ok(());
         }
-        let stop = Stop::new();
-        let fetched = std::thread::scope(|scope| {
-            let fetching = scope.spawn(|| digits::fetch(folder, &stop));
-            while !fetching.is_finished() {
-                if follow.stopped() {
-                    stop.stop(Why::Asked);
-                }
-                std::thread::sleep(LOOK);
-            }
-            fetching.join()
-        });
-        match fetched {
-            Ok(Ok(())) => Ok(()),
-            _ if follow.stopped() => Err(Error::Stopped),
-            Ok(Err(why)) => Err(Error::other(why)),
-            Err(_) => Err(Error::other("fetching the handwritten digits broke")),
-        }
+        until_stopped(follow, |stop| digits::fetch(folder, stop))
+    }
+
+    fn ready_made(&self, known: &Starting, follow: &dyn Follow) -> Result<PathBuf> {
+        until_stopped(follow, |stop| {
+            starting::fetch(&self.ready_made, known, stop)
+        })
     }
 
     fn done(&self, job: &Job) {
