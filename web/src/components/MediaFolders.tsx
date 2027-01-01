@@ -1,19 +1,21 @@
 import { createClient } from "@connectrpc/connect";
 import {
-  Alert, Anchor, Button, Card, Checkbox, Group, Loader, Menu, Modal, Pagination, ScrollArea, SimpleGrid, Stack, Text, TextInput,
+  Alert, Anchor, Button, Card, Checkbox, Group, Loader, Modal, Pagination, ScrollArea, SimpleGrid, Stack, Text, TextInput,
 } from "@mantine/core";
-import { IconAlertCircle, IconAlertTriangle, IconArrowBackUp, IconCheck, IconChevronDown, IconFolder, IconFolderPlus } from "@tabler/icons-react";
+import { IconAlertCircle, IconAlertTriangle, IconArrowBackUp, IconCheck, IconPhotoSearch } from "@tabler/icons-react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { message, transport } from "../api/client";
 import { DatasetKind, DatasetService, MediaView, type Dataset } from "../api/gen/mimir/v1/training_pb";
-import { allDatasetQueries, findAlike, listMedia } from "../api/queries";
+import { allDatasetQueries, findAlike, findMisplaced, listMedia } from "../api/queries";
 import { t } from "../i18n";
 import { lopsided, undoing, type Step, type To } from "../lib/folders";
 import { count } from "../lib/templates";
 import { AlikePhotos } from "./AlikePhotos";
 import { Photo, Sound } from "./MediaTiles";
+import { asked, MisplacedPhotos } from "./MisplacedPhotos";
+import { MoveTo } from "./MoveTo";
 
 const datasets = createClient(DatasetService, transport);
 
@@ -21,8 +23,6 @@ const datasets = createClient(DatasetService, transport);
 const perPage = 24;
 // How many groups of photos that look the same a page shows.
 const groupsPerPage = 12;
-// From this many folders on, the list to move to can be searched.
-const many = 9;
 
 // MediaFolders shows the photos or sounds of a dataset by the folder they
 // are in, which is the answer they teach. Those in the wrong one are picked
@@ -32,24 +32,40 @@ export function MediaFolders({ d }: { d: Dataset }) {
   const photos = d.kind === DatasetKind.PHOTOS;
   const say = (n: number | bigint) => count(n, photos ? "photo" : "sound");
   const [at, setAt] = useState<{ view: MediaView; folder: string }>({ view: MediaView.FOLDER, folder: "" });
-  // alike shows the photos that look almost the same, rather than a folder.
-  const [alike, setAlike] = useState(false);
+  // finds shows what was found about the photos, rather than a folder: those
+  // that look almost the same, or those that may be in the wrong folder.
+  const [finds, setFinds] = useState<"alike" | "misplaced">();
+  const alike = finds === "alike";
+  const misplaced = finds === "misplaced";
+  // checking is set once someone asked to look for misplaced photos, which
+  // takes a while.
+  const [checking, setChecking] = useState(false);
+  // skipped is how many of their questions were passed over.
+  const [skipped, setSkipped] = useState(0);
   const [page, setPage] = useState(1);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   // whole is the folder picked with everything on its other pages too.
   const [whole, setWhole] = useState(false);
   const [naming, setNaming] = useState(false);
   const [done, setDone] = useState<{ says: string; undo: Step[] }>();
-  const { data, error, isPlaceholderData } = useQuery({ ...listMedia(d.id, at.view, at.folder, alike ? 0 : (page - 1) * perPage, perPage), placeholderData: keepPreviousData });
+  const { data, error, isPlaceholderData } = useQuery({ ...listMedia(d.id, at.view, at.folder, finds ? 0 : (page - 1) * perPage, perPage), placeholderData: keepPreviousData });
   // A version is what a run learned from, so it stays as it was.
   const fixed = Boolean(d.versionOf);
   const same = useQuery({ ...findAlike(d.id, alike ? (page - 1) * groupsPerPage : 0, groupsPerPage), enabled: photos && !fixed, placeholderData: keepPreviousData });
+  const wrong = useQuery({
+    ...findMisplaced(d.id, misplaced ? skipped : 0, asked),
+    enabled: checking, placeholderData: keepPreviousData,
+    // Each call looks at some more of them.
+    refetchInterval: ({ state: { status, data: now } }) => status !== "success" || !now ? false : now.fetching ? 2000 : now.looked < now.photos ? 50 : false,
+  });
   const clear = () => { setPicked(new Set()); setWhole(false); };
-  const go = (view: MediaView, folder = "") => { setAt({ view, folder }); setAlike(false); setPage(1); clear(); };
-  const openAlike = () => { setAlike(true); setPage(1); clear(); };
+  const go = (view: MediaView, folder = "") => { setAt({ view, folder }); setFinds(undefined); setPage(1); clear(); };
+  const open = (what: "alike" | "misplaced") => { setFinds(what); setPage(1); setSkipped(0); setDone(undefined); clear(); };
 
   const move = useMutation({
-    mutationFn: async ({ steps, from = "", copies = false }: { steps: Step[]; from?: string; copies?: boolean; says: string; stay?: string; view?: MediaView }) => {
+    // One after the other, as each makes the file anew.
+    scope: { id: `folders of ${d.id}` },
+    mutationFn: async ({ steps, from = "", copies = false }: { steps: Step[]; from?: string; copies?: boolean; says?: string; stay?: string; view?: MediaView }) => {
       const now: { name: string; folder: string }[] = [];
       for (const step of steps) {
         const res = await datasets.moveMedia({ id: d.id, names: step.names, from, copies, to: step.to });
@@ -61,16 +77,18 @@ export function MediaFolders({ d }: { d: Dataset }) {
       // The first folder is shown when none was picked, and a new one may
       // come before it.
       if (stay) setAt({ view: MediaView.FOLDER, folder: stay });
-      setDone({ says, undo: view === undefined ? [] : undoing(view, now) });
+      setDone(says ? { says, undo: view === undefined ? [] : undoing(view, now) } : undefined);
       setNaming(false);
       clear();
-      await queryClient.invalidateQueries({ queryKey: allDatasetQueries });
+      const read = queryClient.invalidateQueries({ queryKey: allDatasetQueries });
+      // The next answer about a photo doesn't wait for what it changes.
+      if (says) await read;
     },
     // Another person may have moved some, so what is there is read again.
     onError: () => queryClient.invalidateQueries({ queryKey: allDatasetQueries }),
   });
 
-  const total = Number((alike ? same.data?.total : data?.total) ?? 0);
+  const total = Number(misplaced ? 0 : (alike ? same.data : data)?.total ?? 0);
   const each = alike ? groupsPerPage : perPage;
   const pages = Math.max(1, Math.ceil(total / each));
   const settled = alike ? same.data && !same.isPlaceholderData : data && !isPlaceholderData;
@@ -79,12 +97,12 @@ export function MediaFolders({ d }: { d: Dataset }) {
   if (error && !data) return <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>;
   if (!data) return <Card withBorder radius="lg" padding="lg"><Group gap="xs"><Loader size="sm" /><Text size="sm" c="dimmed">{photos ? t("Opening the photos…") : t("Opening the sounds…")}</Text></Group></Card>;
 
-  const inFolder = !alike && at.view === MediaView.FOLDER;
-  const media = alike ? (same.data?.groups ?? []).flatMap((g) => g.media) : data.media;
+  const inFolder = !finds && at.view === MediaView.FOLDER;
+  const media = misplaced ? [] : alike ? (same.data?.groups ?? []).flatMap((g) => g.media) : data.media;
   const chosen = media.filter((m) => picked.has(m.name));
   const n = whole ? total : chosen.length;
   const others = data.folders.filter((f) => !inFolder || f.name !== data.folder);
-  const view = alike ? MediaView.FOLDER : at.view;
+  const view = finds ? MediaView.FOLDER : at.view;
 
   const send = (to: To) => {
     const what = say(n);
@@ -119,16 +137,23 @@ export function MediaFolders({ d }: { d: Dataset }) {
   return (
     <Card withBorder radius="lg" padding="lg" style={{ overflow: "visible" }}>
       <Stack gap="md">
-        <ScrollArea.Autosize mah={160}>
-          <div role="group" aria-label={t("Folders")} className="flex flex-wrap gap-1.5">
-            {data.folders.map((f) => <Tab key={f.name} label={f.name} n={f.count} on={inFolder && f.name === data.folder} onClick={() => go(MediaView.FOLDER, f.name)} />)}
-            {data.moved + data.leftOut + data.loose + (same.data?.total ?? 0n) > 0n && <span aria-hidden="true" className="mx-1 w-px self-stretch" style={{ background: "var(--mimir-line)" }} />}
-            <Tab label={t("Look the same")} n={same.data?.total ?? 0n} on={alike} onClick={openAlike} extra />
-            <Tab label={t("Moved")} n={data.moved} on={!alike && at.view === MediaView.MOVED} onClick={() => go(MediaView.MOVED)} extra />
-            <Tab label={t("Left out")} n={data.leftOut} on={!alike && at.view === MediaView.LEFT_OUT} onClick={() => go(MediaView.LEFT_OUT)} extra />
-            <Tab label={t("In no folder")} n={data.loose} on={!alike && at.view === MediaView.LOOSE} onClick={() => go(MediaView.LOOSE)} extra />
-          </div>
-        </ScrollArea.Autosize>
+        <Stack gap={6} role="group" aria-label={t("Folders")}>
+          <ScrollArea.Autosize mah={160}>
+            <div className="flex flex-wrap gap-1.5">
+              {data.folders.map((f) => <Tab key={f.name} label={f.name} n={f.count} on={inFolder && f.name === data.folder} onClick={() => go(MediaView.FOLDER, f.name)} />)}
+            </div>
+          </ScrollArea.Autosize>
+          {(data.moved + data.leftOut + data.loose + (same.data?.total ?? 0n) > 0n || checking) && (
+            // Out of the list, which may be long, so that they stay in sight.
+            <div className="flex flex-wrap gap-1.5 pt-1.5" style={{ borderTop: "1px solid var(--mimir-line)" }}>
+              <Tab label={t("Look the same")} n={same.data?.total ?? 0n} on={alike} onClick={() => open("alike")} extra />
+              {checking && <Tab label={t("Out of place")} n={wrong.data && wrong.data.looked === wrong.data.photos ? wrong.data.total : undefined} on={misplaced} onClick={() => open("misplaced")} />}
+              <Tab label={t("Moved")} n={data.moved} on={!finds && at.view === MediaView.MOVED} onClick={() => go(MediaView.MOVED)} extra />
+              <Tab label={t("Left out")} n={data.leftOut} on={!finds && at.view === MediaView.LEFT_OUT} onClick={() => go(MediaView.LEFT_OUT)} extra />
+              <Tab label={t("In no folder")} n={data.loose} on={!finds && at.view === MediaView.LOOSE} onClick={() => go(MediaView.LOOSE)} extra />
+            </div>
+          )}
+        </Stack>
 
         {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
         {move.error && !naming && <Alert color="red" icon={<IconAlertCircle />} withCloseButton onClose={() => move.reset()}>{message(move.error)}</Alert>}
@@ -144,7 +169,13 @@ export function MediaFolders({ d }: { d: Dataset }) {
           </Alert>
         )}
 
-        {inFolder && !fixed && <Warnings folders={data.folders} photos={photos} copies={copies} apart={Number(same.data?.apart ?? 0)} of={Number(same.data?.photos ?? 0)} onOpen={openAlike} />}
+        {inFolder && !fixed && <Warnings folders={data.folders} photos={photos} copies={copies} apart={Number(same.data?.apart ?? 0)} of={Number(same.data?.photos ?? 0)} onOpen={() => open("alike")} />}
+        {inFolder && !fixed && photos && data.folders.length > 1 && !checking && (
+          <Group justify="space-between" gap="sm" wrap="wrap">
+            <Text size="sm" className="min-w-0 flex-1 basis-60">{t("Is every photo in the right folder? mimir can look at them all and ask you about the ones that seem out of place.")}</Text>
+            <Button size="xs" variant="default" leftSection={<IconPhotoSearch size={16} />} onClick={() => { setChecking(true); open("misplaced"); }}>{t("Check the folders")}</Button>
+          </Group>
+        )}
         {alike && media.length > 0 && (
           <Text size="sm">
             {copies * 2 > Number(same.data?.photos ?? 0)
@@ -187,7 +218,15 @@ export function MediaFolders({ d }: { d: Dataset }) {
           </Group>
         )}
 
-        {media.length === 0 ? <Text size="sm" c="dimmed">{alike && !same.data ? t("Looking for photos that are almost the same…") : t("Nothing here any more.")}</Text> : alike && same.data ? (
+        {misplaced ? (
+          <MisplacedPhotos found={wrong.data} settled={!wrong.isPlaceholderData && !wrong.isFetching} error={wrong.error ?? undefined} onRetry={() => void wrong.refetch()} folders={data.folders.map((f) => f.name)}
+            skipped={skipped} onSkip={setSkipped}
+            onAnswer={async (m, to) => {
+              const now = await move.mutateAsync({ steps: [{ names: [m.name], to }] });
+              return to.case === "stay" ? [{ names: now.map((n) => n.name), to: { case: "putBack", value: true } }] : undoing(view, now);
+            }}
+            onUndo={async (steps) => (await move.mutateAsync({ steps }))[0]?.name ?? ""} />
+        ) : media.length === 0 ? <Text size="sm" c="dimmed">{alike && !same.data ? t("Looking for photos that are almost the same…") : t("Nothing here any more.")}</Text> : alike && same.data ? (
           <AlikePhotos groups={same.data.groups} picked={picked} onPick={pick} onLeaveOut={leaveOut} busy={move.isPending} fading={same.isPlaceholderData} />
         ) : (
           <SimpleGrid cols={photos ? { base: 3, sm: 4, md: 6 } : { base: 1, sm: 2, lg: 3 }} spacing="xs" style={{ opacity: isPlaceholderData ? 0.6 : 1 }}>
@@ -249,32 +288,11 @@ function Warnings({ folders, photos, copies, apart, of, onOpen }: { folders: { n
 
 // Tab is one folder to open, with how many it holds. An extra one is no
 // folder but what was done with some, and shows only when it has any.
-function Tab({ label, n, on, onClick, extra }: { label: string; n: bigint; on: boolean; onClick: () => void; extra?: boolean }) {
+function Tab({ label, n, on, onClick, extra }: { label: string; n?: bigint; on: boolean; onClick: () => void; extra?: boolean }) {
   if (extra && n === 0n && !on) return null;
   return (
     <Button radius="xl" size="compact-sm" fw={600} variant={on ? "filled" : "default"} color={on ? "dark" : undefined} aria-pressed={on} onClick={onClick}
-      rightSection={<Text span size="xs" opacity={0.7}>{n.toLocaleString()}</Text>}>{label}</Button>
-  );
-}
-
-// MoveTo lists the folders the picked ones may belong in, and a new one.
-function MoveTo({ folders, busy, onPick, onNew }: { folders: string[]; busy: boolean; onPick: (folder: string) => void; onNew: () => void }) {
-  const [q, setQ] = useState("");
-  const shown = folders.filter((f) => f.toLowerCase().includes(q.trim().toLowerCase()));
-  return (
-    <Menu position="bottom-end" withinPortal onClose={() => setQ("")}>
-      <Menu.Target>
-        <Button size="xs" loading={busy} rightSection={<IconChevronDown size={14} />}>{t("Move to")}</Button>
-      </Menu.Target>
-      <Menu.Dropdown maw={320}>
-        {folders.length >= many && <TextInput size="xs" mb={4} placeholder={t("Find a folder")} aria-label={t("Find a folder")} value={q} onChange={(e) => setQ(e.currentTarget.value)} />}
-        <ScrollArea.Autosize mah={260}>
-          {shown.map((f) => <Menu.Item key={f} leftSection={<IconFolder size={16} />} onClick={() => onPick(f)}>{f}</Menu.Item>)}
-        </ScrollArea.Autosize>
-        {shown.length > 0 && <Menu.Divider />}
-        <Menu.Item leftSection={<IconFolderPlus size={16} />} onClick={onNew}>{t("A new folder…")}</Menu.Item>
-      </Menu.Dropdown>
-    </Menu>
+      rightSection={n !== undefined && <Text span size="xs" opacity={0.7}>{n.toLocaleString()}</Text>}>{label}</Button>
   );
 }
 

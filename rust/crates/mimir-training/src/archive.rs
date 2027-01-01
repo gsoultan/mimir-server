@@ -39,6 +39,9 @@ const LEFT_OUT: &str = ".left-out";
 /// What the comment of a moved file says before the path it came with.
 const CAME_AS: &str = "mimir: came as ";
 
+/// The comment of a file that someone said is where it belongs.
+const STAYS: &str = "mimir: stays here";
+
 /// The most letters in the name of a folder.
 const MAX_FOLDER: usize = 100;
 
@@ -51,6 +54,8 @@ pub enum Place<'a> {
     LeftOut,
     /// Where they were when the ZIP came.
     Back,
+    /// Where they are, which someone says is right.
+    Stay,
 }
 
 /// An uploaded ZIP and what is in it.
@@ -144,6 +149,12 @@ impl<'a> Archive<'a> {
         self.came.get(name).map(String::as_str)
     }
 
+    /// Whether someone said where the file at this path belongs: they moved it
+    /// there, or said that it stays.
+    pub fn is_settled(&self, name: &str) -> bool {
+        self.came.contains_key(name) || self.files.get(name).is_some_and(stays)
+    }
+
     /// The paths of the files that were moved since the ZIP came, without
     /// those that were left out.
     pub fn moved(&self) -> impl Iterator<Item = &str> {
@@ -170,37 +181,42 @@ impl<'a> Archive<'a> {
 
     /// The ZIP with files `names` put at `to`, and the paths they have there,
     /// in the same order. They keep a note of where they came from, so they
-    /// can go back.
+    /// can go back. It is the same ZIP when they are all there already.
     pub fn with_moved(&self, names: &[String], to: Place<'_>) -> Result<(Vec<u8>, Vec<String>)> {
         let all: Vec<(&str, Place)> = names.iter().map(|name| (name.as_str(), to)).collect();
         self.with_places(&all)
     }
 
     /// This ZIP with the files that people moved or left out in `old`, an
-    /// older one, moved as they were there, and how many those are. Only a
-    /// file that is the same in both is, and that came by the same path.
+    /// older one, moved as they were there, and how many those are. Those they
+    /// said stay do so here too. Only a file that is the same in both is moved,
+    /// and that came by the same path.
     pub fn moved_as_in(&self, old: &Archive) -> Result<Option<(Vec<u8>, usize)>> {
         let same = |name: &str, was: &str| {
             let (now, was) = (self.files.get(name)?, old.entry(was).ok()?);
             (now.is_like(was) && self.came_as(name).is_none()).then_some(())
         };
-        let moves: Vec<(&str, Place)> = old
-            .came
+        let stay = old
+            .files
             .iter()
-            .filter_map(|(was, came)| {
-                same(came, was)?;
-                let to = match folder(was) {
-                    Some(LEFT_OUT) => Place::LeftOut,
-                    Some(dir) => Place::Folder(dir),
-                    None => return None,
-                };
-                Some((came.as_str(), to))
-            })
-            .collect();
-        if moves.is_empty() {
+            .filter(|(name, e)| stays(e) && same(name, name).is_some())
+            .map(|(name, _)| (name.as_str(), Place::Stay));
+        let mut all: Vec<(&str, Place)> = stay.collect();
+        let settled = all.len();
+        let moves = old.came.iter().filter_map(|(was, came)| {
+            same(came, was)?;
+            let to = match folder(was) {
+                Some(LEFT_OUT) => Place::LeftOut,
+                Some(dir) => Place::Folder(dir),
+                None => return None,
+            };
+            Some((came.as_str(), to))
+        });
+        all.extend(moves);
+        if all.is_empty() {
             return Ok(None);
         }
-        Ok(Some((self.with_places(&moves)?.0, moves.len())))
+        Ok(Some((self.with_places(&all)?.0, all.len() - settled)))
     }
 
     fn with_places(&self, moves: &[(&str, Place<'_>)]) -> Result<(Vec<u8>, Vec<String>)> {
@@ -224,15 +240,19 @@ impl<'a> Archive<'a> {
                 Place::Folder(f) if folder(came) == Some(f) => came.to_owned(),
                 Place::Folder(f) if folder(name) == Some(f) => name.to_owned(),
                 Place::Folder(f) => free(&taken, f, paths::base(came)),
+                Place::Stay => name.to_owned(),
             };
             now.push(path.clone());
-            if path == name {
+            // One that was moved says so by where it came from already.
+            let stay = to == Place::Stay && path == came && !self.left_out.contains_key(name);
+            let asks = matches!(to, Place::Stay | Place::Back);
+            if path == name && !(asks && stay != stays(e)) {
                 continue;
             }
-            let note = if path == came {
-                String::new()
-            } else {
-                format!("{CAME_AS}{came}")
+            let note = match path == came {
+                true if stay => STAYS.to_owned(),
+                true => String::new(),
+                false => format!("{CAME_AS}{came}"),
             };
             taken.insert(path.clone());
             new.insert(&e.name, (format!("{}{path}", self.top), note));
@@ -406,6 +426,11 @@ fn noted(e: &Entry) -> Option<&str> {
     let came = e.comment.strip_prefix(CAME_AS)?;
     let fits = !came.starts_with('/') && !hidden(came) && paths::clean(came) == came;
     fits.then_some(came)
+}
+
+/// Whether someone said that a file is where it belongs.
+fn stays(e: &Entry) -> bool {
+    e.comment == STAYS
 }
 
 /// A path in folder `dir` for a file called `base` that nothing has yet.
@@ -656,6 +681,45 @@ mod tests {
         let (back, _) = c.with_moved(&all, Place::Back).unwrap();
         let d = Archive::open(&back).unwrap();
         assert_eq!(paths(&d), ["cat/1.png", "dog/1.png", "loose.png"]);
+    }
+
+    #[test]
+    fn a_photo_that_belongs_where_it_is_stays_there() {
+        let z = zip(&[("cat/1.png", b"cat"), ("dog/1.png", b"dog")]);
+        let a = Archive::open(&z).unwrap();
+        let settled = |a: &Archive| -> Vec<String> {
+            let all = a.names().filter(|name| a.is_settled(name));
+            all.map(str::to_owned).collect()
+        };
+        assert!(settled(&a).is_empty());
+        let one = list(&["cat/1.png"]);
+        let (stays, now) = a.with_moved(&one, Place::Stay).unwrap();
+        let b = Archive::open(&stays).unwrap();
+        assert_eq!((&now, settled(&b)), (&one, one.clone()));
+        assert_eq!(
+            (b.moved().count(), b.read(&one[0], 10).unwrap()),
+            (0, b"cat".to_vec())
+        );
+        // Said twice it is the same, and it can be taken back.
+        assert_eq!(b.with_moved(&one, Place::Stay).unwrap().0, stays);
+        assert_eq!(b.with_moved(&one, Place::Folder("cat")).unwrap().0, stays);
+        let (back, now) = b.with_moved(&one, Place::Back).unwrap();
+        let back = Archive::open(&back).unwrap();
+        assert_eq!((now, settled(&back)), (one.clone(), Vec::new()));
+        // A newer ZIP knows it, and so does one it is moved in.
+        let (newer, moved) = a.moved_as_in(&b).unwrap().unwrap();
+        assert_eq!((newer == stays, moved), (true, 0));
+        let (away, now) = b.with_moved(&one, Place::Folder("dog")).unwrap();
+        let c = Archive::open(&away).unwrap();
+        assert_eq!(
+            (c.came_as(&now[0]), settled(&c)),
+            (Some("cat/1.png"), now.clone())
+        );
+        // Where it was moved to is where it stays already.
+        assert_eq!(c.with_moved(&now, Place::Stay).unwrap().0, away);
+        let (out, now) = b.with_moved(&one, Place::LeftOut).unwrap();
+        let d = Archive::open(&out).unwrap();
+        assert_eq!(d.with_moved(&now, Place::Stay).unwrap().0, out);
     }
 
     #[test]

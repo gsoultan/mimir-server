@@ -13,10 +13,14 @@
 //! makers' own, and the people who use it are shown that first. This crate
 //! only reads the file.
 
+use std::sync::Arc;
+
 use mim::import::parse_safetensors;
 
 use crate::error::{Error, Result};
+use crate::module::{self, Module};
 use crate::tensors::{Tensor, Tensors};
+use crate::Spec;
 
 /// The average and the spread of the red, green and blue of ImageNet's
 /// photos, which its networks are given theirs by.
@@ -91,6 +95,32 @@ pub fn read(file: &[u8]) -> Result<Tensors> {
         return Err(Error::Weights("not the weights of a ResNet".into()));
     }
     Ok(out)
+}
+
+/// How many numbers [`eyes`] answers with.
+pub const SEES: usize = 512;
+
+/// The network in the file of `known` as it came, answering with what it sees
+/// in a question rather than with names: how much there is of each of the
+/// [`SEES`] things it learned to look for. Two photos it sees about the same
+/// in are of about the same.
+pub fn eyes(known: &Starting, file: &[u8]) -> Result<Arc<dyn Module>> {
+    let arch = crate::lookup(known.kind)
+        .ok_or_else(|| Error::Weights(format!("there is no kind called {}", known.kind)))?;
+    let mut weights = read(file)?;
+    // A last layer that hands on what it is given.
+    let same = (0..SEES * SEES).map(|i| if i % (SEES + 1) == 0 { 1.0 } else { 0.0 });
+    weights.put_floats(
+        "Net.Head.Linear.Weight",
+        &[SEES, SEES],
+        &same.collect::<Vec<f32>>(),
+    );
+    weights.put_floats("Net.Head.Linear.Bias", &[SEES], &[0.0; SEES]);
+    let spec = Spec {
+        labels: (0..SEES).map(|i| i.to_string()).collect(),
+        ..Spec::default()
+    };
+    module::build(arch, &spec, &weights)
 }
 
 /// What torchvision calls a ResNet's weight, as [`Net`] calls it.

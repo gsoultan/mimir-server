@@ -24,17 +24,18 @@ pub fn folder(data: &Path) -> PathBuf {
     data.join("starting")
 }
 
-/// Whether the file of `known` is in `folder`, whole. Someone may have put
-/// it there by hand.
-pub fn here(folder: &Path, known: &Starting) -> bool {
-    std::fs::read(folder.join(known.file)).is_ok_and(|b| fetch::sum(&b) == known.sum)
+/// The file of `known` if it is in `folder`, whole. Someone may have put it
+/// there by hand.
+pub fn file(folder: &Path, known: &Starting) -> Option<Vec<u8>> {
+    let file = std::fs::read(folder.join(known.file)).ok()?;
+    (fetch::sum(&file) == known.sum).then_some(file)
 }
 
 /// Fetches `known` into `folder` unless it is there, until `stop`, and says
 /// where its file is. It waits on this thread, which must not be a core's.
 pub fn fetch(folder: &Path, known: &Starting, stop: &Stop) -> Result<PathBuf, String> {
     let path = folder.join(known.file);
-    if here(folder, known) {
+    if file(folder, known).is_some() {
         return Ok(path);
     }
     let from: Vec<String> = known.mirrors.iter().map(|&url| url.to_owned()).collect();
@@ -47,7 +48,7 @@ pub fn fetch(folder: &Path, known: &Starting, stop: &Stop) -> Result<PathBuf, St
     };
     fetch::fetch(&file, folder, stop).map_err(|e| {
         format!(
-            "couldn't download {}, which this model type starts from. If this machine can't reach the internet, download {by_hand} elsewhere and save it here as {}. ({e})",
+            "couldn't download {}, the ready-made network this needs. If this machine can't reach the internet, download {by_hand} elsewhere and save it here as {}. ({e})",
             known.name,
             std::path::absolute(&path).unwrap_or(path.clone()).display(),
         )

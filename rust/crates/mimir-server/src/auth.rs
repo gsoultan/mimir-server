@@ -579,6 +579,7 @@ const REQUIRED: &[(&str, &str)] = &[
     ("/mimir.v1.DatasetService/ListMedia", MODELS_WRITE),
     ("/mimir.v1.DatasetService/MoveMedia", MODELS_WRITE),
     ("/mimir.v1.DatasetService/FindAlike", MODELS_WRITE),
+    ("/mimir.v1.DatasetService/FindMisplaced", MODELS_WRITE),
     ("/mimir.v1.TrainingService/SetRepeat", MODELS_WRITE),
     ("/mimir.v1.TrainingService/CompareJobs", MODELS_WRITE),
     ("/mimir.v1.TrainingService/StartStudy", MODELS_WRITE),

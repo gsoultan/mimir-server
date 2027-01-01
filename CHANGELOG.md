@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Find photos in the wrong folder
+
+**Check the folders**, on the page of a dataset of photos, looks at every
+photo and asks about the ones that seem out of place. Wrong answers teach a
+model wrong things, and nobody looks through a thousand photos by hand.
+
+- **One question at a time:** "Is this rose or tulip?", with a typical photo
+  of each beside it. Tap the right one: the photo moves there, or stays and
+  isn't asked about again. Undo takes it back.
+- **Before teaching, and without a model of your own.** The ready-made
+  network that photo models can start from looks at the photos on your own
+  server. It is downloaded once, 47 MB.
+- With 5 in 100 photos put in a wrong folder on purpose, it found 90 in 100
+  of them among 700 photos of 10 kinds of flowers and asked about no other.
+  Among 2,996 photos from a satellite it found 85 in 100 and asked about 22
+  others; among 2,040 of 102 kinds of flowers, 94 in 100 and 48 others.
+- When the folders can't be told apart by looking, it says so instead of
+  guessing.
+- The API: `DatasetService.FindMisplaced`, and `stay` in `MoveMedia`.
+
 ### Photos checked for cropping and resizing mistakes
 
 How photos are cut and shrunk decides what a photo model can see, so
