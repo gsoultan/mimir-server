@@ -682,22 +682,24 @@ lost, so roll back soon or not at all.
 
 ## 9. How much one console handles
 
-Measured on a 4-core, 15 GB VM with PostgreSQL and the load generator on
-the same machine; [capacity.md](capacity.md) has the details and how to
-rerun it with `mimir-load`.
+Measured on a VM with 4 cores and 16 GB, and again with the console held to 2
+of the cores and 2 GB. PostgreSQL and the load generator ran on the same
+machine. [capacity.md](capacity.md) has the details and how to measure it
+again with `mimir-load`.
 
-| Workload | One console (4 cores, 15 GB) |
-| --- | --- |
-| Predictions per second, small models | about 2,800 a second from 32 callers on; p99 under 50 ms up to 64 callers |
-| Chat: concurrent streaming answers, 1B language model | about 2 tokens a second in all; up to 4 answers per model at once, the rest wait |
-| Training runs alongside requests | 2 at once by default, about 1 epoch a second each on a 20,000-row table; predictions keep 2,200 a second beside them |
-| Teams and people active at once | 32 teams with a signed-in admin each and 64 API callers: no errors, console pages p99 141 ms |
-| Database connections needed | at most 11 on the main database and 2 on the log database; the default pool of 16 is enough |
+| Workload | 4 cores, 16 GB | 2 cores, 2 GB |
+| --- | --- | --- |
+| Predictions a second, small models, 64 callers | 35,300; p99 6 ms | 25,400; p99 5 ms |
+| The same while a model learns | 25,800; p99 8 ms | 23,400; p99 8 ms |
+| Training a small network on 20,000 rows, nothing else to do | about 5.5 seconds a run | |
+| Chat with a language model of 1.1 GB | 25 tokens a second in all; the first word after 0.3 s | |
+| Teams and people active at once | 32 teams with a signed-in admin each and 64 callers: 31,500 predictions a second, console pages p99 73 ms | |
+| Database connections | at most 26 | at most 26 |
 
-Memory: 40 MB idle, under 250 MB serving small models, about 3 GB with a
-1B language model loaded, and as much more as the file is big while an
-uploaded model is converted. Language models are the first limit: run them on
-workers. `-training-jobs` and `-model-cache-mb` bound the rest.
+Memory: 28 MB idle, under 150 MB while it answers with small models, and 1.2 to
+1.4 GB with a language model of 1.1 GB, most of it the model's file. Language
+models are the first limit: the CPU goes through the whole model for every
+word. `-training-jobs` and `-model-cache-mb` bound the rest.
 
 ## 10. Keeping an eye on it
 

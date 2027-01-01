@@ -144,8 +144,8 @@ any other, so nothing downstream sees the original format.
   continue, with the answer appearing word by word. Apps call
   `PredictService.Chat`, `Generate` or `GenerateStream`, or the
   OpenAI-compatible API under `/v1` (see Use it from your app). Language
-  models run on the console itself, one generation at a time per model,
-  not on workers; workers can fine-tune them (see below).
+  models run on the console itself, not on workers, with up to four answers
+  of a model at a time; workers can fine-tune them (see below).
 
   A chat is written out in the format the model was trained on: ChatML
   (Qwen, SmolLM), Qwen 3's with thinking off, Phi 4's, Llama 3, Zephyr
