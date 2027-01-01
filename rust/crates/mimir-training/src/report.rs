@@ -192,7 +192,8 @@ pub struct Report {
     #[serde(skip_serializing_if = "empty")]
     pub baseline_label: String,
     /// Examples picked for scoring that were exact copies of ones it learned
-    /// from; they weren't scored, so they don't flatter the score.
+    /// from, or photos that look almost the same as one; they weren't scored,
+    /// so they don't flatter the score.
     #[serde(skip_serializing_if = "empty")]
     pub copies: usize,
     /// Models that find things in photos ("boxes"): how well it finds them and

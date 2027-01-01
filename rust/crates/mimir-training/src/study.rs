@@ -156,8 +156,9 @@ pub(crate) fn study(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
     }
     let mut settings = t.settings.clone();
     // Made-up rows come from every real one; a part must learn from its
-    // own.
-    let balanced = std::mem::take(&mut settings.balance);
+    // own. Photos and sounds have none: how much each counts goes by its part.
+    let made_up = settings.balance && t.source.kind == DatasetKind::Table;
+    settings.balance &= !made_up;
     let l = load(t.source, t.arch, &settings, SEED, &Ticks::new(follow))?;
     let rows = l.train.len() + l.test.as_ref().map_or(0, Examples::len);
     if rows < LEAST_ROWS {
@@ -195,7 +196,7 @@ pub(crate) fn study(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
         done: 0,
     };
     let mut out = Study {
-        unbalanced: balanced && all.labelled(),
+        unbalanced: made_up && all.labelled(),
         by_date: l.held_out_by.clone(),
         ..Study::default()
     };

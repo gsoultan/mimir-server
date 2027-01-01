@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Small folders of photos are learned too, and copies don't flatter the score
+
+- **Learn the small folders as well as the big ones.** A model taught with 290
+  photos of rivers and 15 of highways said "river" to nearly everything. Each
+  photo or sound of a small folder can now count for more. The ready-made
+  network then found 53 of 100 new highways, where it had found 1, and 90 of
+  100 rivers in place of all of them.
+- It is on by itself when one folder has five times as many as another, and the
+  teach page says so. For a table, rows of the rarer answers are made up
+  instead, as before.
+- **A photo that looks almost the same as one the model learned from isn't
+  scored any more.** Saved twice, or taken a moment later, it only tests the
+  model's memory. The run's report says how many there were. When most photos
+  look alike, as from a camera that never moves, they all count.
+- The API: `balance` in `TrainingSettings` for photos and sounds, and
+  `counts_rarer` in `Architecture`.
+
 ### Add photos, and sort them with mimir's help
 
 Photos straight from a phone or a camera aren't in folders, and a model learns

@@ -3230,7 +3230,9 @@ export type TrainingSettings = Message<"mimir.v1.TrainingSettings"> & {
    * balance makes up extra rows of each rarer answer of a table to learn
    * from, between real rows with that answer (as SMOTE does), until every
    * answer has as many as the most common one. The rows kept aside for
-   * scoring stay real. Only for models that pick an answer.
+   * scoring stay real. Only for models that pick an answer. Of photos and
+   * sounds none are made up: the fewer an answer has, the more each of them
+   * counts, so that every answer counts the same.
    *
    * @generated from field: bool balance = 6;
    */
@@ -3917,8 +3919,8 @@ export type RunReport = Message<"mimir.v1.RunReport"> & {
 
   /**
    * copies counts examples set aside for scoring that were exact copies
-   * of ones it learned from; they weren't scored, so they don't flatter
-   * the score.
+   * of ones it learned from, or photos that look almost the same as one;
+   * they weren't scored, so they don't flatter the score.
    *
    * @generated from field: int64 copies = 27;
    */

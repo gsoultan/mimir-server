@@ -525,7 +525,9 @@ models first says what their data looks like, then trains in three steps:
 3. **How long.** Quick look (3 passes), Normal (10) or Thorough (30), and up
    to four times as many for fewer than 600 photos or sounds, with batch
    size, learning rate and the share kept aside for scoring under *Expert
-   settings*. For a table with several rows of one customer or
+   settings*. When one folder has five times as many photos or sounds as
+   another, *Learn the small folders as well as the big ones* is on: each of a
+   small folder then counts for more. For a table with several rows of one customer or
    machine, *Keep rows of the same one together* has the model scored on
    customers it never met. This step says about how long the run takes and how
    much memory. When the table is too large for the server, it also says how

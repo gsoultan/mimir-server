@@ -79,7 +79,7 @@ pub use error::{Error, Result};
 pub use group::Group;
 pub use jobs::{Datasets, Host, Jobs, Models, Workers};
 pub use load::Source;
-pub use network::{PLATEAU_AFTER, STOP_AFTER};
+pub use network::{counts_rarer, PLATEAU_AFTER, STOP_AFTER};
 pub use pass::leave_benchmarks_out;
 pub use past::goes_on;
 pub use report::Report;

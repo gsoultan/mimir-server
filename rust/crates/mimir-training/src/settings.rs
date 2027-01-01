@@ -79,7 +79,8 @@ pub struct Settings {
     /// Makes up extra rows of each rare answer of a table, between real
     /// rows with that answer (SMOTE), until each answer has as many rows
     /// to learn from as the most common one. The rows kept aside for
-    /// scoring stay real.
+    /// scoring stay real. Of photos and sounds none are made up: the fewer an
+    /// answer has, the more each of them counts.
     pub balance: bool,
     /// The column of a table whose rows with the same value, such as those of
     /// one customer, are all kept aside for scoring or all learned from. A

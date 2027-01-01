@@ -12,8 +12,8 @@ import { z } from "zod";
 import { message } from "../../../api/client";
 import type { SavedConnection } from "../../../api/gen/mimir/v1/connection_pb";
 import type { DataCheck as Check } from "../../../api/gen/mimir/v1/template_pb";
-import { DatasetKind, DatasetService, TrainingService, type Dataset } from "../../../api/gen/mimir/v1/training_pb";
-import { adviseKind, allDatasetQueries, allTrainingQueries, listArchitectures, listDatasets, listModels, listTemplates, whoAmI } from "../../../api/queries";
+import { DatasetKind, DatasetService, MediaView, TrainingService, type Dataset } from "../../../api/gen/mimir/v1/training_pb";
+import { adviseKind, allDatasetQueries, allTrainingQueries, listArchitectures, listDatasets, listMedia, listModels, listTemplates, whoAmI } from "../../../api/queries";
 import { ColumnPicker } from "../../../components/ColumnPicker";
 import { ConnectionPicker } from "../../../components/Connections";
 import { CsvDrop, type CsvFile } from "../../../components/CsvDrop";
@@ -33,6 +33,7 @@ import { ScoredOn } from "../../../components/ScoredOn";
 import { StartsFrom } from "../../../components/StartsFrom";
 import { fewPhotos, usual } from "../../../lib/algorithms";
 import { answer, guess, parse, profile, roleOf, type Role, type Shape } from "../../../lib/csv";
+import { lopsided } from "../../../lib/folders";
 import { goalOf, goals } from "../../../lib/goals";
 import { handoffOf } from "../../../lib/handoff";
 import { bytes } from "../../../lib/format";
@@ -215,7 +216,9 @@ function Wizard({ data: dataType }: { data: DataType }) {
   // The learning rate typed in; until then it is what suits the kind.
   const [typedRate, setRate] = useState<number | string>();
   const [holdOut, setHoldOut] = useState<number | string>(20);
-  const [balance, setBalance] = useState(false);
+  // Whether to learn the rarer answers as well; until someone says, only of
+  // photos or sounds whose folders are far from even.
+  const [balance, setBalance] = useState<boolean>();
   const [learnAll, setLearnAll] = useState(false);
   // Looking at photos closely, piece by piece, and the size of a piece in
   // the photo's own pixels: empty fits it to the boxes, or is 96.
@@ -474,6 +477,13 @@ function Wizard({ data: dataType }: { data: DataType }) {
   // Rows of rarer answers can be made up for a table model that picks
   // one answer from a few.
   const balanceable = dataset?.kind === DatasetKind.TABLE && dataset.labels.length >= 2 && !dataset.numberTarget && chosenArch?.input === "table" && chosenArch.output === "class" && !chosenArch.target;
+  // Nothing is made up of photos and sounds: each of a small folder counts
+  // for more.
+  const foldered = dataset?.kind === DatasetKind.PHOTOS || dataset?.kind === DatasetKind.SOUNDS;
+  const weighable = (foldered || dataset?.kind === DatasetKind.PHOTO_TABLE) && dataset.labels.length >= 2 && !!chosenArch?.countsRarer;
+  const inFolders = useQuery({ ...listMedia(dataset?.id ?? "", MediaView.FOLDER, "", 0, 1), enabled: weighable && foldered, retry: false });
+  const far = weighable && foldered ? lopsided(inFolders.data?.folders ?? []) : undefined;
+  const balanced = (balanceable && !!balance) || (weighable && (balance ?? !!far));
   // A table model can learn once more from every row once it is scored.
   const learnsAll = dataset?.kind === DatasetKind.TABLE && chosenArch?.input === "table" && (chosenArch.output === "class" || chosenArch.output === "number") && (!expert || Number(holdOut) > 0);
   // A picture classifier can look at photos closely; photos with boxes
@@ -495,7 +505,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   // how much memory.
   const ahead = {
     architecture: arch, datasetId: dataset?.id ?? "",
-    balance: balanceable && balance, learnAll: learnsAll && learnAll, also: chosenAlso,
+    balance: balanced, learnAll: learnsAll && learnAll, also: chosenAlso,
     holdOut: expert ? Number(holdOut) / 100 : 0.2,
   };
   const passes = chosenArch?.learned ? 0 : Math.max(0, Math.round(Number(chosenEpochs) || 0));
@@ -507,7 +517,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
     name, description, architecture: arch, datasetId: dataset.id, repeatSeconds: fromQuery ? BigInt(repeat) : 0n, minNewRows: fromQuery && repeat !== "0" ? BigInt(waitRows) : 0n, workerId: runOn, startFromModelId: earlier.some((m) => m.id === startFrom) ? startFrom : "",
     // Outside the expert settings, zero lets the server pick what suits the examples.
     settings: {
-      epochs: chosenEpochs, batchSize: expert ? Number(batch) : 0, learningRate: expert ? Number(rate) : 0, holdOut: expert ? Number(holdOut) / 100 : 0.2, balance: balanceable && balance, learnAll: learnsAll && learnAll, lookClosely, keepTogether: together && togetherColumns.includes(together) ? together : "",
+      epochs: chosenEpochs, batchSize: expert ? Number(batch) : 0, learningRate: expert ? Number(rate) : 0, holdOut: expert ? Number(holdOut) / 100 : 0.2, balance: balanced, learnAll: learnsAll && learnAll, lookClosely, keepTogether: together && togetherColumns.includes(together) ? together : "",
       layers: chosenArch?.designable ? layersOf(size, shapeSteps, inputs) : [],
       rules: chosenRules,
       also: chosenAlso,
@@ -850,10 +860,24 @@ function Wizard({ data: dataType }: { data: DataType }) {
             {balanceable && (
               <Switch
                 mt="lg"
-                checked={balance}
+                checked={balanced}
                 onChange={(e) => setBalance(e.currentTarget.checked)}
                 label={t("Make up extra rows of the rarer answers")}
                 description={t("When one answer is much rarer than the others, the model can learn to ignore it. This makes up new rows of each rarer answer, between real rows that have it, until every answer has as many as the most common one. The rows kept aside for scoring stay real.")}
+              />
+            )}
+            {weighable && (!foldered || far || expert) && (
+              <Switch
+                mt="lg"
+                checked={balanced}
+                onChange={(e) => setBalance(e.currentTarget.checked)}
+                label={foldered ? t("Learn the small folders as well as the big ones") : t("Learn the rarer answers as well as the common ones")}
+                description={<>
+                  {far && <>{dataset.kind === DatasetKind.SOUNDS ? t("{most} has {times} times as many sounds as {least}.", far) : t("{most} has {times} times as many photos as {least}.", far)}{" "}</>}
+                  {foldered
+                    ? t("A model leans towards the answer it sees most. With this on, each one in a small folder counts for more, so the model finds more of the rare ones. It is then wrong a little more often about the common ones.")
+                    : t("A model leans towards the answer it sees most. With this on, each example of a rare answer counts for more, so the model finds more of the rare ones. It is then wrong a little more often about the common ones.")}
+                </>}
               />
             )}
             {togetherColumns.length > 0 && (

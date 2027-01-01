@@ -336,6 +336,7 @@ pub(crate) fn parting<'a>(s: &Settings, seed: u64, tickets: &'a [u64]) -> Partin
         when: &[],
         tickets,
         together: !s.keep_together.is_empty(),
+        pieces: false,
         aside: s.hold_out,
         seed,
         batch: s.batch_size,

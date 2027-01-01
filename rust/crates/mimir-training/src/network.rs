@@ -19,8 +19,9 @@ use ferrostat::tensor::{Tape, Var};
 use ferrostat::train::{cross_entropy, Trainer};
 use mimir_arch::kinds::network::{self, Net};
 use mimir_arch::layers::{self, Layer};
+use mimir_arch::registry::{input, output};
 use mimir_arch::starting::{self, Starting};
-use mimir_arch::{sureness, Spec, Tensors};
+use mimir_arch::{sureness, Architecture, Learner, Spec, Tensors};
 
 use crate::either;
 use crate::error::{Error, Result};
@@ -224,6 +225,40 @@ pub(crate) fn teach(
     })
 }
 
+/// Whether runs of kind a on photos or sounds can learn the rarer answers as
+/// well as the common ones (see [`Settings::balance`]): the networks that pick
+/// one of a few.
+pub fn counts_rarer(a: &Architecture) -> bool {
+    let media = [input::IMAGE, input::SOUND, input::PHOTO_TABLE].contains(&a.input.as_str());
+    let taught = a.trainable && !a.teach && !a.from_folders && Learner::of(&a.name).is_none();
+    media && taught && a.answers == output::CLASS
+}
+
+/// How much each of n labels counts when a run is to learn the rarer ones as
+/// well as the common ones (see [`Settings::balance`]). Empty when they count
+/// alike, as those of a table do: that gets made-up rows instead.
+///
+/// Of 290 satellite photos of rivers and 15 of highways, a ready-made network
+/// taught without this took 1 highway in 100 for one, and with it 53; of the
+/// rivers it knew 100 and 90 in 100. Weights by the square root of how many
+/// there are, which are milder, changed next to nothing.
+fn weights(t: &Task<'_>, l: &Loaded, n: usize) -> Vec<f32> {
+    if !t.settings.balance || t.source.kind == DatasetKind::Table {
+        return Vec::new();
+    }
+    weights_of(&l.train.label_counts(n))
+}
+
+/// How much each label counts that has so many examples: the fewer these are,
+/// the more each of them, so that all the labels count the same together. An
+/// example counts 1 on average.
+fn weights_of(counts: &[i64]) -> Vec<f32> {
+    let labels = counts.iter().filter(|&&n| n > 0).count().max(1);
+    let each = counts.iter().sum::<i64>() as f64 / labels as f64;
+    let weight = |&n: &i64| if n > 0 { (each / n as f64) as f32 } else { 0.0 };
+    counts.iter().map(weight).collect()
+}
+
 /// Whether a run has so few examples that those held back of it are missed, and
 /// is over quickly enough to learn from them too.
 fn small(t: &Task<'_>, l: &Loaded) -> bool {
@@ -243,7 +278,12 @@ fn tells(t: &Task<'_>, l: &Loaded, history: &[Epoch], labels: usize) -> bool {
     }
     let counts = l.train.label_counts(labels);
     let all = counts.iter().sum::<i64>().max(1) as f64;
-    let shares = counts.iter().map(|&n| n as f64 / all).filter(|&p| p > 0.0);
+    let weights = weights(t, l, labels);
+    let weight = |c: usize| weights.get(c).map_or(1.0, |&w| f64::from(w));
+    let shares = counts.iter().enumerate();
+    let shares = shares
+        .map(|(c, &n)| weight(c) * n as f64 / all)
+        .filter(|&p| p > 0.0);
     let guess: f64 = shares.map(|p| -p * p.ln()).sum();
     either::best(history).is_some_and(|e| e.val_loss < TELLS * guess)
 }
@@ -392,6 +432,8 @@ struct Run<'a> {
     /// The spread of a number model's answers, which its loss is measured
     /// in; 0 for labels.
     spread: f32,
+    /// How much each label counts (see [`weights`]); empty when alike.
+    weights: Vec<f32>,
     group: Option<&'a dyn Group>,
     checkpoints: Option<&'a Path>,
     /// What its steps may take, where there is a limit.
@@ -428,6 +470,7 @@ impl<'a> Run<'a> {
             t,
             train,
             spread: if t.number() { spec.target_std } else { 0.0 },
+            weights: weights(t, l, spec.labels.len()),
             group,
             checkpoints: t.checkpoints.filter(|_| group.is_none()),
             limit,
@@ -456,7 +499,7 @@ impl<'a> Run<'a> {
     /// Goes back to where the checkpoint in dir left off. One that can't
     /// be read, or is of another network, is thrown away.
     fn restore(&mut self, dir: &Path) {
-        let loss = loss_of(self.t.number(), self.spread);
+        let loss = loss_of(self.t.number(), self.spread, &self.weights);
         let read = Trainer::new(loss).epochs(0).checkpoint(dir).fit(
             &mut self.net,
             &mut self.tape,
@@ -536,7 +579,7 @@ impl<'a> Run<'a> {
         let done = self.uncounted();
         let (follow, shown, steps) = (self.follow, self.shown, self.steps);
         let (ticks, history) = (&self.ticks, &self.history);
-        let mut trainer = Trainer::new(loss_of(self.t.number(), self.spread))
+        let mut trainer = Trainer::new(loss_of(self.t.number(), self.spread, &self.weights))
             .epochs(s.epochs.saturating_sub(done))
             .schedule(move |epoch| {
                 let (lr, epoch) = (s.learning_rate, done + epoch);
@@ -613,7 +656,7 @@ impl<'a> Run<'a> {
     }
 
     fn answers(&mut self, set: &Examples) -> Result<Judged> {
-        let mut sums = Sums::new(self.spread);
+        let mut sums = Sums::new(self.spread, &self.weights);
         // In the same batches after every epoch, so that only what the
         // network learned tells two epochs apart.
         set.set_epoch(0);
@@ -756,11 +799,26 @@ fn write_best(dir: &Path, weights: &mut Tensors, epoch: usize) -> Result<()> {
 pub(crate) fn loss_of(
     number: bool,
     spread: f32,
-) -> impl Fn(&mut Tape<f32>, Var, Targets<'_>) -> ferrostat::Result<Var> + Sync {
+    weights: &[f32],
+) -> impl Fn(&mut Tape<f32>, Var, Targets<'_>) -> ferrostat::Result<Var> + Sync + use<> {
     let scale = 1.0 / spread.max(1e-6);
+    let weights = weights.to_vec();
     move |tape, out, y| {
-        if !number {
+        if !number && weights.is_empty() {
             return cross_entropy(tape, out, y);
+        }
+        if !number {
+            let real = y.classes()?;
+            let chances = tape.log_softmax(out, 1)?;
+            let of = weights.len();
+            let counts = tape.input_fn(&[real.len(), of], |i| {
+                let (row, label) = (i / of, i % of);
+                let right = real.get(row) == Some(&label);
+                weights.get(label).copied().filter(|_| right).unwrap_or(0.0)
+            })?;
+            let each = tape.mul(chances, counts)?;
+            let sum = tape.sum_all(each)?;
+            return tape.scale(sum, -1.0 / real.len().max(1) as f32);
         }
         let shape = tape.value(out)?.shape();
         let real = tape.input_slice(shape.dims(), y.values()?)?;
@@ -850,8 +908,18 @@ mod tests {
     /// So many photos of two colours, in a folder each, or where they say
     /// nothing in either.
     fn colours(n: u8, say: bool) -> Source {
-        let png = |red: bool, i: u8| {
-            let colour = if red { [200, i, 30] } else { [30, i, 200] };
+        photos((0..n).map(|i| {
+            let red = i % 2 == 0;
+            let folder = if red { "red" } else { "blue" };
+            let red = if say { red } else { i % 3 == 0 };
+            let (i, g) = (format!("{folder}/{i}.png"), 2 * i);
+            (i, if red { [200, g, 30] } else { [30, g, 200] })
+        }))
+    }
+
+    /// Photos of one colour each, by their path.
+    fn photos(of: impl Iterator<Item = (String, [u8; 3])>) -> Source {
+        let png = |colour: [u8; 3]| {
             let mut b = Vec::new();
             PngEncoder::new(&mut b)
                 .write_image(
@@ -863,14 +931,7 @@ mod tests {
                 .unwrap();
             b
         };
-        let files: Vec<(String, Vec<u8>)> = (0..n)
-            .map(|i| {
-                let red = i % 2 == 0;
-                let folder = if red { "red" } else { "blue" };
-                let red = if say { red } else { i % 3 == 0 };
-                (format!("{folder}/{i}.png"), png(red, 2 * i))
-            })
-            .collect();
+        let files: Vec<(String, Vec<u8>)> = of.map(|(name, c)| (name, png(c))).collect();
         let named: Vec<(&str, &[u8])> = files.iter().map(|(n, b)| (&**n, &**b)).collect();
         Source {
             kind: DatasetKind::Photos,
@@ -900,6 +961,68 @@ mod tests {
         // It tells these apart, so it learns from those held back as well.
         assert_eq!(held_back(true), 0);
         assert!(held_back(false) > 0);
+    }
+
+    /// Of the lightest photos one in three is of the small folder, so a network
+    /// is right most often when it never says that one.
+    #[test]
+    fn a_small_folder_is_learned_as_well_as_a_big_one() {
+        let usual = (0..200).map(|i| (format!("usual/{i}.png"), [i; 3]));
+        let rare = (0..25).map(|i| (format!("rare/{i}.png"), [150 + 2 * i; 3]));
+        let source = photos(usual.chain(rare));
+        let found = |balance| {
+            let task = Task {
+                arch: mimir_arch::lookup("photo-cnn").unwrap(),
+                source: &source,
+                settings: Settings {
+                    batch_size: 8,
+                    balance,
+                    ..PHOTO_DEFAULTS
+                },
+                history: Vec::new(),
+                checkpoints: None,
+                base: None,
+                ready: None,
+                group: None,
+            };
+            let made = fit(&task, &Nobody).unwrap();
+            let report = made.report.unwrap();
+            assert_eq!(report.made, 0);
+            let of = report.classes.iter().find(|c| c.label == "rare");
+            of.unwrap().recall
+        };
+        assert_eq!(found(false), 0.0);
+        let found = found(true);
+        assert!(found > 0.5, "{found}");
+    }
+
+    /// Each label counts the same together, and an example 1 on average.
+    #[test]
+    fn what_is_rare_counts_for_more_in_the_loss() {
+        let weights = weights_of(&[8, 2, 0]);
+        assert_eq!(weights, [0.625, 2.5, 0.0]);
+        let mut tape = Tape::new();
+        let said = [1.0, 0.0, -1.0, 0.5, 2.0, 0.0];
+        let out = tape.input_slice(&[2, 3], &said).unwrap();
+        let mut of = |weights: &[f32], y: &[usize]| {
+            let loss = loss_of(false, 0.0, weights);
+            let loss = loss(&mut tape, out, Targets::Classes(y)).unwrap();
+            tape.value(loss).unwrap().data()[0]
+        };
+        let (first, second) = (of(&[], &[0, 0]), of(&[], &[1, 1]));
+        // How surprised it is by each answer of the first example and the next.
+        let chance =
+            |x: &[f32], c: usize| -(x[c].exp() / x.iter().map(|x| x.exp()).sum::<f32>()).ln();
+        let (a, b) = said.split_at(3);
+        assert!((first - (chance(a, 0) + chance(b, 0)) / 2.0).abs() < 1e-5);
+        assert!((second - (chance(a, 1) + chance(b, 1)) / 2.0).abs() < 1e-5);
+        let weighed = of(&weights, &[0, 1]);
+        let want = (0.625 * chance(a, 0) + 2.5 * chance(b, 1)) / 2.0;
+        assert!((weighed - want).abs() < 1e-5, "{weighed} {want}");
+        // A pass is judged by the same.
+        let mut sums = Sums::new(0.0, &weights);
+        sums.add(&said, Targets::Classes(&[0, 1]));
+        assert!((sums.judged().loss - f64::from(want)).abs() < 1e-5);
     }
 
     #[test]

@@ -354,7 +354,7 @@ function Warnings({ folders, photos, copies, apart, of, onOpen }: { folders: { n
         {far && (
           <Text size="sm">
             <b>{photos ? t("{most} has {times} times as many photos as {least}.", far) : t("{most} has {times} times as many sounds as {least}.", far)}</b>{" "}
-            {t("A model leans towards the answer it sees most. Add more to {least}, or leave some of {most} out.", far)}
+            {t("A model leans towards the answer it sees most, so mimir makes each one in a small folder count for more when it teaches. Adding more to {least} helps the most.", far)}
           </Text>
         )}
       </Stack>

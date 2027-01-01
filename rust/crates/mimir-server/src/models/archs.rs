@@ -60,6 +60,7 @@ pub fn proto(a: &Architecture) -> pb::Architecture {
         shares: a.shares,
         keeps_together: mimir_training::holdout::keeps_together(a),
         starts_from: starting::of(&a.name).map(ready_made),
+        counts_rarer: mimir_training::counts_rarer(a),
     }
 }
 

@@ -888,6 +888,10 @@ message Architecture {
   // that teaches it downloads the network the first time. Unset for a shape
   // that starts from nothing.
   ReadyMade starts_from = 23;
+  // counts_rarer says a run of this shape can learn the answers with few
+  // photos or sounds as well as those with many, as each of them then counts
+  // for more (TrainingSettings.balance).
+  bool counts_rarer = 24;
 }
 
 // ReadyMade is a network someone else taught on a great many examples. It
