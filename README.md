@@ -415,7 +415,7 @@ with XGBoost's own default settings), random forests (`table-forest`,
 up to 10,000 rows), nearest neighbours (`table-knn`, `number-knn`) and
 naive Bayes (`table-bayes`). `table-either` and `number-either` teach
 boosted trees and a network on the same rows and keep the one that does
-better on the rows kept aside, as models from a history do. `table-auto` and `number-auto` try them all
+better on rows held back from both, as models from a history do. `table-auto` and `number-auto` try them all
 with a range of settings, score each on rows held out by
 cross-validation, and keep the best; they are
 the default for tables.
@@ -496,7 +496,9 @@ models first says what their data looks like, then trains in three steps:
    the run's note says. The earlier model is left as it is.
 3. **How long.** Quick look (3 passes), Normal (10) or Thorough (30), with
    batch size, learning rate and the share kept aside for scoring under
-   *Expert settings*.
+   *Expert settings*. For a table with several rows of one customer or
+   machine, *Keep rows of the same one together* has the model scored on
+   customers it never met.
 
 A number predictor can't be exactly right, so its score counts answers
 within a tenth of the real one, and the run page shows how far off it

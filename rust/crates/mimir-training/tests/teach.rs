@@ -11,13 +11,15 @@ mod common;
 
 use std::fmt::Write;
 
-use common::{large, open, settings, signs, table, table_error, task, taught, Heard};
-use mimir_arch::{layers, Tensors};
+use common::{kind, large, open, settings, signs, table, table_error, task, taught, Heard};
+use mimir_arch::{layers, sureness, Tensors, Unwatched};
 use mimir_data::gorand::{Pcg, Rand};
 use mimir_runtime::Map;
+use mimir_training::load::load;
 use mimir_training::report::Story;
+use mimir_training::score::judge;
 use mimir_training::settings::TABLE_DEFAULTS;
-use mimir_training::{fit, Base, Error, Follow, Nobody, Settings, Source, STOP_AFTER};
+use mimir_training::{fit, Base, Error, Follow, Nobody, Outcome, Settings, Source, STOP_AFTER};
 
 fn learned() -> Settings {
     settings(1, 64, 1e-3, 0.2)
@@ -187,9 +189,9 @@ fn a_bad_rule_or_table_says_so() {
 
 /// Answers that are coin flips: whatever a network learns beyond the first
 /// epoch or two is the rows by heart, so the held-out loss climbs.
-fn coins() -> Source {
+fn coins(rows: u32) -> Source {
     let mut csv = String::from("a,b,c,label\n");
-    for i in 0..800u32 {
+    for i in 0..rows {
         let h = i.wrapping_mul(2_654_435_761) ^ 0x9e37_79b9;
         let label = ["yes", "no"][(h as usize >> 24) & 1];
         let (a, b, c) = (h % 97, (h >> 8) % 89, (h >> 16) % 83);
@@ -200,10 +202,8 @@ fn coins() -> Source {
 
 #[test]
 fn a_network_keeps_its_best_epoch() {
-    // One batch holds every row kept aside, so the loss of an epoch is the
-    // report's.
     let s = settings(30, 100, 0.03, 0.125);
-    let got = taught("table-mlp", &coins(), s.clone());
+    let got = taught("table-mlp", &coins(800), s.clone());
     let h = &got.history;
     let best = h
         .iter()
@@ -215,12 +215,25 @@ fn a_network_keeps_its_best_epoch() {
     );
     assert!(h.iter().enumerate().all(|(i, e)| e.epoch == i + 1));
     assert!(best.epoch < h.len(), "it learned nothing by heart");
-    let r = got.report.unwrap();
-    assert!(
-        (r.log_loss - best.val_loss).abs() < 1e-4,
-        "{} {best:?}",
-        r.log_loss
-    );
+    // Rows held back from what it learns chose it, not those it is scored on,
+    // and then it learned from them too.
+    let r = got.report.as_ref().unwrap();
+    assert_eq!((r.examples, r.taught_rows, r.held_back), (100, 700, 0));
+    assert!(r.right.is_some());
+
+    // Learning once more takes long in a larger table, so there the best epoch
+    // itself is kept.
+    let src = coins(24_000);
+    let s = settings(4, 1000, 0.03, 0.125);
+    let got = taught("table-mlp", &src, s.clone());
+    let r = got.report.as_ref().unwrap();
+    assert_eq!(r.examples + r.copies, 3000);
+    assert_eq!((r.taught_rows, r.held_back), (21_000, 2100));
+    let l = load(&src, kind("table-mlp"), &s, 42, &Unwatched).unwrap();
+    let (_, held) = l.train.hold_back().unwrap();
+    let kept = judge(&*open("table-mlp", &got), &held, 0.0, &Nobody).unwrap();
+    let best = got.history.iter().map(|e| e.val_loss).fold(1e9, f64::min);
+    assert!((kept.loss - best).abs() < 1e-4, "{kept:?} {best}");
 }
 
 #[test]
@@ -314,7 +327,7 @@ impl Follow for Until {
 
 #[test]
 fn a_run_carried_on_ends_as_an_unbroken_one() {
-    let src = coins();
+    let src = coins(800);
     let s = settings(30, 64, 0.02, 0.125);
     let whole = taught("table-mlp", &src, s.clone());
     for stop in [1, 6] {
@@ -429,7 +442,7 @@ fn the_better_of_trees_and_a_network_is_kept() {
         assert!(m.kind == want && m.metric == "rmse" && m.trials.len() == 2);
         assert!(m.trials[0].kind == want && m.trials[0].score < m.trials[1].score);
         assert_eq!((got.history.len(), got.history[0].epoch), (1, 1));
-        assert_eq!(r.held_back > 0, !smooth);
+        assert_eq!((r.examples, r.taught_rows), (300, 1200));
         // What is saved opens by the kind's name, whichever was kept, and
         // never answers below 0.
         let out = open("number-either", &got).ask(&vec![0.0; got.features.len()]);
@@ -446,4 +459,128 @@ fn a_rule_keeps_the_trees() {
     };
     let got = taught("number-either", &either(true), s);
     assert!(got.report.unwrap().method.is_none());
+}
+
+/// Nothing a run does goes by the rows it is scored on: with other answers and
+/// numbers in those, it makes the same model.
+#[test]
+fn the_rows_kept_aside_choose_nothing() {
+    let csv = |other: bool| {
+        let mut r = Rand::new(Pcg::new(5, 5));
+        let mut csv = String::from("signup_date,x,z,y\n");
+        for i in 0..400 {
+            let (x, z) = (r.float64() * 10.0, r.float64());
+            let (day, month) = (i % 28 + 1, i / 28);
+            // The latest fifth is kept aside.
+            let odd = other && i >= 320;
+            let x = if odd { x * 90.0 } else { x };
+            let yes = (x + z * 4.0 > 7.0) != odd;
+            let date = format!("{}-{:02}-{day:02}", 2024 + month / 12, month % 12 + 1);
+            writeln!(csv, "{date},{x:.3},{z:.3},{}", if yes { "1" } else { "2" }).unwrap();
+        }
+        table(csv, "y")
+    };
+    for name in ["table-mlp", "table-either", "number-mlp", "number-either"] {
+        let s = settings(12, 32, 5e-3, 0.2);
+        let (a, b) = (
+            taught(name, &csv(false), s.clone()),
+            taught(name, &csv(true), s),
+        );
+        let ra = a.report.clone().unwrap();
+        assert_eq!((ra.examples, ra.kept_by.as_str()), (80, "signup_date"));
+        assert!(ra.held_back > 0 || ra.right.is_some(), "{name}");
+        assert_eq!(a.spec, b.spec, "{name}: its averages");
+        assert!(a.weights == b.weights, "{name}: another model");
+        assert_ne!(a.right(), b.right(), "{name}: and scored on them");
+    }
+}
+
+/// A model of few, muddled rows says it is sure when it isn't. Rows it didn't
+/// learn from show that, and it says so from then on.
+#[test]
+fn a_model_too_sure_of_itself_is_toned_down() {
+    let mut r = Rand::new(Pcg::new(6, 6));
+    let mut csv = String::from("a,b,c,d,label\n");
+    for _ in 0..600 {
+        let x: Vec<f64> = (0..4).map(|_| r.float64()).collect();
+        let yes = r.float64() < 0.35 + 0.3 * x[0];
+        for x in &x {
+            write!(csv, "{x:.4},").unwrap();
+        }
+        writeln!(csv, "{}", if yes { "yes" } else { "no" }).unwrap();
+    }
+    let src = table(csv, "label");
+    for name in ["table-knn", "table-forest", "table-mlp", "table-either"] {
+        let s = Settings {
+            learn_all: true,
+            ..learned()
+        };
+        let once = taught(name, &src, learned());
+        let report = once.report.as_ref().unwrap();
+        let by = report.sureness.unwrap();
+        assert!(by < 0.95, "{name}: {by}");
+        // The file says so to whatever opens it, and asks for no less after
+        // learning from every row.
+        let noted = |o: &Outcome| sureness::noted(&Tensors::read(&o.weights).unwrap()).unwrap();
+        assert!((noted(&once) - by).abs() < 1e-5, "{name}");
+        let all = taught(name, &src, s);
+        assert!((noted(&all) - by).abs() < 1e-5, "{name}");
+        // Its answers are those of the same model without the note, toned down.
+        let mut plain = Tensors::read(&once.weights).unwrap();
+        plain.notes.remove(sureness::SURENESS);
+        let plain = mimir_arch::module::build(kind(name), &once.spec, &plain).unwrap();
+        let ask = [0.9, 0.2, 0.4, 0.6];
+        let (loud, quiet) = (
+            plain.ask(&ask).unwrap(),
+            open(name, &once).ask(&ask).unwrap(),
+        );
+        for (l, q) in loud.iter().zip(&quiet) {
+            assert!((f64::from(*l) * by - f64::from(*q)).abs() < 1e-3, "{name}");
+        }
+    }
+}
+
+/// Rows of one customer teach a model that customer by heart. Kept together,
+/// it is scored on customers it never saw.
+#[test]
+fn rows_of_one_customer_stay_together() {
+    let mut r = Rand::new(Pcg::new(9, 9));
+    let mut csv = String::from("customer_id,age,income,day,buys\n");
+    for c in 0..150 {
+        let (age, income, buys) = (r.float64(), r.float64(), ["no", "yes"][r.int_n(2)]);
+        for day in 0..8 {
+            writeln!(
+                csv,
+                "c{c},{age:.4},{income:.4},2026-01-{:02},{buys}",
+                day + 1
+            )
+            .unwrap();
+        }
+    }
+    let src = table(csv, "buys");
+    let apart = taught("table-boost", &src, TABLE_DEFAULTS);
+    let whole = Settings {
+        keep_together: "customer_id".into(),
+        ..TABLE_DEFAULTS
+    };
+    let whole = taught("table-boost", &src, whole);
+    let of = |o: &mimir_training::Outcome| o.report.clone().unwrap();
+    let (apart, whole) = (of(&apart), of(&whole));
+    assert_eq!((&*apart.kept_by, &*apart.kept_together), ("day", ""));
+    assert_eq!(
+        (&*whole.kept_by, &*whole.kept_together),
+        ("", "customer_id")
+    );
+    assert_eq!(whole.examples % 8, 0);
+    assert!(apart.accuracy > 0.95, "{}", apart.accuracy);
+    assert!(whole.accuracy < 0.7, "{}", whole.accuracy);
+
+    let none = Settings {
+        keep_together: "nobody".into(),
+        ..TABLE_DEFAULTS
+    };
+    let e = fit(&task("table-boost", &src, none), &Nobody)
+        .err()
+        .unwrap();
+    assert!(e.to_string().contains("nobody"), "{e}");
 }

@@ -205,7 +205,7 @@ fn what_the_database_holds() {
         assert_eq!(got["logPath"].as_str(), path.then_some(shown));
         assert_eq!(
             (&got["schemaVersion"], &got["latestSchemaVersion"]),
-            (&55.into(), &55.into())
+            (&56.into(), &56.into())
         );
         assert_eq!(got["lastTrimTime"], "2026-11-02T03:04:05Z");
         assert_eq!(got["lastTrimRows"], "12");

@@ -9,13 +9,15 @@
 
 use std::time::Instant;
 
-use mimir_arch::{rules, Data, How, Inputs, Learner, Task as Kind};
+use mimir_arch::{rules, sureness, Data, How, Inputs, Learner, Task as Kind};
 
+use crate::either::Half;
 use crate::error::{Error, Result};
 use crate::examples::Examples;
 use crate::group::{merge_parts, Sums};
 use crate::load::Loaded;
-use crate::score::{judge, method_of, score, score_taught};
+use crate::network::LEARNS_AGAIN;
+use crate::score::{judge, method_of, score, score_taught, sure};
 use crate::settings::Epoch;
 use crate::story::{story, Told};
 use crate::task::{go_on, millis, rows_taught, Follow, Nobody, Outcome, Passed, Task, Ticks};
@@ -30,12 +32,73 @@ enum Together {
     Apart,
 }
 
+/// The kinds that say how sure they are of a category, and learn fast enough to
+/// learn twice. One that tries many models already takes the time it was given.
+const SAYS_HOW_SURE: [&str; 8] = [
+    "table-bayes",
+    "table-boost",
+    "table-either",
+    "table-forest",
+    "table-knn",
+    "table-linear",
+    "table-svm",
+    "table-xgboost",
+];
+
+/// Teaches a learner's model and makes it as sure as it is right. How sure that
+/// is, a first one says: it learns from most of the rows, and is asked those
+/// held back. In a large table the chances are nearly right as they are, and
+/// learning twice would take long, so there the model is left as it is.
+pub(crate) fn evenly(
+    t: &Task<'_>,
+    learner: &Learner,
+    l: &Loaded,
+    follow: &dyn Follow,
+) -> Result<Outcome> {
+    let tried = (SAYS_HOW_SURE.contains(&&*t.arch.name)
+        && l.test.is_some()
+        && t.together().is_none()
+        && l.train.len() <= LEARNS_AGAIN)
+        .then(|| l.tried())
+        .flatten();
+    let Some(tried) = tried else {
+        return learn(t, learner, l, None, follow, None);
+    };
+    let half = |second: bool| Half {
+        whole: follow,
+        second,
+        passes: 1,
+    };
+    let first = learn(t, learner, &tried, None, &half(false), None)?;
+    let even = sureness_of(t, &first, &tried, follow)?;
+    let made = learn(t, learner, l, even, &half(true), None)?;
+    follow.progress(1, 0, 1, &made.history);
+    Ok(made)
+}
+
+/// What to multiply the logits of a model by, from its answers to the rows of
+/// tried it was scored on.
+pub(crate) fn sureness_of(
+    t: &Task<'_>,
+    made: &Outcome,
+    tried: &Loaded,
+    follow: &dyn Follow,
+) -> Result<Option<f64>> {
+    let Some(held) = &tried.test else {
+        return Ok(None);
+    };
+    let model = mimir_arch::open(t.arch, &made.spec, &made.weights)?;
+    sure(&*model, t.arch, held, follow)
+}
+
 /// Fits a learner's model to the whole training table at once, then scores
-/// it as a network is scored, as one epoch.
+/// it as a network is scored, as one epoch. even is what its logits are
+/// multiplied by (see [`sureness`]), for one made on other rows said so.
 pub(crate) fn learn(
     t: &Task<'_>,
     learner: &Learner,
     l: &Loaded,
+    even: Option<f64>,
     follow: &dyn Follow,
     passed: Passed<'_>,
 ) -> Result<Outcome> {
@@ -93,7 +156,7 @@ pub(crate) fn learn(
         columns: l.columns.clone(),
         ..Outcome::default()
     };
-    let made = match (&how, group) {
+    let mut made = match (&how, group) {
         // Member 0 scores the model of all the parts and hands it back.
         (Together::Apart, Some(g)) => match merge_parts(g, learner, &made, d.rows())? {
             Some(made) => made,
@@ -103,7 +166,10 @@ pub(crate) fn learn(
         _ if !lead => return Ok(part_done),
         _ => made,
     };
-    let model = (learner.build)(made.shape().unwrap_or_default(), &made)?;
+    if let Some(by) = even {
+        sureness::note(&mut made, by);
+    }
+    let model = mimir_arch::module::build(t.arch, &spec, &made)?;
     let mut epoch = Epoch {
         epoch: 1,
         millis: millis(start),
@@ -142,6 +208,7 @@ pub(crate) fn learn(
         (r.made, r.copies) = (l.made, l.train.copies());
         (r.taught_rows, r.held_back) = rows_taught(l, Some(learner));
         r.parts = group.map_or(0, |g| g.size());
+        r.sureness = even;
         if !r.curves.is_empty() {
             r.learned = l.train.label_counts(spec.labels.len());
         }

@@ -203,7 +203,7 @@ pub fn score_base(
         return Ok(None);
     }
     let l = load(src, a, s, SEED, &Ticks::new(follow))?;
-    if made.is_some_and(|made| !comparable(made, &l)) {
+    if made.is_some_and(|made| !comparable(made, &l, &s.keep_together)) {
         return Ok(None);
     }
     let spec = resolve(a, &l.spec);
@@ -239,9 +239,10 @@ pub fn score_base(
 /// It also does when that run had too few examples to keep any aside. Its score
 /// is from the very ones it learned from, so no later pass could do as well, and
 /// the few it knows count for less the more there are now.
-fn comparable(made: &Report, l: &Loaded) -> bool {
+fn comparable(made: &Report, l: &Loaded, together: &str) -> bool {
     let by = l.held_out_by.as_str();
     let alike = (made.last_ticket > 0) == (l.last_ticket() > 0) && latest_by(made, by) == Some(by);
+    let alike = alike && made.kept_together == together;
     alike || made.on_training
 }
 

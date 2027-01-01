@@ -440,6 +440,7 @@ pub fn run_on(team: &str, dataset: &str, status: i32) -> tables::TrainingJob {
         forecast_id: String::new(),
         learn_all: false,
         look_closely: 0,
+        keep_together: String::new(),
     }
 }
 

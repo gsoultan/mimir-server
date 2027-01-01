@@ -86,6 +86,8 @@ pub fn proto(v: &Value) -> Option<pb::RunReport> {
         query_seen: i(v, "query_seen"),
         query_kept: i(v, "query_kept"),
         learned_all: b(v, "learned_all"),
+        kept_together: s(v, "kept_together"),
+        sureness: f(v, "sureness"),
         accuracy_low: f(v, "accuracy_low"),
         accuracy_high: f(v, "accuracy_high"),
         mae_low: f(v, "mae_low"),

@@ -39,6 +39,7 @@ fn settings(s: &Settings) -> pb::TrainingSettings {
         days_off: s.days_off.iter().map(day_off).collect(),
         learn_all: s.learn_all,
         look_closely: i32_of(s.look_closely),
+        keep_together: s.keep_together.clone(),
         ..pb::TrainingSettings::default()
     }
 }

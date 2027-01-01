@@ -16,6 +16,7 @@ use ferrostat::tensor::Shape;
 use mimir_data::gorand::{Pcg, Rand};
 
 use crate::error::{Error, Result};
+use crate::load::stats;
 
 /// The numbers of every example of a source, kept as small as they came:
 /// photos stay bytes until a batch of them is read.
@@ -134,6 +135,12 @@ pub struct Examples {
     copies: usize,
     /// The highest ticket kept aside, when tickets said what was.
     last_ticket: u64,
+    /// What says which examples of the source are kept aside first, those
+    /// with the lowest; empty when only their order does (see
+    /// [`Examples::hold_back`]).
+    first_aside: Arc<[u64]>,
+    /// Those with the same number there belong on one side.
+    together: bool,
 }
 
 impl Clone for Examples {
@@ -170,6 +177,8 @@ impl Examples {
             made: 0,
             copies: 0,
             last_ticket: 0,
+            first_aside: Arc::default(),
+            together: false,
         }
     }
 
@@ -187,7 +196,50 @@ impl Examples {
             made: self.made,
             copies: self.copies,
             last_ticket: self.last_ticket,
+            first_aside: Arc::clone(&self.first_aside),
+            together: self.together,
         }
+    }
+
+    /// Parts examples to learn from once more: those to learn from, and some
+    /// real ones to choose by, such as when to stop. What is chosen by the
+    /// examples kept aside for scoring makes their score too good, so nothing
+    /// may be.
+    ///
+    /// They are the next that would have been kept aside for scoring: the
+    /// latest where that goes by dates, and otherwise those with the lowest
+    /// tickets, so a later pass chooses by the same ones. None when there are
+    /// too few to part.
+    pub fn hold_back(&self) -> Option<(Examples, Examples)> {
+        let real = self.rows.len() - self.made.min(self.rows.len());
+        let mut n = held_back(real)?;
+        let (rows, made) = self.rows.split_at_checked(real)?;
+        let mut by: Vec<(u64, usize)> = rows
+            .iter()
+            .enumerate()
+            .map(|(k, &i)| (self.first_aside.get(i).copied().unwrap_or_default(), k))
+            .collect();
+        if self.together {
+            let numbers: Vec<u64> = by.iter().map(|b| b.0).collect();
+            n = whole(&numbers, n)?;
+        }
+        by.select_nth_unstable(n);
+        let mut held = vec![false; real];
+        for &(_, k) in by.iter().take(n) {
+            if let Some(h) = held.get_mut(k) {
+                *h = true;
+            }
+        }
+        let part = |want: bool| {
+            let those = rows.iter().zip(&held).filter(move |(_, &h)| h == want);
+            those.map(|(&i, _)| i)
+        };
+        let learned = part(false).chain(made.iter().copied()).collect();
+        let train = Examples {
+            copies: self.copies,
+            ..self.some(learned, self.made)
+        };
+        Some((train, self.at(part(true).collect(), self.batch)))
     }
 
     /// Other rows of the same source, in batches of up to batch.
@@ -330,6 +382,42 @@ impl Examples {
         }
     }
 
+    /// The average and spread of each of the last width numbers of these
+    /// examples, those of their columns. They are worked out from examples to
+    /// learn from alone: what is kept aside for scoring must not tell a model
+    /// anything.
+    pub(crate) fn spread_of_inputs(&self, width: usize) -> (Vec<f32>, Vec<f32>) {
+        let x = match &self.source.inputs {
+            Inputs::Rows { x, .. } | Inputs::Photos { x, .. } => x.as_slice(),
+            Inputs::Sounds { .. } => &[],
+        };
+        let rows = self.in_order();
+        stats(rows.iter().map(|&i| part(x, i, width)), width, rows.len())
+    }
+
+    /// The average and spread of the answers, where they are numbers.
+    pub(crate) fn spread_of_answers(&self) -> Option<(f32, f32)> {
+        let Answers::Numbers(y) = &self.source.answers else {
+            return None;
+        };
+        let rows = self.in_order();
+        let (mean, std) = stats(rows.iter().map(|&i| part(y, i, 1)), 1, rows.len());
+        Some((*mean.first()?, *std.first()?))
+    }
+
+    /// The places of the real examples in the order of the source, in which
+    /// sums come out the same however the examples were shuffled.
+    fn in_order(&self) -> Vec<usize> {
+        let mut rows: Vec<usize> = self
+            .rows
+            .iter()
+            .copied()
+            .filter(|&i| i < self.real)
+            .collect();
+        rows.sort_unstable();
+        rows
+    }
+
     /// How many real examples have each of n labels; empty when the
     /// answers aren't labels.
     pub fn label_counts(&self, n: usize) -> Vec<i64> {
@@ -366,6 +454,16 @@ impl Examples {
             _ => None,
         }
     }
+}
+
+/// How many of n examples to learn from are held back to choose by: a tenth,
+/// or of few examples enough for the choice not to be luck, up to a quarter.
+/// None when that leaves too few.
+pub(crate) fn held_back(n: usize) -> Option<usize> {
+    const ENOUGH: usize = 50;
+    const LEAST: usize = 10;
+    let held = (n / 10).max(ENOUGH.min(n / 4));
+    (held >= LEAST).then_some(held)
 }
 
 /// The batches of one epoch, one after another. As a ferrostat
@@ -480,6 +578,9 @@ pub struct Parting<'a> {
     /// with the lowest: random ones, that stay the same when examples are
     /// added. Empty for ones that how many examples there are decides.
     pub tickets: &'a [u64],
+    /// Examples with the same ticket belong together, all on one side. About
+    /// the share asked for is then kept aside.
+    pub together: bool,
     /// The share kept aside.
     pub aside: f64,
     pub seed: u64,
@@ -499,9 +600,15 @@ pub fn split(source: Pool, shape: Vec<usize>, how: &Parting<'_>) -> Result<Parte
         Answers::Numbers(y) => y.len(),
     };
     let mut perm = Rand::new(Pcg::new(how.seed, how.seed)).perm(n);
-    let aside = ((n as f64 * how.aside).max(0.0) as usize).min(n);
-    let taught = n - aside;
+    let mut aside = ((n as f64 * how.aside).max(0.0) as usize).min(n);
     let dated = how.when.len() == n;
+    let together = how.together && !dated && how.tickets.len() == n;
+    if together && aside > 0 {
+        aside = whole(how.tickets, aside).ok_or_else(|| {
+            Error::table("the column to keep rows together by needs at least two different values")
+        })?;
+    }
+    let taught = n - aside;
     let mut last_ticket = 0;
     if dated {
         let when = |i: usize| how.when.get(i).copied().unwrap_or_default();
@@ -526,16 +633,25 @@ pub fn split(source: Pool, shape: Vec<usize>, how: &Parting<'_>) -> Result<Parte
         )
     };
     let mut copies = 0;
-    if !dated && aside > 0 {
+    if !dated && !together && aside > 0 {
         // Rows picked at random: an exact copy of a row it learns from
         // would only test its memory, so it isn't scored. What it learns
         // from stays the same. Rows held out by date are what came later,
-        // copies or not.
+        // copies or not, and those kept together stay so.
         copies = keep_copies_together(&mut perm, taught, &build(&[]));
     }
     let (first, rest) = perm.split_at(taught);
     let mut train = build(first);
     train.copies = copies;
+    train.together = together;
+    train.first_aside = if dated {
+        // The later, the lower.
+        how.when.iter().map(|&w| !(w as u64 ^ (1 << 63))).collect()
+    } else if how.tickets.len() == n {
+        how.tickets.into()
+    } else {
+        Arc::default()
+    };
     let test = rest
         .get(copies..)
         .filter(|r| !r.is_empty())
@@ -544,6 +660,27 @@ pub fn split(source: Pool, shape: Vec<usize>, how: &Parting<'_>) -> Result<Parte
             ..build(r)
         });
     Ok((train, test))
+}
+
+/// How many examples to take, those with the lowest tickets first, to take all
+/// of one ticket or none: as near `want` as that comes, at least one ticket's
+/// and never all. None when they all have the same.
+fn whole(tickets: &[u64], want: usize) -> Option<usize> {
+    let mut sorted = tickets.to_vec();
+    sorted.sort_unstable();
+    let mut ends = sorted
+        .windows(2)
+        .zip(1..)
+        .filter(|(pair, _)| pair.first() != pair.last())
+        .map(|(_, end)| end);
+    let first = ends.next()?;
+    Some(ends.fold(first, |best, end| {
+        if end.abs_diff(want) < best.abs_diff(want) {
+            end
+        } else {
+            best
+        }
+    }))
 }
 
 /// Moves the examples with the `aside` lowest tickets behind the others,
@@ -762,6 +899,79 @@ mod tests {
                 assert!(p.batch().unwrap().is_none());
             }
             assert!(seen.iter().all(|&s| s > 0), "{n} rows, {size} members");
+        }
+    }
+
+    /// Examples that belong together are never parted, in either split, and
+    /// about as many as asked for are kept aside.
+    #[test]
+    fn those_together_stay_together() {
+        // Sixty groups of one to five.
+        let of: Vec<usize> = (0..60).flat_map(|g| vec![g; g % 5 + 1]).collect();
+        let tickets: Vec<u64> = of.iter().map(|g| (g * 37 % 61 + 1) as u64).collect();
+        let how = Parting {
+            tickets: &tickets,
+            together: true,
+            ..aside(0.2)
+        };
+        // All alike, so each is a copy of one learned from.
+        let (train, test) = split(rows(of.len(), 1), vec![1], &how).unwrap();
+        let test = test.unwrap();
+        let (learned, held) = train.hold_back().unwrap();
+        let groups = |e: &Examples| e.rows().iter().map(|&i| of[i]).collect::<HashSet<_>>();
+        let parts = [groups(&learned), groups(&held), groups(&test)];
+        assert_eq!(parts.iter().map(HashSet::len).sum::<usize>(), 60);
+        assert_eq!((train.len() + test.len(), train.copies()), (of.len(), 0));
+        assert!(test.len().abs_diff(of.len() / 5) <= 2, "{}", test.len());
+        assert!(held.len().abs_diff(held_back(train.len()).unwrap()) <= 2);
+        let highest = test.rows().iter().map(|&i| tickets[i]).max();
+        assert_eq!(highest, Some(test.last_ticket()));
+        assert!(train
+            .rows()
+            .iter()
+            .all(|&i| tickets[i] > test.last_ticket()));
+
+        assert_eq!(whole(&[5, 5, 5], 1), None);
+        assert_eq!(whole(&[5, 5, 5, 9], 1), Some(3));
+        assert_eq!(whole(&[1, 1, 2, 2, 2, 3], 3), Some(2));
+    }
+
+    /// What a run chooses by comes from what it learns from: the next that
+    /// would have been kept aside, and never one that was made up.
+    #[test]
+    fn some_are_held_back_to_choose_by() {
+        for (n, want) in [(39, None), (40, Some(10)), (200, Some(50)), (900, Some(90))] {
+            assert_eq!(held_back(n), want, "{n}");
+        }
+        let when: Vec<i64> = (0..200).map(|i| i - 100).collect();
+        let tickets: Vec<u64> = (0..200).map(|i| (i * 73 % 200) + 1).collect();
+        let dated = Parting {
+            when: &when,
+            ..aside(0.2)
+        };
+        let drawn = Parting {
+            tickets: &tickets,
+            ..aside(0.2)
+        };
+        for (how, next) in [(&dated, 120..160), (&drawn, 41..81)] {
+            let (train, test) = split(rows(200, 200), vec![1], how).unwrap();
+            let train = train.with_made(vec![0.5; 3], vec![0; 3]);
+            let (learned, held) = train.hold_back().unwrap();
+            assert_eq!((learned.len(), learned.made(), held.len()), (123, 3, 40));
+            assert_eq!(held.made(), 0);
+            let place = |&i: &usize| {
+                if how.when.is_empty() {
+                    tickets[i] as usize
+                } else {
+                    i
+                }
+            };
+            let mut places: Vec<usize> = held.rows().iter().map(place).collect();
+            places.sort_unstable();
+            assert_eq!(places, next.collect::<Vec<_>>());
+            let mut all = [learned.rows(), held.rows(), test.unwrap().rows()].concat();
+            all.sort_unstable();
+            assert_eq!(all, (0..203).collect::<Vec<_>>());
         }
     }
 }

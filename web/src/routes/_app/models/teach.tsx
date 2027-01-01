@@ -218,6 +218,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
   // the photo's own pixels: empty fits it to the boxes, or is 96.
   const [closely, setClosely] = useState(false);
   const [piece, setPiece] = useState<number | string>("");
+  // The column whose rows with the same value are scored on or learned from, all of them.
+  const [together, setTogether] = useState<string | null>(null);
   const [runWorkers, setRunWorkers] = useState(0);
   // The saved connection the rows are read through, and its kind.
   const [connId, setConnId] = useState("");
@@ -267,6 +269,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
     setCheck(c);
     // A rule belongs to these examples' columns and answers.
     setRules({});
+    setTogether(null);
     const names = d.columns.map((c) => c.name);
     setAlso((tpl?.also ?? []).filter((c) => names.includes(c)));
     const allowed = archs.architectures.filter((a) => d.architectures.includes(a.name) && (role ? a.name === search.arch : !a.target));
@@ -470,11 +473,15 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const boxed = dataset?.kind === DatasetKind.BOXES;
   const closeable = (dataset?.kind === DatasetKind.PHOTOS || boxed) && chosenArch?.input === "image" && chosenArch.output === "class";
   const lookClosely = !closeable || (!boxed && !closely) ? 0 : Number(piece) || (boxed ? 0 : 96);
+  // Rows of one customer or machine can all be kept on one side.
+  const togetherColumns = chosenArch?.keepsTogether && dataset && (!expert || Number(holdOut) > 0)
+    ? dataset.columns.filter((c) => c.name !== dataset.target && c.kind !== "photo").map((c) => c.name)
+    : [];
   const start = () => dataset && createJob.mutate({
     name, description, architecture: arch, datasetId: dataset.id, repeatSeconds: fromQuery ? BigInt(repeat) : 0n, minNewRows: fromQuery && repeat !== "0" ? BigInt(waitRows) : 0n, workerId: runOn, startFromModelId: earlier.some((m) => m.id === startFrom) ? startFrom : "",
     // Outside the expert settings, zero lets the server pick what suits the examples.
     settings: {
-      epochs: chosenEpochs, batchSize: expert ? Number(batch) : 0, learningRate: expert ? Number(rate) : 0, holdOut: expert ? Number(holdOut) / 100 : 0.2, balance: balanceable && balance, learnAll: learnsAll && learnAll, lookClosely,
+      epochs: chosenEpochs, batchSize: expert ? Number(batch) : 0, learningRate: expert ? Number(rate) : 0, holdOut: expert ? Number(holdOut) / 100 : 0.2, balance: balanceable && balance, learnAll: learnsAll && learnAll, lookClosely, keepTogether: together && togetherColumns.includes(together) ? together : "",
       layers: chosenArch?.designable ? layersOf(size, shapeSteps, inputs) : [],
       rules: chosenRules,
       also: chosenAlso,
@@ -814,6 +821,19 @@ function Wizard({ data: dataType }: { data: DataType }) {
                 onChange={(e) => setBalance(e.currentTarget.checked)}
                 label={t("Make up extra rows of the rarer answers")}
                 description={t("When one answer is much rarer than the others, the model can learn to ignore it. This makes up new rows of each rarer answer, between real rows that have it, until every answer has as many as the most common one. The rows kept aside for scoring stay real.")}
+              />
+            )}
+            {togetherColumns.length > 0 && (
+              <Select
+                mt="lg"
+                label={t("Keep rows of the same one together")}
+                description={t("When the same customer, patient or machine has several rows, pick the column that says which. The model is then scored only on ones it never saw, so the score says how it does on new ones. Without it, the model can remember them, and the score comes out too high.")}
+                placeholder={t("Every row is a different one")}
+                data={togetherColumns}
+                value={together}
+                onChange={setTogether}
+                clearable
+                searchable
               />
             )}
             {learnsAll && (

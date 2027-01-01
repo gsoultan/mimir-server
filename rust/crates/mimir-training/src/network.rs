@@ -19,22 +19,28 @@ use ferrostat::tensor::{Tape, Var};
 use ferrostat::train::{cross_entropy, Trainer};
 use mimir_arch::kinds::network::{self, Net};
 use mimir_arch::layers::{self, Layer};
-use mimir_arch::{Spec, Tensors};
+use mimir_arch::{sureness, Spec, Tensors};
 
+use crate::either;
 use crate::error::{Error, Result};
 use crate::examples::{fnv1a, Examples, Pass};
 use crate::group::{Group, SYNC_STEPS};
 use crate::load::Loaded;
-use crate::score::{score, score_taught, Judged, Sums};
+use crate::score::{judge, score, score_taught, sure, Judged, Sums};
 use crate::settings::{DatasetKind, Epoch};
 use crate::task::{go_on, rows_taught, Base, Follow, Nobody, Outcome, Passed, Task, Ticks, SEED};
 
 /// How many epochs a table's network goes on without doing better on the
-/// rows kept aside before it stops.
+/// rows held back before it stops.
 pub const STOP_AFTER: usize = 8;
 
-/// A table's network halves its learning rate each time the rows kept
-/// aside go this many epochs without doing better. The cosine schedule
+/// The most examples a table's network learns from once more, those held back
+/// to choose by included. A few hundred rows are missed if they stay out, above
+/// all the latest of a table with dates; in a large table the rest say the same.
+pub(crate) const LEARNS_AGAIN: usize = 20_000;
+
+/// A table's network halves its learning rate each time the rows held
+/// back go this many epochs without doing better. The cosine schedule
 /// over all epochs still caps it, so a run that never stalls ends on a low
 /// rate as before; alone, the cosine can't know when an early stop comes,
 /// and would stop with the rate still high.
@@ -60,10 +66,15 @@ const LESSON_FILE: &str = "learns-from";
 
 /// Teaches a network on examples already loaded.
 ///
-/// The epoch that did best on the rows kept aside is the one kept: on a
-/// small table later epochs can learn the rows by heart and grow surer of
-/// wrong answers. On a tie the later epoch is kept. A run in a group, or
-/// one being studied, keeps its last.
+/// The epoch that did best on some examples held back from those it learns
+/// from is the one kept: on a small table later epochs can learn the rows by
+/// heart and grow surer of wrong answers. On a tie the later epoch is kept. A
+/// run in a group, one being studied, or one with too few examples to hold any
+/// back keeps its last. A small table's network then learns once more, for as
+/// many epochs, from the examples held back too.
+///
+/// The examples kept aside for scoring choose nothing, so the score is the one
+/// to expect of examples nobody has seen.
 pub(crate) fn teach(
     t: &Task<'_>,
     l: &Loaded,
@@ -82,9 +93,15 @@ pub(crate) fn teach(
             spec.layers = usual_layers(t.base);
         }
     }
-    let mut run = Run::start(t, l, &spec, follow, shown)?;
+    let chooses = test.is_some() && group.is_none() && passed.is_none();
+    let parts = chooses.then(|| l.train.hold_back()).flatten();
+    let (train, held) = match &parts {
+        Some((train, held)) => (train, Some(held)),
+        None => (&l.train, None),
+    };
+    let mut run = Run::start(t, l, train, &spec, follow, shown)?;
     let fresh = run.fresh;
-    let steady = test.is_some() && group.is_none() && passed.is_none();
+    let steady = held.is_some();
     let mut course = (steady && t.source.kind == DatasetKind::Table)
         .then(|| Course::of(t.settings.learning_rate, &run.history));
     run.say(run.history.len());
@@ -92,8 +109,8 @@ pub(crate) fn teach(
         let Some(mut e) = run.epoch(course.map(|c| c.rate))? else {
             break;
         };
-        if let Some(test) = test {
-            let j = run.judge(test)?;
+        if let Some(set) = held.or(test) {
+            let j = run.judge(set)?;
             (e.val_loss, e.accuracy, e.mae) = (j.loss, j.accuracy, j.mae);
         }
         run.keep(e, steady)?;
@@ -119,6 +136,24 @@ pub(crate) fn teach(
         run.say(t.settings.epochs);
     }
     let (mut made, history) = run.finish()?;
+    // The rows held back also say how sure it may be.
+    let even = match held {
+        Some(held) => sure(
+            &*network::build(t.arch, &spec, &made)?,
+            t.arch,
+            held,
+            follow,
+        )?,
+        None => None,
+    };
+    // Once they have chosen, it learns from them too.
+    let again = steady && small(t, l);
+    if again {
+        made = same_again(t, l, &spec, passes_kept(&history), follow)?;
+    }
+    if let Some(by) = even {
+        sureness::note(&mut made, by);
+    }
     network::note_design(&mut made, &spec.layers);
     let weights = made
         .write()
@@ -126,7 +161,7 @@ pub(crate) fn teach(
     let report = if lead {
         // A report that can't be made leaves the run without one; the
         // model is still good.
-        let model = network::build(t.arch, &spec, &made)?;
+        let model = mimir_arch::module::build(t.arch, &spec, &made)?;
         let real = l.train.real_only();
         let set = test.unwrap_or(&real);
         let report = score(&*model, set, t.arch, &spec.labels, follow);
@@ -134,7 +169,13 @@ pub(crate) fn teach(
         report.ok().map(|mut r| {
             r.on_training = test.is_none();
             (r.made, r.copies) = (l.made, l.train.copies());
-            (r.taught_rows, r.held_back) = rows_taught(l, None);
+            (r.taught_rows, _) = rows_taught(l, None);
+            r.sureness = even;
+            r.held_back = held.filter(|_| !again).map_or(0, Examples::len);
+            if steady {
+                let spread = if t.number() { spec.target_std } else { 0.0 };
+                r.right = judge(&*model, set, spread, follow).ok().map(|j| j.accuracy);
+            }
             if !r.curves.is_empty() {
                 r.learned = l.train.label_counts(spec.labels.len());
             }
@@ -158,6 +199,46 @@ pub(crate) fn teach(
     })
 }
 
+/// Whether a run is over quickly enough, and the rows held back of it few
+/// enough to miss, for its network to learn once more with them.
+fn small(t: &Task<'_>, l: &Loaded) -> bool {
+    t.source.kind == DatasetKind::Table && l.train.len() <= LEARNS_AGAIN
+}
+
+/// The epochs of a run that kept its best up to that one.
+fn passes_kept(history: &[Epoch]) -> &[Epoch] {
+    let kept = either::best(history).map_or(0, |e| e.epoch);
+    let end = history.iter().take_while(|e| e.epoch <= kept).count();
+    history.get(..end).unwrap_or_default()
+}
+
+/// Teaches a network from the start on all of l's examples to learn from, in
+/// as many epochs as these and at the rates those went at, and gives its
+/// weights. Nothing is left to tell it when to stop, but these do.
+fn same_again(
+    t: &Task<'_>,
+    l: &Loaded,
+    spec: &Spec,
+    passes: &[Epoch],
+    follow: &dyn Follow,
+) -> Result<Tensors> {
+    let t = &Task {
+        checkpoints: None,
+        ..t.clone()
+    };
+    let mut run = Run::start(t, l, &l.train, spec, follow, &Nobody)?;
+    for taken in 0..passes.len() {
+        let before = passes.get(..taken).unwrap_or_default();
+        let rate = (t.source.kind == DatasetKind::Table)
+            .then(|| Course::of(t.settings.learning_rate, before).rate);
+        let Some(e) = run.epoch(rate)? else {
+            break;
+        };
+        run.keep(e, false)?;
+    }
+    Ok(run.finish()?.0)
+}
+
 /// The hidden layers of a table's network nobody designed: those of the
 /// model it goes on from, so its weights still fit, and otherwise the
 /// usual ones. A model from before those has none noted, and keeps none.
@@ -172,7 +253,7 @@ fn usual_layers(base: Option<&Base>) -> Vec<Layer> {
         .unwrap_or_else(|| layers::DEFAULT.to_vec())
 }
 
-/// How a table's network does on the rows kept aside, epoch by epoch.
+/// How a table's network does on the rows held back, epoch by epoch.
 #[derive(Clone, Copy, Debug)]
 struct Course {
     rate: f64,
@@ -215,7 +296,7 @@ impl Course {
     }
 }
 
-/// The weights of the epoch that did best on the rows kept aside so far.
+/// The weights of the epoch that did best on the rows held back so far.
 struct Best {
     loss: f64,
     weights: Tensors,
@@ -251,6 +332,7 @@ impl<'a> Run<'a> {
     fn start(
         t: &'a Task<'a>,
         l: &'a Loaded,
+        train: &'a Examples,
         spec: &Spec,
         follow: &'a dyn Follow,
         shown: &'a dyn Follow,
@@ -259,14 +341,14 @@ impl<'a> Run<'a> {
         let group = t.together();
         let mut run = Run {
             t,
-            train: &l.train,
+            train,
             spread: if t.number() { spec.target_std } else { 0.0 },
             group,
             checkpoints: t.checkpoints.filter(|_| group.is_none()),
             follow,
             shown,
             ticks: Ticks::new(shown),
-            steps: l.train.batches().div_ceil(group.map_or(1, Group::size)),
+            steps: train.batches().div_ceil(group.map_or(1, Group::size)),
             tape,
             net,
             opt: Optimizer::adamw(t.settings.learning_rate).weight_decay(WEIGHT_DECAY),
@@ -279,7 +361,7 @@ impl<'a> Run<'a> {
             average(&mut run.tape, g, if g.rank() == 0 { 1.0 } else { 0.0 })?;
         }
         if let Some(dir) = run.checkpoints {
-            only_of(dir, t)?;
+            only_of(dir, t, train.len())?;
             run.restore(dir);
         }
         Ok(run)
@@ -488,12 +570,13 @@ fn lay(t: &Task<'_>, spec: &Spec, features: &[String]) -> Result<(Tape<f32>, Net
 /// Throws away what is kept in dir of a run that learned from other examples
 /// than t's, or went on from a model where t doesn't. A run may be carried on
 /// after a benchmark was made, whose rows it then mustn't know, or after its
-/// dataset changed.
-fn only_of(dir: &Path, t: &Task<'_>) -> Result<()> {
+/// dataset changed, or where more of its examples are held back now.
+fn only_of(dir: &Path, t: &Task<'_>, examples: usize) -> Result<()> {
     let (src, goes_on) = (t.source, t.base.is_some());
     let what = [src.kind as i32, i32::from(goes_on)].map(i32::to_le_bytes);
     let what = what.iter().flatten().chain(src.target.as_bytes());
-    let what = what.chain(&[0]).chain(&src.file).copied();
+    let examples = (examples as u64).to_le_bytes();
+    let what = what.chain(&[0]).chain(&src.file).chain(&examples).copied();
     let lesson = format!("{:016x}", fnv1a(what));
     let note = dir.join(LESSON_FILE);
     if fs::read(&note).is_ok_and(|was| was == lesson.as_bytes()) {

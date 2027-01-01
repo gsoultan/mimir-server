@@ -322,7 +322,7 @@ impl Runner {
             architecture: a.name.clone(),
             job_id: j.id.clone(),
             team_id: j.team_id.clone(),
-            accuracy: made.history.last().map_or(0.0, |e| e.accuracy),
+            accuracy: made.right().unwrap_or_default(),
             ..Model::default()
         };
         // A model taught on a worker stays there, unless that worker only

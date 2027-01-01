@@ -1273,6 +1273,9 @@ const LEARNED: [&str; 22] = [
 /// is tried in mimir-training.
 const SCORES: [&str; 5] = ["accuracy", "balanced_accuracy", "auc", "r2", "within10"];
 
+/// What a report says that version 0.7's didn't.
+const SINCE: [&str; 2] = ["right", "sureness"];
+
 /// The kind of a value, for one that is learned.
 fn kind(v: &Value) -> &'static str {
     match v {
@@ -1302,8 +1305,12 @@ fn apart(at: &str, got: &Value, want: &Value, off: f64, out: &mut Vec<String>) {
                 let null = Value::Null;
                 let (g, w) = (g.get(k).unwrap_or(&null), w.get(k).unwrap_or(&null));
                 let at = format!("{at}.{k}");
+                // Each pass is scored on rows held back to choose by, which
+                // version 0.7 didn't hold back.
+                let of_a_pass = at.contains(".history[") && SCORES.contains(&k.as_str());
                 match k.as_str() {
-                    k if LEARNED.contains(&k) => {
+                    k if SINCE.contains(&k) && w.is_null() => {}
+                    k if LEARNED.contains(&k) || of_a_pass => {
                         if kind(g) != kind(w) {
                             out.push(format!("{at}: {}, want {}", kind(g), kind(w)));
                         }
@@ -1338,7 +1345,8 @@ fn apart(at: &str, got: &Value, want: &Value, off: f64, out: &mut Vec<String>) {
 /// last one written in Go, kept of them (testdata/taught.json), but for what
 /// was learned. That version picked other rows to keep aside, so what a report
 /// says of those, such as how often each answer is among them, is this
-/// server's own.
+/// server's own, and so is how many steps a network takes a pass, as it holds
+/// some of what it learns from back.
 #[test]
 fn what_is_stored_is_what_version_0_7_stored() {
     let _one = serial();

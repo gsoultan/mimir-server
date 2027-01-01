@@ -23,6 +23,7 @@ use crate::archive::{good_photo_labels, photo_labels, sound_labels, Archive, Fol
 use crate::balance::balance;
 use crate::error::{Error, Result};
 use crate::examples::{split, Answers, Examples, Inputs, Parting, Pool};
+use crate::holdout::go_by_no_date;
 use crate::memory::{keep, narrow, rows_that_fit};
 use crate::settings::{DatasetKind, Settings};
 use crate::tickets;
@@ -149,6 +150,9 @@ pub fn load(
 
 fn load_table(src: &Source, a: &Architecture, s: &Settings, seed: u64) -> Result<Loaded> {
     let mut t = src.table_of_numbers()?;
+    if s.hold_out > 0.0 && !s.keep_together.is_empty() {
+        go_by_no_date(&mut t);
+    }
     let mut tickets = tickets::of_table(&t, &src.file, s, seed)?;
     let all = t.rows;
     let x = match rows_that_fit(&t, a, s.budget) {
@@ -183,6 +187,9 @@ fn load_photo_table(
     let zip = Archive::open(&src.file)?;
     let (name, csv) = zip.table()?;
     let mut t = src.parse(&csv)?;
+    if s.hold_out > 0.0 && !s.keep_together.is_empty() {
+        go_by_no_date(&mut t);
+    }
     if schema::photo_column(&t.columns).is_none() {
         return Err(Error::table("no column of data.csv names the photos"));
     }
@@ -232,15 +239,9 @@ pub(crate) fn from_table(
     tickets: &[u64],
 ) -> Result<Loaded> {
     let shape = vec![inputs.width()];
-    let rows = match &inputs {
-        Inputs::Rows { x, .. } | Inputs::Photos { x, .. } => x.as_slice(),
-        Inputs::Sounds { .. } => &[],
-    };
-    let (mean, std) = stats(rows, t.features.len(), t.rows);
+    // Worked out once the rows are split, from those it learns from alone.
     let mut spec = Spec {
         input_shape: shape.clone(),
-        mean,
-        std,
         ..Spec::default()
     };
     let quoted = mimir_data::text::go_quote(&t.target);
@@ -250,10 +251,7 @@ pub(crate) fn from_table(
                 "a number model needs a number in every row of {quoted}"
             )));
         }
-        let (mean, std) = stats(&t.v, 1, t.rows);
         spec.labels = vec![t.target.clone()];
-        spec.target_mean = mean.first().copied().unwrap_or_default();
-        spec.target_std = std.first().copied().unwrap_or(1.0);
         Answers::Numbers(std::mem::take(&mut t.v))
     } else {
         spec.labels = t.classes.take().ok_or_else(|| {
@@ -270,6 +268,10 @@ pub(crate) fn from_table(
         ..parting(s, seed, tickets)
     };
     let (train, test) = split(Pool { inputs, answers }, shape, &how)?;
+    (spec.mean, spec.std) = train.spread_of_inputs(t.features.len());
+    if let Some((mean, std)) = train.spread_of_answers() {
+        (spec.target_mean, spec.target_std) = (mean, std);
+    }
     let held_out_by = if test.is_some() {
         t.date_column.clone()
     } else {
@@ -293,6 +295,7 @@ pub(crate) fn parting<'a>(s: &Settings, seed: u64, tickets: &'a [u64]) -> Partin
     Parting {
         when: &[],
         tickets,
+        together: !s.keep_together.is_empty(),
         aside: s.hold_out,
         seed,
         batch: s.batch_size,
@@ -461,6 +464,22 @@ fn load_digits(src: &Source, s: &Settings, seed: u64) -> Result<Loaded> {
 }
 
 impl Loaded {
+    /// The same with some of what is learned from held back to score on in
+    /// place of what is kept aside, which a first model can then choose by.
+    /// None when there is too little to part.
+    pub(crate) fn tried(&self) -> Option<Loaded> {
+        let (train, held) = self.train.hold_back()?;
+        Some(Loaded {
+            train,
+            test: Some(held),
+            spec: self.spec.clone(),
+            features: self.features.clone(),
+            columns: self.columns.clone(),
+            held_out_by: self.held_out_by.clone(),
+            ..*self
+        })
+    }
+
     /// See [`Examples::last_ticket`]; 0 when none are kept aside.
     pub fn last_ticket(&self) -> u64 {
         self.test.as_ref().map_or(0, Examples::last_ticket)
@@ -494,19 +513,23 @@ impl Loaded {
 
 /// The average and spread of each of width numbers over rows of them. A
 /// constant one gets a spread of 1, so it divides safely.
-pub(crate) fn stats(x: &[f32], width: usize, rows: usize) -> (Vec<f32>, Vec<f32>) {
+pub(crate) fn stats<'a>(
+    x: impl Iterator<Item = &'a [f32]> + Clone,
+    width: usize,
+    rows: usize,
+) -> (Vec<f32>, Vec<f32>) {
     if rows == 0 || width == 0 {
         return (vec![0.0; width], vec![1.0; width]);
     }
     let mut sum = vec![0.0f64; width];
-    for row in x.chunks_exact(width) {
+    for row in x.clone() {
         for (sum, &v) in sum.iter_mut().zip(row) {
             *sum += f64::from(v);
         }
     }
     let mean: Vec<f32> = sum.iter().map(|s| (s / rows as f64) as f32).collect();
     let mut square = vec![0.0f64; width];
-    for row in x.chunks_exact(width) {
+    for row in x {
         for ((square, &v), &mean) in square.iter_mut().zip(row).zip(&mean) {
             let d = f64::from(v) - f64::from(mean);
             *square += d * d;
@@ -651,7 +674,7 @@ mod tests {
 
     #[test]
     fn averages_and_spreads() {
-        let (mean, std) = stats(&[1.0, 5.0, 3.0, 5.0], 2, 2);
+        let (mean, std) = stats([&[1.0, 5.0][..], &[3.0, 5.0]].into_iter(), 2, 2);
         assert_eq!((mean, std), (vec![2.0, 5.0], vec![1.0, 1.0]));
     }
 }

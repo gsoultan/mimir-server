@@ -856,6 +856,7 @@ light! {
         forecast_id: String,
         learn_all: bool,
         look_closely: i64,
+        keep_together: String,
     } without {
         history: Value::Null,
         report: Value::Null,

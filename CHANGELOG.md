@@ -133,14 +133,32 @@ questions. mimir now does more to catch that, and to put it right:
   is never the best until you teach it again, for which the same file will do.
   Copies of a benchmark's table leave its rows out too.
 - **Teaching a model its checked answers** works for examples with fixes.
+- **The rows kept aside choose nothing.** They used to pick the pass a
+  network kept and whether boosted trees or a network won, and were then
+  scored on, so the score came out a little better than in use. Those
+  choices now go by some of the rows it learns from, held back for them; a
+  small table's model then learns once more from those too. Average and
+  spread, which numbers are put on one scale with, also come from the rows
+  it learns from alone. Scores can come out a little lower than before for
+  the same model: they are nearer to what it does in use.
+- **Keep rows of the same one together.** When a table has several rows of
+  one customer, machine or patient, pick that column on the last step of
+  teaching: all rows of each are then kept aside or all learned from, so the
+  model is scored on customers it never met.
+  `TrainingSettings.keep_together` in the API.
+- **As sure as it is right.** A model that picks a category turns its
+  chances up or down so that of the answers it is 80% sure of, about 80% are
+  right. The run's page says when it had to. Networks, and most other table
+  models taught on up to 20,000 rows, do this; the answer itself stays the
+  same. Models taught before do so once taught again.
 
 ### Table networks train until they stop improving
 
 A table network used to train for exactly 10 passes. On some tables that
 stopped it well short of what it could learn, and on others it went on
 learning the rows by heart. It now trains for up to 40 passes and stops
-once the rows kept aside have gone 8 passes without doing better, then
-keeps the pass that did best, as PyTorch and Keras users usually set
+once some rows held back from it have gone 8 passes without doing better,
+then keeps the pass that did best, as PyTorch and Keras users usually set
 theirs up. Its learning rate halves each time those rows go 3 passes
 without doing better, and still eases off over the run. A number of
 passes you set yourself is still the most it trains. On 15 public
@@ -223,14 +241,15 @@ older worker can do meanwhile.
 
 A model made **From a history** now teaches boosted trees and a neural
 network on the same examples, and keeps the one with the lower error on
-the latest dates, which neither learned from. The run's **How it learns**
-card shows how both did. It also no longer learns from the id or the
-date a row is described on, only from what the past says: a model that
-did would remember one shop in one month. On the 1,115 Rossmann shops,
-the next month's sales came out 4.5% off instead of 10.5%. An amount still never comes out below 0. Both
-are also on the teach page, as *Boosted trees or a network*
-(`table-either`, `number-either`). A run split between several workers
-teaches the trees alone.
+the latest of the dates it learns from, which neither saw. The run's
+**How it learns** card shows how both did. It also no longer learns from
+the id or the date a row is described on, only from what the past says:
+a model that did would remember one shop in one month. On the 1,115
+Rossmann shops, the next month's sales came out 4.5% off instead of
+10.5%. An amount still never comes out below 0. Both are also on the
+teach page, as *Boosted trees or a network* (`table-either`,
+`number-either`). A run split between several workers teaches the trees
+alone.
 
 ### Recommendations go by how often, not how many
 
@@ -259,8 +278,8 @@ counted, and two of them can be changed.
 - **Rows used, on every run.** A run's Scores tab says how many rows the
   model learned from, and how many were left out and why: left out of a
   big query's sample, no answer, kept for a benchmark, too many for the
-  server's memory, kept aside to score it, and the 10% boosted trees keep
-  back to know when to stop. Runs from before show it once taught again.
+  server's memory, kept aside to score it, and the 10% held back to know
+  when to stop. Runs from before show it once taught again.
 - **Learn from every row at the end.** A new switch when teaching a
   table model: once it is scored on the rows kept aside, it learns once
   more from all of them, so none go unused. The scores stay the ones from

@@ -35,8 +35,9 @@ pub(crate) enum Past {
     /// uploaded it, or it learned from other examples.
     Unrelated,
     /// None of them: its run kept the same ones aside, the latest by this date
-    /// column, or those with the lowest tickets when that is "".
-    Apart(String),
+    /// column, or those with the lowest tickets when that is "", and those with
+    /// the same value in the other column on one side, if that isn't "".
+    Apart(String, String),
     /// Some of them, or nobody can tell.
     Knows,
     /// Some of them, and its own run had gone on from one that knew some of
@@ -74,11 +75,12 @@ impl Past {
 
         let all = made.knows_all(&run.settings);
         let aside = j.settings.hold_out > 0.0 && !made.on_training;
+        let together = j.settings.keep_together.as_str();
         let by = match aside && !all {
-            true => source.dated()?,
-            false => String::new(),
+            true if together.is_empty() => source.dated()?,
+            _ => String::new(),
         };
-        let alike = parts_alike(&made, &by);
+        let alike = parts_alike(&made, &by, together);
         let unchecked = run.goes_on_from_a_model() && !made.new_to_it;
         let named = |b: &String| made.benchmarks.contains(b);
         let tested = left.rows > 0 && (unchecked || !left.benchmarks.iter().all(named));
@@ -87,7 +89,7 @@ impl Past {
         let later = alike && !by.is_empty() && !all;
         let unsure = unchecked && !later;
         Ok(match tested || aside && (all || !alike || unsure) {
-            false => Past::Apart(by),
+            false => Past::Apart(by, together.to_owned()),
             true if unsure => Past::Flattered,
             true => Past::Knows,
         })
@@ -103,7 +105,7 @@ impl Past {
     /// keeps other ones aside.
     pub fn spoilt(&self, made: &Report) -> bool {
         match self {
-            Past::Apart(by) => !made.on_training && !parts_alike(made, by),
+            Past::Apart(by, together) => !made.on_training && !parts_alike(made, by, together),
             _ => false,
         }
     }

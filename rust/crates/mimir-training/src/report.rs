@@ -59,7 +59,10 @@ pub struct Report {
     /// The real rows in the share it learned from.
     #[serde(skip_serializing_if = "empty")]
     pub taught_rows: usize,
-    /// Those of them boosting kept back to know when to stop adding trees.
+    /// Those of them held back to choose by, which the model didn't learn from:
+    /// by boosting to know when to stop adding trees, by a network to know when
+    /// to stop and which pass to keep. 0 for a small table's network, which
+    /// learns once more from all once they have chosen.
     #[serde(skip_serializing_if = "empty")]
     pub held_back: usize,
     /// How many rows the dataset's query gave, when it kept only `query_kept`.
@@ -83,6 +86,10 @@ pub struct Report {
     /// picked at random, and for a run from before there were tickets.
     #[serde(skip_serializing_if = "empty")]
     pub kept_by: String,
+    /// The column whose rows with the same value were kept on one side
+    /// (`Settings::keep_together`); empty when each row was parted by itself.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kept_together: String,
     /// The model a network went on from, if any, had learned from none of the
     /// examples this one was scored on, as far as anyone can tell, so the score
     /// says how it does on new ones. No run looked into that up to version 0.7.1.
@@ -92,6 +99,16 @@ pub struct Report {
     /// into this one; 0 when one learned it all.
     #[serde(skip_serializing_if = "empty")]
     pub parts: usize,
+    /// The share right of the rows kept aside, as a pass counts it (see
+    /// [`Closeness`](crate::score::Closeness)), where the passes themselves
+    /// were judged on other rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub right: Option<f64>,
+    /// What the model's logits are multiplied by so that it is as sure as it was
+    /// right on rows it didn't learn from (see [`mimir_arch::sureness`]): under
+    /// 1 it had been too sure of itself, above 1 not sure enough.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sureness: Option<f64>,
     /// Class and ranked models.
     #[serde(skip_serializing_if = "empty")]
     pub accuracy: f64,

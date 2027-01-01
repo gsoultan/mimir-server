@@ -861,6 +861,10 @@ message Architecture {
   // shares says a split run of this shape grows one model from sums all
   // its workers share, rather than joining separate models at the end.
   bool shares = 21;
+  // keeps_together says a run of this shape can keep rows with the same
+  // value in a column on one side when it keeps some aside for scoring
+  // (TrainingSettings.keep_together).
+  bool keeps_together = 22;
 }
 
 // Column is one column a model reads and how it becomes numbers.

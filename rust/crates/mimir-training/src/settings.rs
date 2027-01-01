@@ -80,6 +80,11 @@ pub struct Settings {
     /// to learn from as the most common one. The rows kept aside for
     /// scoring stay real.
     pub balance: bool,
+    /// The column of a table whose rows with the same value, such as those of
+    /// one customer, are all kept aside for scoring or all learned from. A
+    /// model is then scored on customers it never saw. It goes before keeping
+    /// the latest rows aside; empty parts each row by itself.
+    pub keep_together: String,
     /// Teaches the model once more after it is scored, on every row, the
     /// ones kept aside for scoring too, so the model it makes learned from
     /// all of them. Its scores are still the ones from before.
@@ -128,6 +133,7 @@ impl Settings {
             hold_out,
             layers: String::new(),
             balance: false,
+            keep_together: String::new(),
             learn_all: false,
             rules: String::new(),
             also: String::new(),

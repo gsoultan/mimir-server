@@ -11,7 +11,7 @@ use std::time::Instant;
 use ferrostat::data::Targets;
 use mimir_arch::kinds::auto;
 use mimir_arch::registry::output;
-use mimir_arch::{Architecture, Module};
+use mimir_arch::{sureness, Architecture, Module};
 use mimir_data::gomath;
 use mimir_data::gorand::{Pcg, Rand};
 
@@ -92,6 +92,29 @@ pub fn judge(
         Ok(())
     })?;
     Ok(sums.judged())
+}
+
+/// What to multiply the model's logits by to be as sure as it is right on
+/// examples it didn't learn from (see [`sureness`]); None when it picks no
+/// category, or is fine as it is.
+pub(crate) fn sure(
+    model: &dyn Module,
+    a: &Architecture,
+    held: &Examples,
+    follow: &dyn Follow,
+) -> Result<Option<f64>> {
+    if a.answers != output::CLASS {
+        return Ok(None);
+    }
+    let (mut said, mut real) = (Vec::new(), Vec::new());
+    ask(model, held, follow, |out, y| {
+        if let Targets::Classes(y) = y {
+            said.extend_from_slice(out);
+            real.extend_from_slice(y);
+        }
+        Ok(())
+    })?;
+    Ok(sureness::fit(&said, model.answers(), &real))
 }
 
 /// Adds up what [`Judged`] holds, batch by batch.

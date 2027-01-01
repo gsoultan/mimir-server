@@ -76,6 +76,7 @@ pub fn job_of(r: Row) -> Job {
             balance: r.balance,
             learn_all: r.learn_all,
             look_closely: size(r.look_closely),
+            keep_together: r.keep_together,
             rules: r.rules,
             also: r.also,
             groups: size(r.groups),
@@ -170,6 +171,7 @@ pub fn row_of(j: Job, forecast_id: &str) -> Row {
         forecast_id: forecast_id.to_owned(),
         learn_all: s.learn_all,
         look_closely: count(s.look_closely),
+        keep_together: s.keep_together,
     }
 }
 
