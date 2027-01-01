@@ -46,6 +46,10 @@ pub(crate) const LEARNS_AGAIN: usize = 20_000;
 /// tenth is held back.
 const SEES_AGAIN: usize = 500;
 
+/// A network tells examples held back apart when its loss on them is below this
+/// share of that of guessing by how common each answer is.
+const TELLS: f64 = 0.9;
+
 /// A table's network halves its learning rate each time the rows held
 /// back go this many epochs without doing better. The cosine schedule
 /// over all epochs still caps it, so a run that never stalls ends on a low
@@ -162,7 +166,7 @@ pub(crate) fn teach(
         None => None,
     };
     // Once they have chosen, it learns from them too.
-    let again = steady && small(t, l);
+    let again = steady && small(t, l) && tells(t, l, &history, spec.labels.len());
     if again {
         made = match t.source.kind {
             DatasetKind::Table => {
@@ -230,6 +234,20 @@ fn small(t: &Task<'_>, l: &Loaded) -> bool {
     l.train.len() <= most
 }
 
+/// Whether a run's network tells the examples held back apart. A photo or sound
+/// network that doesn't has found nothing that holds for others: going on, it
+/// would learn the rest by heart and be sure of wrong answers.
+fn tells(t: &Task<'_>, l: &Loaded, history: &[Epoch], labels: usize) -> bool {
+    if t.source.kind == DatasetKind::Table {
+        return true; // it starts over, for as many epochs as did best
+    }
+    let counts = l.train.label_counts(labels);
+    let all = counts.iter().sum::<i64>().max(1) as f64;
+    let shares = counts.iter().map(|&n| n as f64 / all).filter(|&p| p > 0.0);
+    let guess: f64 = shares.map(|p| -p * p.ln()).sum();
+    either::best(history).is_some_and(|e| e.val_loss < TELLS * guess)
+}
+
 /// The epochs of a run that kept its best up to that one.
 fn passes_kept(history: &[Epoch]) -> &[Epoch] {
     let kept = either::best(history).map_or(0, |e| e.epoch);
@@ -269,11 +287,10 @@ fn same_again(
 /// examples to learn from, and gives its weights then: for three epochs to every
 /// ten, from half the rate down.
 ///
-/// A network that looks or listens is far from done after the few steps a small
-/// set makes. Taught once more from the start, one in six found nothing the
-/// second time, where the first had. Going on from there did better than either:
-/// of 400 photos of stripes it told 90% of new ones, and from the start 86%; of
-/// 200 photos 68% and 63%. Before, it told 89% and 55%.
+/// Taught with 100 photos of stripes it then told 86% of new ones, and 81%
+/// without this; with 200 photos 91% and 89%. Once more from the start, as a
+/// table's network learns from them, did worse: one in six found nothing the
+/// second time, where the first had.
 fn on_with_all(
     t: &Task<'_>,
     l: &Loaded,
@@ -817,10 +834,12 @@ mod tests {
 
     use super::*;
     use crate::load::Source;
+    use crate::settings::PHOTO_DEFAULTS;
     use crate::task::fit;
 
-    /// Photos of two colours, in a folder each.
-    fn colours() -> Source {
+    /// So many photos of two colours, in a folder each, or where they say
+    /// nothing in either.
+    fn colours(n: u8, say: bool) -> Source {
         let png = |red: bool, i: u8| {
             let colour = if red { [200, i, 30] } else { [30, i, 200] };
             let mut b = Vec::new();
@@ -834,11 +853,12 @@ mod tests {
                 .unwrap();
             b
         };
-        let files: Vec<(String, Vec<u8>)> = (0..24)
+        let files: Vec<(String, Vec<u8>)> = (0..n)
             .map(|i| {
                 let red = i % 2 == 0;
                 let folder = if red { "red" } else { "blue" };
-                (format!("{folder}/{i}.png"), png(red, 9 * i))
+                let red = if say { red } else { i % 3 == 0 };
+                (format!("{folder}/{i}.png"), png(red, 2 * i))
             })
             .collect();
         let named: Vec<(&str, &[u8])> = files.iter().map(|(n, b)| (&**n, &**b)).collect();
@@ -850,10 +870,33 @@ mod tests {
     }
 
     #[test]
+    fn a_network_that_tells_nothing_learns_no_more_by_heart() {
+        let held_back = |say| {
+            let task = Task {
+                arch: mimir_arch::lookup("photo-cnn").unwrap(),
+                source: &colours(120, say),
+                settings: Settings {
+                    batch_size: 8,
+                    ..PHOTO_DEFAULTS
+                },
+                history: Vec::new(),
+                checkpoints: None,
+                base: None,
+                ready: None,
+                group: None,
+            };
+            fit(&task, &Nobody).unwrap().report.unwrap().held_back
+        };
+        // It tells these apart, so it learns from those held back as well.
+        assert_eq!(held_back(true), 0);
+        assert!(held_back(false) > 0);
+    }
+
+    #[test]
     fn a_run_starts_from_the_ready_made_network() {
         let folder = std::env::temp_dir().join(format!("mimir-ready-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
-        let (file, source) = (folder.join("net.safetensors"), colours());
+        let (file, source) = (folder.join("net.safetensors"), colours(24, true));
         fs::write(&file, resnet::resnet18()).unwrap();
         let task = |ready| Task {
             arch: mimir_arch::lookup("photo-pretrained").unwrap(),

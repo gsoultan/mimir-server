@@ -176,6 +176,10 @@ a backup before you update; going back to a Go version means restoring it.
   fit. Networks take a batch of them in parts where the whole would need more
   memory than there is. The ResNet and MobileNet kinds need a server of about 1 GB
   for that; on a smaller one the page offers the kinds that can learn there.
+- Fewer than 600 photos or sounds are gone over up to four times as often, as a
+  small set makes few steps a pass. Taught with 200 photos of stripes, the
+  picture classifier tells 91% of new ones right, where the Go server's told
+  71%. With 150 sounds, the sound classifier tells 90%, and Go's told 66%.
 - Where memory is short, boosted trees that pick one of many answers grow one
   tree a round for all answers together instead of one for each, and the trees of
   a forest stay smaller.

@@ -40,6 +40,13 @@ export function progress(j: Job) {
   return Math.min(100, ((j.epoch + within) / epochs) * 100);
 }
 
+// How many passes do for n photos or sounds what so many do for plenty of them:
+// a small set makes few steps a pass. The server works out what it picks by
+// itself the same way (times_over in settings.rs).
+export function timesOver(passes: number, n: number) {
+  return n > 0 ? Math.round(passes * Math.min(4, Math.max(1, 600 / n))) : passes;
+}
+
 // "gets 98 of 100 right". A number model can't be exactly right, so it
 // counts answers within a tenth of the real one.
 // Model types scored by how well they rank one row above another, where

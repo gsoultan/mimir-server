@@ -522,9 +522,10 @@ models first says what their data looks like, then trains in three steps:
    for the new answers; other types start from the earlier weights only
    when the answers are the same, and otherwise learn from scratch, which
    the run's note says. The earlier model is left as it is.
-3. **How long.** Quick look (3 passes), Normal (10) or Thorough (30), with
-   batch size, learning rate and the share kept aside for scoring under
-   *Expert settings*. For a table with several rows of one customer or
+3. **How long.** Quick look (3 passes), Normal (10) or Thorough (30), and up
+   to four times as many for fewer than 600 photos or sounds, with batch
+   size, learning rate and the share kept aside for scoring under *Expert
+   settings*. For a table with several rows of one customer or
    machine, *Keep rows of the same one together* has the model scored on
    customers it never met. This step says about how long the run takes and how
    much memory. When the table is too large for the server, it also says how
