@@ -18,7 +18,7 @@ use mimir_training::settings::DayOff;
 use mimir_training::{DatasetKind, Settings};
 
 use super::setting::MAX_GROUP_WORKERS;
-use crate::datasets::archs::TABLE;
+use crate::datasets::archs::{PHOTO_TABLE, TABLE};
 use crate::datasets::fixes::{capital, columns};
 use crate::datasets::schema::NUMBER;
 use crate::datasets::table::MAX_TABLE_BYTES;
@@ -49,6 +49,7 @@ pub fn settings(
         learning_rate: st.learning_rate,
         hold_out: st.hold_out,
         balance: balance(a, d, st.balance)?,
+        keep_together: together(a, d, &st.keep_together)?,
         learn_all: st.learn_all,
         look_closely: look_closely(a, d, st.look_closely)?,
         layers: design(a, &st.layers)?,
@@ -83,6 +84,27 @@ fn balance(a: &Architecture, d: &tables::Dataset, asked: bool) -> Result<bool> {
         return refuse("Making up rows of rarer answers works for a table whose model picks one answer from a few.".into());
     }
     Ok(asked)
+}
+
+/// The column whose rows with the same value a run of `a` on `d` keeps on one
+/// side when it keeps some aside for scoring.
+fn together(a: &Architecture, d: &tables::Dataset, asked: &str) -> Result<String> {
+    if asked.is_empty() {
+        return Ok(String::new());
+    }
+    let parts = d.kind == TABLE || d.kind == PHOTO_TABLE;
+    if !parts || !mimir_training::holdout::keeps_together(a) {
+        return refuse("Keeping rows together works for a table whose model learns to give one answer for each row.".into());
+    }
+    if asked == d.target {
+        return refuse(format!(
+            "{asked} is the answer. Pick the column that says whose rows they are, such as the customer."
+        ));
+    }
+    if !columns(&d.columns).iter().any(|c| c.name == asked) {
+        return refuse(format!("{} has no column called {asked}.", d.name));
+    }
+    Ok(asked.to_owned())
 }
 
 /// The hidden layers of a designed table model, as a run keeps them.
@@ -569,6 +591,37 @@ mod tests {
             why("table-mlp", file),
             "Only a forecast over time can learn around days off."
         );
+    }
+
+    #[test]
+    fn rows_are_kept_together_by_a_column_there_is() {
+        let d = table();
+        let of = |kind: &str, column: &str| together(&arch(kind), &d, column);
+        for kind in ["table-boost", "table-either", "number-mlp", "table-linear"] {
+            assert_eq!(of(kind, "").unwrap(), "");
+            assert_eq!(of(kind, "income").unwrap(), "income");
+        }
+        for (kind, column, want) in [
+            (
+                "few-answers",
+                "income",
+                "Keeping rows together works for a table",
+            ),
+            (
+                "mnist-mlp",
+                "income",
+                "Keeping rows together works for a table",
+            ),
+            ("table-boost", "paid", "paid is the answer."),
+            (
+                "table-boost",
+                "customer",
+                "Loans has no column called customer.",
+            ),
+        ] {
+            let why = of(kind, column).unwrap_err().message;
+            assert!(why.starts_with(want), "{why}");
+        }
     }
 
     #[test]

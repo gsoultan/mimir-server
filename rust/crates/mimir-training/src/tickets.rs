@@ -26,7 +26,7 @@
 
 use mimir_data::table::Table;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::examples::{fnv1a, Inputs};
 use crate::holdout::Rows;
 use crate::memory::narrow;
@@ -46,6 +46,9 @@ pub(crate) fn of_table(t: &Table, csv: &[u8], s: &Settings, seed: u64) -> Result
     if !say(s, &t.when) {
         return Ok(Vec::new());
     }
+    if !s.keep_together.is_empty() {
+        return together(t, csv, &s.keep_together, seed);
+    }
     Ok(draw(rows(t, csv)?, seed))
 }
 
@@ -61,6 +64,11 @@ pub(crate) fn of_photo_table(
 ) -> Result<Vec<u64>> {
     if !say(s, &t.when) {
         return Ok(Vec::new());
+    }
+    if !s.keep_together.is_empty() {
+        let mut tickets = together(t, csv, &s.keep_together, seed)?;
+        narrow(&mut tickets, kept);
+        return Ok(tickets);
     }
     let mut held = rows(t, csv)?;
     narrow(&mut held, kept);
@@ -119,6 +127,34 @@ fn rows(t: &Table, csv: &[u8]) -> Result<Vec<u64>> {
         held.push(fnv1a(cells.flat_map(|c| c.bytes().chain([END]))));
     }
     Ok(held)
+}
+
+/// The same ticket for every row with the same value in this column, so that
+/// all of them come out on one side. It has nothing to do with what else a row
+/// holds, so one added later goes where its value's others are. Rows without a
+/// value have nothing in common and draw one each, by what they hold.
+fn together(t: &Table, csv: &[u8], column: &str, seed: u64) -> Result<Vec<u64>> {
+    let mut file = Rows::of(csv)?;
+    if !file.header.iter().any(|h| h == column) {
+        let column = mimir_data::text::go_quote(column);
+        return Err(Error::Table(format!(
+            "there is no {column} column to keep rows together by"
+        )));
+    }
+    let of = ByName::of(&file.header, &[t.target.clone(), column.to_owned()]);
+    let mut tickets = draw(rows(t, csv)?, seed);
+    let mut all = tickets.iter_mut();
+    while let Some(row) = file.read()? {
+        let mut cells = of.cells(row);
+        if cells.next().is_none_or(str::is_empty) {
+            continue;
+        }
+        let value = cells.next().unwrap_or_default();
+        if let Some(one) = all.next().filter(|_| !value.is_empty()) {
+            *one = ticket(seed, fnv1a(value.bytes().chain([END])), 0);
+        }
+    }
+    Ok(tickets)
 }
 
 /// A number for what each photo or sound holds: its dots, or its samples. Not

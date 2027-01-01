@@ -11,7 +11,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use mimir_arch::registry::output;
-use mimir_arch::{Architecture, How, Learner, Module, Spec, Watch};
+use mimir_arch::{sureness, Architecture, How, Learner, Module, Spec, Tensors, Watch};
 use mimir_data::schema::Column;
 use mimir_runtime::Map;
 
@@ -103,6 +103,15 @@ pub struct Outcome {
     pub report: Option<Report>,
     /// How many graphics cards a worker taught it on at once; 0 here.
     pub devices: usize,
+}
+
+impl Outcome {
+    /// The share the model got right of the examples kept aside, or of those it
+    /// learned from when none were; None before its first pass.
+    pub fn right(&self) -> Option<f64> {
+        let kept = self.report.as_ref().and_then(|r| r.right);
+        kept.or_else(|| Some(self.history.last()?.accuracy))
+    }
 }
 
 /// Is told a model after each pass over the examples, with the number of
@@ -218,11 +227,21 @@ pub fn fit(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
     let (mut out, network) = if either::has_rival(t, &l) {
         either::either(t, &l, follow)?
     } else {
-        (teach(t, &l, follow, None)?, learner.is_none())
+        match learner {
+            Some(learner) => (learn::evenly(t, learner, &l, follow)?, None),
+            None => {
+                let made = network::teach(t, &l, follow, None)?;
+                let passes = kept_pass(&made, &t.settings);
+                (made, Some(passes))
+            }
+        }
     };
     if let Some(r) = &mut out.report {
         (r.left, r.last_ticket) = (l.left, l.last_ticket());
         r.kept_by.clone_from(&l.held_out_by);
+        if l.last_ticket() > 0 {
+            r.kept_together.clone_from(&t.settings.keep_together);
+        }
     }
     if learns_all(t, &l) {
         out = learn_all(t, network, out, follow)?;
@@ -242,7 +261,7 @@ pub(crate) fn teach(
     passed: Passed<'_>,
 ) -> Result<Outcome> {
     match Learner::of(&t.arch.name) {
-        Some(learner) => learn::learn(t, learner, l, follow, passed),
+        Some(learner) => learn::learn(t, learner, l, None, follow, passed),
         None => network::teach(t, l, follow, passed),
     }
 }
@@ -256,8 +275,17 @@ fn learns_all(t: &Task<'_>, l: &Loaded) -> bool {
         && t.together().is_none()
 }
 
+/// How many passes the model a network's run kept took: up to the one that did
+/// best on the rows it held back, or else all.
+fn kept_pass(made: &Outcome, s: &Settings) -> usize {
+    // Only passes judged on rows held back leave the run's own share right.
+    let chose = made.report.as_ref().is_some_and(|r| r.right.is_some());
+    let best = either::best(&made.history).filter(|_| chose);
+    best.map_or(s.epochs, |e| e.epoch)
+}
+
 /// Says a run may stop, but not how far it is.
-struct Quiet<'a>(&'a dyn Follow);
+pub(crate) struct Quiet<'a>(pub(crate) &'a dyn Follow);
 
 impl Follow for Quiet<'_> {
     fn stopped(&self) -> bool {
@@ -272,9 +300,15 @@ impl Follow for Quiet<'_> {
 /// Teaches t's model once more from every row, those kept aside for
 /// scoring too, and returns scored with that model in place of its own.
 /// The scores stay those on the rows kept aside: with none left over,
-/// there is nothing new to score on. network says the network beside a
-/// learner did better.
-fn learn_all(t: &Task<'_>, network: bool, scored: Outcome, follow: &dyn Follow) -> Result<Outcome> {
+/// there is nothing new to score on. network is how many passes the model that
+/// was scored took, when it is a network: this one takes as many, as nothing
+/// is left that could tell it when to stop.
+fn learn_all(
+    t: &Task<'_>,
+    network: Option<usize>,
+    scored: Outcome,
+    follow: &dyn Follow,
+) -> Result<Outcome> {
     let mut all = Task {
         // The checkpoints are of the model that was scored.
         checkpoints: None,
@@ -283,12 +317,27 @@ fn learn_all(t: &Task<'_>, network: bool, scored: Outcome, follow: &dyn Follow) 
     all.settings.hold_out = 0.0;
     let l = load(t.source, t.arch, &all.settings, SEED, &Ticks::new(follow))?;
     let quiet = Quiet(follow);
-    let (made, learner) = if network && t.arch.rival {
-        let made = network::teach(&either::rival(&all), &l, &quiet, None)?;
+    // It is as sure of itself as the one that could be checked.
+    let even = scored.report.as_ref().and_then(|r| r.sureness);
+    let (made, learner) = if let Some(passes) = network {
+        let mut net = if t.arch.rival {
+            either::rival(&all)
+        } else {
+            all
+        };
+        net.settings.epochs = passes;
+        let mut made = network::teach(&net, &l, &quiet, None)?;
+        if let Some(by) = even {
+            let mut file = Tensors::read(&made.weights)?;
+            sureness::note(&mut file, by);
+            made.weights = file.write()?;
+        }
         (made, None)
+    } else if let Some(learner) = Learner::of(&t.arch.name) {
+        let made = learn::learn(&all, learner, &l, even, &quiet, None)?;
+        (made, Some(learner))
     } else {
-        let made = teach(&all, &l, &quiet, None)?;
-        (made, Learner::of(&t.arch.name))
+        (network::teach(&all, &l, &quiet, None)?, None)
     };
     let report = scored.report.map(|r| {
         let (taught_rows, held_back) = rows_taught(&l, learner);

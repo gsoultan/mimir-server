@@ -619,6 +619,7 @@ fn runs_are_listed_without_their_reports() {
         fresh: true,
         forecast_id: "f1".into(),
         learn_all: true,
+        keep_together: String::new(),
         ..run_on(&team.id, &churn.id, 3)
     };
     run.insert(&db).unwrap();

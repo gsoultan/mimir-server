@@ -121,7 +121,7 @@ fn the_update_calls() {
 
     let (_, about) = owner.call("SettingsService/GetAbout", json!({}));
     assert_eq!(about["version"], "dev");
-    assert_eq!(about["schemaVersion"], 55);
+    assert_eq!(about["schemaVersion"], 56);
     assert!(about["started"].is_string() && about["parts"].as_array().unwrap().len() > 3);
 
     let viewer = owner.viewer();

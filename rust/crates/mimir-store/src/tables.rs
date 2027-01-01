@@ -1729,6 +1729,8 @@ pub struct TrainingJob {
     pub learn_all: bool,
     #[storm(default = "0")]
     pub look_closely: i64,
+    #[storm(default = "''::text")]
+    pub keep_together: String,
 }
 
 /// The `usage` table.

@@ -343,7 +343,7 @@ enum Setting<'a> {
 /// The settings that are not the same in every run.
 fn differs(js: &[tables::TrainingJob]) -> Vec<String> {
     type Of = fn(&tables::TrainingJob) -> Setting<'_>;
-    let fields: [(&str, Of); 14] = [
+    let fields: [(&str, Of); 15] = [
         ("architecture", |j| Setting::Text(&j.architecture)),
         ("dataset", |j| Setting::Text(&j.dataset_id)),
         ("epochs", |j| Setting::Int(j.epochs)),
@@ -352,6 +352,7 @@ fn differs(js: &[tables::TrainingJob]) -> Vec<String> {
         ("hold_out", |j| Setting::Float(j.hold_out)),
         ("layers", |j| Setting::Text(&j.layers)),
         ("balance", |j| Setting::Bool(j.balance)),
+        ("keep_together", |j| Setting::Text(&j.keep_together)),
         ("rules", |j| Setting::Text(&j.rules)),
         ("also", |j| Setting::Text(&j.also)),
         ("groups", |j| Setting::Int(j.groups)),
@@ -436,6 +437,7 @@ mod tests {
             forecast_id: String::new(),
             learn_all: false,
             look_closely: 0,
+            keep_together: String::new(),
         }
     }
 

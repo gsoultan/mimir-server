@@ -398,7 +398,7 @@ message CompareJobsResponse {
   repeated Job jobs = 1;
   // differs names what is not the same in every run, from
   // "architecture", "dataset", "epochs", "batch_size", "learning_rate",
-  // "hold_out", "layers" and "worker".
+  // "hold_out", "keep_together", "layers" and "worker".
   repeated string differs = 2;
   // best_id is the finished run with the highest accuracy, or empty when
   // none has finished.
@@ -903,6 +903,12 @@ message TrainingSettings {
   // that show no box answer "normal". Only for model types whose input is
   // "image".
   int32 look_closely = 15;
+  // keep_together names a column of the table, such as the customer: rows
+  // with the same value there are all kept aside for scoring or all
+  // learned from, so the model is scored on customers it never saw. It
+  // goes before keeping the latest rows aside. Empty parts each row by
+  // itself.
+  string keep_together = 16;
 }
 
 // DayOff is a day, or days in a row, nobody works; or, with
@@ -1169,8 +1175,8 @@ message RunReport {
   // What it learned from, beside left: skipped counts the dataset's rows
   // with no answer, benchmark those a benchmark of the dataset tests on,
   // which no model learns from; taught_rows the real rows in the share it
-  // learned from, and held_back those of them boosted trees kept back to
-  // know when to stop adding trees. query_seen and query_kept are set
+  // learned from, and held_back those of them held back to know when
+  // to stop learning and which try to keep. query_seen and query_kept are set
   // when the dataset kept only query_kept of the query_seen rows its
   // query gave. 0 when unknown, as for runs before they were counted.
   int64 skipped = 62;
@@ -1182,6 +1188,15 @@ message RunReport {
   // learned_all says the model was taught once more after it was scored,
   // from every row, the ones kept aside too; its scores are from before.
   bool learned_all = 68;
+  // kept_together is the column whose rows with the same value were all
+  // kept aside or all learned from; empty when each row was parted by
+  // itself.
+  string kept_together = 69;
+  // sureness is how much its chances were turned down, under 1, or up,
+  // above 1, so it is as sure as it was right on rows it didn't learn
+  // from. 0 when that wasn't worked out, as for a model that gives a
+  // number and for earlier runs.
+  double sureness = 70;
 }
 
 // RunStory is what the training page draws of a table run, from its own

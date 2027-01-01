@@ -44,6 +44,7 @@ pub fn proto(a: &Architecture) -> pb::Architecture {
         splits: a.splits,
         split_rows: a.split_rows,
         shares: a.shares,
+        keeps_together: mimir_training::holdout::keeps_together(a),
     }
 }
 

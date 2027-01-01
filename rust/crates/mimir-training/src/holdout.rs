@@ -9,6 +9,7 @@
 
 use std::collections::HashSet;
 
+use mimir_arch::registry::{input, target};
 use mimir_arch::{Architecture, How, Learner};
 use mimir_data::csv;
 use mimir_data::gorand::{Pcg, Rand};
@@ -148,6 +149,14 @@ pub fn uses_every_row(a: &Architecture) -> bool {
     Learner::of(&a.name).is_some_and(|l| matches!(l.how, How::Cells(_)))
 }
 
+/// Whether a run of this kind can keep rows with the same value in a column on
+/// one side (`Settings::keep_together`): one that reads a table's rows, learns
+/// to answer each, and parts them the usual way.
+pub fn keeps_together(a: &Architecture) -> bool {
+    let rows = [input::TABLE, input::PHOTO_TABLE].contains(&a.input.as_str());
+    rows && a.trainable && a.target == target::ANSWER && !uses_every_row(a)
+}
+
 /// Which rows of a table a run kept aside for scoring, as places among the
 /// rows that have an answer, in the file's order: the same rows the run scored
 /// the model on, as a run splits them the same way every time. With them, the
@@ -210,7 +219,11 @@ pub fn held_out_rows(
         return Err(untold());
     }
     let all = t.rows;
-    let mut tickets = tickets::of_table(&t, &src.file, s, SPLIT_SEED)?;
+    let s = &Settings {
+        keep_together: made.kept_together.clone(),
+        ..s.clone()
+    };
+    let mut tickets = tickets::of_table(&t, &src.file, s, SPLIT_SEED).map_err(|_| untold())?;
     let learned = rows_without(&t, made.left);
     let inputs = Inputs::Rows {
         x: match &learned {
@@ -266,9 +279,12 @@ pub(crate) fn latest_by<'a>(made: &'a Report, dated: &'a str) -> Option<&'a str>
 
 /// Whether the run with this report kept the same rows aside, of those there
 /// were, as one that keeps the latest by this date column aside, or those with
-/// the lowest tickets when it is "".
-pub(crate) fn parts_alike(made: &Report, by: &str) -> bool {
-    (made.last_ticket > 0) == by.is_empty() && latest_by(made, by) == Some(by)
+/// the lowest tickets when it is "". together is the column whose rows with the
+/// same value that one keeps on one side, if any.
+pub(crate) fn parts_alike(made: &Report, by: &str, together: &str) -> bool {
+    (made.last_ticket > 0) == by.is_empty()
+        && made.kept_together == together
+        && latest_by(made, by) == Some(by)
 }
 
 /// Whether the run with this report can't have read this many rows. One from
@@ -311,7 +327,7 @@ fn read_by(t: &mut Table, columns: &[Column]) -> Option<bool> {
 }
 
 /// Takes the dates away that would say which rows are the latest.
-fn go_by_no_date(t: &mut Table) {
+pub(crate) fn go_by_no_date(t: &mut Table) {
     t.when.clear();
     t.date_column.clear();
 }

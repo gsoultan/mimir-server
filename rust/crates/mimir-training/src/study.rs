@@ -142,7 +142,7 @@ impl Parts<'_> {
         let taught = teach(&t, &part, &shown, passed);
         self.done += 1;
         go_on(self.follow)?;
-        let score = taught.ok().and_then(|o| Some(o.history.last()?.accuracy));
+        let score = taught.ok().and_then(|o| o.right());
         Ok(score.map(|s| (s, learned)))
     }
 }

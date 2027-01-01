@@ -50,6 +50,8 @@ function Scores({ report: r }: { report: Report }) {
         ? t("1 row picked for scoring was an exact copy of a row it learned from, so it wasn't scored.")
         : t("{n1} rows picked for scoring were exact copies of rows it learned from, so they weren't scored.", { n1: r.copies.toLocaleString() })}</Text>}
       {unsure(r) && <Text size="sm" c="dimmed">{t("Only {n1} examples were scored, so on new ones the score could be quite different. More rows, or keeping more of them aside, makes it surer.", { n1: r.examples.toLocaleString() })}</Text>}
+      {r.sureness > 0 && r.sureness < 0.95 && <Text size="sm" c="dimmed">{t("It was surer of its answers than it was right, so mimir made it say so less strongly. When it says 80% now, expect it to be right about 8 times in 10.")}</Text>}
+      {r.sureness > 1.05 && <Text size="sm" c="dimmed">{t("It was right more often than it said, so mimir made it speak up. When it says 80% now, expect it to be right about 8 times in 10.")}</Text>}
       {r.parts > 1 && <Text size="sm" c="dimmed">{t("{n} workers shared this run. Each learned from its own share of the rows, and mimir combined what they learned into this one model.", { n: r.parts })}</Text>}
       {r.left > 0n && r.taughtRows === 0n && <Text size="sm" c="dimmed">{t("It left out {n} rows so it fit this server's memory. Each answer kept its share of the rows it learned from.", { n: r.left.toLocaleString() })}</Text>}
       {r.made > 0n && <Text size="sm" c="dimmed">{t("It also learned from {n1} made-up rows of the rarer answers. None of them were scored.", { n1: r.made.toLocaleString() })}</Text>}
@@ -304,8 +306,8 @@ function RowsUsed({ r }: { r: Report }) {
   if (r.benchmark > 0n) lines.push([n(r.benchmark), t("are what a benchmark tests on, so it didn't learn from them")]);
   if (r.left > 0n) lines.push([n(r.left), t("were left out so it fit this server's memory, each answer keeping its share")]);
   const aside = r.examples + r.copies;
-  if (!r.onTraining && aside > 0n && !r.learnedAll) lines.push([n(aside), t("were kept aside to score it")]);
-  if (r.heldBack > 0n) lines.push([n(r.heldBack), t("were kept back while the trees grew, to know when more trees stopped helping")]);
+  if (!r.onTraining && aside > 0n && !r.learnedAll) lines.push([n(aside), r.keptTogether ? t("were kept aside to score it, all rows with the same {column} together", { column: r.keptTogether }) : t("were kept aside to score it")]);
+  if (r.heldBack > 0n) lines.push([n(r.heldBack), t("were held back while it learned, to know when to stop and which try to keep")]);
   const learned = r.taughtRows - r.heldBack;
   return (
     <Stack gap={6} p="md" style={{ background: "var(--mantine-color-default-hover)", borderRadius: 12 }}>

@@ -154,7 +154,7 @@ fn backup_and_restore() {
     assert!(dir.starts_with(&format!("{out}/mimir-20")), "{dir}");
     let manifest = std::fs::read_to_string(format!("{dir}/manifest.json")).unwrap();
     assert!(
-        manifest.contains("\"schema_version\": 55") && manifest.contains("\"log_database\": true")
+        manifest.contains("\"schema_version\": 56") && manifest.contains("\"log_database\": true")
     );
 
     let to = Folder::new("to");

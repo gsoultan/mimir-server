@@ -13,6 +13,7 @@ use crate::kinds;
 use crate::layers::{self, Layer};
 use crate::learner::Learner;
 use crate::registry::Architecture;
+use crate::sureness;
 use crate::tensors::{Tensors, LAYERS};
 
 /// What a model reads and answers: built in for some kinds, and else from the
@@ -82,8 +83,13 @@ pub fn open(a: &Architecture, spec: &Spec, file: &[u8]) -> Result<Arc<dyn Module
     build(a, spec, &Tensors::read(file)?).map_err(Error::of_weights)
 }
 
-/// Opens the model of kind a that t holds.
+/// Opens the model of kind a that t holds, as sure of itself as t notes.
 pub fn build(a: &Architecture, spec: &Spec, t: &Tensors) -> Result<Arc<dyn Module>> {
+    Ok(sureness::evened(plain(a, spec, t)?, t))
+}
+
+/// Opens it as it was taught.
+fn plain(a: &Architecture, spec: &Spec, t: &Tensors) -> Result<Arc<dyn Module>> {
     if let Some(l) = Learner::of(&a.name) {
         match t.shape() {
             Some(shape) => return (l.build)(shape, t),
