@@ -9,7 +9,9 @@
 use std::io::Cursor;
 
 use ferrostat::audio::Clip;
-use image::{DynamicImage, ImageReader};
+use ferrostat::vision::{Image, Resizer};
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageReader};
 
 /// The width and height every photo is shrunk to: a model sees its red,
 /// green and blue dots in turn.
@@ -41,7 +43,8 @@ impl std::error::Error for Unreadable {}
 const NOT_PHOTO: &str = "schema: not a JPG, PNG or GIF photo";
 const NOT_SOUND: &str = "schema: not a WAV sound";
 
-/// Reads a JPG, PNG or GIF whole, once its size is known to be sound.
+/// Reads a JPG, PNG or GIF whole, once its size is known to be sound, and
+/// turns it the way up the camera said it was held.
 pub fn decode(b: &[u8]) -> Result<DynamicImage, Unreadable> {
     let not = || Unreadable(NOT_PHOTO.into());
     if b.len() > MAX_BYTES {
@@ -50,30 +53,52 @@ pub fn decode(b: &[u8]) -> Result<DynamicImage, Unreadable> {
             MAX_BYTES >> 20
         )));
     }
-    let open = || {
-        ImageReader::new(Cursor::new(b))
-            .with_guessed_format()
-            .map_err(|_| not())
-    };
-    let (w, h) = open()?.into_dimensions().map_err(|_| not())?;
+    let mut decoder = ImageReader::new(Cursor::new(b))
+        .with_guessed_format()
+        .map_err(|_| not())?
+        .into_decoder()
+        .map_err(|_| not())?;
+    let (w, h) = decoder.dimensions();
     if u64::from(w) * u64::from(h) > MAX_DOTS {
         return Err(Unreadable(format!("{NOT_PHOTO}: more than 50 megapixels")));
     }
-    open()?.decode().map_err(|_| not())
+    let turn = turn_of(&mut decoder);
+    let mut img = DynamicImage::from_decoder(decoder).map_err(|_| not())?;
+    img.apply_orientation(turn);
+    Ok(img)
+}
+
+/// How a photo is to be turned to be the right way up, from the camera's
+/// note (EXIF) of how it was held. Phones save a photo as the sensor saw it
+/// and only note the turn, which every viewer makes; a note that can't be
+/// read is taken as none, as viewers take it.
+fn turn_of(decoder: &mut impl ImageDecoder) -> Orientation {
+    decoder.orientation().unwrap_or(Orientation::NoTransforms)
+}
+
+/// Whether a photo turned this way has its width and height swapped.
+fn swaps_sides(turn: Orientation) -> bool {
+    matches!(
+        turn,
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    )
 }
 
 /// Reads a JPG, PNG or GIF: the middle square of the photo, shrunk to
 /// [`PHOTO_PIXELS`] bytes.
+///
+/// Training and answers both read photos through here, so a model always
+/// sees them the same way. The shorter side is resized to [`PHOTO_SIZE`]
+/// and the ends of the longer cut off. The filter is bicubic and widens as
+/// the photo shrinks, so every dot of it counts: on Imagenette at 48 by 48
+/// it taught networks better than nearest-neighbour, bilinear or bicubic of
+/// a fixed width, and than the averages of a few dots used before.
 pub fn photo(b: &[u8]) -> Result<Vec<u8>, Unreadable> {
     let img = decode(b)?;
-    let (w, h) = (img.width() as usize, img.height() as usize);
-    let side = w.min(h);
-    Ok(shrink(
-        &img,
-        ((w - side) / 2, (h - side) / 2),
-        (side, side),
-        PHOTO_SIZE,
-    ))
+    fitted(&img, |r, i, out| r.middle_square(i, PHOTO_SIZE, out))
 }
 
 /// A photo to find things in.
@@ -90,8 +115,9 @@ pub struct Scene {
 pub fn scene(b: &[u8]) -> Result<Scene, Unreadable> {
     let img = decode(b)?;
     let (width, height) = (img.width() as usize, img.height() as usize);
+    let pixels = fitted(&img, |r, i, out| r.resize(i, SCENE_SIZE, SCENE_SIZE, out))?;
     Ok(Scene {
-        pixels: shrink(&img, (0, 0), (width, height), SCENE_SIZE),
+        pixels,
         width,
         height,
     })
@@ -132,41 +158,42 @@ fn dot(img: &DynamicImage, x: u32, y: u32) -> [u64; 3] {
     }
 }
 
-/// Averages the part of img at from, of the given size, down to size by
-/// size, as red, green and blue planes of bytes.
-fn shrink(
-    img: &DynamicImage,
-    from: (usize, usize),
-    (w, h): (usize, usize),
-    size: usize,
-) -> Vec<u8> {
-    let plane = size * size;
-    let mut out = vec![0u8; 3 * plane];
-    if w == 0 || h == 0 {
-        return out;
+/// The red, green and blue of every dot of img, row by row, dimmed by how
+/// see-through each is, as Go's image package gives them.
+fn rgb_of(img: &DynamicImage) -> Vec<u8> {
+    if !img.color().has_alpha() {
+        return img.to_rgb8().into_raw();
     }
-    let (reds, rest) = out.split_at_mut(plane);
-    let (greens, blues) = rest.split_at_mut(plane);
-    let dots = reds.iter_mut().zip(greens).zip(blues);
-    for (i, ((red, green), blue)) in dots.enumerate() {
-        let (px, py) = (i % size, i / size);
-        let (ya, yb) = (from.1 + py * h / size, from.1 + (py + 1) * h / size);
-        let (xa, xb) = (from.0 + px * w / size, from.0 + (px + 1) * w / size);
-        let (yb, xb) = (yb.max(ya + 1), xb.max(xa + 1));
-        // At most 8 by 8 samples of the box are averaged, enough for a
-        // smooth result without visiting every dot of a big photo.
-        let (sx, sy) = (((xb - xa) / 8).max(1), ((yb - ya) / 8).max(1));
-        let (mut sum, mut n) = ([0u64; 3], 0u64);
-        for y in (ya..yb).step_by(sy) {
-            for x in (xa..xb).step_by(sx) {
-                for (s, v) in sum.iter_mut().zip(dot(img, x as u32, y as u32)) {
-                    *s += v;
-                }
-                n += 1;
-            }
+    let (w, h) = (img.width(), img.height());
+    let mut out = Vec::with_capacity(3 * w as usize * h as usize);
+    for y in 0..h {
+        for x in 0..w {
+            out.extend(dot(img, x, y).map(|v| (v >> 8) as u8));
         }
-        let [r, g, b] = sum.map(|s| ((s / n.max(1)) >> 8) as u8);
-        (*red, *green, *blue) = (r, g, b);
+    }
+    out
+}
+
+/// Has `resize` shrink img with a [`Resizer`], and gives back what it wrote
+/// as red, green and blue planes of bytes.
+fn fitted(
+    img: &DynamicImage,
+    resize: impl FnOnce(&mut Resizer, &Image<'_>, &mut Vec<u8>) -> ferrostat::Result<()>,
+) -> Result<Vec<u8>, Unreadable> {
+    let not = |e: ferrostat::StatError| Unreadable(format!("{NOT_PHOTO}: {e}"));
+    let rgb = rgb_of(img);
+    let image = Image::new(&rgb, img.width() as usize, img.height() as usize).map_err(not)?;
+    let mut dots = Vec::new();
+    resize(&mut Resizer::new(), &image, &mut dots).map_err(not)?;
+    Ok(planes(&dots))
+}
+
+/// Red, green and blue dot by dot as a plane of each.
+fn planes(rgb: &[u8]) -> Vec<u8> {
+    let (dots, _) = rgb.as_chunks::<3>();
+    let mut out = Vec::with_capacity(rgb.len());
+    for c in 0..3 {
+        out.extend(dots.iter().map(|d| d[c]));
     }
     out
 }
@@ -196,12 +223,20 @@ impl Picture {
     }
 }
 
-/// The width and height of a JPG, PNG or GIF, from its first bytes.
+/// The width and height of a JPG, PNG or GIF, from its first bytes, once it
+/// is turned the right way up as [`decode`] turns it.
 pub fn size(b: &[u8]) -> Option<(usize, usize)> {
-    let reader = ImageReader::new(Cursor::new(b))
+    let mut decoder = ImageReader::new(Cursor::new(b))
         .with_guessed_format()
+        .ok()?
+        .into_decoder()
         .ok()?;
-    let (w, h) = reader.into_dimensions().ok()?;
+    let (w, h) = decoder.dimensions();
+    let (w, h) = if swaps_sides(turn_of(&mut decoder)) {
+        (h, w)
+    } else {
+        (w, h)
+    };
     Some((w as usize, h as usize))
 }
 
@@ -247,4 +282,172 @@ pub fn sound_floats(samples: &[i16]) -> Vec<f32> {
         .iter()
         .map(|&s| f32::from(s) / f32::from(i16::MAX))
         .collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use image::codecs::jpeg::JpegEncoder;
+    use image::codecs::png::PngEncoder;
+    use image::{ImageEncoder, RgbImage, Rgba, RgbaImage};
+
+    /// The camera's note that the photo is to be turned a quarter clockwise
+    /// (EXIF orientation 6), as phones held upright write it.
+    const TURN_RIGHT: [u8; 26] = [
+        0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, // little-endian TIFF, first list at 8
+        0x01, 0x00, // one entry
+        0x12, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00,
+        0x00, // orientation 6
+        0x00, 0x00, 0x00, 0x00, // no other list
+    ];
+
+    /// A photo 60 wide and 20 high, red on the left third and blue on the
+    /// rest, as a PNG or a JPG, with `exif` noted.
+    fn sideways(jpg: bool, exif: &[u8]) -> Vec<u8> {
+        let img = RgbImage::from_fn(60, 20, |x, _| {
+            if x < 20 {
+                image::Rgb([255, 0, 0])
+            } else {
+                image::Rgb([0, 0, 255])
+            }
+        });
+        let mut b = Vec::new();
+        if jpg {
+            let mut e = JpegEncoder::new_with_quality(&mut b, 95);
+            e.set_exif_metadata(exif.to_vec()).unwrap();
+            e.write_image(&img, 60, 20, image::ExtendedColorType::Rgb8)
+                .unwrap();
+        } else {
+            let mut e = PngEncoder::new(&mut b);
+            e.set_exif_metadata(exif.to_vec()).unwrap();
+            e.write_image(&img, 60, 20, image::ExtendedColorType::Rgb8)
+                .unwrap();
+        }
+        b
+    }
+
+    #[test]
+    fn phone_photos_are_turned_the_right_way_up() {
+        for jpg in [false, true] {
+            let b = sideways(jpg, &TURN_RIGHT);
+            assert_eq!(size(&b), Some((20, 60)), "jpg {jpg}");
+            let img = decode(&b).unwrap().to_rgb8();
+            assert_eq!(img.dimensions(), (20, 60));
+            // Turned a quarter clockwise, the red left end is now the top.
+            let top = img.get_pixel(10, 5).0;
+            let bottom = img.get_pixel(10, 55).0;
+            assert!(top[0] > 200 && top[2] < 60, "jpg {jpg}: top {top:?}");
+            assert!(
+                bottom[2] > 200 && bottom[0] < 60,
+                "jpg {jpg}: bottom {bottom:?}"
+            );
+            // So is the scene's picture, and the photo's middle square is
+            // blue: the red third lies above it, and reaches only the top
+            // rows, through the filter.
+            let s = scene(&b).unwrap();
+            assert_eq!((s.width, s.height), (20, 60));
+            let plane = SCENE_SIZE * SCENE_SIZE;
+            assert!(s.pixels[5 * SCENE_SIZE + 64] > 200, "red on top");
+            assert!(
+                s.pixels[2 * plane + 120 * SCENE_SIZE + 64] > 200,
+                "blue below"
+            );
+            let p = photo(&b).unwrap();
+            let plane = PHOTO_SIZE * PHOTO_SIZE;
+            let inner = 3 * PHOTO_SIZE..plane;
+            assert!(p[inner.clone()].iter().all(|&r| r < 60), "jpg {jpg}");
+            let blue = &p[2 * plane..];
+            assert!(blue[inner].iter().all(|&b| b > 200), "jpg {jpg}");
+        }
+    }
+
+    #[test]
+    fn photos_without_a_note_or_with_a_broken_one_stay_as_they_are() {
+        for exif in [&[][..], &TURN_RIGHT[..9], b"not exif at all"] {
+            let b = sideways(false, exif);
+            assert_eq!(size(&b), Some((60, 20)));
+            assert_eq!(decode(&b).unwrap().width(), 60);
+        }
+    }
+
+    /// A PNG of `img`.
+    fn png(img: &RgbaImage) -> Vec<u8> {
+        let mut b = Vec::new();
+        PngEncoder::new(&mut b)
+            .write_image(
+                img,
+                img.width(),
+                img.height(),
+                image::ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        b
+    }
+
+    #[test]
+    fn a_photo_is_its_middle_square_shrunk_smoothly() {
+        // Stripes one dot wide, black and white: every other dot picked, as
+        // nearest-neighbour does, would give all black or all white. Each
+        // dot of the photo counts, so it is an even gray.
+        let img = RgbaImage::from_fn(480, 960, |x, _| {
+            let v = if x % 2 == 0 { 0 } else { 255 };
+            Rgba([v, v, v, 255])
+        });
+        let p = photo(&png(&img)).unwrap();
+        assert_eq!(p.len(), PHOTO_PIXELS);
+        assert!(p.iter().all(|&v| (120..=135).contains(&v)), "{p:?}");
+        // Only the middle square counts: the ends of a long photo are cut,
+        // but for the few dots of them that the filter reaches at its edges.
+        let img = RgbaImage::from_fn(300, 100, |x, _| {
+            if (100..200).contains(&x) {
+                Rgba([0, 255, 0, 255])
+            } else {
+                Rgba([255, 0, 255, 255])
+            }
+        });
+        let p = photo(&png(&img)).unwrap();
+        let plane = PHOTO_SIZE * PHOTO_SIZE;
+        let inner = |c: usize| {
+            let p = &p[c * plane..(c + 1) * plane];
+            let (rows, _) = p.as_chunks::<PHOTO_SIZE>();
+            rows.iter().flat_map(|row| &row[2..PHOTO_SIZE - 2])
+        };
+        assert!(inner(1).all(|&g| g == 255));
+        assert!(inner(0).chain(inner(2)).all(|&v| v == 0));
+        assert!(
+            p[..PHOTO_SIZE].iter().any(|&r| r > 0),
+            "an edge dot sees the end"
+        );
+    }
+
+    #[test]
+    fn see_through_dots_are_dimmed_as_before() {
+        let img = RgbaImage::from_pixel(10, 10, Rgba([200, 100, 50, 128]));
+        let p = photo(&png(&img)).unwrap();
+        let plane = PHOTO_SIZE * PHOTO_SIZE;
+        let want = [200u8, 100, 50].map(|v| ((u64::from(v) * 0x101 * 128 / 0xff) >> 8) as u8);
+        for (c, w) in want.into_iter().enumerate() {
+            assert!(p[c * plane..(c + 1) * plane].iter().all(|&v| v == w));
+        }
+    }
+
+    #[test]
+    fn a_scene_is_the_whole_photo_stretched() {
+        let img = RgbaImage::from_fn(400, 100, |x, _| {
+            if x < 200 {
+                Rgba([255, 255, 255, 255])
+            } else {
+                Rgba([0, 0, 0, 255])
+            }
+        });
+        let s = scene(&png(&img)).unwrap();
+        assert_eq!(
+            (s.width, s.height, s.pixels.len()),
+            (400, 100, SCENE_PIXELS)
+        );
+        let row = &s.pixels[60 * SCENE_SIZE..61 * SCENE_SIZE];
+        assert!(row[..60].iter().all(|&v| v == 255));
+        assert!(row[68..].iter().all(|&v| v == 0));
+    }
 }
