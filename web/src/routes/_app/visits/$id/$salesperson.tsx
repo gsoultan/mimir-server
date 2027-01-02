@@ -1,4 +1,4 @@
-import { Alert, Anchor, Badge, Card, Group, Progress, SegmentedControl, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Group, Progress, SegmentedControl, SimpleGrid, Table, Text } from "@mantine/core";
 import { IconAlertCircle } from "@tabler/icons-react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -10,6 +10,7 @@ import { salespersonPlan } from "../../../../api/queries";
 import { CustomerStory } from "../../../../components/CustomerStory";
 import { OfferToo } from "../../../../components/OfferToo";
 import { Page } from "../../../../components/Page";
+import { Pane, Says, Side, Wide } from "../../../../components/kit";
 import { StatTile, StatusPill } from "../../../../components/ui";
 import { percent } from "../../../../lib/format";
 import { reasonText } from "../../../../lib/reasons";
@@ -65,9 +66,9 @@ function SalespersonPage() {
           data={sp.days.map((d, i) => ({ value: String(i), label: `${dayLabel(d)} · ${d.visits.length}` }))} />
       )}
       {today && (
-        <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
-          <Card withBorder padding={0}>
-            <Table.ScrollContainer minWidth={360}>
+        <Side min={300}>
+          <Pane label={t("Visits")} grow={2}>
+            <Wide label={t("Visits")}>
               <Table fz="sm" highlightOnHover>
                 <Table.Thead><Table.Tr><Table.Th>#</Table.Th><Table.Th>{t("Arrive")}</Table.Th><Table.Th>{t("Customer")}</Table.Th><Table.Th ta="right">{t("Chance")}</Table.Th>{valued && <Table.Th ta="right">{reasoned ? t("Likely amount") : t("Order value")}</Table.Th>}<Table.Th ta="right">{t("Km")}</Table.Th></Table.Tr></Table.Thead>
                 <Table.Tbody>
@@ -88,19 +89,17 @@ function SalespersonPage() {
                   ))}
                 </Table.Tbody>
               </Table>
-            </Table.ScrollContainer>
+            </Wide>
             {today.visits.length === 0
-              ? <Text size="sm" c="dimmed" ta="center" py="md">{t("No visits this day.")}</Text>
-              : <Text size="sm" c="dimmed" p="sm">{t("Back by")}{" "}{clock(today.endMinute)} · {today.km.toFixed(1)}{" "}{t("km")}</Text>}
-          </Card>
-          <RouteMap sp={sp} day={today} onPick={open} />
-        </SimpleGrid>
+              ? <Says>{t("No visits this day.")}</Says>
+              : <Says>{t("Back by")}{" "}{clock(today.endMinute)} · {today.km.toFixed(1)}{" "}{t("km")}</Says>}
+          </Pane>
+          <div><RouteMap sp={sp} day={today} onPick={open} /></div>
+        </Side>
       )}
       {sp.likelyLeft.length > 0 && (
-        <section>
-          <Title order={2} mb={4}>{t("Likely to order, not visited")}</Title>
-          <Text size="sm" c="dimmed" mb="sm">{t("They didn't fit in the days. Call them, or move a visit.")}</Text>
-          <Card withBorder padding={0}>
+        <Pane title={t("Likely to order, not visited")} intro={t("They didn't fit in the days. Call them, or move a visit.")}>
+          <Wide label={t("Likely to order, not visited")}>
             <Table fz="sm">
               <Table.Tbody>
                 {sp.likelyLeft.map((c) => (
@@ -108,8 +107,8 @@ function SalespersonPage() {
                 ))}
               </Table.Tbody>
             </Table>
-          </Card>
-        </section>
+          </Wide>
+        </Pane>
       )}
       {plan.forecastId && <CustomerStory forecastId={plan.forecastId} customer={story} onClose={() => setStory(undefined)} />}
     </Page>
@@ -127,7 +126,7 @@ function RouteMap({ sp, day, onPick }: { sp: SalespersonPlan; day: PlanDay; onPi
   const [sx, sy] = at(start);
   const shown = hover !== undefined ? day.visits[hover] : undefined;
   return (
-    <Card withBorder padding="xs" className="self-start">
+    <Pane label={t("Route with {stops} visits", { stops: stops.length })} className="sticky top-4">
       <div className="relative">
         <svg viewBox={`0 0 ${w} ${h}`} className="h-auto w-full" role="img" aria-label={t("Route with {stops} visits", { stops: stops.length })} onMouseLeave={() => setHover(undefined)}>
           <polyline points={path} fill="none" stroke="var(--mantine-color-gray-5)" strokeWidth={2} strokeLinejoin="round" opacity={0.8} />
@@ -152,8 +151,8 @@ function RouteMap({ sp, day, onPick }: { sp: SalespersonPlan; day: PlanDay; onPi
           </div>
         )}
       </div>
-      <Text size="xs" c="dimmed" px="xs">{t("Violet square: where the day starts and ends. Darker stops are likelier to order. Lines are straight; roads add about a third.")}</Text>
-    </Card>
+      <Says>{t("Violet square: where the day starts and ends. Darker stops are likelier to order. Lines are straight; roads add about a third.")}</Says>
+    </Pane>
   );
 }
 
@@ -162,19 +161,13 @@ function Target({ sp }: { sp: SalespersonPlan }) {
   const share = sp.soldThisMonth / sp.monthlyTarget;
   const vals = { sold: Math.round(sp.soldThisMonth).toLocaleString(), target: Math.round(sp.monthlyTarget).toLocaleString(), pct: percent(share) };
   return (
-    <Card withBorder padding="md">
-      <Stack gap={6}>
-        <Group justify="space-between" gap="xs">
-          <Text fw={650}>{t("This month's target")}</Text>
-          {sp.behindTarget && <StatusPill tone="warn">{t("Behind the pace")}</StatusPill>}
-        </Group>
+    <Pane title={t("This month's target")} actions={sp.behindTarget && <StatusPill tone="warn">{t("Behind the pace")}</StatusPill>}>
         <Progress value={Math.min(share, 1) * 100} color={sp.behindTarget ? "orange" : "teal"} aria-label={t("Sold this month")} />
         <Text size="sm" c="dimmed">
           {sp.behindTarget
             ? t("{sold} sold of {target} ({pct}). Their customers with the biggest likely orders come first.", vals)
             : t("{sold} sold of {target} ({pct}).", vals)}
         </Text>
-      </Stack>
-    </Card>
+    </Pane>
   );
 }

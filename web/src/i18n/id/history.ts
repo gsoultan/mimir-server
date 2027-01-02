@@ -165,4 +165,9 @@ export const history: Record<string, string> = {
   "customer_id, visit_date and outcome, one row per visit.": "customer_id, visit_date, dan outcome, satu baris per kunjungan.",
   "promo, start_date and end_date, one row per promo.": "promo, start_date, dan end_date, satu baris per promo.",
   "Its name, and how much it learns from": "Namanya, dan seberapa banyak yang dipelajari",
+
+  // routes/_app/visits/forecasts/$id.tsx parts
+  "What it found": "Yang ditemukan",
+  "How well it works": "Seberapa baik hasilnya",
+  "Where and when it learns": "Dari mana dan kapan belajar",
 };

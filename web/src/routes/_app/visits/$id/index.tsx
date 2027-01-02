@@ -1,6 +1,6 @@
 import { useMutation } from "@connectrpc/connect-query";
 import {
-  ActionIcon, Alert, Button, Card, Chip, Group, Pagination, Progress, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, Tooltip,
+  ActionIcon, Alert, Button, Chip, Group, Pagination, Progress, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, Tooltip,
 } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
@@ -16,6 +16,7 @@ import { allVisitQueries, getVisitPlan, planSalespeople, whoAmI } from "../../..
 import { AnchorLink } from "../../../../components/links";
 import { HowItWorks } from "../../../../components/HowItWorks";
 import { Page } from "../../../../components/Page";
+import { Acts, Pane, Wide } from "../../../../components/kit";
 import { PlanRepeat } from "../../../../components/PlanRepeat";
 import { PlanResults } from "../../../../components/PlanResults";
 import { TryVisitAPI } from "../../../../components/TryVisitAPI";
@@ -104,22 +105,18 @@ function VisitPlanPage() {
         {p.skipVisitedDays > 0 ? t(" · leaves out customers visited in the last {skipVisitedDays} days", { skipVisitedDays: p.skipVisitedDays }) : ""}
         {p.forecastId ? " · " + offerText(p) : ""}
       </>}
-      actions={
-        <Group gap="xs">
-          <HowItWorks kind="visits" />
-          {p.runs > 0 && <Button variant="default" leftSection={<IconApi size={18} />} onClick={() => setTryAPI({ open: true })}>{t("Try the API")}</Button>}
-          {p.runs > 0 && <Button component="a" href={visitsURL(p.id)} download leftSection={<IconDownload size={18} />}>{t("Download visits")}</Button>}
-          {canChange && (busy
-            ? <Button variant="default" color="red" leftSection={<IconPlayerStop size={18} />} loading={cancel.isPending} onClick={() => cancel.mutate({ id })}>{t("Stop")}</Button>
-            : <Button variant="default" leftSection={<IconPlayerPlay size={18} />} loading={run.isPending} onClick={() => run.mutate({ id })}>{fromDB ? t("Fetch and plan again") : t("Plan again")}</Button>)}
-          {canChange && <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} disabled={p.status === JobStatus.RUNNING} loading={remove.isPending} onClick={() => window.confirm(t("Delete {name}?", { name: p.name })) && remove.mutate({ id })}>{t("Delete")}</Button>}
-        </Group>
-      }
+      actions={p.runs > 0 ? <Button component="a" href={visitsURL(p.id)} download leftSection={<IconDownload size={18} />}>{t("Download visits")}</Button> : undefined}
     >
+      <Acts>
+        {canChange && (busy
+          ? <Button variant="default" color="red" leftSection={<IconPlayerStop size={18} />} loading={cancel.isPending} onClick={() => cancel.mutate({ id })}>{t("Stop")}</Button>
+          : <Button variant="default" leftSection={<IconPlayerPlay size={18} />} loading={run.isPending} onClick={() => run.mutate({ id })}>{fromDB ? t("Fetch and plan again") : t("Plan again")}</Button>)}
+        {p.runs > 0 && <Button variant="default" leftSection={<IconApi size={18} />} onClick={() => setTryAPI({ open: true })}>{t("Try the API")}</Button>}
+        <HowItWorks kind="visits" />
+        {canChange && <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} disabled={p.status === JobStatus.RUNNING} loading={remove.isPending} onClick={() => window.confirm(t("Delete {name}?", { name: p.name })) && remove.mutate({ id })}>{t("Delete")}</Button>}
+      </Acts>
       {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
-      {(busy || !!p.error || fromDB) && <Card withBorder padding="lg">
-        <Stack gap="xs">
-          <Text fw={650}>{planStatus(p)}</Text>
+      {(busy || !!p.error || fromDB) && <Pane title={planStatus(p)}>
           {busy && <Progress value={planProgress(p)} color="violet" animated />}
           {p.error && <Alert color="red" icon={<IconAlertCircle />}>{p.error}</Alert>}
           <Text size="sm" c="dimmed">
@@ -132,8 +129,7 @@ function VisitPlanPage() {
             <RepeatEditor key={`${p.repeatSeconds}-${p.schedule?.atMinute}-${p.schedule?.weekdays.join()}`} initial={repeatOf(p)} saving={repeat.isPending}
               onSave={(r) => repeat.mutate({ id, ...repeatRequest(r) }, { onSuccess: () => notifications.show({ message: r.mode === "0" ? t("It won't be made again on its own.") : t("Saved.") }) })} />
           )}
-        </Stack>
-      </Card>}
+      </Pane>}
       {p.runs > 0 && (
         <>
           <SimpleGrid cols={{ base: 2, sm: 4 }} spacing={{ base: "xs", sm: "md" }}>
@@ -144,8 +140,7 @@ function VisitPlanPage() {
           </SimpleGrid>
           {p.warnings.map((w) => <Alert key={w} color="orange" icon={<IconAlertCircle />}>{w}</Alert>)}
           {p.daysOffFrom && <PlanDaysOffNote rows={p.daysOff} workDays={p.workDays} />}
-          <Card withBorder padding="lg">
-            <Stack gap="sm">
+          <Pane title={t("Salespeople")}>
               {p.areas.length > 1 && (
                 <Chip.Group value={area} onChange={(v) => filter(() => setArea(v as string))}>
                   <Group gap="xs">
@@ -160,7 +155,7 @@ function VisitPlanPage() {
                 <Select w={210} data={orders} value={order} onChange={(v) => filter(() => setOrder(v ?? "name"))} allowDeselect={false} aria-label={t("Order")} />
                 <Switch label={t("Need a look")} checked={needLook} onChange={(e) => { const v = e.currentTarget.checked; filter(() => setNeedLook(v)); }} mb={8} />
               </Group>
-              <Table.ScrollContainer minWidth={560}>
+              <Wide label={t("Salespeople")}>
                 <Table fz="sm" highlightOnHover>
                   <Table.Thead>
                     <Table.Tr><Table.Th>{t("Salesperson")}</Table.Th><Table.Th>{t("Area")}</Table.Th><Table.Th ta="right">{t("Customers")}</Table.Th><Table.Th ta="right">{t("Visits")}</Table.Th><Table.Th ta="right">{t("Km")}</Table.Th><Table.Th ta="right">{t("Covered")}</Table.Th>{p.daysOffFrom && <Table.Th ta="right">{t("Days")}</Table.Th>}<Table.Th>{t("Note")}</Table.Th><Table.Th w={44} /></Table.Tr>
@@ -185,14 +180,13 @@ function VisitPlanPage() {
                     ))}
                   </Table.Tbody>
                 </Table>
-              </Table.ScrollContainer>
+              </Wide>
               {people.data && total === 0 && <Text size="sm" c="dimmed" ta="center" py="md">{t("No salespeople match.")}</Text>}
               <Group justify="space-between">
                 <Text size="sm" c="dimmed">{count(total, "salesperson", "salespeople")}</Text>
                 {total > pageSize && <Pagination size="sm" total={Math.ceil(total / pageSize)} value={page} onChange={setPage} />}
               </Group>
-            </Stack>
-          </Card>
+          </Pane>
           {p.forecastId && p.id && <PlanResults planId={p.id} />}
           <TryVisitAPI planId={id} opened={tryAPI.open} salesperson={tryAPI.who} onClose={() => setTryAPI((s) => ({ ...s, open: false }))} />
         </>
