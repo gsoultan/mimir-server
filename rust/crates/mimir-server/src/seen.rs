@@ -55,6 +55,7 @@ const READS: &[&str] = &[
     "DatasetService/ListModelData",
     "DatasetService/ProfileData",
     "DatasetService/ProfileDataset",
+    "DatasetService/SortMedia",
     "DocumentService/GetCollection",
     "DocumentService/GetDocument",
     "DocumentService/GetDocumentFile",

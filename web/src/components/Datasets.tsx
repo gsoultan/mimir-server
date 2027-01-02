@@ -79,6 +79,9 @@ export function kindIcon(d: Dataset): Icon {
 export function rowsText(d: Dataset) {
   switch (d.kind) {
     case DatasetKind.PHOTOS:
+      // Those in no folder yet are to be sorted.
+      if (d.rows === 0n && d.skipped > 0n) return t("{what} to sort", { what: count(d.skipped, "photo") });
+      return count(d.rows, "photo");
     case DatasetKind.BOXES:
     case DatasetKind.MNIST:
       return count(d.rows, "photo");

@@ -99,6 +99,11 @@ impl Entry {
         (self.size, self.crc)
     }
 
+    /// How many bytes it takes in the ZIP, about.
+    pub fn packed_len(&self) -> usize {
+        self.packed + 2 * self.name.len() + CENTRAL_LEN
+    }
+
     /// Whether both hold the same, as far as their sizes and checksums say.
     pub fn is_like(&self, other: &Entry) -> bool {
         self.stamp() == other.stamp()
@@ -357,11 +362,53 @@ pub fn replace(b: &[u8], name: &str, with: &[u8]) -> Told<Vec<u8>> {
 /// is copied as it is packed, unless that is new too.
 pub fn rewrite<'a>(b: &[u8], change: impl Fn(&Entry) -> Change<'a>) -> Told<Vec<u8>> {
     let list = entries(b, usize::MAX)?;
-    let too_long = |_| Bad::TooBig;
-    let mut out = Vec::with_capacity(b.len());
-    let mut lines = Vec::new();
+    let mut out = Written::with_capacity(b.len());
     for e in &list {
-        let new = change(e);
+        out.copy(b, e, change(e))?;
+    }
+    out.finish()
+}
+
+/// The ZIP b with entries of ZIP `other` after its own, each under the name
+/// beside it. What they hold is copied as it is packed.
+pub fn join(b: &[u8], other: &[u8], more: &[(&Entry, String)]) -> Told<Vec<u8>> {
+    let extra: usize = more.iter().map(|(e, name)| e.packed + name.len()).sum();
+    let mut out = Written::with_capacity(b.len().saturating_add(extra));
+    for e in &entries(b, usize::MAX)? {
+        out.copy(b, e, Change::default())?;
+    }
+    for (e, name) in more {
+        let change = Change {
+            name: Some(name),
+            comment: Some(""),
+            body: None,
+        };
+        out.copy(other, e, change)?;
+    }
+    out.finish()
+}
+
+/// A ZIP being written.
+#[derive(Default)]
+struct Written {
+    out: Vec<u8>,
+    /// The list of its files, which comes after them.
+    lines: Vec<u8>,
+    files: usize,
+}
+
+impl Written {
+    fn with_capacity(bytes: usize) -> Written {
+        Written {
+            out: Vec::with_capacity(bytes),
+            ..Written::default()
+        }
+    }
+
+    /// Adds entry e of ZIP b, with what `new` says changed.
+    fn copy(&mut self, b: &[u8], e: &Entry, new: Change<'_>) -> Told<()> {
+        let too_long = |_| Bad::TooBig;
+        let (out, lines) = (&mut self.out, &mut self.lines);
         let body = match new.body {
             Some(body) => body,
             None => packed(b, e)?,
@@ -421,19 +468,30 @@ pub fn rewrite<'a>(b: &[u8], change: impl Fn(&Entry) -> Change<'a>) -> Told<Vec<
         lines.extend(at.to_le_bytes());
         lines.extend(title);
         lines.extend(comment);
+        self.files += 1;
+        Ok(())
     }
-    let files = u16::try_from(list.len()).map_err(too_long)?;
-    let at = u32::try_from(out.len()).map_err(too_long)?;
-    let len = u32::try_from(lines.len()).map_err(too_long)?;
-    out.extend(lines);
-    out.extend(END.to_le_bytes());
-    out.extend([0; 4]);
-    out.extend(files.to_le_bytes());
-    out.extend(files.to_le_bytes());
-    out.extend(len.to_le_bytes());
-    out.extend(at.to_le_bytes());
-    out.extend([0; 2]);
-    Ok(out)
+
+    fn finish(self) -> Told<Vec<u8>> {
+        let too_long = |_| Bad::TooBig;
+        let Written {
+            mut out,
+            lines,
+            files,
+        } = self;
+        let files = u16::try_from(files).map_err(too_long)?;
+        let at = u32::try_from(out.len()).map_err(too_long)?;
+        let len = u32::try_from(lines.len()).map_err(too_long)?;
+        out.extend(lines);
+        out.extend(END.to_le_bytes());
+        out.extend([0; 4]);
+        out.extend(files.to_le_bytes());
+        out.extend(files.to_le_bytes());
+        out.extend(len.to_le_bytes());
+        out.extend(at.to_le_bytes());
+        out.extend([0; 2]);
+        Ok(out)
+    }
 }
 
 /// The name and the comment in a line of the list, byte for byte.

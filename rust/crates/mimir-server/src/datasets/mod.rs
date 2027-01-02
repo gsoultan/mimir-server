@@ -6,6 +6,7 @@
 
 //! Datasets: the examples models learn from.
 
+mod adding;
 mod alike;
 pub mod archives;
 pub mod archs;
@@ -24,6 +25,8 @@ pub mod reads;
 pub mod sample;
 pub mod scenes;
 pub mod service;
+mod sights;
+mod sorting;
 pub mod sources;
 pub mod store;
 mod texts;

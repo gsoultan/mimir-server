@@ -62,6 +62,7 @@ export const listMedia = (id: string, view: MediaView, folder: string, offset: n
   createQueryOptions(DatasetService.method.listMedia, { id, view, folder, offset, limit }, { transport });
 export const findAlike = (id: string, offset: number, limit: number) => createQueryOptions(DatasetService.method.findAlike, { id, offset, limit }, { transport });
 export const findMisplaced = (id: string, offset: number, limit: number) => createQueryOptions(DatasetService.method.findMisplaced, { id, offset, limit }, { transport });
+export const sortMedia = (id: string, sure: string, skip: string[], limit: number) => createQueryOptions(DatasetService.method.sortMedia, { id, sure, skip, limit }, { transport });
 export const listModelData = createQueryOptions(DatasetService.method.listModelData, {}, { transport });
 export const profileDataset = (id: string) => createQueryOptions(DatasetService.method.profileDataset, { id }, { transport });
 export const exampleFiles = (modelId: string) => createQueryOptions(DatasetService.method.listExampleFiles, { modelId }, { transport });

@@ -1,5 +1,5 @@
 import { ActionIcon, Checkbox, Group, Text, UnstyledButton } from "@mantine/core";
-import { IconCheck, IconPhotoOff, IconPlayerPlay } from "@tabler/icons-react";
+import { IconCheck, IconPhotoOff, IconPlayerPlay, IconX } from "@tabler/icons-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import type { Media } from "../api/gen/mimir/v1/training_pb";
@@ -18,10 +18,12 @@ function usePreview(bytes: Uint8Array, type: string) {
   return url;
 }
 
-export type One = { m: Media; on: boolean; note?: ReactNode; onPick?: () => void };
+// One is what to show. When it is odd, picking it says that it is wrong here.
+export type One = { m: Media; on: boolean; odd?: boolean; note?: ReactNode; onPick?: () => void };
 
 // Photo is one of a dataset, which can be picked when onPick is given.
-export function Photo({ m, on, note, onPick }: One) {
+export function Photo({ m, on, odd, note, onPick }: One) {
+  const color = odd ? "var(--mantine-color-red-filled)" : "var(--mantine-primary-color-filled)";
   const src = usePreview(m.preview, "image/jpeg");
   const name = fileName(m.name);
   const picture = (
@@ -35,7 +37,7 @@ export function Photo({ m, on, note, onPick }: One) {
         : <span className="block aspect-square w-full rounded-md" style={{ background: "var(--mantine-color-default-hover)" }} />}
       {onPick && (
         <span aria-hidden="true" className={`absolute right-1.5 top-1.5 flex size-6 items-center justify-center rounded-full border-2 border-white shadow-sm ${on ? "text-white" : ""}`}
-          style={{ background: on ? "var(--mantine-primary-color-filled)" : "rgb(0 0 0 / 0.25)" }}>{on && <IconCheck size={14} stroke={3} />}</span>
+          style={{ background: on ? color : "rgb(0 0 0 / 0.25)" }}>{on && (odd ? <IconX size={14} stroke={3} /> : <IconCheck size={14} stroke={3} />)}</span>
       )}
     </>
   );
@@ -43,7 +45,7 @@ export function Photo({ m, on, note, onPick }: One) {
     <div>
       {onPick ? (
         <UnstyledButton type="button" title={name} aria-pressed={on} onClick={onPick} className="relative block w-full rounded-md"
-          style={on ? { outline: "3px solid var(--mantine-primary-color-filled)", outlineOffset: 1 } : undefined}>{picture}</UnstyledButton>
+          style={on ? { outline: `3px solid ${color}`, outlineOffset: 1 } : undefined}>{picture}</UnstyledButton>
       ) : <div className="relative" title={name}>{picture}</div>}
       {note && <Text size="xs" c="dimmed" mt={4} className="break-words">{note}</Text>}
     </div>
