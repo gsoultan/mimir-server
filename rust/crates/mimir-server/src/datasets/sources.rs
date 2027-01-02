@@ -106,7 +106,9 @@ pub fn from_history(spec: &Value) -> bool {
 /// Go's `sourceQueries`: the database queries a forecast reads, as it
 /// reads them now; none when it reads uploaded files.
 fn source_queries(res: &mut pb::GetDatasetResponse, p: &Principal, fc: &tables::VisitForecast) {
-    if fc.team_id.as_deref() != Some(p.team()) || fc.driver.is_empty() {
+    // A history's lists may run their queries on connections of their own,
+    // when the model has none.
+    if fc.team_id.as_deref() != Some(p.team()) || fc.driver.is_empty() && !from_history(&fc.spec) {
         return;
     }
     let mut add = |what: &str, name: String, q: &str| {

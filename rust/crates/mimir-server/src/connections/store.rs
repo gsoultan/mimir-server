@@ -130,6 +130,54 @@ pub async fn uses(db: &AsyncPgDb, id: &str) -> Result<Vec<Use>, Error> {
         "visit forecasts of connection"
     );
     read_by!(Solution, "solution", "solutions of connection");
+    for (fid, name) in histories_reading(db, &[id])
+        .await?
+        .into_iter()
+        .filter_map(|(f, n, c)| (c == id).then_some((f, n)))
+    {
+        if !out
+            .iter()
+            .any(|u| u.kind == "visit_forecast" && u.id == fid)
+        {
+            out.push(Use {
+                kind: "visit_forecast",
+                id: fid,
+                name,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// The models from a history with a list that reads through one of `ids`, a
+/// connection of its own that the model's row doesn't name: each model's id,
+/// name and that connection, once for each.
+async fn histories_reading(
+    db: &AsyncPgDb,
+    ids: &[&str],
+) -> Result<Vec<(String, String, String)>, Error> {
+    type T = tables::VisitForecast;
+    let rows = T::query()
+        .order_by(T::NAME.asc())
+        .limit(10_000)
+        .project_async(db, (T::ID, T::NAME, T::CONNECTION_ID, T::SPEC))
+        .await
+        .map_err(db_err("models from histories of connection"))?;
+    let mut out = Vec::new();
+    for (fid, name, own, spec) in rows {
+        let Some(logs) = spec.get("logs").and_then(serde_json::Value::as_array) else {
+            continue;
+        };
+        let lists = logs.iter().chain(spec.get("details"));
+        let mut seen: Vec<String> = Vec::new();
+        for l in lists {
+            let c = l["from"]["connection_id"].as_str().unwrap_or("");
+            if !c.is_empty() && c != own && ids.contains(&c) && !seen.iter().any(|s| s == c) {
+                seen.push(c.to_owned());
+                out.push((fid.clone(), name.clone(), c.to_owned()));
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -158,6 +206,9 @@ pub async fn counts(db: &AsyncPgDb, ids: &[&str]) -> Result<HashMap<String, usiz
     count!(VisitPlan, "visit plans of connections");
     count!(VisitForecast, "visit forecasts of connections");
     count!(Solution, "solutions of connections");
+    for (_, _, c) in histories_reading(db, ids).await? {
+        *out.entry(c).or_default() += 1;
+    }
     Ok(out)
 }
 

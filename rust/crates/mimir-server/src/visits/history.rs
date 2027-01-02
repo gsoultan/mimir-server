@@ -16,6 +16,23 @@ fn i32(v: i64) -> i32 {
     i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX })
 }
 
+/// Where a table comes from, as a request says, trimmed.
+pub fn place_of(p: Option<&pb::HistorySource>) -> Place {
+    p.map(|p| Place {
+        connection_id: p.connection_id.trim().to_owned(),
+        dataset_id: p.dataset_id.trim().to_owned(),
+    })
+    .unwrap_or_default()
+}
+
+/// Where a table comes from, as people are shown it.
+pub fn place_proto(p: &Place) -> Option<pb::HistorySource> {
+    (!p.is_empty()).then(|| pb::HistorySource {
+        connection_id: p.connection_id.clone(),
+        dataset_id: p.dataset_id.clone(),
+    })
+}
+
 /// The spec a request gives, trimmed, with its defaults.
 pub fn spec_from_proto(p: Option<&pb::HistorySpec>) -> Spec {
     let d = pb::HistorySpec::default();
@@ -40,6 +57,7 @@ pub fn spec_from_proto(p: Option<&pb::HistorySpec>) -> Spec {
                 also: l.also.clone(),
                 when: l.when.trim().to_owned(),
                 query: l.query.trim().to_owned(),
+                from: place_of(l.from.as_ref()),
             })
             .collect(),
         measures: p
@@ -71,6 +89,7 @@ pub fn spec_from_proto(p: Option<&pb::HistorySpec>) -> Spec {
                 also: d.also.clone(),
                 columns: d.columns.clone(),
                 query: d.query.trim().to_owned(),
+                from: place_of(d.from.as_ref()),
             }),
         question: Question {
             kind: q.kind.clone(),
@@ -118,6 +137,7 @@ pub fn spec_proto(spec: &Spec) -> pb::HistorySpec {
                 also: l.also.clone(),
                 when: l.when.clone(),
                 query: l.query.clone(),
+                from: place_proto(&l.from),
             })
             .collect(),
         measures: spec
@@ -145,6 +165,7 @@ pub fn spec_proto(spec: &Spec) -> pb::HistorySpec {
             also: d.also.clone(),
             columns: d.columns.clone(),
             query: d.query.clone(),
+            from: place_proto(&d.from),
         }),
         question: Some(pb::HistoryQuestion {
             kind: q.kind.clone(),
@@ -214,9 +235,65 @@ pub fn findings_proto(f: &Value, spec: &Spec) -> pb::HistoryFindings {
             .unwrap_or_default(),
         ..pb::HistoryFindings::default()
     };
-    if !spec.logs.is_empty() {
-        out.columns = spec.columns();
-        out.answer = spec.answer_column();
-    }
+    out.newest = f["Newest"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|x| x.as_str().unwrap_or("").to_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    lists_proto(&mut out, spec);
     out
+}
+
+/// The columns of findings, which list each comes from, and the lists that
+/// fell behind.
+pub fn lists_proto(out: &mut pb::HistoryFindings, spec: &Spec) {
+    if spec.logs.is_empty() {
+        return;
+    }
+    out.columns = spec.columns();
+    out.answer = spec.answer_column();
+    if spec.logs.len() > 1 {
+        out.column_lists = spec.column_lists().into_iter().map(i32).collect();
+        out.stale_lists = stale(&out.newest, spec.clone().normal().look.recent);
+    }
+}
+
+/// The lists whose newest row is more than `recent` days behind the newest
+/// row of all: they may have stopped being filled.
+pub fn stale(newest: &[String], recent: i64) -> Vec<i32> {
+    let days: Vec<Option<i64>> = newest
+        .iter()
+        .map(|d| crate::settings::daysoff::parse_day(d.trim()))
+        .collect();
+    let Some(last) = days.iter().flatten().max().copied() else {
+        return Vec::new();
+    };
+    days.iter()
+        .enumerate()
+        .filter(|(_, d)| d.is_none_or(|d| last - d > recent))
+        .map(|(i, _)| i32(i as i64))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_that_fell_behind_is_named() {
+        let d = |s: &[&str]| s.iter().map(|&x| x.to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            stale(&d(&["2026-05-01", "2026-04-20", "2026-01-01", ""]), 30),
+            vec![2, 3]
+        );
+        assert_eq!(
+            stale(&d(&["2026-05-01", "2026-05-01"]), 30),
+            Vec::<i32>::new()
+        );
+        assert_eq!(stale(&d(&["", ""]), 30), Vec::<i32>::new());
+        assert_eq!(stale(&[], 30), Vec::<i32>::new());
+    }
 }

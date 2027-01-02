@@ -18,6 +18,7 @@ use mimir_visits::sample::{self, Columns, Part, Plan, Report, Sampler};
 
 use super::forecast::{order_columns, visit_columns};
 use super::history::Spec;
+use super::places::{self, read_of, Opened, Read};
 use super::service::Visits;
 use crate::connections::{fetch, own, source};
 use crate::datasets;
@@ -131,12 +132,24 @@ fn sampled(reports: &[&Report]) -> Option<Sampled> {
     })
 }
 
-/// The tables a history reads by a query, as CSV.
+/// The tables a history reads other than from an upload, as CSV.
 #[derive(Default)]
 pub struct Queried {
     /// By log.
     pub logs: Vec<Option<Vec<u8>>>,
     pub details: Option<Vec<u8>>,
+    /// The bytes of them read whole, from storage or saved data.
+    pub whole: usize,
+}
+
+impl Queried {
+    /// Keeps table i's rows, -1 the details'.
+    fn put(&mut self, i: i64, b: Vec<u8>) {
+        match usize::try_from(i).ok().and_then(|i| self.logs.get_mut(i)) {
+            Some(log) => *log = Some(b),
+            None => self.details = Some(b),
+        }
+    }
 }
 
 impl Visits {
@@ -220,26 +233,96 @@ impl Visits {
         .await))
     }
 
-    /// Go's `sampleHistory`: the tables of `spec` that come from a query,
-    /// lined up so every one keeps the same ids and the same time. The
-    /// error is a table's place, -1 for the details, and why its query
-    /// gave no rows.
+    /// Go's `sampleHistory`, for lists that come from anywhere: the tables
+    /// of `spec` that aren't uploads. Those read by a query, on `shared` or
+    /// on a saved connection of `team`'s of their own, are lined up so
+    /// every one keeps the same ids and the same time, sharing the memory
+    /// four tables had; files in storage and saved data are read whole,
+    /// within [`places::MAX_TOTAL_BYTES`] together.
     pub(super) async fn sample_history(
         &self,
-        src: Source<'_>,
+        shared: Option<Source<'_>>,
+        team: &str,
         spec: &Spec,
-    ) -> Result<std::result::Result<Queried, (i64, String)>> {
+    ) -> Result<std::result::Result<Queried, Missed>> {
+        let mut out = Queried {
+            logs: vec![None; spec.logs.len()],
+            details: None,
+            whole: 0,
+        };
+        let mut asked: Vec<(i64, &str, Opened)> = Vec::new();
+        let mut saved: Vec<(i64, &str)> = Vec::new();
+        let opens = places::tables(spec)
+            .into_iter()
+            .any(|i| matches!(read_of(spec, i), Read::Own { .. } | Read::Saved(_)));
+        let db = if opens { Some(self.db().await?) } else { None };
+        for i in places::tables(spec) {
+            let what = places::what(spec, i);
+            match read_of(spec, i) {
+                Read::Upload => {}
+                Read::Shared(q) => {
+                    let Some(src) = shared else {
+                        return Ok(Err(Missed::Said("Pick the database to read from.".into())));
+                    };
+                    let (driver, dsn) = (src.driver.to_owned(), src.dsn.to_owned());
+                    asked.push((i, q, Opened::Query { driver, dsn }));
+                }
+                Read::Own {
+                    connection_id,
+                    query,
+                } => {
+                    let Some(db) = db.as_ref() else { continue };
+                    match self.open_place(db, team, &what, connection_id).await? {
+                        Ok(opened) => asked.push((i, query, opened)),
+                        Err(why) => return Ok(Err(Missed::Said(why))),
+                    }
+                }
+                Read::Saved(id) => saved.push((i, id)),
+            }
+        }
+        for (i, id) in saved {
+            let Some(db) = db.as_ref() else { continue };
+            let room = places::MAX_TOTAL_BYTES.saturating_sub(out.whole);
+            let what = places::what(spec, i);
+            match self.saved_rows(db, team, &what, id, room).await? {
+                Ok(b) => {
+                    out.whole += b.len();
+                    out.put(i, b);
+                }
+                Err(why) => return Ok(Err(Missed::Said(why))),
+            }
+        }
+        drop(db);
+        let by_query = asked
+            .iter()
+            .filter(|(_, _, o)| matches!(o, Opened::Query { .. }))
+            .count();
+        let memory = shared_memory(datasets::sample::memory(), by_query);
         let k = sampled_by(spec);
         let mut at = Vec::new();
         let mut tables = Vec::new();
-        for (i, q) in queries(spec) {
+        for (i, q, opened) in asked {
+            let (driver, dsn) = match &opened {
+                Opened::Query { driver, dsn } => (driver.as_str(), dsn.as_str()),
+                Opened::Storage(conn) => {
+                    let room = places::MAX_TOTAL_BYTES.saturating_sub(out.whole);
+                    match places::storage_rows(conn, q, room).await {
+                        Ok(b) => {
+                            out.whole += b.len();
+                            out.put(i, b);
+                            continue;
+                        }
+                        Err(why) => return Ok(Err(Missed::Query(i, why))),
+                    }
+                }
+            };
             let when = usize::try_from(i)
                 .ok()
                 .and_then(|i| spec.logs.get(i))
                 .map_or("", |l| &l.when);
             let plan = Plan {
                 max: MAX_ROWS,
-                memory: datasets::sample::memory(),
+                memory,
                 columns: Columns {
                     who: spec.who_at(i, k),
                     when: when.to_owned(),
@@ -247,27 +330,48 @@ impl Visits {
                 },
                 ..Plan::default()
             };
-            match self.sample(src, &q, plan).await? {
+            match self.sample(Source { driver, dsn }, q, plan).await? {
                 Ok(t) => {
                     at.push(i);
                     tables.push(t);
                 }
-                Err(why) => return Ok(Err((i, why))),
+                Err(why) => return Ok(Err(Missed::Query(i, why))),
             }
         }
-        let mut out = Queried {
-            logs: vec![None; spec.logs.len()],
-            details: None,
-        };
         let lined = files::aside(move || line_up(tables)).await;
         for (i, (b, _)) in at.into_iter().zip(lined) {
-            match usize::try_from(i).ok().and_then(|i| out.logs.get_mut(i)) {
-                Some(log) => *log = Some(b),
-                None => out.details = Some(b),
-            }
+            out.put(i, b);
         }
         Ok(Ok(out))
     }
+}
+
+/// Why a history's tables couldn't be read.
+#[derive(Debug, PartialEq)]
+pub enum Missed {
+    /// Table i's query (-1 the details') gave no rows, for this reason.
+    Query(i64, String),
+    /// A sentence saying what is wrong.
+    Said(String),
+}
+
+impl Missed {
+    /// What is wrong, for people: a query's reason as the database gives
+    /// it, as Go told it.
+    pub fn told(self) -> String {
+        match self {
+            Missed::Query(_, why) | Missed::Said(why) => why,
+        }
+    }
+}
+
+/// The memory each of `n` tables read by a query is sampled by: four of them
+/// share out the memory there is as before, and more share it between them,
+/// so more lists need no more memory.
+pub fn shared_memory(memory: i64, n: usize) -> i64 {
+    let n = i64::try_from(n.max(places::SHARED_BY)).unwrap_or(i64::MAX);
+    let four = i64::try_from(places::SHARED_BY).unwrap_or(1);
+    memory.saturating_mul(four) / n
 }
 
 /// Go's `sampledBy`: which of a history's id columns its tables are
@@ -277,9 +381,9 @@ fn sampled_by(spec: &Spec) -> usize {
         let mut all = spec
             .details
             .as_ref()
-            .is_none_or(|d| d.query.is_empty() || !spec.who_at(-1, k).is_empty());
-        for (i, l) in spec.logs.iter().enumerate() {
-            all = all && (l.query.is_empty() || !spec.who_at(i as i64, k).is_empty());
+            .is_none_or(|_| !read_of(spec, -1).queries() || !spec.who_at(-1, k).is_empty());
+        for i in 0..spec.logs.len() as i64 {
+            all = all && (!read_of(spec, i).queries() || !spec.who_at(i, k).is_empty());
         }
         if all {
             return k;
@@ -288,20 +392,17 @@ fn sampled_by(spec: &Spec) -> usize {
     0
 }
 
-/// The queries of a spec, logs first and then the details (as -1), in
-/// the order Go samples them.
+/// The queries of a spec that run on the request's or the model's own
+/// connection, logs first and then the details (as -1), in the order Go
+/// samples them. Lists with a place of their own aren't among them.
 pub fn queries(spec: &Spec) -> Vec<(i64, String)> {
-    let mut out: Vec<(i64, String)> = spec
-        .logs
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| !l.query.is_empty())
-        .map(|(i, l)| (i as i64, l.query.clone()))
-        .collect();
-    if let Some(d) = spec.details.as_ref().filter(|d| !d.query.is_empty()) {
-        out.push((-1, d.query.clone()));
-    }
-    out
+    places::tables(spec)
+        .into_iter()
+        .filter_map(|i| match read_of(spec, i) {
+            Read::Shared(q) => Some((i, q.to_owned())),
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -317,6 +418,16 @@ mod tests {
             from: from.into(),
             ..Report::default()
         }
+    }
+
+    #[test]
+    fn more_lists_share_the_memory_of_four() {
+        assert_eq!(shared_memory(8000, 0), 8000);
+        assert_eq!(shared_memory(8000, 3), 8000);
+        assert_eq!(shared_memory(8000, 4), 8000);
+        assert_eq!(shared_memory(8000, 8), 4000);
+        assert_eq!(shared_memory(8000, 20), 1600);
+        assert_eq!(shared_memory(0, 20), 0);
     }
 
     #[test]

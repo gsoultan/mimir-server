@@ -22,28 +22,36 @@ use crate::auth::MODELS_WRITE;
 use crate::files;
 
 /// `fc` reading a table by query `q` instead; none when it doesn't read that
-/// table by a query.
+/// table by a query. A list of a history may run its query on a connection of
+/// its own.
 fn with_query(fc: &Forecast, table: &str, log: i32, q: &str) -> Option<Forecast> {
-    if fc.driver.is_empty() {
-        return None;
-    }
     let mut fc = fc.clone();
     if from_history(&fc) {
         let mut spec = Spec::of(&fc.spec).normal();
-        let query = match table {
+        let (query, from) = match table {
             "log" => {
-                let log = spec.logs.get_mut(usize::try_from(log).ok()?)?;
-                &mut log.query
+                let l = spec.logs.get_mut(usize::try_from(log).ok()?)?;
+                (&mut l.query, &l.from)
             }
-            "details" => &mut spec.details.as_mut()?.query,
+            "details" => {
+                let d = spec.details.as_mut()?;
+                (&mut d.query, &d.from)
+            }
             _ => return None,
         };
+        let own = !from.connection_id.is_empty();
+        if !from.dataset_id.is_empty() || (!own && fc.driver.is_empty()) {
+            return None;
+        }
         change(query, q)?;
-        if table == "log" && log == 0 {
+        if table == "log" && log == 0 && !own {
             q.clone_into(&mut fc.orders_query); // kept beside the spec, as when it was made
         }
         fc.spec = spec.to_json();
         return Some(fc);
+    }
+    if fc.driver.is_empty() {
+        return None;
     }
     let query = match table {
         "orders" => &mut fc.orders_query,
@@ -206,6 +214,20 @@ mod tests {
         let third = next("log", 2).unwrap();
         assert_eq!(third.orders_query, "SELECT a");
         assert_eq!(Spec::of(&third.spec).logs[2].query, "new");
+        // A list with a connection of its own may change its query even
+        // when the model has none; saved data has no query.
+        let mut own = fc.clone();
+        own.driver.clear();
+        own.spec = json!({"logs": [
+            {"name": "a", "who": "id", "when": "day", "query": "SELECT a"},
+            {"name": "b", "who": "id", "when": "day", "query": "SELECT b", "from": {"connection_id": "c"}},
+            {"name": "c", "who": "id", "when": "day", "from": {"dataset_id": "d"}},
+        ]});
+        assert!(with_query(&own, "log", 0, "new").is_none());
+        let b = with_query(&own, "log", 1, "new").unwrap();
+        assert_eq!(Spec::of(&b.spec).logs[1].query, "new");
+        assert_eq!(Spec::of(&b.spec).logs[1].from.connection_id, "c");
+        assert!(with_query(&own, "log", 2, "new").is_none());
         for (table, log) in [
             ("log", 1),
             ("log", 3),

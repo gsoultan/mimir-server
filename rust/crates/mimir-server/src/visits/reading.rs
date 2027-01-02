@@ -24,7 +24,7 @@ use super::forecast::{self, History, MAX_PROMOS};
 use super::history::{self, Spec};
 use super::records::{self, capital, PLAINLY};
 use super::results::{self, Person};
-use super::sampling::{queries, Queried, Source};
+use super::sampling::{Queried, Source};
 use super::service::{caller, from_history, invalid, Visits};
 use super::{example, store};
 use crate::auth::{failed_precondition, internal, Principal, DATABASE_QUERY};
@@ -39,8 +39,8 @@ use crate::settings::{CompanyDaysOff, DAYS_OFF_QUERY, DAYS_OFF_UPLOAD, KEY_COMPA
 const PEEK_ROWS: usize = 6;
 /// Go's `maxCSVBytes` (`training.MaxTableBytes`).
 pub(super) const MAX_CSV_BYTES: usize = 64 << 20;
-/// Go's `history.MaxLogs`.
-const MAX_LOGS: usize = 3;
+/// The most lists a history reads (Go's `history.MaxLogs` was 3).
+use super::places::{self, Read, MAX_LOGS};
 /// The months a model from a history may learn from: Go's
 /// `minHistoryMonths` and `maxHistoryMonths`.
 const MIN_HISTORY_MONTHS: i64 = 6;
@@ -458,8 +458,9 @@ impl Visits {
         Ok(files::aside(told).await)
     }
 
-    /// Go's `PeekHistory`: the first rows of up to four tables, uploaded
-    /// or read by a query, as the history reads them.
+    /// Go's `PeekHistory`: the first rows of the tables of a history,
+    /// uploaded, read by a query on the request's connection or on a
+    /// connection of their own, or saved data, as the history reads them.
     pub(super) async fn peek_history(
         &self,
         ctx: Ctx,
@@ -467,16 +468,28 @@ impl Visits {
     ) -> Result<pb::PeekHistoryResponse> {
         let p = caller(&ctx)?;
         let n = req.csvs.len().max(req.queries.len());
-        if n == 0 || n > MAX_LOGS + 1 {
+        if n == 0 || n > MAX_LOGS + 1 || req.sources.len() > MAX_LOGS + 1 {
             return Err(invalid(format!(
                 "Give 1 to {} tables to look at.",
                 MAX_LOGS + 1
             )));
         }
-        let conn = self.use_connection(p, req.connection.as_ref()).await?;
+        let shared = req.connection.as_ref().filter(|_| {
+            (0..n).any(|i| {
+                let q = req.queries.get(i).map_or("", |q| q.trim());
+                !q.is_empty() && history::place_of(req.sources.get(i)).is_empty()
+            })
+        });
+        let conn = self.use_connection(p, shared).await?;
         let mut out = pb::PeekHistoryResponse::default();
         for i in 0..n {
             let q = req.queries.get(i).map_or("", |q| q.trim());
+            let place = history::place_of(req.sources.get(i));
+            if !place.is_empty() {
+                let b = req.csvs.get_mut(i).map(std::mem::take).unwrap_or_default();
+                out.tables.push(self.peek_place(p, &place, q, i, b).await?);
+                continue;
+            }
             if !q.is_empty() {
                 let Some(c) = conn.as_ref().filter(|c| !c.driver.is_empty()) else {
                     return Err(pick_database());
@@ -484,12 +497,8 @@ impl Visits {
                 if !p.can(DATABASE_QUERY) {
                     return Err(only_admins());
                 }
-                let (cols, mut rows) = self.fetch_up_to(c, q, PEEK_ROWS).await?;
-                let b = write_csv(&cols, &rows);
-                if let Ok((_, tidied)) = daysoff::read_csv(&tidy::read(&b, true, &[]).csv) {
-                    rows = tidied;
-                }
-                out.tables.push(table_proto(cols, rows));
+                let (cols, rows) = self.fetch_up_to(c, q, PEEK_ROWS).await?;
+                out.tables.push(peeked(cols, rows));
                 continue;
             }
             // Read whole to show its start, so not on the core.
@@ -500,8 +509,65 @@ impl Visits {
         Ok(out)
     }
 
-    /// Go's `historyTables`: the tables of a spec, uploaded or read by
-    /// each one's query, the queries first.
+    /// The first rows of table `i`, which comes from `place`.
+    async fn peek_place(
+        &self,
+        p: &Principal,
+        place: &history::Place,
+        query: &str,
+        i: usize,
+        upload: Vec<u8>,
+    ) -> Result<pb::HistoryTable> {
+        if !upload.is_empty() {
+            return Err(invalid(
+                "Give each history one way: a file or a database query.",
+            ));
+        }
+        let what = format!("list {}", i + 1);
+        let db = self.db().await?;
+        if !place.dataset_id.is_empty() {
+            let b = self
+                .saved_rows(&db, p.team(), &what, &place.dataset_id, MAX_CSV_BYTES)
+                .await?
+                .map_err(invalid)?;
+            drop(db);
+            return files::work(b.len(), move || peek_table(&b)).await;
+        }
+        if query.is_empty() {
+            return Err(invalid(format!(
+                "Say what to read of the {what}: a query, or the path of a file in storage."
+            )));
+        }
+        if !p.can(DATABASE_QUERY) {
+            return Err(only_admins());
+        }
+        let opened = self
+            .open_place(&db, p.team(), &what, &place.connection_id)
+            .await?
+            .map_err(invalid)?;
+        drop(db);
+        match opened {
+            places::Opened::Query { driver, dsn } => {
+                let c = pb::Connection {
+                    driver,
+                    dsn,
+                    connection_id: place.connection_id.clone(),
+                };
+                let (cols, rows) = self.fetch_up_to(&c, query, PEEK_ROWS).await?;
+                Ok(peeked(cols, rows))
+            }
+            places::Opened::Storage(conn) => {
+                let b = places::storage_rows(&conn, query, MAX_CSV_BYTES)
+                    .await
+                    .map_err(invalid)?;
+                files::work(b.len(), move || peek_table(&b)).await
+            }
+        }
+    }
+
+    /// Go's `historyTables`: the tables of a spec, uploaded, read by a
+    /// query on `conn` or on a connection of their own, or saved data; the
+    /// ones not uploaded first.
     pub(super) async fn history_tables(
         &self,
         p: &Principal,
@@ -511,24 +577,27 @@ impl Visits {
         conn: Option<&pb::Connection>,
     ) -> Result<(Vec<Vec<u8>>, Vec<u8>)> {
         one_way(spec, &csvs, &details)?;
+        places::check(spec).map_err(invalid)?;
+        if places::any_query(spec) && !p.can(DATABASE_QUERY) {
+            return Err(only_admins());
+        }
         let mut read = Queried::default();
-        if !queries(spec).is_empty() {
-            let Some(c) = conn.filter(|c| !c.driver.is_empty()) else {
-                return Err(pick_database());
-            };
-            if !p.can(DATABASE_QUERY) {
-                return Err(only_admins());
+        if places::reads_again(spec) {
+            let shared = conn.filter(|c| !c.driver.is_empty());
+            if places::any_shared(spec) {
+                let Some(c) = shared else {
+                    return Err(pick_database());
+                };
+                self.conns.check_source(&c.driver, c.dsn.trim())?;
             }
-            let dsn = c.dsn.trim();
-            self.conns.check_source(&c.driver, dsn)?;
-            let src = Source {
+            let src = shared.map(|c| Source {
                 driver: &c.driver,
-                dsn,
-            };
+                dsn: c.dsn.trim(),
+            });
             read = self
-                .sample_history(src, spec)
+                .sample_history(src, p.team(), spec)
                 .await?
-                .map_err(|(_, why)| invalid(why))?;
+                .map_err(|m| invalid(m.told()))?;
         }
         gather(spec, csvs, details, read)
     }
@@ -609,15 +678,19 @@ pub(super) fn spec_of(p: Option<&pb::HistorySpec>) -> Result<Spec> {
 
 /// The first half of Go's `historyTables`: each table comes one way.
 fn one_way(spec: &Spec, csvs: &[Vec<u8>], details: &[u8]) -> Result<()> {
-    for (i, l) in spec.logs.iter().enumerate() {
-        if !l.query.is_empty() && csvs.get(i).is_some_and(|b| !b.is_empty()) {
+    if spec.logs.len() > MAX_LOGS || csvs.len() > MAX_LOGS {
+        return Err(invalid(format!("Use at most {MAX_LOGS} lists.")));
+    }
+    for i in 0..spec.logs.len() {
+        let placed = places::read_of(spec, i as i64) != Read::Upload;
+        if placed && csvs.get(i).is_some_and(|b| !b.is_empty()) {
             return Err(invalid(
                 "Give each history one way: a file or a database query.",
             ));
         }
     }
-    if let Some(d) = &spec.details {
-        if !d.query.is_empty() && !details.is_empty() {
+    if spec.details.is_some() {
+        if places::read_of(spec, -1) != Read::Upload && !details.is_empty() {
             return Err(invalid(
                 "Give the details one way: a file or a database query.",
             ));
@@ -635,8 +708,9 @@ fn gather(
     mut read: Queried,
 ) -> Result<(Vec<Vec<u8>>, Vec<u8>)> {
     let mut logs = Vec::with_capacity(spec.logs.len());
+    let mut whole = read.whole;
     for (i, l) in spec.logs.iter().enumerate() {
-        let b = if !l.query.is_empty() {
+        let b = if places::read_of(spec, i as i64) != Read::Upload {
             read.logs
                 .get_mut(i)
                 .and_then(Option::take)
@@ -644,6 +718,10 @@ fn gather(
         } else if let Some(b) = csvs.get_mut(i).filter(|b| !b.is_empty()) {
             if b.len() > MAX_CSV_BYTES {
                 return Err(too_big());
+            }
+            whole += b.len();
+            if whole > places::MAX_TOTAL_BYTES {
+                return Err(invalid(places::too_much()));
             }
             std::mem::take(b)
         } else {
@@ -659,11 +737,13 @@ fn gather(
         logs.push(b);
     }
     let mut det = Vec::new();
-    if let Some(d) = &spec.details {
-        if !d.query.is_empty() {
+    if spec.details.is_some() {
+        if places::read_of(spec, -1) != Read::Upload {
             det = read.details.unwrap_or_default();
         } else if details.len() > MAX_CSV_BYTES {
             return Err(too_big());
+        } else if whole + details.len() > places::MAX_TOTAL_BYTES {
+            return Err(invalid(places::too_much()));
         } else if !details.is_empty() {
             det = details;
         } else {
@@ -711,6 +791,16 @@ fn checked(
     Ok(out)
 }
 
+/// A query's first rows as `PeekHistory` shows them, tidied as a history
+/// reads them.
+fn peeked(cols: Vec<String>, mut rows: Vec<Vec<String>>) -> pb::HistoryTable {
+    let b = write_csv(&cols, &rows);
+    if let Ok((_, tidied)) = daysoff::read_csv(&tidy::read(&b, true, &[]).csv) {
+        rows = tidied;
+    }
+    table_proto(cols, rows)
+}
+
 /// One uploaded table as `PeekHistory` shows it: its first rows.
 fn peek_table(b: &[u8]) -> Result<pb::HistoryTable> {
     if b.len() > MAX_CSV_BYTES {
@@ -749,10 +839,10 @@ fn findings_proto(f: &records::Findings, spec: &Spec) -> pb::HistoryFindings {
             .collect(),
         ..pb::HistoryFindings::default()
     };
-    if !spec.logs.is_empty() {
-        out.columns = spec.columns();
-        out.answer = spec.answer_column();
+    if spec.logs.len() > 1 {
+        out.newest.clone_from(&f.newest);
     }
+    history::lists_proto(&mut out, spec);
     out
 }
 
@@ -760,6 +850,7 @@ fn findings_proto(f: &records::Findings, spec: &Spec) -> pb::HistoryFindings {
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::visits::sampling::queries;
     use kinetio_http::protobuf::Message;
 
     /// Where two JSON answers first differ, numbers compared as numbers;
@@ -997,6 +1088,66 @@ mod tests {
         checked(&spec, months, &logs, &det, today)
     }
 
+    /// More than three lists, each its own table, are read and joined by
+    /// their id, and each says which columns it gives.
+    #[test]
+    fn many_lists_are_read() {
+        let today = 20815;
+        let (invoices, visits, details) = example::history(today);
+        let mut logs = Vec::new();
+        let mut csvs = Vec::new();
+        for i in 0..6 {
+            let (name, when, b) = if i % 2 == 0 {
+                ("invoices", "date", &invoices)
+            } else {
+                ("visits", "visit_date", &visits)
+            };
+            logs.push(serde_json::json!({"name": format!("{name}_{i}"), "when": when, "who": "company_id"}));
+            csvs.push(b.clone());
+        }
+        let measures: Vec<Value> = (0..6)
+            .map(|i| serde_json::json!({"agg": "count", "log": i}))
+            .collect();
+        let req = serde_json::json!({"spec": {
+            "details": {"columns": ["category", "branch"], "who": "company_id"},
+            "logs": logs, "measures": measures,
+            "question": {"aheadDays": 30, "kind": "yes_no"}}});
+        let mut r =
+            pb::CheckHistoryRequest::decode_json(&serde_json::to_vec(&req).unwrap()).unwrap();
+        r.log_csvs = csvs;
+        r.details_csv = details;
+        let got = check_offline(&r, today).unwrap();
+        let f = got.findings.unwrap();
+        assert_eq!(f.problem, "");
+        assert_eq!(f.rows.len(), 6);
+        assert!(f.rows.iter().all(|&n| n > 0));
+        assert_eq!(f.newest.len(), 6);
+        assert_eq!(f.stale_lists, Vec::<i32>::new());
+        assert_eq!(f.column_lists.len(), f.columns.len());
+        for i in 0..6 {
+            assert!(f.column_lists.contains(&i), "list {i} gives columns");
+        }
+        assert!(f.examples > 0);
+    }
+
+    /// A list from a place of its own can't also be uploaded, and a place is
+    /// checked before anything is read.
+    #[test]
+    fn a_list_comes_one_way() {
+        let (invoices, _, _) = example::history(20815);
+        let id = "0190a4c8-7d0e-7a52-9a4c-3f2b1e0d9c8b";
+        let req = serde_json::json!({"spec": {
+            "logs": [{"name": "invoices", "when": "date", "who": "company_id", "from": {"datasetId": id}}],
+            "measures": [{"agg": "count"}], "question": {"aheadDays": 30, "kind": "yes_no"}}});
+        let mut r =
+            pb::CheckHistoryRequest::decode_json(&serde_json::to_vec(&req).unwrap()).unwrap();
+        let spec = spec_of(r.spec.as_ref()).unwrap();
+        assert_eq!(spec.logs[0].from.dataset_id, id);
+        r.log_csvs = vec![invoices];
+        let e = one_way(&spec, &r.log_csvs, &[]).unwrap_err();
+        assert!(e.message.contains("one way"), "{}", e.message);
+    }
+
     /// testdata/visit_histories.json holds Go's own answers to
     /// `CheckHistory` and `PeekHistory` for uploads: the history example
     /// on several days and cut short, read by many specs (and every way a
@@ -1061,7 +1212,14 @@ mod tests {
                 peek_offline(&r).map(|o| json_of(&o))
             };
             match got {
-                Ok(v) => {
+                Ok(mut v) => {
+                    // What each list gives is new since Go: the rest is as
+                    // Go answered.
+                    if let Some(f) = v.get_mut("findings").and_then(Value::as_object_mut) {
+                        for k in ["columnLists", "newest", "staleLists"] {
+                            f.remove(k);
+                        }
+                    }
                     assert!(
                         c["code"].is_null(),
                         "{name}: Go says {} {}",

@@ -17,6 +17,7 @@ pub mod history;
 mod history_rows;
 mod making;
 pub mod partners;
+pub mod places;
 pub mod plan_store;
 pub mod planner;
 mod planning;

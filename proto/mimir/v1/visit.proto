@@ -1330,6 +1330,19 @@ message HistoryFindings {
   // columns are the columns the model reads, and answer its answer.
   repeated string columns = 17;
   string answer = 18;
+  // column_lists say which list each of columns comes from, in the same
+  // order: its place among the logs, -1 the details, -2 none (the
+  // calendar). Adding up ModelService.ExplainModel's share by it says
+  // how much each list helps the model.
+  repeated int32 column_lists = 19;
+  // newest is the date of each list's newest row, "" for a list that
+  // gave none (set when there is more than one list); stale_lists are
+  // the lists whose newest row is more than recent_days behind the
+  // newest of all, which may have stopped being filled. The lists were
+  // read when the model was last taught (VisitForecast.taught_time); a
+  // list that didn't answer then is named in VisitForecast.error.
+  repeated string newest = 20;
+  repeated int32 stale_lists = 21;
 }
 
 // HistoryFix is a way to make do with a short history: kind "longer"

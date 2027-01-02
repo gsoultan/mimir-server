@@ -23,9 +23,15 @@ use crate::table::{cents, Csv};
 use crate::teach::float_json;
 
 pub const PLAINLY: i64 = 1;
-const MAX_LOGS: usize = 3;
+/// The most lists a history reads. Each comes from where it likes (see
+/// [`Place`](crate::history::Place)); the memory they are read into is
+/// shared out between them, so more lists don't need more of it.
+pub const MAX_LOGS: usize = 20;
 const MAX_WHO: usize = 5;
+/// The most things to count or add up: 12, or 4 for each list when there
+/// are more than three.
 const MAX_MEASURES: usize = 12;
+const MEASURES_PER_LOG: usize = 4;
 const MAX_KEEP: usize = 6;
 const MAX_DETAILS: usize = 10;
 const MAX_AHEAD: i64 = 365;
@@ -127,7 +133,7 @@ impl Spec {
             return Err("bring the history: a table of rows, one per thing that happened".into());
         }
         if s.logs.len() > MAX_LOGS {
-            return Err(format!("use at most {MAX_LOGS} histories"));
+            return Err(format!("use at most {MAX_LOGS} lists"));
         }
         for (i, l) in s.logs.iter().enumerate() {
             let what = s.log_name(i as i64);
@@ -141,9 +147,10 @@ impl Spec {
         if s.measures.is_empty() {
             return Err("pick at least one thing to count or add up".into());
         }
-        if s.measures.len() > MAX_MEASURES {
+        let max_measures = MAX_MEASURES.max(MEASURES_PER_LOG * s.logs.len());
+        if s.measures.len() > max_measures {
             return Err(format!(
-                "pick at most {MAX_MEASURES} things to count or add up"
+                "pick at most {max_measures} things to count or add up"
             ));
         }
         for m in &s.measures {
@@ -441,6 +448,8 @@ pub struct History {
     pub q_last: i64,
     pub rows: Vec<usize>,
     pub skipped: Vec<usize>,
+    /// The day of each log's newest row read, `i64::MIN` for none.
+    pub newest: Vec<i64>,
     pub detail_rows: usize,
     measures: Vec<MeasureAt>,
     question: MeasureAt,
@@ -469,6 +478,8 @@ pub struct Findings {
     pub entities: usize,
     pub rows: Vec<usize>,
     pub skipped: Vec<usize>,
+    /// The date of each log's newest row, "" for none.
+    pub newest: Vec<String>,
     pub detail_rows: usize,
     pub need_days: i64,
     pub ready_on: String,
@@ -658,6 +669,7 @@ impl History {
             q_last: i64::MIN,
             rows: vec![0; nl],
             skipped: vec![0; nl],
+            newest: vec![i64::MIN; nl],
             detail_rows: 0,
             measures,
             question,
@@ -708,6 +720,7 @@ impl History {
                     .collect();
                 ev.keep = sl.keeps.iter().map(|&c| cell(row, c).to_owned()).collect();
                 h.rows[i] += 1;
+                h.newest[i] = h.newest[i].max(d);
                 if let Some(by) = &mut shared[i] {
                     by.entry(id).or_default().push(ev);
                     continue;
@@ -1130,6 +1143,17 @@ impl History {
             entities: self.ids.len(),
             rows: self.rows.clone(),
             skipped: self.skipped.clone(),
+            newest: self
+                .newest
+                .iter()
+                .map(|&d| {
+                    if d == i64::MIN {
+                        String::new()
+                    } else {
+                        daysoff::date(d)
+                    }
+                })
+                .collect(),
             detail_rows: self.detail_rows,
             need_days: s.need(),
             ..Findings::default()
@@ -1371,6 +1395,9 @@ impl Findings {
         set("Entities", self.entities.into());
         set("Rows", self.rows.clone().into());
         set("Skipped", self.skipped.clone().into());
+        if self.newest.len() > 1 {
+            set("Newest", self.newest.clone().into());
+        }
         if self.detail_rows > 0 {
             set("DetailRows", self.detail_rows.into());
         }
