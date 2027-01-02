@@ -7,8 +7,8 @@ import { steps } from "../lib/steps";
 // it, where a button below starts it.
 export function EightSteps({ first, lit }: { first?: ReactNode; lit?: boolean }) {
   return (
-    <ol className="k-way">
+    <div className="k-way-in"><ol className="k-way">
       {steps.map((s, i) => <li key={s.id} data-first={(lit && i === 0) || undefined}><span className="k-way-dot" aria-hidden>{i + 1}</span><b>{s.name}</b><span className="k-says">{i === 0 && first ? first : s.says}</span></li>)}
-    </ol>
+    </ol></div>
   );
 }

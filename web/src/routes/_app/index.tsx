@@ -1,7 +1,7 @@
 import { Progress } from "@mantine/core";
 import { IconAlertTriangle, IconBooks, IconBox, IconChecklist, IconCircleCheck, IconFileText, IconLoader2, IconMessageCircle, IconPlugConnected, IconPlus, IconUpload, IconX } from "@tabler/icons-react";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 
 import type { Model } from "../../api/gen/mimir/v1/model_pb";
@@ -185,16 +185,15 @@ function Home() {
 // MakeOne is the way into a new model: what people have, and the eight
 // steps mimir takes them through.
 function MakeOne() {
-  const navigate = useNavigate();
   const [have, setHave] = useState<"data" | "photos" | "text">("data");
   const says = { data: t("Add your lists"), photos: t("Add your photos"), text: t("Add your texts") }[have];
-  const start = () => void (have === "data" ? navigate({ to: "/models/build/data" }) : navigate({ to: "/models/teach", search: { data: have } }));
+  const to = { data: "/models/build/data", photos: "/models/teach", text: "/models/finetune" }[have];
   return (
     <Pane title={t("Make a new model")} intro={t("What do you have? mimir then takes you through 8 small steps, one at a time.")}>
       <Pills label={t("What do you have?")} value={have} onChange={setHave} data={[{ value: "data", label: t("Your data") }, { value: "photos", label: t("Photos") }, { value: "text", label: t("Text") }]} />
       <EightSteps first={says} lit />
       <Acts>
-        <ButtonLink to={have === "data" ? "/models/build/data" : "/models/teach"} search={have === "data" ? undefined : { data: have }} onClick={(e) => { e.preventDefault(); start(); }}>{t("Start with step 1")}</ButtonLink>
+        <ButtonLink to={to} search={have === "photos" ? { data: "photos" } : undefined}>{t("Start with step 1")}</ButtonLink>
         <ButtonLink variant="default" to="/templates">{t("I have nothing yet, show me an example")}</ButtonLink>
       </Acts>
     </Pane>
