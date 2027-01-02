@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Button, Card, Group, Progress, Select, Stack, Text } from "@mantine/core";
+import { Alert, Button, Card, Group, Progress, Select, Stack, Text, Title } from "@mantine/core";
 import { IconAlertCircle, IconAlertTriangle, IconUsersGroup } from "@tabler/icons-react";
 
 import { message } from "../api/client";
@@ -76,7 +76,7 @@ export function FairAcrossGroups({ model }: { model: Model }) {
   const error = check.error;
   return (
     <Card withBorder radius="lg" padding="lg">
-      <Text fw={700} mb={4}>{t("Fair across groups")}</Text>
+      <Title order={2} mb={4}>{t("Fair across groups")}</Title>
       {!x || x.column === "" ? (
         <Stack gap="sm" align="flex-start">
           <Text size="sm" c="dimmed">{t("See whether it does as well for every region, branch or age band, on the rows it never learned from. Pick the column to split by.")}</Text>

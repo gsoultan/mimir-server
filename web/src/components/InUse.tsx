@@ -1,4 +1,4 @@
-import { Alert, Code, Card, List, Switch, Text, Tooltip } from "@mantine/core";
+import { Alert, Code, Card, List, Switch, Text, Tooltip, Title } from "@mantine/core";
 import { useMutation } from "@connectrpc/connect-query";
 import { IconAlertCircle, IconAlertTriangle, IconHelpCircle } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -27,7 +27,7 @@ export function InUse({ model: m, number, canWrite }: { model: Model; number: bo
 
   return (
     <Card withBorder radius="lg" padding="lg">
-      <Text fw={700} mb="sm">{t("How it does in use, the last 30 days")}</Text>
+      <Title order={2} mb="sm">{t("How it does in use, the last 30 days")}</Title>
       {data?.dropped && (
         <Alert color="orange" icon={<IconAlertTriangle />} mb="sm">{t("It got")}{" "}{Math.round(data.weekAccuracy * 100)}{" "}{t("of 100 right this week, by the answers apps sent back, against")}{" "}{Math.round(m.accuracy * 100)}{" "}{t("when it was trained. Look at its versions, or teach it again with newer examples.")}</Alert>
       )}

@@ -16,6 +16,7 @@ import { ForecastProof } from "../../../../components/ForecastProof";
 import { ForecastQueries } from "../../../../components/ForecastQueries";
 import { HowItWorks } from "../../../../components/HowItWorks";
 import { AnchorLink, ButtonLink } from "../../../../components/links";
+import { Pane } from "../../../../components/kit";
 import { Page } from "../../../../components/Page";
 import { UsedBy } from "../../../../components/UsedBy";
 import { StatTile, StatusPill } from "../../../../components/ui";
@@ -107,7 +108,7 @@ function ForecastPage() {
       {general && f.ready && canChange && <TryIt f={f} />}
       {f.ready && !one && <ForecastProof key={f.chanceModelId} id={f.id} />}
       {canChange && (
-        <Card withBorder padding="lg">
+        <Pane title={t("How far back, and when")}>
           <Stack gap="lg">
             <Select label={t("Learn from")} data={historyChoices} value={String(f.historyMonths)} allowDeselect={false} disabled={history.isPending || busy} className="max-w-xs"
               description={general ? (f.teaches > 0 ? t("Older rows can mislead when things have changed. A change is used from the next teaching.") : t("Older rows can mislead when things have changed.")) : f.teaches > 0 ? t("Older orders can mislead when customers or prices have changed. A change is used from the next teaching.") : t("Older orders can mislead when customers or prices have changed.")}
@@ -118,7 +119,7 @@ function ForecastPage() {
                 onChange={(e) => repeat.mutate({ id, repeatSeconds: e.currentTarget.checked ? week : 0n })} />
             )}
           </Stack>
-        </Card>
+        </Pane>
       )}
       {canChange && !general && (!fromDB || !f.promosQuery || !f.daysOffQuery) && <NewerOrders f={f} busy={busy} files={!fromDB} onDone={refresh} />}
       <UsedBy uses={usedBy.get(forecastKey(f.id)) ?? []} />

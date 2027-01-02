@@ -1,4 +1,4 @@
-import { Alert, Anchor, Badge, Button, Card, Group, Progress, Stack, Text, Title } from "@mantine/core";
+import { Anchor, Badge, Button, Group, Progress, Stack, Text } from "@mantine/core";
 import { useNetwork } from "@mantine/hooks";
 import { IconArrowLeft, IconDeviceLaptop, IconRefresh, IconTrash, IconWifiOff } from "@tabler/icons-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -8,6 +8,8 @@ import { z } from "zod";
 
 import { listModels } from "../api/queries";
 import { Ask, askIntro } from "../components/Ask";
+import { Acts, Entry, Lines, Note, Pane, Side, Tag } from "../components/kit";
+import { Page } from "../components/Page";
 import * as device from "../lib/device";
 import { bytes, share } from "../lib/format";
 import { locale, t } from "../i18n";
@@ -31,7 +33,12 @@ function OnThisDevice() {
   const update = useMutation({ mutationFn: (s: device.Saved) => device.save(server.data!.models.find((m) => m.id === s.model.id)!, s.arch) });
   const signedIn = server.isSuccess;
 
-  const asking = saved?.find((s) => s.model.id === open);
+  // The picked model, or the first one, is ready to ask beside the list.
+  const asking = saved?.find((s) => s.model.id === open) ?? saved?.[0];
+  const state = (s: device.Saved) => {
+    const now = server.data?.models.find((m) => m.id === s.model.id);
+    return { newer: !!now && now.onDevice && !device.current(s.model, now), gone: server.isSuccess && (!now || !now.onDevice) };
+  };
   return (
     <div className="min-h-dvh bg-[var(--mantine-color-body)]">
       <header className="flex h-[60px] items-center justify-between gap-3 border-b border-[var(--mantine-color-default-border)] px-4">
@@ -45,82 +52,61 @@ function OnThisDevice() {
           <Button component={Link} to="/" variant="subtle" leftSection={<IconArrowLeft size={16} />}>{signedIn ? t("Back to mimir") : t("Open mimir")}</Button>
         )}
       </header>
-      <Stack gap="lg" className="mx-auto w-full max-w-5xl" p={{ base: "md", sm: "xl" }}>
-        <div>
-          <Title order={1} fz={{ base: 28, sm: 34 }}>{t("On this device")}</Title>
-          <Text c="dimmed" mt={4}>{t("Models saved in this browser answer here, with no server and no network. What you ask them stays on this device.")}</Text>
-        </div>
-        {!device.supported && <Alert color="yellow">{t("This browser can't run models itself. Use a recent Chrome, Edge, Firefox or Safari.")}</Alert>}
-        {saved && saved.length === 0 && (
-          <Card withBorder radius="lg" padding="xl" className="border-dashed">
-            <Text fw={600} mb={4}>{t("Nothing saved here yet")}</Text>
-            <Text c="dimmed" size="sm">{t("In Try a model, pick a model someone let run on devices and choose “On this device”. It saves the model the first time you ask it.")}</Text>
-          </Card>
-        )}
-        {asking && (
-          <Card withBorder radius="lg" padding="lg">
-            <Group justify="space-between" mb="md" wrap="nowrap">
-              <div className="min-w-0">
-                <Text fw={700} truncate>{asking.model.name}</Text>
-                <Text size="sm" c="dimmed">{askIntro(asking.arch)}</Text>
-              </div>
-              <Button variant="default" onClick={() => void navigate({ search: {} })}>{t("Done")}</Button>
-            </Group>
-            <Ask
-              key={asking.model.id + asking.model.version}
-              model={asking.model}
-              arch={asking.arch}
-              answer={(q) => device.answer({ id: asking.model.id, fields: q.fields, photo: q.photo, sound: q.sound, input: q.input?.values, topK: q.topK })}
-              where={t("on this device")}
-            />
-          </Card>
-        )}
-        {saved && saved.length > 0 && (
-          <Stack gap="sm">
-            {saved.map((s) => {
-              const now = server.data?.models.find((m) => m.id === s.model.id);
-              const newer = now && now.onDevice && !device.current(s.model, now);
-              const gone = server.isSuccess && (!now || !now.onDevice);
-              return (
-                <Card key={s.model.id} withBorder radius="lg" padding="md">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[var(--mantine-color-teal-light)]">
-                      <IconDeviceLaptop size={22} color="var(--mantine-color-teal-7)" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <Group gap="xs">
-                        <Text fw={700} truncate>{s.model.name}</Text>
-                        {newer && <Badge color="blue" variant="light">{t("Newer version on the server")}</Badge>}
-                        {gone && <Badge color="gray" variant="light">{t("No longer shared to devices")}</Badge>}
-                      </Group>
-                      <Text size="sm" c="dimmed">{s.arch.title} · {bytes(s.bytes)}{" "}{t("· saved")}{" "}{s.saved.toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" })}</Text>
-                    </div>
-                    <Group gap="xs">
-                      {newer && <Button variant="light" leftSection={<IconRefresh size={16} />} loading={update.isPending && update.variables?.model.id === s.model.id} onClick={() => update.mutate(s)}>{t("Update")}</Button>}
-                      <Button onClick={() => void navigate({ search: { model: s.model.id } })}>{t("Ask it")}</Button>
-                      <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} onClick={() => void device.remove(s.model.id)}>{t("Remove")}</Button>
-                    </Group>
-                  </div>
-                </Card>
-              );
-            })}
-          </Stack>
-        )}
-        {update.error && <Alert color="red">{update.error.message}</Alert>}
-        {space && space.quota > 0 && saved && saved.length > 0 && (
-          <Card withBorder radius="lg" padding="md">
-            <Group justify="space-between" mb="xs">
-              <Text fw={600} size="sm">{t("Space used by mimir in this browser")}</Text>
-              <Text size="sm" c="dimmed">{bytes(space.used)}{" "}{t("of")}{" "}{bytes(space.quota)}</Text>
-            </Group>
-            <Progress value={Math.max(share(space.used, space.quota), 1)} />
-            <Group justify="space-between" mt="sm">
-              <Text size="xs" c="dimmed">{t("Removing a model here doesn't change it on the server.")}</Text>
-              <Anchor component="button" size="sm" c="red" onClick={() => void device.removeAll()}>{t("Remove everything")}</Anchor>
-            </Group>
-          </Card>
-        )}
-      </Stack>
+      <div className="mx-auto w-full max-w-6xl p-4 sm:p-8">
+        <Page title={t("On this device")} intro={t("Models saved in this browser answer here, with no server and no network. What you ask them stays on this device.")}>
+          {!device.supported && <Note tone="look">{t("This browser can't run models itself. Use a recent Chrome, Edge, Firefox or Safari.")}</Note>}
+          {update.error && <Note tone="look">{update.error.message}</Note>}
+          {saved && saved.length === 0 && (
+            <Pane title={t("Nothing saved here yet")} intro={t("In Try a model, pick a model someone let run on devices and choose “On this device”. It saves the model the first time you ask it.")}>
+              {online && <Button component={Link} to="/try" className="self-start">{t("Try a model")}</Button>}
+            </Pane>
+          )}
+          {saved && saved.length > 0 && (
+            <Side min={340}>
+              <Pane title={t("Saved here")} end={space && space.quota > 0 ? (
+                <Stack gap="xs">
+                  <Group justify="space-between" gap="xs">
+                    <Text fw={600} size="sm">{t("Space used by mimir in this browser")}</Text>
+                    <Text size="sm" c="dimmed">{bytes(space.used)}{" "}{t("of")}{" "}{bytes(space.quota)}</Text>
+                  </Group>
+                  <Progress value={Math.max(share(space.used, space.quota), 1)} aria-label={t("Space used by mimir in this browser")} />
+                  <Text size="xs" c="dimmed">{t("Removing a model here doesn't change it on the server.")}</Text>
+                  <Anchor component="button" size="sm" c="red" className="self-start" onClick={() => void device.removeAll()}>{t("Remove everything")}</Anchor>
+                </Stack>
+              ) : undefined}>
+                <Lines label={t("Saved here")}>
+                  {saved.map((s) => {
+                    const { newer, gone } = state(s);
+                    return (
+                      <Entry key={s.model.id} on={s.model.id === asking?.model.id} onPick={() => void navigate({ search: { model: s.model.id } })}
+                        icon={<IconDeviceLaptop size={20} />} title={s.model.name}
+                        text={<>{s.arch.title} · {bytes(s.bytes)}{" "}{t("· saved")}{" "}{s.saved.toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" })}</>}
+                        right={newer ? <Tag tone="look">{t("Newer version on the server")}</Tag> : gone ? <Tag>{t("No longer shared to devices")}</Tag> : undefined} />
+                    );
+                  })}
+                </Lines>
+              </Pane>
+              {asking && (() => {
+                const { newer } = state(asking);
+                return (
+                  <Pane title={asking.model.name} intro={askIntro(asking.arch)} actions={<Acts>
+                    {newer && <Button variant="default" leftSection={<IconRefresh size={16} />} loading={update.isPending && update.variables?.model.id === asking.model.id} onClick={() => update.mutate(asking)}>{t("Update")}</Button>}
+                    <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} onClick={() => { void device.remove(asking.model.id); void navigate({ search: {} }); }}>{t("Remove")}</Button>
+                  </Acts>}>
+                    <Ask
+                      key={asking.model.id + asking.model.version}
+                      model={asking.model}
+                      arch={asking.arch}
+                      answer={(q) => device.answer({ id: asking.model.id, fields: q.fields, photo: q.photo, sound: q.sound, input: q.input?.values, topK: q.topK })}
+                      where={t("on this device")}
+                    />
+                  </Pane>
+                );
+              })()}
+            </Side>
+          )}
+        </Page>
+      </div>
     </div>
   );
 }

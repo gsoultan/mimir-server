@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Group, Loader, Modal, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Badge, Button, Group, Loader, Modal, Stack, Table, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconPlus } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
@@ -12,7 +12,7 @@ import { JobStatus } from "../../../api/gen/mimir/v1/training_pb";
 import { allBenchmarkQueries, getBenchmark } from "../../../api/queries";
 import { AnchorLink, ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
-import { StatTile } from "../../../components/ui";
+import { Acts, Facts, Note, Pane, Says, Wide } from "../../../components/kit";
 import { RunReport } from "../../../components/RunReport";
 import { behind, headlineText, howItDid, medal, metricHint, metricTitle, sameRows } from "../../../lib/benchmark";
 import { ago } from "../../../lib/format";
@@ -44,6 +44,7 @@ function Leaderboard() {
   const b = data.benchmark!;
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<string>();
+  const [deleting, setDeleting] = useState(false);
   const refresh = () => queryClient.invalidateQueries({ queryKey: allBenchmarkQueries });
   const score = useMutation(BenchmarkService.method.scoreModels, {
     onSuccess: async () => { await refresh(); setAdding(false); },
@@ -57,32 +58,26 @@ function Leaderboard() {
   return (
     <Page
       title={b.name}
-      crumbs={[{ label: t("Benchmarks"), to: "/benchmarks" }, { label: b.name }]}
+      crumbs={[{ label: t("Your models"), to: "/models" }, { label: t("Who is best?"), to: "/benchmarks" }, { label: b.name }]}
       intro={<>{b.rows.toLocaleString()}{" "}{t("rows kept aside from")}{" "}{b.datasetName || t("deleted examples")}{t(", answering")}{" "}{b.target}{" "}{t("· made by")}{" "}{b.createdBy} {ago(b.createTime)}</>}
       actions={
         <Group gap="xs">
-          {data.candidates.length > 0 && <Button leftSection={<IconPlus size={18} />} onClick={() => setAdding(true)}>{t("Score a model")}</Button>}
-          <Button variant="subtle" color="red" loading={remove.isPending} onClick={() => window.confirm(t("Delete {name}? Its scores go too; the models stay.", { name: b.name })) && remove.mutate({ id })}>{t("Delete")}</Button>
+          <Button variant="subtle" color="red" loading={remove.isPending} onClick={() => setDeleting(true)}>{t("Delete this test")}</Button>
         </Group>
       }
     >
       {(score.error ?? remove.error) && <Alert color="red" icon={<IconAlertCircle />}>{message(score.error ?? remove.error)}</Alert>}
-      {b.description && <Text>{b.description}</Text>}
+      {b.description && <Says>{b.description}</Says>}
       {data.scores.some((s) => s.rank === 1) && (
-        <SimpleGrid cols={{ base: 1, sm: 3 }}>
-          <StatTile value={headlineText(b, data.scores.find((s) => s.rank === 1)!.headline)} label={t("{modelName}, the best so far", { modelName: data.scores.find((s) => s.rank === 1)!.modelName })} />
-          <StatTile value={String(data.scores.length)} label={data.scores.length === 1 ? t("model scored") : t("models scored")} />
-          <StatTile value={b.rows.toLocaleString()} label={t("rows in the test")} hint={t("Training leaves them out")} />
-        </SimpleGrid>
+        <Note tone="good" title={t("{modelName}, the best so far", { modelName: data.scores.find((s) => s.rank === 1)!.modelName })}>{headlineText(b, data.scores.find((s) => s.rank === 1)!.headline)}</Note>
       )}
-      <section>
-        <Title order={2}>{t("Leaderboard")}</Title>
-        <Text size="sm" c="dimmed" mb="sm">{metricHint(b)}{" "}{sameRows(data.scores)}</Text>
-        <Card withBorder padding={data.scores.length === 0 ? "lg" : 0}>
+      <Pane title={t("Leaderboard")} intro={<>{metricHint(b)}{" "}{sameRows(data.scores)}</>}
+        end={<Acts>{data.candidates.length > 0 && <Button leftSection={<IconPlus size={18} />} onClick={() => setAdding(true)}>{t("Test one more model")}</Button>}<ButtonLink variant="default" to="/training">{t("Go to training")}</ButtonLink></Acts>}>
+        <Facts min={150} items={[[data.scores.length === 1 ? t("model scored") : t("models scored"), String(data.scores.length)], [t("rows in the test"), b.rows.toLocaleString()]]} />
         {data.scores.length === 0 ? (
           <Text size="sm">{t("No model has taken this test yet. Score one, or teach a new model from")}{" "}{b.datasetName || t("these examples")}{" "}{t("and it is scored on its own.")}</Text>
         ) : (
-          <Table.ScrollContainer minWidth={320}>
+          <Wide label={t("Leaderboard")}>
             <Table highlightOnHover>
               <Table.Thead>
                 <Table.Tr>
@@ -99,7 +94,7 @@ function Leaderboard() {
                     <Table.Td>{s.rank > 0 ? <>{medal(s.rank)} {s.rank}</> : "—"}</Table.Td>
                     <Table.Td>
                       <Group gap="xs">
-                        <AnchorLink truncate fw={600} to="/models/$id" params={{ id: s.modelId }} c="inherit">{s.modelName}</AnchorLink>
+                        <AnchorLink fw={600} className="break-words" to="/models/$id" params={{ id: s.modelId }} c="inherit">{s.modelName}</AnchorLink>
                         {s.stale && <Badge color="yellow" variant="light" title={t("It has learned more since this score")}>{t("Learned since")}</Badge>}
                         {s.learned && <Badge color="yellow" variant="light" title={sawRows}>{t("Saw some of these rows")}</Badge>}
                       </Group>
@@ -117,17 +112,16 @@ function Leaderboard() {
                 ))}
               </Table.Tbody>
             </Table>
-          </Table.ScrollContainer>
+          </Wide>
         )}
-        </Card>
-      </section>
+      </Pane>
       <Modal opened={adding} onClose={() => setAdding(false)} title={t("Score a model")} radius="lg" centered>
         <Stack gap="sm">
           <Text size="sm" c="dimmed">{t("These models answer the same kind of question and read the columns this test has.")}</Text>
           {data.candidates.map((c) => (
-            <Group key={c.modelId} justify="space-between" wrap="nowrap">
+            <Group key={c.modelId} justify="space-between" wrap="wrap">
               <div className="min-w-0">
-                <Text fw={600} truncate>{c.modelName}</Text>
+                <Text fw={600} className="break-words">{c.modelName}</Text>
                 <Text size="xs" c="dimmed">{c.architecture}</Text>
                 {c.learned && <Text size="xs" c="dimmed">{t("It saw some of these rows while learning, so it won't get a place. Teach it again first for a fair score. The same examples will do.")}</Text>}
               </div>
@@ -140,8 +134,13 @@ function Leaderboard() {
         {shown?.learned && <Alert color="yellow" icon={<IconAlertCircle />} mb="md">{sawRows}</Alert>}
         {report && <RunReport report={report} />}
       </Modal>
-      <Text size="sm" c="dimmed">{t("Teaching a new model from")}{" "}{b.datasetName || t("these examples")}{" "}{t("scores it here on its own.")}{" "}<ButtonLink variant="subtle" size="compact-sm" to="/training">{t("Go to training")}</ButtonLink>
-      </Text>
+      <Note tone="tip">{t("Teaching a new model from")}{" "}{b.datasetName || t("these examples")}{" "}{t("scores it here on its own.")}</Note>
+      <Modal opened={deleting} onClose={() => setDeleting(false)} title={t("Delete {name}? Its scores go too; the models stay.", { name: b.name })} centered>
+        <Acts>
+          <Button variant="default" onClick={() => setDeleting(false)}>{t("Keep it")}</Button>
+          <Button color="red" loading={remove.isPending} onClick={() => remove.mutate({ id })}>{t("Delete")}</Button>
+        </Acts>
+      </Modal>
     </Page>
   );
 }

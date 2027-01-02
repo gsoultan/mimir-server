@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Button, Card, Group, Modal, Stack, Text } from "@mantine/core";
+import { Alert, Button, Card, Group, Modal, Stack, Text, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -109,7 +109,7 @@ export function CutoffCard({ model: m, canWrite }: { model: Model; canWrite: boo
   const c = m.cutoff;
   return (
     <Card withBorder padding="lg">
-      <Text fw={650} mb={4}>{t("When it says each answer")}</Text>
+      <Title order={2} mb={4}>{t("When it says each answer")}</Title>
       <Text size="sm" c="dimmed">
         {c
           ? t("It says {label} whenever it's at least {percent}% sure, and {other} otherwise.", { label: c.label, percent: c.percent, other: m.labels.find((l) => l !== c.label) ?? "" })

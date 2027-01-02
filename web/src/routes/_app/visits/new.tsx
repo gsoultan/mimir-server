@@ -1,7 +1,7 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import { useMutation } from "@connectrpc/connect-query";
 import {
-  ActionIcon, Alert, Anchor, Autocomplete, Button, Card, Checkbox, Chip, Group, NumberInput, Paper, Radio, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, Textarea, TextInput, Title,
+  ActionIcon, Alert, Anchor, Autocomplete, Button, Checkbox, Chip, Group, NumberInput, Paper, Radio, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, Textarea, TextInput, Title,
 } from "@mantine/core";
 import { Dropzone } from "@mantine/dropzone";
 import { notifications } from "@mantine/notifications";
@@ -9,6 +9,7 @@ import { IconAlertCircle, IconDownload, IconFlask, IconPlus, IconRoute, IconSpar
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+
 import { z } from "zod";
 
 import { message } from "../../../api/client";
@@ -18,6 +19,7 @@ import { allVisitQueries, listArchitectures, listDatasets, listModelColumns, lis
 import { ConnectionPicker } from "../../../components/Connections";
 import { DaysOffPreview, DaysStrip, LeavePill, localToday, PlanDaysOffNote, readDaysOff, type DayOffRow } from "../../../components/DaysOff";
 import { AnchorLink } from "../../../components/links";
+import { Acts, Line, Note, Pane, Pills, Says, Side, Wide } from "../../../components/kit";
 import { Page } from "../../../components/Page";
 import { QueryEditor } from "../../../components/QueryBuilder";
 import { PlanRepeat } from "../../../components/PlanRepeat";
@@ -196,6 +198,7 @@ function NewVisitPlan() {
   const [name, setName] = useState("");
   const [ownColumns, setOwnColumns] = useState(false);
   const [preview, setPreview] = useState<SimulateVisitPlanResponse>();
+  const [tab, setTab] = useState<"where" | "who" | "how" | "offer">("where");
   // Offer too: whom each customer is compared with.
   const [offerScope, setOfferScope] = useState("");
   const [offerKm, setOfferKm] = useState<number>(30);
@@ -287,29 +290,35 @@ function NewVisitPlan() {
       intro={t("Who visits whom, and in what order, for the next days. Try the plan on your data first; nothing is kept until you make it.")}
     >
       {example ? (
-        <Alert color="teal" icon={<IconSparkles />} title={t("Using made-up example data")}>
-          <Stack gap="xs">
-            <Text size="sm">{t("180 customers around Jakarta and the 4 salespeople they belong to. Press Try it to see a plan, then swap in your own files.")}</Text>
-            <Group gap="xs">
-              <Button size="xs" variant="default" onClick={() => { setCustomers(undefined); setPeople(undefined); setTyped([blankPerson(1)]); setExample(false); changed(); }}>{t("Clear the example")}</Button>
-            </Group>
-          </Stack>
-        </Alert>
+        <Note tone="good" title={t("Using made-up example data.")}>
+          {t("180 customers around Jakarta and the 4 salespeople they belong to. Press Try it to see a plan, then swap in your own files.")}
+          <Acts><Button size="sm" variant="default" onClick={() => { setCustomers(undefined); setPeople(undefined); setTyped([blankPerson(1)]); setExample(false); changed(); }}>{t("Clear the example")}</Button></Acts>
+        </Note>
       ) : (
-        <Card withBorder padding="lg">
-          <Group justify="space-between" gap="md" wrap="wrap">
-            <Stack gap={2} className="min-w-0 flex-1 basis-72">
-              <Text fw={650}>{t("New to visit plans?")}</Text>
-              <Text size="sm" c="dimmed">{t("Fill in made-up customers and salespeople that go together, and see a plan before you bring your own.")}</Text>
-            </Stack>
+        <Pane>
+          <Line title={t("New to visit plans?")} text={t("Fill in made-up customers and salespeople that go together, and see a plan before you bring your own.")}>
             <Button variant="light" leftSection={<IconSparkles size={18} />} loading={exampleData.isPending} onClick={() => void fillExample()}>{t("Use example data")}</Button>
-          </Group>
-        </Card>
+          </Line>
+        </Pane>
       )}
 
-      <Card withBorder padding="lg">
+      <Side min={340}>
+        <Pane grow={3} title={t("What to plan")} intro={t("Where to go, who goes, and how the days are planned.")}
+          end={<Stack gap={6}>
+            <Acts>
+        <Button variant="default" leftSection={<IconFlask size={18} />} disabled={!ready} loading={simulate.isPending}
+          onClick={() => simulate.mutate({ settings: settings() })}>{t("Try it")}</Button>
+        <Button leftSection={<IconRoute size={18} />} disabled={!ready} loading={create.isPending}
+          onClick={() => create.mutate({ name: name.trim(), settings: settings(), ...repeatRequest(source === "database" ? repeat : once) })}>{t("Make the plan")}</Button>
+            </Acts>
+            <Text size="xs" c="dimmed" >{t("Try it plans up to 20,000 customers and 100 salespeople and keeps nothing. Make the plan has no such limit and runs in the background.")}</Text>
+          </Stack>}>
+          <Pills label={t("What to plan")} value={tab} onChange={setTab} data={[
+            { value: "where", label: t("Where to go") }, { value: "who", label: t("Who goes") }, { value: "how", label: t("How") },
+            ...(forecastId ? [{ value: "offer" as const, label: t("Offer too") }] : []),
+          ]} />
+          {tab === "where" && (
         <Stack gap="md">
-          <Title order={2}>{t("Customers")}</Title>
           <Stack gap={4}>
             <Text size="sm" c="dimmed">{t("One row per customer, with customer_id, latitude and longitude. Add salesperson_id when there is more than one salesperson; it must match a salesperson's id.")}</Text>
             <Text size="sm" c="dimmed">{t("Without a model, add a priority column: higher is visited first. With an order_value column, such as the average order amount, customers rank by their chance times that value.")}</Text>
@@ -365,11 +374,9 @@ function NewVisitPlan() {
               description={t("A priority column weighs each customer against the average priority, and an order_value replaces the forecast's amount where you give one.")} />
           )}
         </Stack>
-      </Card>
-
-      <Card withBorder padding="lg">
+          )}
+          {tab === "who" && (
         <Stack gap="md">
-          <Title order={2}>{t("Salespeople")}</Title>
           <Stack gap={4}>
             <Text size="sm" c="dimmed">{t("Who visits, and where each one starts and ends the day. Each salesperson's id is what the customers' salesperson_id points to.")}</Text>
             {peopleSource !== "typed" && <Text size="sm" c="dimmed">{t("One row per salesperson, with id, start_latitude and start_longitude. Optional: name, area, day_start_minute and day_end_minute (such as 08:00 and 17:00), max_visits, and monthly_target with an order forecast.")}</Text>}
@@ -400,9 +407,8 @@ function NewVisitPlan() {
             : <Textarea label={t("Salespeople query")} autosize minRows={2} classNames={{ input: "font-mono" }} value={peopleQuery} onChange={(e) => { setPeopleQuery(e.currentTarget.value); changed(); }}
                 placeholder="SELECT id, name, area, home_lat AS start_latitude, home_lon AS start_longitude FROM salespeople WHERE active" />)}
         </Stack>
-      </Card>
-
-      {forecastId && (
+          )}
+          {tab === "offer" && forecastId && (
         <OfferTooCard
           kinds={readyForecasts.find((f) => f.id === forecastId)?.findings}
           areas={peopleSource === "typed" ? typed.map((p) => p.area.trim()).filter(Boolean) : []}
@@ -414,11 +420,10 @@ function NewVisitPlan() {
             if (o.sameKind !== undefined) setOfferSameKind(o.sameKind);
             changed();
           }} />
-      )}
-
-      <Card withBorder padding="lg">
+          )}
+          {tab === "how" && (
         <Stack gap="md">
-          <Title order={2}>{t("The days")}</Title>
+          <Title order={3}>{t("The days")}</Title>
           <SimpleGrid cols={{ base: 1, sm: 2 }}>
             <div>
               <Text size="sm" fw={500} mb={4}>{t("Days to plan")}</Text>
@@ -477,17 +482,13 @@ function NewVisitPlan() {
           </SimpleGrid>
           <TextInput label={t("Name")} placeholder={t("Optional")} maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)} />
         </Stack>
-      </Card>
-
-      {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
-      {preview && <Preview res={preview} />}
-      <Group justify="flex-end">
-        <Button variant="default" leftSection={<IconFlask size={18} />} disabled={!ready} loading={simulate.isPending}
-          onClick={() => simulate.mutate({ settings: settings() })}>{t("Try it")}</Button>
-        <Button leftSection={<IconRoute size={18} />} disabled={!ready} loading={create.isPending}
-          onClick={() => create.mutate({ name: name.trim(), settings: settings(), ...repeatRequest(source === "database" ? repeat : once) })}>{t("Make the plan")}</Button>
-      </Group>
-      <Text size="xs" c="dimmed" ta="right">{t("Try it plans up to 20,000 customers and 100 salespeople and keeps nothing. Make the plan has no such limit and runs in the background.")}</Text>
+          )}
+        </Pane>
+        <Pane grow={2} title={t("The plan, tried")} intro={t("Try it to see who goes where. Nothing is kept until you make the plan.")}>
+          {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
+          {preview ? <Preview res={preview} /> : <Says>{t("No plan tried yet.")}</Says>}
+        </Pane>
+      </Side>
     </Page>
   );
 }
@@ -503,10 +504,10 @@ function OfferTooCard({ kinds, areas, scope, km, branch, sameKind, onChange }: {
 }) {
   const hasKinds = !!kinds && kinds.kinds > 0;
   return (
-    <Card withBorder padding="lg">
+    <div>
       <Stack gap="md">
         <Stack gap={4}>
-          <Title order={2}>{t("Offer too")}</Title>
+          <Title order={3}>{t("Offer too")}</Title>
           <Text size="sm" c="dimmed">{t("Each visit can suggest products, and promos, the customer doesn't buy yet but customers like them do. Choose whom they are compared with.")}</Text>
         </Stack>
         <Radio.Group value={scope} onChange={(v) => onChange({ scope: v })} label={t("Compare with")}>
@@ -532,7 +533,7 @@ function OfferTooCard({ kinds, areas, scope, km, branch, sameKind, onChange }: {
             : t("Add a customer_category column, such as minimarket or warung, to the orders or the customers.")} />
         <Text size="xs" c="dimmed">{t("With fewer than 5 customers to compare with, the group widens, and the reason says so.")}</Text>
       </Stack>
-    </Card>
+    </div>
   );
 }
 
@@ -541,13 +542,12 @@ function Preview({ res }: { res: SimulateVisitPlanResponse }) {
   const shown = res.salespeople.slice(0, 50);
   const offDays = p.daysOffFrom !== "";
   return (
-    <Card withBorder padding="lg">
+    <div>
       <Stack gap="md">
         <Group justify="space-between">
-          <Title order={2}>{t("The plan, tried")}</Title>
-          <Text size="sm" c="dimmed">{offDays ? t("{days}, {n} working days", { days: planDays(p), n: p.workDays }) : planDays(p)}</Text>
+          <Text size="sm" fw={650}>{offDays ? t("{days}, {n} working days", { days: planDays(p), n: p.workDays }) : planDays(p)}</Text>
         </Group>
-        <SimpleGrid cols={{ base: 2, sm: 4 }} spacing={{ base: "xs", sm: "md" }}>
+        <SimpleGrid cols={2} spacing="xs">
           <StatTile value={Number(p.salespeople).toLocaleString()} label={t("salespeople")} />
           <StatTile value={Number(p.visits).toLocaleString()} label={t("visits")} hint={t("of {n1} customers", { n1: Number(p.customers).toLocaleString() })} />
           <StatTile value={percent(p.covered)} label={t("of likely orders visited")} />
@@ -555,7 +555,7 @@ function Preview({ res }: { res: SimulateVisitPlanResponse }) {
         </SimpleGrid>
         {p.warnings.map((w) => <Alert key={w} color="orange" icon={<IconAlertCircle />}>{w}</Alert>)}
         {offDays && <PlanDaysOffNote rows={p.daysOff} workDays={p.workDays} />}
-        <Table.ScrollContainer minWidth={520}>
+        <Wide label={t("The plan, tried")}>
           <Table fz="sm">
             <Table.Thead><Table.Tr><Table.Th>{t("Salesperson")}</Table.Th><Table.Th>{t("Area")}</Table.Th><Table.Th ta="right">{t("Customers")}</Table.Th><Table.Th ta="right">{t("Visits")}</Table.Th><Table.Th ta="right">{t("Km")}</Table.Th>{offDays && <Table.Th ta="right">{t("Days")}</Table.Th>}<Table.Th>{t("Note")}</Table.Th></Table.Tr></Table.Thead>
             <Table.Tbody>
@@ -575,9 +575,9 @@ function Preview({ res }: { res: SimulateVisitPlanResponse }) {
               })}
             </Table.Tbody>
           </Table>
-        </Table.ScrollContainer>
+        </Wide>
         {res.salespeople.length > shown.length && <Text size="sm" c="dimmed">{t("And")}{" "}{res.salespeople.length - shown.length}{" "}{t("more. Make the plan to see them all, with each day's route.")}</Text>}
       </Stack>
-    </Card>
+    </div>
   );
 }
