@@ -507,7 +507,11 @@ models first says what their data looks like, then trains in three steps:
    list), yes/no, free text, or a photo's file name; the server tells
    them apart and turns each into numbers. CSVs go up to 64 MB, a million
    rows and a thousand columns; ZIPs up to 200 MB and 30,000 photos or
-   20,000 sounds.
+   20,000 sounds. Photos in folders that come to more than 200 MB are made
+   smaller in the browser before they are sent, so a folder or ZIP of a
+   gigabyte works too: their longer side becomes 1,024 dots, or 640 or 448
+   when they wouldn't fit otherwise. Photos with boxes are sent as they
+   are, since the boxes are in dots of the photo.
 2. **What kind.** The model types that fit the examples, plus a name:
    a table or text classifier, a **number predictor** when the answer is
    a number, a **picture classifier** for photo folders, a **photo

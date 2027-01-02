@@ -30,6 +30,7 @@ import { useWorkerChoices, WorkerSelect } from "../../../components/Placement";
 import { RunEstimate } from "../../../components/RunEstimate";
 import { RunWorkers } from "../../../components/RunWorkers";
 import { ScoredOn } from "../../../components/ScoredOn";
+import { Shrinking, useSmaller } from "../../../components/Shrinking";
 import { StartsFrom } from "../../../components/StartsFrom";
 import { fewPhotos, usual } from "../../../lib/algorithms";
 import { answer, guess, parse, profile, roleOf, type Role, type Shape } from "../../../lib/csv";
@@ -82,7 +83,7 @@ type Source = "existing" | "upload" | "database" | "storage" | "digits" | "examp
 
 // rows are the first rows of a table, enough to say what each column
 // holds; total is how many the file has when all of it was read.
-type Upload = { name: string; size: number; bytes: Uint8Array; columns: string[]; rows: string[][]; total?: number; summary: string; zip: boolean };
+type Upload = { name: string; size: number; bytes: Uint8Array; columns: string[]; rows: string[][]; total?: number; summary: string; zip: boolean; side?: number };
 
 // How much of a table is read in the browser to look at its columns.
 const PeekBytes = 512 * 1024;
@@ -180,6 +181,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const [upload, setUpload] = useState<Upload>();
   const [target, setTarget] = useState("");
   const [fileError, setFileError] = useState<string>();
+  const small = useSmaller();
   const [dataset, setDataset] = useState<Dataset>();
   const [check, setCheck] = useState<Check>();
   const [arch, setArch] = useState("");
@@ -334,19 +336,35 @@ function Wizard({ data: dataType }: { data: DataType }) {
       setTarget(guessTarget(p.columns, p.rows, role, want));
       return;
     }
+    small.stop();
+    const total = files.reduce((n, f) => n + f.size, 0);
+    const one = files.length === 1 && /\.zip$/i.test(files[0]!.name);
+    const top = pathOf(files[0]!).split("/")[0] || "photos";
+    if (total > MaxZip && (dataType === "photos" || dataType === "photo_table")) return makeSmaller(files, one ? files[0]!.name : `${top}.zip`, total);
     // A ZIP as it is, or a dropped folder packed into one.
-    if (files.length === 1 && /\.zip$/i.test(files[0]!.name)) {
+    if (one) {
       const f = files[0]!;
       if (f.size > MaxZip) return setFileError(t("That file is {size}. The limit is {MaxZip}.", { size: bytes(f.size), MaxZip: bytes(MaxZip) }));
       setUpload({ name: f.name, size: f.size, bytes: new Uint8Array(await f.arrayBuffer()), columns: [], rows: [], summary: bytes(f.size), zip: true });
       return;
     }
-    const total = files.reduce((n, f) => n + f.size, 0);
     if (total > MaxZip) return setFileError(t("Those files come to {total}. The limit is {MaxZip}.", { total: bytes(total), MaxZip: bytes(MaxZip) }));
     const entries = await Promise.all(files.map(async (f) => ({ path: pathOf(f), data: new Uint8Array(await f.arrayBuffer()) })));
     const folders = new Set(entries.map((e) => e.path.split("/").slice(0, -1).join("/")).filter(Boolean));
-    const top = entries[0]?.path.split("/")[0] ?? "photos";
     setUpload({ name: `${top}.zip`, size: total, bytes: zip(entries), columns: [], rows: [], summary: t("{n1} files in {n2} folders", { n1: files.length.toLocaleString(), n2: folders.size.toLocaleString() }), zip: true });
+  }
+
+  // makeSmaller makes photos that are too large together small enough to send.
+  async function makeSmaller(files: File[], name: string, before: number) {
+    setUpload(undefined);
+    try {
+      const made = await small.run(files);
+      if (!made) return;
+      const now = made.bytes.length;
+      setUpload({ name, size: now, bytes: made.bytes, columns: [], rows: [], summary: t("{count} photos, made smaller from {before} to {now}", { count: made.count.toLocaleString(), before: bytes(before), now: bytes(now) }), zip: true, side: made.side });
+    } catch (err) {
+      setFileError(message(err));
+    }
   }
 
   // A table handed from Start from your data is filled in as if it had
@@ -602,6 +620,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
                           )}
                         </>
                       )}
+                      {small.making && <Shrinking making={small.making} onStop={small.stop} />}
+                      {upload?.side && <Text size="xs" c="dimmed">{t("The longer side of each photo is now at most {side} dots, which is plenty for most models. If you look for tiny defects, pick photos that come to at most {MaxZip}, and mimir sends them as they are.", { side: upload.side.toLocaleString(), MaxZip: bytes(MaxZip) })}</Text>}
                       {fileError && <Alert color="red" icon={<IconAlertCircle />}>{fileError}</Alert>}
                       {upload && !archive && (tpl
                         ? <Preview columns={upload.columns} rows={upload.rows.slice(0, 5)} />
