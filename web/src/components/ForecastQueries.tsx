@@ -91,7 +91,7 @@ export function ForecastQueries({ f, canWrite, modelId = "" }: { f: VisitForecas
 // ChangeQuery replaces one query with the same builder it was first made
 // with, and teaches the model again on the new rows.
 function ChangeQuery({ f, q, onClose }: { f: VisitForecast; q: ForecastQuery; onClose: () => void }) {
-  const phone = useMediaQuery("(max-width: 48em)", false, { getInitialValueInEffect: false });
+  const phone = useMediaQuery("(max-width: 47.99em)", false, { getInitialValueInEffect: false });
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   // A connection that was typed in can't be browsed, so its query is text.

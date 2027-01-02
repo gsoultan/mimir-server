@@ -185,10 +185,12 @@ function FromHistory() {
     recentDays: Number(recent) || 0, longerDays: Number(longer) || 0, usualDays: Number(usual) || 0,
   }), [sources, logs, measures, keep, details, detailsWho, detailsCols, question, recent, longer, usual, fromOf]);
 
-  const tablesIn = () => ({
+  // The lists go to the server the old way when they are all files or all
+  // on one database, and each with its own place otherwise.
+  const allFiles = all.every((s) => s.place === "upload");
+  const tablesIn = () => shared ? { connection: { connectionId: shared } } : {
     logCsvs: sources.map((s) => (s.place === "upload" && s.file?.csv) || new Uint8Array()), detailsCsv: details?.place === "upload" ? details.file?.csv : undefined,
-    ...(shared ? { connection: { connectionId: shared } } : {}),
-  });
+  };
 
   const peek = useMutation(VisitService.method.peekHistory, {
     onSuccess: (res) => {
@@ -301,11 +303,13 @@ function FromHistory() {
   const sourcesReady = sources.every(sourceReady) && (!details || sourceReady(details));
   // Each table is a file, a query on the shared database, or read from
   // where it says; the lists are parallel, with nothing for the others.
-  const lookAt = () => peek.mutate({
-    csvs: all.map((s) => (s.place === "upload" && s.file?.csv) || new Uint8Array()),
-    queries: all.map((s) => (onConnection(s.place) ? s.query : "")),
-    ...(shared ? { connection: { connectionId: shared } } : { sources: all.map((s) => fromOf(s) ?? { connectionId: "", datasetId: "" }) }),
-  });
+  const lookAt = () => peek.mutate(shared ? { connection: { connectionId: shared }, queries: all.map((s) => s.query) }
+    : allFiles ? { csvs: all.map((s) => s.file!.csv) }
+    : {
+      csvs: all.map((s) => (s.place === "upload" && s.file?.csv) || new Uint8Array()),
+      queries: all.map((s) => (onConnection(s.place) ? s.query : "")),
+      sources: all.map((s) => fromOf(s) ?? { connectionId: "", datasetId: "" }),
+    });
   // A handed table is read straight away.
   const readHanded = useRef(false);
   useEffect(() => {
@@ -402,7 +406,7 @@ function FromHistory() {
       : s.place === "dataset" ? (tableSets.find((d) => d.value === s.datasetId)?.label ?? t("No data picked yet"))
       : s.query.trim() ? (s.place === "database" ? t("A query on the database") : s.query.trim()) : t("No query yet");
     const placeIcon = (p: Place) => p === "upload" ? <IconFile size={18} /> : p === "dataset" ? <IconTable size={18} /> : p === "storage" ? <IconCloud size={18} /> : p === "webapi" ? <IconApi size={18} /> : <IconDatabase size={18} />;
-    const rowsText = (i: number) => tables[i] ? t("{n} rows read, {m} columns", { n: tables[i].rows.length.toLocaleString(), m: tables[i].columns.length.toLocaleString() }) : "";
+    const rowsText = (i: number) => tables[i] ? count(tables[i].columns.length, "column") : "";
     return (
       <StepPage step="collect" about={about} goTo={goStep} title={t("Put your data together")}
         intro={t("Add your raw lists, as your systems keep them, one row per thing that happened. mimir puts them together and works out how to learn from them.")}
@@ -454,13 +458,9 @@ function FromHistory() {
                 <TextInput label={open === 0 ? t("What is one row?") : t("What is one row of this history?")} description={t("In the plural, such as invoices, visits or readings. It names the columns mimir makes.")}
                   value={openSource.name} onChange={(e) => { const v = e.currentTarget.value; setOpenSource((x) => ({ ...x, name: v })); }} />
               )}
-              <div role="radiogroup" aria-label={t("Where is it?")}>
-                <Small>{t("Where is it?")}</Small>
-                <Grid min={170}>
-                  {placesFor.map((pl) => <Pick key={pl.value} on={openSource.place === pl.value} onPick={() => { setOpenSource((x) => ({ ...x, place: pl.value, connId: pl.value === x.place ? x.connId : "", query: onConnection(pl.value) && onConnection(x.place) && pl.value === x.place ? x.query : "" })); setExample(false); }}
-                    icon={placeIcon(pl.value)} title={pl.title} text={pl.text} />)}
-                </Grid>
-              </div>
+              <Select label={t("Where is it?")} description={placesFor.find((pl) => pl.value === openSource.place)?.text} allowDeselect={false}
+                data={placesFor.map((pl) => ({ value: pl.value, label: pl.title }))} value={openSource.place} leftSection={placeIcon(openSource.place)}
+                onChange={(v) => { if (!v) return; const pl = v as Place; setOpenSource((x) => ({ ...x, place: pl, connId: pl === x.place ? x.connId : "", query: pl === x.place ? x.query : "" })); setExample(false); }} />
               {onConnection(openSource.place) && (
                 <ConnectionPicker only={[openSource.place as "database" | "storage" | "webapi"]} value={openSource.connId} onChange={(id) => setOpenSource((x) => ({ ...x, connId: id }))} />
               )}
@@ -862,34 +862,39 @@ function MeasureRow({ m, share, logs, columns, columnsIn, onChange, onRemove }: 
     onChange({ ...m, log, column: keep(m.column), from: m.from === undefined ? undefined : keep(m.from), where: m.where ? { ...m.where, column: keep(m.where.column) } : undefined });
   };
   return (
-    <Paper withBorder p="sm" radius="md">
-      <Stack gap="xs">
-        <Group gap="xs" wrap="wrap" align="flex-end">
-          <Select w={140} label={t("What")} data={m.from === undefined ? aggs() : aggs().filter((a) => a.value !== "count")} value={m.agg} allowDeselect={false} onChange={(v) => onChange({ ...m, agg: v ?? "count" })} />
-          {m.from !== undefined && <Select w={190} label={t("Days from")} data={columns} value={m.from || null} placeholder={t("Pick a date")} onChange={(v) => onChange({ ...m, from: v ?? "" })} />}
-          {m.agg !== "count" && <Select w={190} label={m.from === undefined ? t("Of the column") : t("to")} data={columns} value={m.column || null} placeholder={t("Pick a column")} onChange={(v) => onChange({ ...m, column: v ?? "" })} />}
-          {logs.length > 1 && <Select w={150} label={t("In the")} data={logs.map((l, i) => ({ value: String(i), label: l }))} value={String(m.log)} allowDeselect={false} onChange={(v) => moveTo(Number(v))} />}
-          <TextInput w={170} label={t("Called")} placeholder={t("as it comes")} value={m.name} onChange={(e) => onChange({ ...m, name: e.currentTarget.value })} />
-          {onRemove && <ActionIcon variant="subtle" color="gray" size={36} aria-label={t("Remove")} onClick={onRemove}><IconTrash size={16} /></ActionIcon>}
-        </Group>
-        {m.from !== undefined && <Text size="xs" c="dimmed">{t("Such as from a due date to a payment date. It is below 0 when the second date comes first, and a row counts once both dates have passed.")}</Text>}
-        {share && m.from === undefined && <Text size="xs" c="dimmed">{t("The average of a yes or no column is the share of yes: 0.25 is 1 in 4.")}</Text>}
-        <CondEditor cond={m.where} columns={columns} label={t("Only rows where")} onChange={(c) => onChange({ ...m, where: c })} />
-      </Stack>
-    </Paper>
+    <div className="k-box">
+      <Group justify="space-between" wrap="nowrap" gap="xs">
+        <Text fw={650} className="min-w-0">{m.name.trim() || (aggs().find((a) => a.value === m.agg)?.label ?? "")}</Text>
+        {onRemove && <ActionIcon variant="subtle" color="gray" size={36} aria-label={t("Remove")} onClick={onRemove}><IconTrash size={16} /></ActionIcon>}
+      </Group>
+      <Grid min={150}>
+        <Select label={t("What")} data={m.from === undefined ? aggs() : aggs().filter((a) => a.value !== "count")} value={m.agg} allowDeselect={false} onChange={(v) => onChange({ ...m, agg: v ?? "count" })} />
+        {m.from !== undefined && <Select label={t("Days from")} data={columns} value={m.from || null} placeholder={t("Pick a date")} onChange={(v) => onChange({ ...m, from: v ?? "" })} />}
+        {m.agg !== "count" && <Select label={m.from === undefined ? t("Of the column") : t("to")} data={columns} value={m.column || null} placeholder={t("Pick a column")} onChange={(v) => onChange({ ...m, column: v ?? "" })} />}
+        {logs.length > 1 && <Select label={t("In the")} data={logs.map((l, i) => ({ value: String(i), label: l }))} value={String(m.log)} allowDeselect={false} onChange={(v) => moveTo(Number(v))} />}
+        <TextInput label={t("Called")} placeholder={t("as it comes")} value={m.name} onChange={(e) => onChange({ ...m, name: e.currentTarget.value })} />
+      </Grid>
+      {m.from !== undefined && <Text size="xs" c="dimmed">{t("Such as from a due date to a payment date. It is below 0 when the second date comes first, and a row counts once both dates have passed.")}</Text>}
+      {share && m.from === undefined && <Text size="xs" c="dimmed">{t("The average of a yes or no column is the share of yes: 0.25 is 1 in 4.")}</Text>}
+      <CondEditor cond={m.where} columns={columns} label={t("Only rows where")} onChange={(c) => onChange({ ...m, where: c })} />
+    </div>
   );
 }
 
 function CondEditor({ cond, columns, label, onChange }: { cond?: Cond; columns: string[]; label: string; onChange: (c?: Cond) => void }) {
   if (!cond) return <Anchor component="button" type="button" size="sm" className="self-start" onClick={() => onChange({ column: "", value: "", not: false })}>{label}…</Anchor>;
   return (
-    <Group gap="xs" wrap="wrap" align="flex-end">
-      <Text size="sm" mb={8}>{label}</Text>
-      <Select w={170} data={columns} value={cond.column || null} placeholder={t("Pick a column")} onChange={(v) => onChange({ ...cond, column: v ?? "" })} aria-label={t("Column")} />
-      <Select w={100} data={[{ value: "is", label: t("is") }, { value: "not", label: t("is not") }]} value={cond.not ? "not" : "is"} allowDeselect={false} onChange={(v) => onChange({ ...cond, not: v === "not" })} aria-label={t("Is or is not")} />
-      <TextInput w={150} value={cond.value} onChange={(e) => onChange({ ...cond, value: e.currentTarget.value })} aria-label={t("Value")} placeholder={t("such as cancelled")} />
-      <ActionIcon variant="subtle" color="gray" size={36} aria-label={t("Remove the condition")} onClick={() => onChange(undefined)}><IconTrash size={16} /></ActionIcon>
-    </Group>
+    <Stack gap={4}>
+      <Group justify="space-between" wrap="nowrap" gap="xs">
+        <Text size="sm" fw={600}>{label}</Text>
+        <ActionIcon variant="subtle" color="gray" size={36} aria-label={t("Remove the condition")} onClick={() => onChange(undefined)}><IconTrash size={16} /></ActionIcon>
+      </Group>
+      <Grid min={140}>
+        <Select data={columns} value={cond.column || null} placeholder={t("Pick a column")} onChange={(v) => onChange({ ...cond, column: v ?? "" })} aria-label={t("Column")} />
+        <Select data={[{ value: "is", label: t("is") }, { value: "not", label: t("is not") }]} value={cond.not ? "not" : "is"} allowDeselect={false} onChange={(v) => onChange({ ...cond, not: v === "not" })} aria-label={t("Is or is not")} />
+        <TextInput value={cond.value} onChange={(e) => onChange({ ...cond, value: e.currentTarget.value })} aria-label={t("Value")} placeholder={t("such as cancelled")} />
+      </Grid>
+    </Stack>
   );
 }
 

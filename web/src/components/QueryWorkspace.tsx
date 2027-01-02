@@ -24,7 +24,7 @@ export function QueryWorkspace({ connectionId, title, names, current, start, mod
   connectionId: string; title?: string; names?: string[]; current: string; start?: Spec; mode: Mode;
   onClose: () => void; onUse: (q: string, spec?: Spec) => void;
 }) {
-  const phone = useMediaQuery("(max-width: 48em)", false, { getInitialValueInEffect: false });
+  const phone = useMediaQuery("(max-width: 47.99em)", false, { getInitialValueInEffect: false });
   const conns = useQuery(listConnections);
   const conn = conns.data?.connections.find((c) => c.id === connectionId);
   const tables = useQuery(listTables(connectionId));
