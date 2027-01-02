@@ -116,6 +116,31 @@ export const history: Record<string, string> = {
   "Its name, and learning again": "Namanya, dan belajar lagi",
   "mimir picks the algorithm that fits examples like these, and tests it on dates it has not learned from.": "mimir memilih algoritme yang cocok untuk contoh seperti ini, lalu mengujinya pada tanggal yang belum dipelajarinya.",
 
+  "Each list can have its own database.": "Setiap daftar bisa punya database sendiri.",
+  "A file on my computer": "File di komputer saya",
+  "A .csv file.": "File .csv.",
+  "Online storage": "Penyimpanan online",
+  "A file you keep in the cloud.": "File yang Anda simpan di cloud.",
+  "Another app": "Aplikasi lain",
+  "From a web address (API).": "Dari alamat web (API).",
+  "Data that is in mimir": "Data yang sudah ada di mimir",
+  "You added it before.": "Sudah Anda tambahkan sebelumnya.",
+  "No data picked yet": "Belum ada data yang dipilih",
+  "Say where every list comes from first.": "Tentukan dulu dari mana setiap daftar berasal.",
+  "Where is it?": "Di mana datanya?",
+  "Which file?": "File yang mana?",
+  "Which address?": "Alamat yang mana?",
+  "The path of a .csv file in the storage, such as exports/visits.csv. mimir reads it again each time it learns.": "Jalur file .csv di penyimpanan, misalnya exports/visits.csv. mimir membacanya lagi setiap kali belajar.",
+  "The part after the app's address that answers with the rows, such as /v1/visits.": "Bagian setelah alamat aplikasi yang menjawab dengan baris-barisnya, misalnya /v1/visits.",
+  "Which data?": "Data yang mana?",
+  "Data you added to mimir before. It is read as it is each time the model learns.": "Data yang sudah Anda tambahkan ke mimir. Data ini dibaca apa adanya setiap kali model belajar.",
+
+  // components/ForecastQueries.tsx
+  "From {place}": "Dari {place}",
+
+  // routes/_app/visits/forecasts/$id.tsx
+  "How far back, and when": "Seberapa jauh ke belakang, dan kapan",
+
   // routes/_app/visits/new.tsx
   "What to plan": "Yang direncanakan",
   "Where to go, who goes, and how the days are planned.": "Ke mana, siapa yang pergi, dan bagaimana hari-harinya direncanakan.",

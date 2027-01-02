@@ -68,13 +68,16 @@ export function ForecastQueries({ f, canWrite, modelId = "" }: { f: VisitForecas
           {f.queries.map((q) => (
             <div key={q.table + q.log}>
               <Group justify="space-between" wrap="wrap" gap="xs" mb="xs">
-                <Text fw={600}>{tableName(q)}</Text>
+                <div className="min-w-0">
+                  <Text fw={600}>{tableName(q)}</Text>
+                  {q.connectionName && <Text size="sm" c="dimmed">{t("From {place}", { place: q.connectionName })}</Text>}
+                </div>
                 {canWrite && (
                   <Button variant="default" leftSection={<IconPencil size={18} />} disabled={busy} onClick={() => setChanging(q)}
                     aria-label={t("Change the query of {name}", { name: tableName(q) })}>{t("Change the query")}</Button>
                 )}
               </Group>
-              <QueryText text={q.query} connectionId={f.connectionId} />
+              <QueryText text={q.query} connectionId={q.connectionId || f.connectionId} />
             </div>
           ))}
           {canWrite && busy && <Text size="sm" c="dimmed">{t("It is learning now. The queries can be changed when it finishes.")}</Text>}
@@ -92,7 +95,9 @@ function ChangeQuery({ f, q, onClose }: { f: VisitForecast; q: ForecastQuery; on
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   // A connection that was typed in can't be browsed, so its query is text.
-  const builder = f.connectionId !== "";
+  // Each list may run on a connection of its own.
+  const conn = q.connectionId || f.connectionId;
+  const builder = conn !== "";
   const [query, setQuery] = useState(builder ? "" : q.query);
   const one = fromOrders(f);
   const changed = query.trim() !== "" && query.trim() !== q.query.trim();
@@ -113,7 +118,7 @@ function ChangeQuery({ f, q, onClose }: { f: VisitForecast; q: ForecastQuery; on
     <Modal opened onClose={onClose} title={<Text fw={700} size="lg">{t("Change the query")}</Text>} size={builder ? "xl" : "lg"} fullScreen={phone} centered radius="lg">
       <Stack gap="md">
         {builder ? (
-          <QueryEditor connectionId={f.connectionId} label={label} query={query} onQuery={edit} startSql={q.query} names={q.columns}
+          <QueryEditor connectionId={conn} label={label} query={query} onQuery={edit} startSql={q.query} names={q.columns}
             description={t("Build a new query, or write SQL starting from the one it reads now. The rows need these columns: {columns}.", { columns })} />
         ) : (
           <Textarea label={label} description={t("The rows need these columns: {columns}.", { columns })} value={query} onChange={(e) => edit(e.currentTarget.value)} autosize minRows={4} maxRows={14} ff="monospace" />
