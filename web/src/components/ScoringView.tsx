@@ -57,6 +57,9 @@ export function ScoringView({ id, onDeleted, full }: { id: string; onDeleted: ()
   // one named predicted (or predicted_2 when the rows had one).
   const firstOurs = s.columns.findLastIndex((c) => /^predicted(_\d+)?$/.test(c));
   const rows = data.sample.slice(0, full ? undefined : 6);
+  // Shown with the answer's columns first, so the answer stays in sight.
+  const order = s.columns.map((_, i) => i);
+  if (firstOurs > 0) order.splice(0, order.length, ...order.slice(firstOurs), ...order.slice(0, firstOurs));
 
   return (
     <>
@@ -92,16 +95,16 @@ export function ScoringView({ id, onDeleted, full }: { id: string; onDeleted: ()
           <Wide label={t("First rows")}>
             <Table fz="sm" highlightOnHover>
               <Table.Thead>
-                <Table.Tr>{s.columns.map((c, i) => <Table.Th key={c} className="whitespace-nowrap" c={firstOurs >= 0 && i >= firstOurs ? "var(--k-go)" : undefined}>{c}</Table.Th>)}</Table.Tr>
+                <Table.Tr>{order.map((i) => <Table.Th key={s.columns[i]} className="whitespace-nowrap" c={firstOurs >= 0 && i >= firstOurs ? "var(--k-go)" : undefined}>{s.columns[i]}</Table.Th>)}</Table.Tr>
               </Table.Thead>
               <Table.Tbody>
                 {rows.map((r, i) => (
-                  <Table.Tr key={i}>{r.values.map((v, k) => <Table.Td key={k} fw={k === firstOurs ? 700 : undefined} bg={firstOurs >= 0 && k >= firstOurs ? "var(--k-tint)" : undefined}>{v}</Table.Td>)}</Table.Tr>
+                  <Table.Tr key={i}>{order.map((k) => <Table.Td key={k} fw={k === firstOurs ? 700 : undefined} bg={firstOurs >= 0 && k >= firstOurs ? "var(--k-tint)" : undefined}>{r.values[k]}</Table.Td>)}</Table.Tr>
                 ))}
               </Table.Tbody>
             </Table>
           </Wide>
-          <Says>{t("The whole list is in the download, every row in the order it came.")}</Says>
+          <Says>{t("The answers come first here. The download has every row with its columns in the order they came.")}</Says>
         </>
       )}
       <div className="k-end">

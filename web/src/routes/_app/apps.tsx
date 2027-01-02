@@ -1,6 +1,6 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { ActionIcon, Alert, Button, Code, CopyButton, Group, Modal, NativeSelect, Stack, Table, Text, TextInput, Tooltip } from "@mantine/core";
-import { useDisclosure } from "@mantine/hooks";
+import { useDisclosure, useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconCheck, IconCopy, IconKey, IconTrash } from "@tabler/icons-react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
@@ -50,6 +50,7 @@ function Apps() {
   const [secret, setSecret] = useState<string>();
   const [revoking, setRevoking] = useState<ApiKey>();
   const names = new Map(models.models.map((m) => [m.id, m.name]));
+  const narrow = useMediaQuery("(max-width: 47.99em)");
   const refresh = () => queryClient.invalidateQueries({ queryKey: allKeyQueries });
   const revoke = useMutation(ApiKeyService.method.revokeApiKey, {
     onSuccess: async () => { await refresh(); notifications.show({ message: t("{name} no longer works.", { name: revoking?.name }) }); setRevoking(undefined); },
@@ -70,6 +71,28 @@ function Apps() {
           actions={<Button leftSection={<IconKey size={18} />} onClick={create.open}>{t("Make a key")}</Button>}>
           {data.apiKeys.length === 0 ? (
             <Says>{t("No keys yet")}. {t("Make one and paste it into your app.")}</Says>
+          ) : narrow ? (
+            <ul className="m-0 flex list-none flex-col gap-3 p-0" aria-label={t("Keys")}>
+              {data.apiKeys.map((k) => {
+                const recent = !!k.lastUsedTime && Date.now() - Number(k.lastUsedTime.seconds) * 1000 < 30 * 86_400_000;
+                return (
+                  <li key={k.id} className="k-box">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <b className="k-name break-words">{k.name}</b>
+                        <Text size="xs" c="dimmed" ff="monospace" className="break-all">{k.prefix}…</Text>
+                      </div>
+                      <ActionIcon variant="subtle" color="red" aria-label={t("Revoke {name}", { name: k.name })} onClick={() => setRevoking(k)}><IconTrash size={16} /></ActionIcon>
+                    </div>
+                    <span className="k-says">{describe(k.access, names)}</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ToneTag tone={recent ? "ok" : "idle"}>{recent ? t("Working") : k.lastUsedTime ? t("Not used lately") : t("Not used yet")}</ToneTag>
+                      <span className="k-says">{k.lastUsedTime ? t("Last used {when}", { when: ago(k.lastUsedTime) }) : t("Never used")}</span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
           ) : (
             <Wide label={t("Keys")}>
               <Table highlightOnHover>
