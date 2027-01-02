@@ -336,11 +336,11 @@ function Details({ r, set, info, listColumns, answers }: FormProps) {
       <Two>
         <IdFields r={r} set={set} columns={listColumns} />
         <Col label={t("The answer")} hint={t("Shown first, and named for apps.")} placeholder={autoMain ? t("{name} (the last one)", { name: autoMain }) : t("Ask a question first")} value={r.main} data={answers} onChange={(main) => set({ main })} />
-        {!summary && (
-          <MultiSelect {...below} label={t("Columns to keep")} description={t("The id and the answer always stay.")} placeholder={r.keep.length ? undefined : t("Every column")}
-            data={all} value={r.keep.filter((c) => all.includes(c))} onChange={(keep) => set({ keep })} searchable clearable />
-        )}
       </Two>
+      {!summary && (
+        <MultiSelect {...below} mt="md" label={t("Columns to keep")} description={t("The id and the answer always stay.")} placeholder={r.keep.length ? undefined : t("Every column")}
+          data={all} value={r.keep.filter((c) => all.includes(c))} onChange={(keep) => set({ keep })} searchable clearable />
+      )}
     </Section>
   );
 }

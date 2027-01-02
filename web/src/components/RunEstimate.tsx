@@ -1,6 +1,6 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import { useQuery } from "@connectrpc/connect-query";
-import { Alert, Button, Card, Group, Stack, Text } from "@mantine/core";
+import { Alert, Button, Group, Stack, Text } from "@mantine/core";
 import { IconAlertTriangle, IconClock, IconCpu } from "@tabler/icons-react";
 
 import { TrainingService, type JobEstimate, type MemoryPlan } from "../api/gen/mimir/v1/training_pb";
@@ -42,7 +42,7 @@ export function RunEstimate({ run, titleOf, onPick }: {
   return (
     <>
     {data.memory && data.memory.have > 0n && <Memory m={data.memory} rows={data.rows} titleOf={titleOf ?? ((n) => n)} onPick={onPick} />}
-    <Card withBorder radius="md" padding="md" mt="lg" maw={560}>
+    <div className="k-box mt-4">
       <Group gap="xs" mb={6} wrap="nowrap">
         <IconClock size={18} aria-hidden />
         <Text fw={600} size="sm">{t("How long it will take")}</Text>
@@ -75,7 +75,7 @@ export function RunEstimate({ run, titleOf, onPick }: {
           </Text>
         </Stack>
       )}
-    </Card>
+    </div>
     </>
   );
 }

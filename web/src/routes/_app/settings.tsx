@@ -1,11 +1,10 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Group, NumberInput, PasswordInput, Radio, SimpleGrid, Stack, Switch, Table, Tabs, TagsInput, Text, TextInput, Title } from "@mantine/core";
-import { useMediaQuery } from "@mantine/hooks";
+import { Alert, Badge, Button, Group, NumberInput, PasswordInput, Radio, Stack, Switch, Table, TagsInput, Text, TextInput, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconDownload, IconUsers } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useState } from "react";
 import { z } from "zod";
 
@@ -14,16 +13,17 @@ import { SettingsService, TwoFactorPolicy } from "../../api/gen/mimir/v1/setting
 import { allSettingsQueries, auditLog, companyDaysOff, databaseInfo, listTeams, settings, signInProviders, whoAmI } from "../../api/queries";
 import { CompanyDaysOff } from "../../components/CompanyDaysOff";
 import { AnchorLink, ButtonLink } from "../../components/links";
-import { Page } from "../../components/Page";
+import { Acts, Page, Pane, Pills, Side } from "../../components/kit";
 import { SignInProviders } from "../../components/SignInProviders";
 import { Teams } from "../../components/Teams";
 import { Limits, Usage } from "../../components/Usage";
-import { Workers } from "../../components/Workers";
 import { ago, bytes } from "../../lib/format";
 import { t } from "../../i18n";
 
 export const Route = createFileRoute("/_app/settings")({
-  validateSearch: z.object({ tab: z.enum(["audit", "teams", "database", "alerts", "retention", "security", "signin", "workers", "limits", "usage", "daysoff", "data"]).optional() }),
+  validateSearch: z.object({ tab: z.enum(["people", "server", "audit", "teams", "database", "alerts", "retention", "security", "signin", "workers", "limits", "usage", "daysoff", "data"]).optional() }),
+  // The list of workers has its own page now.
+  beforeLoad: ({ search }) => { if (search.tab === "workers") throw redirect({ to: "/workers" }); },
   loader: async ({ context }) => {
     const me = await context.queryClient.ensureQueryData(whoAmI);
     // Admins run their team; the server-wide tabs are the owners'.
@@ -40,50 +40,50 @@ export const Route = createFileRoute("/_app/settings")({
   component: Settings,
 });
 
+// The old names of the parts still open the part they are in now, so old
+// links and bookmarks keep working.
+const partOf: Record<string, Part> = {
+  people: "people", teams: "people", signin: "people", security: "people",
+  data: "data", database: "data", retention: "data", daysoff: "data",
+  alerts: "alerts", server: "server", workers: "server", limits: "server",
+  usage: "usage", audit: "audit",
+};
+type Part = "people" | "data" | "alerts" | "server" | "usage" | "audit";
+
 function Settings() {
   const { tab } = Route.useSearch();
   const navigate = Route.useNavigate();
   const { data: me } = useSuspenseQuery(whoAmI);
   const owner = me.permissions.includes("settings.manage");
-  const wide = useMediaQuery("(min-width: 62em)", true, { getInitialValueInEffect: false });
-  const shown = owner || tab === "audit" || tab === "usage" ? tab ?? "audit" : "audit";
+  // Admins run their team; the server-wide parts are the owners'.
+  const parts: { value: Part; label: string }[] = owner ? [
+    { value: "people", label: t("People and sign-in") },
+    { value: "data", label: t("Data") },
+    { value: "alerts", label: t("Messages to you") },
+    { value: "server", label: t("This server") },
+    { value: "usage", label: t("Usage") },
+    { value: "audit", label: t("Who did what") },
+  ] : [{ value: "audit", label: t("Who did what") }, { value: "usage", label: t("Usage") }];
+  const want = tab ? partOf[tab] : undefined;
+  const shown: Part = want && parts.some((p) => p.value === want) ? want : parts[0]!.value;
   return (
     <Page title={t("Settings")}
-      actions={me.permissions.includes("users.read") && <ButtonLink variant="default" leftSection={<IconUsers size={18} />} to="/users">{t("People")}</ButtonLink>}
-      intro={owner ? t("How this server stores data and keeps you informed.") : t("What's happening in {n1}.", { n1: me.user?.teamName ?? t("your team") })}>
-      <Tabs value={shown} onChange={(t) => navigate({ search: { tab: (t ?? "audit") as "audit" }, replace: true })}
-        orientation={wide ? "vertical" : "horizontal"} variant={wide ? "pills" : "default"} classNames={wide ? { list: "settings-list", tab: "side-link", panel: "settings-panel" } : undefined}>
-        <Tabs.List>
-          <Tabs.Tab value="audit">{t("Audit log")}</Tabs.Tab>
-          {owner && <>
-            <Tabs.Tab value="teams">{t("Teams")}</Tabs.Tab>
-            <Tabs.Tab value="database">{t("Database")}</Tabs.Tab>
-            <Tabs.Tab value="daysoff">{t("Days off")}</Tabs.Tab>
-            <Tabs.Tab value="alerts">{t("Alerts")}</Tabs.Tab>
-            <Tabs.Tab value="retention">{t("Log retention")}</Tabs.Tab>
-            <Tabs.Tab value="security">{t("Security")}</Tabs.Tab>
-            <Tabs.Tab value="signin">{t("Sign-in")}</Tabs.Tab>
-            <Tabs.Tab value="workers">{t("Workers")}</Tabs.Tab>
-            <Tabs.Tab value="data">{t("Data checks")}</Tabs.Tab>
-            <Tabs.Tab value="limits">{t("Limits")}</Tabs.Tab>
-          </>}
-          <Tabs.Tab value="usage">{t("Usage")}</Tabs.Tab>
-        </Tabs.List>
-        <Tabs.Panel value="audit" pt={wide ? 0 : "md"}><AuditLog showTeam={owner} /></Tabs.Panel>
-        {owner && <>
-          <Tabs.Panel value="teams" pt={wide ? 0 : "md"}><Teams /></Tabs.Panel>
-          <Tabs.Panel value="database" pt={wide ? 0 : "md"}><Database /></Tabs.Panel>
-          <Tabs.Panel value="daysoff" pt={wide ? 0 : "md"}><CompanyDaysOff /></Tabs.Panel>
-          <Tabs.Panel value="alerts" pt={wide ? 0 : "md"}><Alerts /></Tabs.Panel>
-          <Tabs.Panel value="retention" pt={wide ? 0 : "md"}><Retention /></Tabs.Panel>
-          <Tabs.Panel value="security" pt={wide ? 0 : "md"}><SecurityPolicy /></Tabs.Panel>
-          <Tabs.Panel value="signin" pt={wide ? 0 : "md"}><SignInProviders /></Tabs.Panel>
-          <Tabs.Panel value="workers" pt={wide ? 0 : "md"}><Workers /></Tabs.Panel>
-          <Tabs.Panel value="data" pt={wide ? 0 : "md"}><DataChecks /></Tabs.Panel>
-          <Tabs.Panel value="limits" pt={wide ? 0 : "md"}><Limits /></Tabs.Panel>
-        </>}
-        <Tabs.Panel value="usage" pt={wide ? 0 : "md"}><Usage /></Tabs.Panel>
-      </Tabs>
+      actions={<Group gap="xs">
+        {me.permissions.includes("users.read") && <ButtonLink variant="default" leftSection={<IconUsers size={18} />} to="/users">{t("People")}</ButtonLink>}
+        <ButtonLink variant="default" to="/security">{t("Your own account")}</ButtonLink>
+      </Group>}
+      intro={owner ? t("You only need these now and then. mimir works well as it is.") : t("What's happening in {n1}.", { n1: me.user?.teamName ?? t("your team") })}>
+      <Pills label={t("Parts of the settings")} value={shown} onChange={(v) => navigate({ search: { tab: v }, replace: true })} data={parts} />
+      {shown === "audit" && <Pane><AuditLog showTeam={owner} /></Pane>}
+      {owner && shown === "people" && <Stack gap="lg"><Pane><Teams /></Pane><Pane><SignInProviders /></Pane><SecurityPolicy /></Stack>}
+      {owner && shown === "data" && <Stack gap="lg"><Database /><Side min={340}><Retention /><DataChecks /></Side><CompanyDaysOff /></Stack>}
+      {owner && shown === "alerts" && <Alerts />}
+      {owner && shown === "server" && <Stack gap="lg">
+        <Pane title={t("Workers")} intro={t("Other computers that teach models or answer questions. You do not need one to start.")}
+          end={<Acts><ButtonLink to="/workers">{t("See your workers")}</ButtonLink><ButtonLink variant="default" to="/workers" search={{ tab: "add" }}>{t("Add a worker")}</ButtonLink><ButtonLink variant="default" to="/workers" search={{ tab: "rent" }}>{t("Rent a fast one")}</ButtonLink></Acts>} />
+        <Pane><Limits /></Pane>
+      </Stack>}
+      {shown === "usage" && <Pane><Usage /></Pane>}
     </Page>
   );
 }
@@ -103,8 +103,8 @@ function Database() {
     [t("Last cleanup"), data.lastTrimTime ? t("{lastTrimTime}, {lastTrimRows} old rows removed", { lastTrimTime: ago(data.lastTrimTime), lastTrimRows: data.lastTrimRows }) : t("Not yet; it runs every hour")],
   ];
   return (
-    <SimpleGrid cols={{ base: 1, md: 2 }}>
-      <Card withBorder radius="lg" padding="lg">
+    <Side min={340}>
+      <Pane>
         <Group justify="space-between" mb="sm">
           <Title order={2} fz="lg">{t("This server's database")}</Title>
           <Badge variant="light" color={upToDate ? "teal" : "yellow"}>{upToDate ? t("Up to date (v{schemaVersion})", { schemaVersion: data.schemaVersion }) : t("Update pending (v{schemaVersion} → v{latestSchemaVersion})", { schemaVersion: data.schemaVersion, latestSchemaVersion: data.latestSchemaVersion })}</Badge>
@@ -115,15 +115,13 @@ function Database() {
           </Table.Tbody>
         </Table>
         <Text size="sm" c="dimmed" mt="sm">{t("Database updates run on their own each time the server starts, so there's nothing to click here.")}</Text>
-      </Card>
-      <Stack>
-        <Card withBorder radius="lg" padding="lg">
+      </Pane>
+        <Pane>
           <Title order={2} fz="lg">{t("Back it up")}</Title>
           <Text size="sm" c="dimmed" mb="md">{t("Download a copy of the database, made with pg_dump in its custom format: people, keys, settings and model details. Restore it with pg_restore. The server needs pg_dump installed for this; without it, run pg_dump yourself. Model files live in the data folder and aren't included")}{data.logPath ? t(", and neither is the separate audit log database; back that up with pg_dump") : ""}.</Text>
-          <Button component="a" href="/api/backup" download leftSection={<IconDownload size={18} />}>{t("Download a backup")}</Button>
-        </Card>
-      </Stack>
-    </SimpleGrid>
+          <Button component="a" href="/api/backup" download className="self-start" leftSection={<IconDownload size={18} />}>{t("Download a backup")}</Button>
+        </Pane>
+    </Side>
   );
 }
 
@@ -143,8 +141,8 @@ function Alerts() {
     <form onSubmit={(e) => { e.preventDefault(); save.mutate({ email, telegram }); }}>
       <Stack>
         <Text c="dimmed">{t("You get an alert when a webhook keeps failing. More alerts come with training.")}</Text>
-        <SimpleGrid cols={{ base: 1, md: 2 }}>
-          <Card withBorder radius="lg" padding="lg">
+        <Side min={320}>
+          <Pane>
             <Group justify="space-between" mb="sm">
               <Title order={2} fz="lg">{t("Email")}</Title>
               <Switch label={t("On")} checked={email.enabled} onChange={(e) => setEmail({ ...email, enabled: e.currentTarget.checked })} />
@@ -160,8 +158,8 @@ function Alerts() {
               <TagsInput label={t("Send to")} description={t("Press Enter after each address.")} placeholder="you@example.com" value={email.to} onChange={(to) => setEmail({ ...email, to })} />
               <Button variant="default" className="self-start" loading={test.isPending && test.variables?.channel === "email"} onClick={() => test.mutate({ channel: "email" })} disabled={!data.email?.enabled}>{t("Send a test email")}</Button>
             </Stack>
-          </Card>
-          <Card withBorder radius="lg" padding="lg">
+          </Pane>
+          <Pane>
             <Group justify="space-between" mb="sm">
               <Title order={2} fz="lg">{t("Telegram")}</Title>
               <Switch label={t("On")} checked={telegram.enabled} onChange={(e) => setTelegram({ ...telegram, enabled: e.currentTarget.checked })} />
@@ -172,8 +170,8 @@ function Alerts() {
               <TextInput label={t("Chat id")} placeholder="e.g. 123456789" value={telegram.chatId} onChange={(e) => setTelegram({ ...telegram, chatId: e.currentTarget.value })} />
               <Button variant="default" className="self-start" loading={test.isPending && test.variables?.channel === "telegram"} onClick={() => test.mutate({ channel: "telegram" })} disabled={!data.telegram?.enabled}>{t("Send a test message")}</Button>
             </Stack>
-          </Card>
-        </SimpleGrid>
+          </Pane>
+        </Side>
         {save.error && <Alert color="red" icon={<IconAlertCircle />}>{message(save.error)}</Alert>}
         <Group><Button type="submit" loading={save.isPending}>{t("Save alert settings")}</Button><Text size="sm" c="dimmed">{t("Save first, then send a test.")}</Text></Group>
       </Stack>
@@ -194,7 +192,7 @@ function DataChecks() {
     },
   });
   return (
-    <Card withBorder radius="lg" padding="lg" className="max-w-xl">
+    <Pane>
       <Title order={2} fz="lg" mb={4}>{t("Before teaching")}</Title>
       <Stack gap="sm">
         <Text size="sm" c="dimmed">{t("mimir looks through a table before a model learns from it. Some problems are serious: a column that gives the answer away, four weeks or more with no rows at all, or one row in ten that is a copy of another. Off, mimir only points them out on the dataset's Profile tab. On, teaching doesn't start until they are fixed.")}</Text>
@@ -202,7 +200,7 @@ function DataChecks() {
           onChange={(e) => save.mutate({ trainHere: training?.trainHere ?? false, stopOnBadData: e.currentTarget.checked })} />
         {save.error && <Alert color="red" icon={<IconAlertCircle />}>{message(save.error)}</Alert>}
       </Stack>
-    </Card>
+    </Pane>
   );
 }
 
@@ -215,17 +213,16 @@ function Retention() {
     onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: allSettingsQueries }); notifications.show({ color: "teal", message: t("Retention saved.") }); },
   });
   return (
-    <Card withBorder radius="lg" padding="lg" className="max-w-xl">
+    <Pane title={t("How long to remember")} intro={t("Old history is removed once an hour. Shorter keeps the database small; longer keeps more to look back on.")}>
       <form onSubmit={(e) => { e.preventDefault(); save.mutate({ retention: { auditDays: audit, deliveryDays: delivery } }); }}>
         <Stack>
-          <Text c="dimmed">{t("Old history is removed once an hour. Shorter keeps the database small; longer keeps more to look back on.")}</Text>
-          <NumberInput label={t("Keep audit events for")} suffix=" days" description={t("0 keeps them forever.")} min={0} max={3650} value={audit} onChange={(v) => setAudit(Number(v) || 0)} />
-          <NumberInput label={t("Keep webhook delivery history for")} suffix=" days" min={1} max={3650} value={delivery} onChange={(v) => setDelivery(Number(v) || 1)} />
+          <NumberInput label={t("Keep audit events for")} suffix={" " + t("days")} description={t("0 keeps them forever.")} min={0} max={3650} value={audit} onChange={(v) => setAudit(Number(v) || 0)} />
+          <NumberInput label={t("Keep webhook delivery history for")} suffix={" " + t("days")} min={1} max={3650} value={delivery} onChange={(v) => setDelivery(Number(v) || 1)} />
           {save.error && <Alert color="red" icon={<IconAlertCircle />}>{message(save.error)}</Alert>}
           <Button type="submit" loading={save.isPending} className="self-start">{t("Save")}</Button>
         </Stack>
       </form>
-    </Card>
+    </Pane>
   );
 }
 
@@ -238,7 +235,7 @@ function SecurityPolicy() {
     onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: allSettingsQueries }); notifications.show({ color: "teal", message: t("Security settings saved.") }); },
   });
   return (
-    <Card withBorder radius="lg" padding="lg" className="max-w-xl">
+    <Pane>
       <form onSubmit={(e) => { e.preventDefault(); save.mutate({ security: { twoFactor: Number(policy) as TwoFactorPolicy } }); }}>
         <Stack>
           <Radio.Group label={t("Who must use two-step verification")} description={t("People without it set up can only do that until it's on. API keys keep working.")} value={policy} onChange={setPolicy}>
@@ -255,7 +252,7 @@ function SecurityPolicy() {
           <Button type="submit" loading={save.isPending} className="self-start">{t("Save")}</Button>
         </Stack>
       </form>
-    </Card>
+    </Pane>
   );
 }
 

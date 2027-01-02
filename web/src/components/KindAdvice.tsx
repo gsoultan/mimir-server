@@ -1,6 +1,6 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { useMediaQuery } from "@mantine/hooks";
-import { Alert, Badge, Button, Card, Group, Paper, Progress, SegmentedControl, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Badge, Button, Group, Paper, Progress, SegmentedControl, Stack, Table, Text, Title } from "@mantine/core";
 import { IconAlertTriangle, IconBolt, IconCheck, IconFlask, IconInfoCircle, IconSparkles } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -113,7 +113,7 @@ export function KindAdvice({ datasetId, number: num, goal, onGoal, advice, onUse
         </Text>
       </div>
       {top && k && (
-        <Card withBorder radius="md" padding="lg" style={{ borderColor: "var(--mantine-color-teal-6)", borderWidth: 2 }}>
+        <div className="k-box">
           <Group justify="space-between" wrap="wrap" gap="xs">
             <Group gap="xs"><Badge leftSection={<IconSparkles size={12} />}>{t("Recommended for your data")}</Badge></Group>
             {chosen === top.architecture
@@ -136,12 +136,12 @@ export function KindAdvice({ datasetId, number: num, goal, onGoal, advice, onUse
               </Group>
             ))}
           </Stack>
-        </Card>
+        </div>
       )}
       {result ? <QuickResult r={result} num={num} onUse={onUse} chosen={chosen} /> : (
         <Paper withBorder p="md" radius="md">
           <Group justify="space-between" wrap="wrap" gap="sm">
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-[1_1_16rem]">
               <Group gap={6}><IconFlask size={18} /><Text fw={600}>{t("Not sure? Run a quick test")}</Text></Group>
               <Text size="sm" c="dimmed">{t("It teaches each kind on up to 2,000 of your rows and ranks them on rows they didn't learn from. About a minute. If it disagrees with the recommendation, the test wins.")}</Text>
             </div>

@@ -1,4 +1,4 @@
-import { ActionIcon, Button, Card, Group, Menu, NumberInput, SegmentedControl, SimpleGrid, Stack, Text } from "@mantine/core";
+import { ActionIcon, Button, Group, Menu, NumberInput, SegmentedControl, SimpleGrid, Stack, Text } from "@mantine/core";
 import { IconArrowDown, IconArrowUp, IconCircleCheck, IconPlus, IconTrash } from "@tabler/icons-react";
 
 import { examplesWanted, learned, medium, sizes, type Size, type Step } from "../lib/shape";
@@ -42,7 +42,7 @@ export function ModelShape({ inputs, columns, answers, rows, size, steps, onChan
           />
         </Stack>
         {size === "design" && (
-          <Card withBorder radius="lg" padding="md">
+          <div className="k-box">
             <Group justify="space-between" mb="sm" wrap="nowrap">
               <Text fw={700} size="sm">{t("Your model, from question to answer")}</Text>
               <Button variant="subtle" size="compact-sm" onClick={() => onChange("design", medium(inputs))}>{t("Start again from Medium")}</Button>
@@ -76,23 +76,23 @@ export function ModelShape({ inputs, columns, answers, rows, size, steps, onChan
               </Menu>
               <Fixed title={t("Answers {what}", { what: answers.what })} hint={t("With how sure it is.")} />
             </Stack>
-          </Card>
+          </div>
         )}
       </Stack>
       <Stack>
-        <Card withBorder radius="lg" padding="md">
+        <div className="k-box">
           <Text fw={700} size="sm" mb="xs">{t("What this means")}</Text>
           <Stack gap="xs">
             <Fact k={t("Numbers it learns")} v={params.toLocaleString()} />
             <Fact k={t("Examples it wants")} v={t("{n1} or more · you have {n2}", { n1: wanted.toLocaleString(), n2: rows.toLocaleString() })} ok={rows >= wanted} />
             <Fact k={t("Each answer")} v={params < 2_000_000 ? t("under 1 ms") : t("a few ms")} />
           </Stack>
-        </Card>
+        </div>
         {size === "design" && (
-          <Card withBorder radius="lg" padding="md">
+          <div className="k-box">
             <Text fw={700} size="sm" mb={4}>{t("Tips")}</Text>
             <Text size="xs" c="dimmed">{t("Start with Medium and only change it if the score is low. Two or three “Learn patterns” steps are enough for most tables. If the practice score is far above the real score, add “Forget a little”.")}</Text>
-          </Card>
+          </div>
         )}
       </Stack>
     </SimpleGrid>

@@ -1,4 +1,4 @@
-import { Card, Text } from "@mantine/core";
+import { Card, Text, Title } from "@mantine/core";
 import { IconChartLine, IconFileText, IconListCheck, IconRoute, IconSparkles, type Icon } from "@tabler/icons-react";
 
 import { t } from "../i18n";
@@ -13,7 +13,7 @@ const icons: Record<Use["kind"], Icon> = { plan: IconRoute, scoring: IconListChe
 export function UsedBy({ uses }: { uses: Use[] }) {
   return (
     <Card withBorder radius="lg" padding="lg">
-      <Text fw={700} mb={4}>{t("Used by")}</Text>
+      <Title order={2} mb={4}>{t("Used by")}</Title>
       <Text size="sm" c="dimmed" mb="sm">{t("What asks this model for answers. Changing or deleting it changes these.")}</Text>
       {uses.length === 0 ? (
         <Text size="sm" c="dimmed">{t("Nothing uses it yet. Apps can still call it with an API key.")}</Text>

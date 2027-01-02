@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Button, Card, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
+import { Alert, Button, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconPencil, IconRefresh } from "@tabler/icons-react";
@@ -11,6 +11,7 @@ import { message } from "../api/client";
 import { VisitService, type ForecastQuery, type VisitForecast } from "../api/gen/mimir/v1/visit_pb";
 import { allDatasetQueries, allModelQueries, allTrainingQueries, allVisitQueries } from "../api/queries";
 import { t } from "../i18n";
+import { Pane } from "./kit";
 import { forecastTeaching, fromOrders } from "../lib/forecasts";
 import { fromHistory } from "../lib/history";
 import { QueryEditor } from "./QueryBuilder";
@@ -43,9 +44,7 @@ export function ForecastQueries({ f, canWrite, modelId = "" }: { f: VisitForecas
   const older = modelId !== "" && newest !== "" && modelId !== f.chanceModelId && modelId !== f.amountModelId;
   const link = modelId !== "" && <Link to="/visits/forecasts/$id" params={{ id: f.id }}>{t("Open its settings")}</Link>;
   return (
-    <Card withBorder padding="lg">
-      <Text fw={700} mb={4}>{t("Where it learns from")}</Text>
-      <Text size="sm" c="dimmed">
+    <Pane title={t("Where it learns from")} intro={<>
         {!database
           ? fromHistory(f)
             ? t("Files you uploaded. If they were wrong, build the model again from the right files.")
@@ -56,43 +55,48 @@ export function ForecastQueries({ f, canWrite, modelId = "" }: { f: VisitForecas
               ? t("A database query. It is run again each time it learns.")
               : t("{n} database queries. They are run again each time it learns.", { n: f.queries.length })}{" "}
         {link}
-      </Text>
+    </>}>
       {older && (
-        <Text size="sm" mt="xs">
+        <Text size="sm">
           {t("This is an older model. It was taught again since, and solutions that ask through its history or orders use the newest one.")}{" "}
           <Link to="/models/$id" params={{ id: newest }}>{t("Open the newest model")}</Link>
         </Text>
       )}
       {f.queries.length > 0 && (
-        <Stack gap="lg" mt="md">
+        <Stack gap="lg">
           {f.queries.map((q) => (
             <div key={q.table + q.log}>
               <Group justify="space-between" wrap="wrap" gap="xs" mb="xs">
-                <Text fw={600}>{tableName(q)}</Text>
+                <div className="min-w-0">
+                  <Text fw={600}>{tableName(q)}</Text>
+                  {q.connectionName && <Text size="sm" c="dimmed">{t("From {place}", { place: q.connectionName })}</Text>}
+                </div>
                 {canWrite && (
                   <Button variant="default" leftSection={<IconPencil size={18} />} disabled={busy} onClick={() => setChanging(q)}
                     aria-label={t("Change the query of {name}", { name: tableName(q) })}>{t("Change the query")}</Button>
                 )}
               </Group>
-              <QueryText text={q.query} connectionId={f.connectionId} />
+              <QueryText text={q.query} connectionId={q.connectionId || f.connectionId} />
             </div>
           ))}
           {canWrite && busy && <Text size="sm" c="dimmed">{t("It is learning now. The queries can be changed when it finishes.")}</Text>}
         </Stack>
       )}
       {changing && <ChangeQuery f={f} q={changing} onClose={() => setChanging(undefined)} />}
-    </Card>
+    </Pane>
   );
 }
 
 // ChangeQuery replaces one query with the same builder it was first made
 // with, and teaches the model again on the new rows.
 function ChangeQuery({ f, q, onClose }: { f: VisitForecast; q: ForecastQuery; onClose: () => void }) {
-  const phone = useMediaQuery("(max-width: 48em)", false, { getInitialValueInEffect: false });
+  const phone = useMediaQuery("(max-width: 47.99em)", false, { getInitialValueInEffect: false });
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   // A connection that was typed in can't be browsed, so its query is text.
-  const builder = f.connectionId !== "";
+  // Each list may run on a connection of its own.
+  const conn = q.connectionId || f.connectionId;
+  const builder = conn !== "";
   const [query, setQuery] = useState(builder ? "" : q.query);
   const one = fromOrders(f);
   const changed = query.trim() !== "" && query.trim() !== q.query.trim();
@@ -113,7 +117,7 @@ function ChangeQuery({ f, q, onClose }: { f: VisitForecast; q: ForecastQuery; on
     <Modal opened onClose={onClose} title={<Text fw={700} size="lg">{t("Change the query")}</Text>} size={builder ? "xl" : "lg"} fullScreen={phone} centered radius="lg">
       <Stack gap="md">
         {builder ? (
-          <QueryEditor connectionId={f.connectionId} label={label} query={query} onQuery={edit} startSql={q.query} names={q.columns}
+          <QueryEditor connectionId={conn} label={label} query={query} onQuery={edit} startSql={q.query} names={q.columns}
             description={t("Build a new query, or write SQL starting from the one it reads now. The rows need these columns: {columns}.", { columns })} />
         ) : (
           <Textarea label={label} description={t("The rows need these columns: {columns}.", { columns })} value={query} onChange={(e) => edit(e.currentTarget.value)} autosize minRows={4} maxRows={14} ff="monospace" />

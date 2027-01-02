@@ -6,6 +6,7 @@ import type { DataCheck as Check } from "../api/gen/mimir/v1/template_pb";
 import { count, download } from "../lib/templates";
 import { t } from "../i18n";
 import { DataPictures } from "./DataPictures";
+import { Unfold } from "./kit";
 import { DateChoice } from "./ScoredOn";
 
 const marks = {
@@ -36,6 +37,8 @@ function answers(c: Check) {
 
 // isDateNote says a note is about which rows the model is scored on,
 // which the date choice says itself.
+const IDEAS = "This data can answer:";
+
 function isDateNote(title: string) {
   return title === "Scored on random rows." || title.startsWith("Scored on the latest rows by ") || title.endsWith(" doesn't hold dates in most rows.");
 }
@@ -43,7 +46,17 @@ function isDateNote(title: string) {
 // DataCheck shows how well uploaded data fits, and lets people match
 // columns the server couldn't find by name. onMatch gets the template
 // column and the dataset column picked for it, "" for none.
-export function DataCheck({ check, template, photos, sounds, onMatch, onDate, busy }: {
+// An idea the server has for a table ends "Pick {model type}." or "Pick
+// {model type} and make … the answer.": the model type becomes a link when
+// the page can take someone there.
+function idea(body: string, kindLink?: (title: string) => ReactNode) {
+  const m = kindLink && /^(.*\bPick )(.+?)((?: and make .*|;.*)?\.)$/s.exec(body);
+  const link = m ? kindLink!(m[2]!) : undefined;
+  if (!m || !link) return body;
+  return <>{m[1]}{link}{m[3]}</>;
+}
+
+export function DataCheck({ check, template, photos, sounds, onMatch, onDate, busy, kindLink }: {
   check: Check;
   template?: string;
   photos?: boolean;
@@ -54,6 +67,8 @@ export function DataCheck({ check, template, photos, sounds, onMatch, onDate, bu
   // row happened ("" lets mimir pick).
   onDate?: (column: string) => void;
   busy?: boolean;
+  // kindLink, when set, turns a model type named in an idea into a link.
+  kindLink?: (title: string) => ReactNode;
 }) {
   const answer = check.columns.find((c) => c.answer);
   const unit = sounds ? "sound" : "photo";
@@ -62,6 +77,7 @@ export function DataCheck({ check, template, photos, sounds, onMatch, onDate, bu
   const found = check.columns.filter((c) => c.status !== "missing").length;
   // Notes the rows below already say in their own way.
   const notes = check.notes.filter((n) => !(template && (n.title === "Which column is the answer?" || (/(isn't|aren't) there/.test(n.title) || n.title.startsWith("More columns make answers")) && !photos)));
+  const ideas = notes.filter((n) => n.title === IDEAS);
   const fixes = check.notes.filter((n) => n.level === "bad").length;
   const tips = check.notes.filter((n) => n.level === "warn").length;
   const pill = check.verdict === "bad"
@@ -155,7 +171,15 @@ export function DataCheck({ check, template, photos, sounds, onMatch, onDate, bu
           {onDate && (check.dateColumns.length > 0 || !!check.datePicked) && (
             <Row level="info"><DateChoice check={check} busy={busy} onPick={onDate} /></Row>
           )}
-          {notes.filter((n) => !onDate || !isDateNote(n.title)).map((n, i) => (
+          {ideas.length > 0 && (
+            <Row level="info">
+              <b>{t("This data can answer:")}</b>
+              <ul className="m-0 mt-1 ps-5">
+                {ideas.map((n, i) => <li key={i}>{idea(n.body, kindLink)}</li>)}
+              </ul>
+            </Row>
+          )}
+          {notes.filter((n) => (!onDate || !isDateNote(n.title)) && n.title !== IDEAS).map((n, i) => (
             <Row key={i} level={n.level as Level}>
               <b>{n.title}</b> {n.body}
               {check.missingPhotos.length > 0 && /no photo/.test(n.title) && (
@@ -201,9 +225,8 @@ function Columns({ check }: { check: Check }) {
   const learned = cols.filter((c) => c.foundKind !== "id").length;
   const empty = (c: Check["columns"][number]) => check.rows > 0n ? Number(c.empty) / Number(check.rows) : 0;
   return (
-    <Row level="ok">
-      <b>{t("The model learns from")}{" "}{count(learned, "column")}.</b>
-      <Table.ScrollContainer minWidth={360} mt={6}>
+    <Unfold title={t("The model learns from {columns}.", { columns: count(learned, "column") })} names={t("What each column holds and how full it is")}>
+      <Table.ScrollContainer minWidth={360}>
         <Table fz="xs" withTableBorder verticalSpacing={4}>
           <Table.Thead><Table.Tr><Table.Th>{t("Column")}</Table.Th><Table.Th>{t("Read as")}</Table.Th><Table.Th>{t("Filled")}</Table.Th></Table.Tr></Table.Thead>
           <Table.Tbody>
@@ -217,6 +240,6 @@ function Columns({ check }: { check: Check }) {
           </Table.Tbody>
         </Table>
       </Table.ScrollContainer>
-    </Row>
+    </Unfold>
   );
 }

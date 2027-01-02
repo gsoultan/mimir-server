@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+### A new look, in eight steps
+
+- **Every model is made in the same eight steps**, whatever it learns from:
+  collect, clean, split, prepare, train, evaluate, serve, monitor. Each step is
+  one page with one question, filled in already, so **Next** is always fine.
+- **New model** asks what you have: your data, photos or sounds, text, or
+  nothing yet. Databases, files and other apps can be mixed.
+- **Home shows where you stopped**, what is worth a look and your newest
+  models, each one press away.
+- **Find** (Ctrl K) finds every model, dataset, solution and part of mimir, by
+  what it is for or by the name experts use.
+- **Text is checked before it teaches**: type examples in or bring a table, a
+  document or JSON Lines, and mimir shows what is worth fixing first.
+- **The menu is narrow, and opens wide** when you want it. On a phone it sits
+  at the bottom.
+- **Everything fits**, from a 360 pixel phone to a wide screen, in English and
+  Indonesian, light and dark. Nothing that was there before is gone.
+
+### A smooth update from 0.7.1, the last version in Go
+
+- **Tried in every way you can take**: the **Update now** button, the Linux
+  packages on Debian, AlmaLinux, Alpine and Arch, and a new image. A 0.7.1 with
+  61 models of every kind was updated each time. Everybody stayed signed in,
+  nothing was lost, a model that was learning went on, and mimir was away for
+  0.2 to 0.4 seconds, or about a second in a container. [What to do and what to
+  expect](docs/rust.md#moving-from-the-go-server).
+- **It stays on the new version.** Stopping it three times within its first
+  minute brought 0.7.1 back, which can't start with a database that the new
+  version changed. Now the new one stays.
+- **The packages ask nothing.** The `.deb` asked which settings file to keep if
+  you had changed yours, and stopped halfway when nobody was there to answer.
+  Your file stays as it is, and the package says which command starts the new
+  version.
+- **The server isn't taken for started too soon.** It used to listen for a
+  moment to see whether its address is free, and a proxy that came by just then
+  was cut off.
+- The Helm chart is for this version (it still named 0.4.1) and says how to
+  update.
+
 ### A lost connection no longer starts an upload over
 
 - **Models, photos, sounds and tables are sent in parts of 8 MB.** When the

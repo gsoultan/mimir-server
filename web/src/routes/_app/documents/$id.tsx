@@ -8,14 +8,14 @@ import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconArrowUp, IconFileText, IconMessagePlus, IconMicrophone, IconPlayerStopFilled, IconSettings, IconTrash } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { message, transport } from "../../../api/client";
 import { DocumentService, type Collection, type Document, type Passage } from "../../../api/gen/mimir/v1/document_pb";
 import { JobStatus } from "../../../api/gen/mimir/v1/training_pb";
 import { allDocumentQueries, getCollection, listModels, whoAmI } from "../../../api/queries";
 import { HowItWorks } from "../../../components/HowItWorks";
-import { Page } from "../../../components/Page";
+import { Acts, Note, Page, Pane, Says, Side } from "../../../components/kit";
 import { PhotoCollection } from "../../../components/PhotoCollection";
 import { ago, bytes } from "../../../lib/format";
 import {
@@ -32,9 +32,9 @@ export const Route = createFileRoute("/_app/documents/$id")({
     context.queryClient.ensureQueryData(listModels),
   ]),
   errorComponent: ({ error }) => (
-    <Alert color="red" icon={<IconAlertCircle />} className="mx-auto max-w-5xl">
-      {message(error)} <Link to="/documents">{t("Back to your documents")}</Link>
-    </Alert>
+    <Page title={t("Ask your documents")}>
+      <Note tone="look">{message(error)} <Link to="/documents">{t("Back to your documents")}</Link></Note>
+    </Page>
   ),
   component: CollectionPage,
 });
@@ -96,25 +96,21 @@ function CollectionPage() {
         ? t("{photos} · found by {model}", { photos: c.documents === 1 ? t("1 photo") : t("{n} photos", { n: c.documents }), model: c.embeddingModelName || t("a deleted model") })
         : <>{c.documents} {c.documents === 1 ? "document" : "documents"}{" "}{t("· answered by")}{" "}{c.languageModelName || t("a deleted model")}{listens && <>{" "}{t("· recordings written down by {model}", { model: c.speechModelName || t("a deleted model") })}</>}{" "}{t("· apps ask it as")}{" "}<Text span ff="monospace" fz="inherit">{c.apiName}</Text></>}
       actions={(
-        <Group gap="xs">
+        <Acts>
           <HowItWorks kind="documents" />
           {canWrite && <>
           <Button variant="default" leftSection={<IconSettings size={18} />} onClick={() => setEditing(true)}>{t("Settings")}</Button>
           <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} loading={remove.isPending}
             onClick={() => window.confirm(t("Delete {name} and its {n} documents?", { name: c.name, n: c.documents })) && remove.mutate({ id })}>{t("Delete")}</Button>
           </>}
-        </Group>
+        </Acts>
       )}
     >
-      {(remove.error ?? removeDoc.error) && <Alert color="red" icon={<IconAlertCircle />}>{message(remove.error ?? removeDoc.error)}</Alert>}
+      {(remove.error ?? removeDoc.error) && <Note tone="look">{message(remove.error ?? removeDoc.error)}</Note>}
       {photos ? <PhotoCollection collection={c} documents={data.documents} canWrite={canWrite} /> : (
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+      <Side min={320}>
         <Ask collection={c} empty={c.passages === 0n} />
-        <Card withBorder padding="lg">
-            <Group justify="space-between" mb="xs">
-              <Text fw={650}>{t("Documents")}</Text>
-              <Text size="sm" c="dimmed">{data.documents.length}</Text>
-            </Group>
+        <Pane title={t("Documents")} actions={<span className="k-says">{data.documents.length}</span>}>
             {canWrite && (
               <Dropzone mb="sm" maxSize={maxDocumentBytes} loading={uploading > 0}
                 accept={{
@@ -133,7 +129,7 @@ function CollectionPage() {
               </Dropzone>
             )}
             {data.documents.length === 0 ? (
-              <Text size="sm" c="dimmed">{t("No documents yet.")}</Text>
+              <Says>{t("No documents yet.")}</Says>
             ) : (
               <div className="row-list">
                 {data.documents.map((d) => (
@@ -160,8 +156,8 @@ function CollectionPage() {
                 ))}
               </div>
             )}
-        </Card>
-      </div>
+        </Pane>
+      </Side>
       )}
       <Settings collection={c} open={editing} onClose={() => setEditing(false)} />
       {transcript && <Transcript document={transcript} onClose={() => setTranscript(undefined)} />}
@@ -217,9 +213,9 @@ function Ask({ collection, empty }: { collection: Collection; empty: boolean }) 
   };
 
   return (
-    <Card withBorder padding={0} className="flex flex-col" h="min(640px, calc(100dvh - 260px))" mih={420}>
+    <Card padding={0} className="m-card flex flex-col" h="min(640px, calc(100dvh - 260px))" mih={420} style={{ "--k-grow": 1.5, borderRadius: "var(--mantine-radius-lg)" } as CSSProperties}>
       <Group justify="space-between" px="lg" py="sm" className="border-b" style={{ borderColor: "var(--mimir-line)" }}>
-        <Text fw={650}>{t("Ask")}</Text>
+        <Text fw={700} fz={20}>{t("Ask")}</Text>
         {turns.length > 0 && (
           <Button variant="subtle" size="xs" leftSection={<IconMessagePlus size={16} />} onClick={() => { stop.current?.abort(); setTurns([]); setError(undefined); }}>{t("New chat")}</Button>
         )}

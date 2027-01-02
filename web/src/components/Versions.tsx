@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { ActionIcon, Alert, Badge, Button, Card, Group, Modal, Select, Stack, Text, Tooltip } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, Card, Group, Modal, Select, Stack, Text, Tooltip, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconArrowBackUp, IconFlask, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -60,7 +60,7 @@ export function Versions({ model: m, number, canWrite, trialable }: { model: Mod
     <Stack gap="lg">
       {trialable && m.trial && <Trial model={m} number={number} canWrite={canWrite} />}
       <Card withBorder radius="lg" padding="lg">
-        <Text fw={700} mb={4}>{t("Versions")}</Text>
+        <Title order={2} mb={4}>{t("Versions")}</Title>
         <Text size="sm" c="dimmed" mb="sm">
           {versions.length > 1
             ? t("Each time the model learns, the weights it had are kept, so you can go back. Apps keep using the same model id.")

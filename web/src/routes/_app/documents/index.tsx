@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Button, Card, Group, Modal, SegmentedControl, Select, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import { Alert, Button, Group, Modal, SegmentedControl, Select, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import { IconAlertCircle, IconFolder, IconPhoto, IconPlus } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -9,10 +9,9 @@ import { z } from "zod";
 import { message } from "../../../api/client";
 import { DocumentService } from "../../../api/gen/mimir/v1/document_pb";
 import { allDocumentQueries, listCollections, listModels, whoAmI } from "../../../api/queries";
-import { AnchorLink, ButtonLink } from "../../../components/links";
-import { Row, RowList } from "../../../components/ui";
+import { Acts, GoLine, Lines, Page, Pane, Says } from "../../../components/kit";
+import { ButtonLink } from "../../../components/links";
 import { HowItWorks } from "../../../components/HowItWorks";
-import { Page } from "../../../components/Page";
 import { bytes } from "../../../lib/format";
 import { t } from "../../../i18n";
 
@@ -40,47 +39,35 @@ function Collections() {
   const canMake = language.length > 0 || photo.length > 0;
   const [adding, setAdding] = useState(Route.useSearch().new === true && canWrite && canMake);
 
+  const make = canWrite && canMake && <Button leftSection={<IconPlus size={18} />} onClick={() => setAdding(true)}>{t("New collection")}</Button>;
   return (
     <Page
       title={t("Ask your documents")}
       crumbs={[{ label: t("Solutions"), to: "/solutions" }, { label: t("Ask your documents") }]}
       intro={t("Put handbooks, policies, notes and call recordings in a collection, then ask questions in plain words. Answers show which passages they came from, and nothing leaves this server. A photo collection finds photos by describing them.")}
-      actions={<Group gap="xs"><HowItWorks kind="documents" />{canWrite && data.collections.length > 0 && <Button leftSection={<IconPlus size={18} />} onClick={() => setAdding(true)}>{t("New collection")}</Button>}</Group>}
+      actions={<Acts><HowItWorks kind="documents" />{data.collections.length > 0 && make}</Acts>}
     >
       {data.collections.length === 0 ? (
-        <Card withBorder padding="xl" className="text-center">
-          <Text fw={650}>{t("No collections yet")}</Text>
-          <Text c="dimmed" mb="md">
+        <Pane title={t("No collections yet")}
+          end={canWrite && (canMake ? make : <ButtonLink variant="default" to="/models/new">{t("Upload a language model")}</ButtonLink>)}>
+          <Says>
             {!canMake
               ? t("Add a language model first, such as a Llama, Qwen or Gemma file. It reads your documents and writes the answers.")
               : canWrite ? t("Make a collection, add your files, and ask away.") : t("Someone who can add models makes collections; you can ask them here.")}
-          </Text>
-          {canWrite && (canMake
-            ? <Group justify="center"><Button leftSection={<IconPlus size={18} />} onClick={() => setAdding(true)}>{t("New collection")}</Button></Group>
-            : <Group justify="center"><ButtonLink variant="default" to="/models/new">{t("Upload a language model")}</ButtonLink></Group>)}
-        </Card>
+          </Says>
+        </Pane>
       ) : (
-        <RowList>
-          {data.collections.map((c) => c.kind === "photos" ? (
-            <Row
-              key={c.id}
-              icon={<IconPhoto size={20} />}
-              title={<AnchorLink to="/documents/$id" params={{ id: c.id }} c="inherit" fw={650}>{c.name}</AnchorLink>}
-              detail={t("{photos} · {bytes} · found by {model}", { photos: c.documents === 1 ? t("1 photo") : t("{n} photos", { n: c.documents }), bytes: bytes(c.bytes), model: c.embeddingModelName || t("a deleted model") })}
-            >
-              <ButtonLink size="xs" variant="default" to="/documents/$id" params={{ id: c.id }}>{t("Search")}</ButtonLink>
-            </Row>
-          ) : (
-            <Row
-              key={c.id}
-              icon={<IconFolder size={20} />}
-              title={<AnchorLink to="/documents/$id" params={{ id: c.id }} c="inherit" fw={650}>{c.name}</AnchorLink>}
-              detail={t("{documents} · {bytes} · answered by {model}", { documents: c.documents === 1 ? t("1 document") : t("{n} documents", { n: c.documents }), bytes: bytes(c.bytes), model: c.languageModelName || t("a deleted model") })}
-            >
-              <ButtonLink size="xs" variant="default" to="/documents/$id" params={{ id: c.id }}>{t("Ask")}</ButtonLink>
-            </Row>
-          ))}
-        </RowList>
+        <Pane title={t("Your collections")}>
+          <Lines label={t("Your collections")}>
+            {data.collections.map((c) => c.kind === "photos" ? (
+              <GoLine key={c.id} icon={<IconPhoto />} title={c.name} to={{ to: "/documents/$id", params: { id: c.id } }}
+                text={t("{photos} · {bytes} · found by {model}", { photos: c.documents === 1 ? t("1 photo") : t("{n} photos", { n: c.documents }), bytes: bytes(c.bytes), model: c.embeddingModelName || t("a deleted model") })} />
+            ) : (
+              <GoLine key={c.id} icon={<IconFolder />} title={c.name} to={{ to: "/documents/$id", params: { id: c.id } }}
+                text={t("{documents} · {bytes} · answered by {model}", { documents: c.documents === 1 ? t("1 document") : t("{n} documents", { n: c.documents }), bytes: bytes(c.bytes), model: c.languageModelName || t("a deleted model") })} />
+            ))}
+          </Lines>
+        </Pane>
       )}
       <NewCollection open={adding} onClose={() => setAdding(false)} models={language} embedders={embedders} rerankers={rerankers} speech={speech} photo={photo} />
     </Page>

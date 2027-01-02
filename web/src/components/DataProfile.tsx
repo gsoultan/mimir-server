@@ -751,13 +751,13 @@ function Columns({ p }: { p: Profile }) {
       <Text size="sm" c="dimmed" mb="xs">{t("How mimir reads each column, and what's in it. Pick one for more.")}</Text>
       <div className="row-list">
         {shown.map((c) => (
-          <UnstyledButton key={c.name} onClick={() => setOpen(c)} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-1 py-3 text-left hover:bg-[var(--mantine-color-default-hover)] md:grid-cols-[minmax(0,16rem)_minmax(0,1fr)_9rem_auto]">
+          <UnstyledButton key={c.name} onClick={() => setOpen(c)} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-1 py-3 text-left hover:bg-[var(--mantine-color-default-hover)] lg:grid-cols-[minmax(0,16rem)_minmax(0,1fr)_9rem_auto]">
             <ColumnHead c={c} />
-            <div className="order-last col-span-2 min-w-0 md:order-none md:col-span-1">
-              <Text size="sm" c="dimmed" truncate>{sums(c)}</Text>
+            <div className="order-last col-span-2 min-w-0 lg:order-none lg:col-span-1">
+              <Text size="sm" c="dimmed" className="break-words">{sums(c)}</Text>
               <Missing c={c} rows={p.read} />
             </div>
-            <div className="hidden md:block" aria-hidden="true"><Small c={c} /></div>
+            <div className="hidden lg:block" aria-hidden="true"><Small c={c} /></div>
             <IconChevronRight size={16} color="var(--mimir-faint)" aria-hidden="true" />
           </UnstyledButton>
         ))}
@@ -775,8 +775,8 @@ function Columns({ p }: { p: Profile }) {
 function ColumnHead({ c }: { c: ColumnProfile }) {
   const k = kindLabel[c.kind];
   return (
-    <Group gap={6} wrap="nowrap">
-      <Text ff="monospace" size="sm" fw={600} truncate>{c.name}</Text>
+    <Group gap={6} wrap="wrap">
+      <Text ff="monospace" size="sm" fw={600} className="min-w-0 break-all">{c.name}</Text>
       {k && <Badge size="xs" variant="light" color={k.color}>{k.label}</Badge>}
       {c.role && <Badge size="xs" variant="light" color="teal">{roleLabel[c.role] ?? c.role}</Badge>}
     </Group>

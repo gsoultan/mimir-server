@@ -1,5 +1,5 @@
 import { ConnectError, Code, createClient } from "@connectrpc/connect";
-import { Alert, Button, Card, CopyButton, FileInput, Group, Loader, Select, SimpleGrid, Stack, Switch, Text } from "@mantine/core";
+import { Alert, Button, CopyButton, FileInput, Group, Loader, Select, Stack, Switch, Text } from "@mantine/core";
 import { IconAlertCircle, IconCheck, IconCopy, IconMicrophone, IconMusic, IconPlayerStopFilled } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -7,6 +7,7 @@ import { message, transport } from "../api/client";
 import { MediaService, type TranscribeResponse } from "../api/gen/mimir/v1/media_pb";
 import { t } from "../i18n";
 import { clock, toSpeech } from "../lib/media";
+import "./use.css";
 
 const media = createClient(MediaService, transport);
 
@@ -96,9 +97,9 @@ export function Listen({ modelId }: { modelId: string }) {
   };
 
   return (
-    <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl">
+    <div className="u-two">
       <Stack>
-        <Card withBorder radius="lg" padding="lg">
+        <div className="flex min-w-0 flex-col gap-3">
           <Stack gap="sm">
             <FileInput
               label={t("Recording")}
@@ -138,7 +139,7 @@ export function Listen({ modelId }: { modelId: string }) {
               onChange={(e) => { setResult(undefined); setTranslate(e.currentTarget.checked); }}
             />
           </Stack>
-        </Card>
+        </div>
         {busy
           ? <Button size="lg" variant="default" leftSection={<IconPlayerStopFilled size={16} />} onClick={() => cancel.current?.abort()}>{t("Stop")}</Button>
           : <Button size="lg" disabled={!file || !!recording} onClick={() => void transcribe()}>{t("Write it down")}</Button>}
@@ -146,11 +147,11 @@ export function Listen({ modelId }: { modelId: string }) {
       <Stack>
         {error && <Alert color="red" icon={<IconAlertCircle />}>{error}</Alert>}
         {busy ? (
-          <Card withBorder radius="lg" padding="lg" aria-live="polite">
+          <div className="k-box u-answer" aria-live="polite">
             <Group gap="sm"><Loader size="sm" /><Text>{t("Listening… a long recording takes a while.")}</Text></Group>
-          </Card>
+          </div>
         ) : result ? (
-          <Card withBorder radius="lg" padding="lg" aria-live="polite">
+          <div className="k-box u-answer" aria-live="polite">
             {result.parts.length === 0 ? (
               <Text c="dimmed">{t("The model heard no speech in this recording.")}</Text>
             ) : (
@@ -173,13 +174,13 @@ export function Listen({ modelId }: { modelId: string }) {
                 </CopyButton>
               )}
             </Group>
-          </Card>
+          </div>
         ) : (
-          <Card withBorder radius="lg" padding="lg" className="border-dashed">
+          <div className="k-box">
             <Text c="dimmed">{t("Choose a recording or record one, then press Write it down. The model writes what it hears, with the time each part starts.")}</Text>
-          </Card>
+          </div>
         )}
       </Stack>
-    </SimpleGrid>
+    </div>
   );
 }

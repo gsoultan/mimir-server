@@ -49,7 +49,7 @@ export function ColumnPicker({ columns, rows, total, value, onChange, role = "",
   const notes = role === "none" ? tips(cols, "") : tips(cols, value);
   const w = words[role];
   // On a phone each column is a row of its own, not a table.
-  const phone = useMediaQuery("(max-width: 48em)");
+  const phone = useMediaQuery("(max-width: 47.99em)");
   const partial = total !== undefined && total > rows.length;
 
   return (

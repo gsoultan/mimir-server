@@ -1,9 +1,9 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Anchor, Badge, Button, Card, Code, CopyButton, Group, Modal, PasswordInput, PinInput, SimpleGrid, Stack, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Code, CopyButton, Group, Modal, NativeSelect, PasswordInput, PinInput, SimpleGrid, Stack, Text, TextInput, Title, useMantineColorScheme } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconCheck, IconDeviceLaptop, IconDeviceMobile, IconShieldCheck, IconShieldOff } from "@tabler/icons-react";
+import { IconAlertCircle, IconCheck, IconDeviceLaptop, IconDeviceMobile } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import QRCode from "qrcode";
@@ -12,50 +12,73 @@ import { useEffect, useState } from "react";
 import { message } from "../../api/client";
 import { AuthService, type Session } from "../../api/gen/mimir/v1/access_pb";
 import { allAuthQueries, listSessions, whoAmI } from "../../api/queries";
-import { Page } from "../../components/Page";
+import { ChangePasswordModal } from "../../components/ChangePasswordModal";
+import { Acts, Facts, Page, Pane, Pick, Side, Tag } from "../../components/kit";
+import { ButtonLink } from "../../components/links";
+import { roles } from "../../lib/roles";
 import { ago } from "../../lib/format";
-import { t } from "../../i18n";
+import { lang, languages, setLang, t, type Lang } from "../../i18n";
 
 export const Route = createFileRoute("/_app/security")({
   loader: ({ context }) => context.queryClient.ensureQueryData(listSessions),
   component: Security,
 });
 
+// Security is Your account: who you are, how mimir looks for you, your
+// password, the code from your phone and where you are signed in.
 function Security() {
   const { data: me } = useSuspenseQuery(whoAmI);
+  const queryClient = useQueryClient();
   const [setting, setup] = useDisclosure();
   const [turningOff, off] = useDisclosure();
+  const [changing, change] = useDisclosure();
+  const { colorScheme, setColorScheme } = useMantineColorScheme();
   const on = me.user?.twoFactor ?? false;
+  const role = roles.find((r) => r.value === me.user?.access?.role)?.label;
+  const signOut = useMutation(AuthService.method.signOut, {
+    onSuccess: () => { queryClient.clear(); location.assign("/sign-in"); },
+  });
+  const looks = [
+    { value: "light" as const, label: t("Light") },
+    { value: "dark" as const, label: t("Dark") },
+    { value: "auto" as const, label: t("Same as my device") },
+  ];
   return (
-    <Page title={t("Security")} intro={t("Keep your account yours: a second step at sign-in, and a look at where you're signed in.")}>
+    <Page title={t("Your account")} intro={t("How mimir looks for you, and how you sign in.")}
+      actions={<Button variant="default" loading={signOut.isPending} onClick={() => signOut.mutate({})}>{t("Sign out")}</Button>}>
       {me.mustSetUpTwoFactor && (
-        <Alert color="yellow" icon={<IconAlertCircle />} title={t("Two-step verification is required here")} mb="md">{t("An admin asks everyone with your role to use it. Set it up below; the rest of mimir unlocks right after.")}</Alert>
+        <Alert color="yellow" icon={<IconAlertCircle />} title={t("Two-step verification is required here")}>{t("An admin asks everyone with your role to use it. Set it up below; the rest of mimir unlocks right after.")}</Alert>
       )}
-      <Stack gap="md">
-        <Card withBorder radius="lg" padding="lg">
-          <Group justify="space-between" align="flex-start" wrap="nowrap">
-            <div>
-              <Group gap="xs">
-                <Title order={3} fz="lg">{t("Two-step verification")}</Title>
-                {on ? <Badge color="teal" variant="light" leftSection={<IconShieldCheck size={12} />}>{t("On")}</Badge> : <Badge color="gray" variant="light" leftSection={<IconShieldOff size={12} />}>{t("Off")}</Badge>}
-              </Group>
-              <Text c="dimmed" size="sm" mt={4}>
-                {on
-                  ? t("Signing in takes your password and a six-digit code from your authenticator app. A stolen password alone can't get in.")
-                  : t("Add a six-digit code from an authenticator app (Google Authenticator, Authy, 1Password, Microsoft Authenticator) to every sign-in.")}
-              </Text>
-            </div>
-            {on ? (
-              <Button variant="default" onClick={off.open}>{t("Turn off")}</Button>
-            ) : (
-              <Button onClick={setup.open}>{t("Turn on")}</Button>
-            )}
-          </Group>
-        </Card>
-        <Sessions currentId={me.sessionId} />
-      </Stack>
+      <Side min={320}>
+        <Pane title={me.user?.name} intro={<span className="break-all">{me.user?.email}</span>} end={<Acts>
+          {me.permissions.includes("users.read") && <ButtonLink variant="default" to="/users">{t("People in your team")}</ButtonLink>}
+          <ButtonLink variant="default" to="/device">{t("Models on this device")}</ButtonLink>
+          <ButtonLink variant="default" to="/about">{t("About mimir")}</ButtonLink>
+        </Acts>}>
+          <Facts min={140} items={[
+            role ? [t("You are"), role] : null,
+            me.user?.teamName ? [t("Team"), me.user.teamName] : null,
+          ]} />
+        </Pane>
+        <Pane title={t("How it looks")}>
+          <div role="radiogroup" aria-label={t("How it looks")} className="k-lines">
+            {looks.map((l) => <Pick key={l.value} on={colorScheme === l.value} onPick={() => setColorScheme(l.value)} title={l.label} />)}
+          </div>
+          <NativeSelect label={t("Language")} value={lang} onChange={(e) => setLang(e.currentTarget.value as Lang)} data={languages} />
+        </Pane>
+      </Side>
+      <Side min={320}>
+        <Pane title={t("Password")} intro={t("A new password signs you out on your other devices.")} end={<Button variant="light" onClick={change.open}>{t("Change password")}</Button>} />
+        <Pane title={t("Two-step verification")} actions={on ? <Tag tone="good">{t("On")}</Tag> : <Tag>{t("Off")}</Tag>}
+          intro={on
+            ? t("Signing in takes your password and a six-digit code from your authenticator app. A stolen password alone can't get in.")
+            : t("Add a six-digit code from an authenticator app (Google Authenticator, Authy, 1Password, Microsoft Authenticator) to every sign-in.")}
+          end={on ? <Button color="red" variant="light" onClick={off.open}>{t("Turn off")}</Button> : <Button onClick={setup.open}>{t("Turn on")}</Button>} />
+      </Side>
+      <Sessions currentId={me.sessionId} />
       <SetupModal key={setting ? "open" : "closed"} opened={setting} onClose={setup.close} />
       <TurnOffModal opened={turningOff} onClose={off.close} />
+      <ChangePasswordModal opened={changing} onClose={change.close} />
     </Page>
   );
 }
@@ -177,7 +200,7 @@ function Sessions({ currentId }: { currentId: string }) {
   const sorted = [...data.sessions].sort((a, b) => Number(b.id === currentId) - Number(a.id === currentId));
   const shown = all ? sorted : sorted.slice(0, 5);
   return (
-    <Card withBorder radius="lg" padding="lg">
+    <Pane>
       <Group justify="space-between" align="flex-start" mb="sm">
         <div>
           <Title order={3} fz="lg">{t("Where you're signed in")}</Title>
@@ -192,7 +215,7 @@ function Sessions({ currentId }: { currentId: string }) {
       {sorted.length > 5 && (
         <Button variant="subtle" size="compact-sm" mt="sm" onClick={() => setAll(!all)}>{all ? t("Show fewer") : t("Show all {sorted}", { sorted: sorted.length })}</Button>
       )}
-    </Card>
+    </Pane>
   );
 }
 

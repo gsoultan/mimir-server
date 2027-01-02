@@ -157,7 +157,7 @@ function Setup() {
   });
 
   return (
-    <AuthCard wide title={t("Welcome to mimir")} intro={needsConfig ? t("This server isn't set up yet. A few steps and it's yours.") : t("This server has no accounts yet. Make yours; you'll be its owner.")}>
+    <AuthCard wide owner title={t("Welcome to mimir")} intro={needsConfig ? t("This server isn't set up yet. A few steps and it's yours.") : t("This server has no accounts yet. Make yours; you'll be its owner.")}>
       <form onSubmit={(e) => { e.preventDefault(); if (!current.ready) return; if (last) finish(); else setStep(step + 1); }}>
         <Stack>
           <div>
@@ -280,7 +280,7 @@ function Finished({ hasAccounts, movedTo }: { hasAccounts: boolean; movedTo: str
     return () => { stop = true; };
   }, []);
   return (
-    <AuthCard title={t("All set")} intro={hasAccounts ? t("The server is configured and keeps the accounts its database already had.") : t("The server is configured and your owner account is ready.")}>
+    <AuthCard owner title={t("All set")} intro={hasAccounts ? t("The server is configured and keeps the accounts its database already had.") : t("The server is configured and your owner account is ready.")}>
       <Stack>
         <Group gap="xs">
           <Badge color={ready ? "teal" : "gray"} variant="light">{ready ? t("Server ready") : t("Server starting…")}</Badge>

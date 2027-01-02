@@ -310,7 +310,7 @@ function CutOff({ c, other, answering }: { c: AnswerCurve; other: string; answer
   const now = !saved ? 50 : saved.label === c.label ? saved.percent : undefined;
   const [cut, setCut] = useState(now ?? 50);
   const [asking, ask] = useDisclosure();
-  const phone = useMediaQuery("(max-width: 48em)");
+  const phone = useMediaQuery("(max-width: 47.99em)");
   const curve = useMemo(() => cutCurve(c), [c]);
   const best = useMemo(() => bestCut(c), [c]);
   const at = atCut(c, cut), said = at.caught + at.falseAlarms, real = at.caught + at.missed;
