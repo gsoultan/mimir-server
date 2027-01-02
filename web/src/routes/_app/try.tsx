@@ -1,9 +1,10 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Anchor, Card, Group, SegmentedControl, Select, Stack, Text } from "@mantine/core";
-import { IconDeviceLaptop, IconDownload, IconListCheck, IconRoute } from "@tabler/icons-react";
+import { Anchor, NativeSelect } from "@mantine/core";
+import { IconCode, IconFileText, IconListCheck, IconMessageCircle, IconPhoto, IconRoute, IconTable } from "@tabler/icons-react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useState, type ReactNode } from "react";
 import { z } from "zod";
 
 import { ModelService, PredictService, type Architecture, type Model } from "../../api/gen/mimir/v1/model_pb";
@@ -11,19 +12,19 @@ import { getModel, listArchitectures, listModels, listVisitForecasts, whoAmI } f
 import { forecastModels } from "../../lib/forecasts";
 import { Ask, askIntro, type Answer, type Question } from "../../components/Ask";
 import { Chat } from "../../components/Chat";
+import { Facts, GoCard, Grid, Entry, Lines, More, Note, Page, Pane, Pills, Side, Switcher } from "../../components/kit";
 import { Listen } from "../../components/Listen";
 import { ButtonLink } from "../../components/links";
-import { Page } from "../../components/Page";
 import { PhotoSearch } from "../../components/PhotoSearch";
 import { Writer } from "../../components/Writer";
 import * as device from "../../lib/device";
 import { explains } from "../../lib/explain";
-import { bytes } from "../../lib/format";
+import { ago, bytes } from "../../lib/format";
 import { isVisitModel } from "../../lib/scoring";
 import { t } from "../../i18n";
 
 export const Route = createFileRoute("/_app/try")({
-  validateSearch: z.object({ model: z.string().optional(), mode: z.enum(["write"]).optional(), where: z.enum(["device"]).optional() }),
+  validateSearch: z.object({ model: z.string().optional(), mode: z.enum(["write"]).optional(), where: z.enum(["device"]).optional(), kind: z.enum(["tables", "photos", "words"]).optional() }),
   loaderDeps: ({ search }) => ({ model: search.model }),
   loader: async ({ context: { queryClient }, deps }) => {
     const open = async (models: Model[]) => {
@@ -49,6 +50,16 @@ export const Route = createFileRoute("/_app/try")({
 // picked is the model the address names, or else the first of the list.
 const picked = (models: Model[], id?: string) => models.find((m) => m.id === id) ?? models[0];
 
+type Kind = "tables" | "photos" | "words";
+// kindOf says which tab a model is under: what it reads.
+function kindOf(arch?: Architecture): Kind {
+  if (!arch) return "tables";
+  if (arch.input === "image" || arch.input === "photo_table" || arch.input === "scene" || arch.output === "matches") return "photos";
+  if (arch.output === "text" || arch.output === "transcript" || arch.output === "embeddings" || arch.output === "relevance" || arch.output === "details" || arch.input === "sound" || arch.input === "text") return "words";
+  return "tables";
+}
+const kindIcon = { tables: <IconTable />, photos: <IconPhoto />, words: <IconMessageCircle /> };
+
 function Try() {
   const { model: selected } = Route.useSearch();
   const { data } = useSuspenseQuery(listModels);
@@ -56,20 +67,22 @@ function Try() {
   if (!model) {
     return (
       <Page title={t("Try a model")} intro={t("Ask a model a question here and see its answer, before your apps rely on it.")}>
-        <Card withBorder radius="lg" padding="xl">
-          <Text mb="md">{t("Build or upload a model first, then come back to try it.")}</Text>
-          <ButtonLink to="/models/build" className="self-start">{t("Build a model")}</ButtonLink>
-        </Card>
+        <Pane title={t("There is no model yet")} end={<ButtonLink to="/models/build">{t("Build a model")}</ButtonLink>}>
+          <p className="k-says">{t("Build or upload a model first, then come back to try it.")}</p>
+        </Pane>
       </Page>
     );
   }
   return <TryModel id={model.id} models={data.models} />;
 }
 
+// How many models the list shows before "Show all".
+const shownAtFirst = 8;
+
 // TryModel asks one model. The list doesn't say what a model reads, so the
 // model comes from its own query.
 function TryModel({ id, models }: { id: string; models: Model[] }) {
-  const { mode: writeMode, where } = Route.useSearch();
+  const { mode: writeMode, where, kind: kindAsked } = Route.useSearch();
   const mode = writeMode ?? "chat";
   const { data: me } = useSuspenseQuery(whoAmI);
   const navigate = Route.useNavigate();
@@ -78,89 +91,103 @@ function TryModel({ id, models }: { id: string; models: Model[] }) {
   const { data: forecasts } = useQuery(listVisitForecasts);
   const predict = useMutation(PredictService.method.predict);
   const getExample = useMutation(ModelService.method.getModelExample);
+  const [all, setAll] = useState(false);
 
   const model = data.model!;
-  const arch = archs.architectures.find((a) => a.name === model.architecture);
-  const pickModel = (
-    <Select
-      label={t("Model")}
-      className="w-full max-w-sm"
-      data={models.map((m) => ({ value: m.id, label: m.name }))}
-      value={model.id}
-      allowDeselect={false}
-      onChange={(id) => void navigate({ search: { model: id ?? undefined, where } })}
-    />
-  );
-  if (arch?.output === "text") {
-    const modes = (
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="w-full sm:w-80">{pickModel}</div>
-        <SegmentedControl data={[{ value: "chat", label: t("Chat") }, { value: "write", label: t("Carry on a text") }]} value={mode} onChange={(v) => void navigate({ search: { model: model.id, mode: v === "write" ? "write" : undefined } })} />
-      </div>
-    );
-    return (
-      <Page title={t("Try a model")} intro={mode === "chat" ? t("Chat with a language model, the way your apps will.") : t("Start a text and see how the model carries on.")}>
-        {mode === "chat"
-          ? <Chat key={model.id} model={model} canWrite={me.permissions.includes("models.write")} header={modes} />
-          : <>{modes}<Writer key={model.id} modelId={model.id} /></>}
-      </Page>
-    );
-  }
-  if (arch?.output === "transcript" || arch?.output === "matches") {
-    const speech = arch.output === "transcript";
-    return (
-      <Page title={t("Try a model")} intro={speech ? t("Turn speech into text, the way your apps will.") : t("Find photos by describing them, or sort photos into labels.")}>
-        <div className="w-full sm:w-80">{pickModel}</div>
-        {speech ? <Listen key={model.id} modelId={model.id} /> : <PhotoSearch key={model.id} modelId={model.id} />}
-      </Page>
-    );
-  }
-  if (arch?.output === "embeddings" || arch?.output === "relevance") {
-    return (
-      <Page title={t("Try a model")} intro={t("Document search models and re-rankers work inside a collection of documents.")}>
-        <div className="w-full sm:w-80">{pickModel}</div>
-        <Card withBorder padding="xl">
-          <Text mb="md">{arch.output === "embeddings"
-            ? t("Choose it as the model that reads the documents when you make a collection, then ask the collection a question to see which passages it finds.")
-            : t("Choose it as the re-ranker when you make a collection, or in a collection's settings, then ask the collection a question to see which passages it keeps.")}</Text>
-          <ButtonLink to="/documents">{t("Go to your documents")}</ButtonLink>
-        </Card>
-      </Page>
-    );
-  }
+  const archOf = (m: Model) => archs.architectures.find((a) => a.name === m.architecture);
+  const arch = archOf(model);
+  const writes = me.permissions.includes("models.write");
+
+  // The list on the left: the models of one kind, the open one first in its tab.
+  const kinds = (["tables", "photos", "words"] as const).filter((k) => models.some((m) => kindOf(archOf(m)) === k));
+  const kind = kindAsked && kinds.includes(kindAsked) ? kindAsked : kindOf(arch);
+  const ofKind = models.filter((m) => kindOf(archOf(m)) === kind);
+  const shown = all ? ofKind : ofKind.slice(0, shownAtFirst);
+  const kindName = { tables: t("Tables"), photos: t("Photos"), words: t("Words") };
+
   // A model someone let run on devices can answer here, in the browser.
-  const canDevice = device.supported && model.onDevice && !!arch;
+  const canDevice = device.supported && model.onDevice && !!arch && !["text", "transcript", "matches", "embeddings", "relevance"].includes(arch.output);
   const onDevice = canDevice && where === "device";
-  const ask = async (q: Question): Promise<Answer> => {
-    if (onDevice) {
-      await ensureSaved(model, arch);
-      return device.answer({ id: model.id, fields: q.fields, photo: q.photo, sound: q.sound, input: q.input?.values, topK: q.topK });
-    }
-    const r = await predict.mutateAsync({ modelId: model.id, ...q, photo: q.photo ?? new Uint8Array(), sound: q.sound ?? new Uint8Array() });
-    return { number: r.number, value: r.value, guesses: r.guesses, values: arch?.target === "action" || arch?.output === "numbers" ? r.output?.values : undefined, boxes: r.boxes, details: r.details, outline: r.outline ? { width: r.outline.width, height: r.outline.height, classes: r.outline.classes, shares: r.outline.shares } : undefined, ms: Number(r.durationMicros) / 1000 };
-  };
-  return (
-    <Page title={t("Try a model")} intro={askIntro(arch)}
-      actions={me.permissions.includes("models.write") && <Group gap="xs">
-        <ButtonLink variant="default" leftSection={<IconListCheck size={18} />} to="/scoring" search={{ model: model.id }}>{t("Score a whole list")}</ButtonLink>
-        {forecasts && !forecastModels(forecasts.forecasts).has(model.id) && isVisitModel(model, arch) && <ButtonLink variant="default" leftSection={<IconRoute size={18} />} to="/visits/new" search={{ model: model.id }}>{t("Plan visits")}</ButtonLink>}
-      </Group>}>
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="w-full sm:w-80">{pickModel}</div>
-        {canDevice && (
-          <Stack gap={4}>
-            <Text size="sm" fw={500}>{t("Where it runs")}</Text>
-            <SegmentedControl
-              data={[{ value: "server", label: t("On the server") }, { value: "device", label: t("On this device") }]}
-              value={onDevice ? "device" : "server"}
-              onChange={(v) => void navigate({ search: { model: model.id, where: v === "device" ? "device" : undefined } })}
-            />
-          </Stack>
-        )}
-      </div>
+
+  const list = (
+    <Pane title={t("Your models")} grow={1} end={canDevice && (
+      <NativeSelect className="w-full" label={t("Where should it answer?")} value={onDevice ? "device" : "server"}
+        data={[{ value: "server", label: t("On the server, so it is counted") }, { value: "device", label: t("On this device, also without internet") }]}
+        onChange={(e) => void navigate({ search: { model: model.id, where: e.currentTarget.value === "device" ? "device" : undefined } })} />
+    )}>
+      {kinds.length > 1 && <Pills label={t("Kind of model")} value={kind} onChange={(k) => { setAll(false); void navigate({ search: { model: model.id, where, kind: k } }); }} data={kinds.map((k) => ({ value: k, label: kindName[k] }))} />}
+      <Lines label={t("Models to ask")}>
+        {shown.map((m) => (
+          <Entry key={m.id} on={m.id === model.id} icon={kindIcon[kindOf(archOf(m))]} title={m.name} text={m.description || archOf(m)?.title || m.architecture}
+            onPick={() => void navigate({ search: { model: m.id, kind } })} />
+        ))}
+      </Lines>
+      {!all && ofKind.length > shownAtFirst && <More onClick={() => setAll(true)}>{t("Show all {n}", { n: ofKind.length })}</More>}
+      {!ofKind.some((m) => m.id === model.id) && <Note>{t("The model you are asking, {name}, is under another tab.", { name: model.name })}</Note>}
+      <Facts items={[
+        model.accuracy > 0 && [t("How good"), t("{n} of 100", { n: Math.round(model.accuracy * 100) })],
+        [t("Taught"), ago(model.updateTime ?? model.createTime)],
+      ]} min={120} />
       {onDevice && <DeviceNote model={model} />}
+    </Pane>
+  );
+
+  const about = <ButtonLink variant="default" to="/models/$id" params={{ id: model.id }}>{t("About it")}</ButtonLink>;
+  let body: ReactNode, intro: ReactNode;
+  if (arch?.output === "text") {
+    intro = mode === "chat" ? t("Chat with a language model, the way your apps will.") : t("Start a text and see how the model carries on.");
+    const modes = <Switcher label={t("How to ask it")} data={[{ value: "chat", label: t("Chat") }, { value: "write", label: t("Carry on a text") }]} value={mode} onChange={(v) => void navigate({ search: { model: model.id, mode: v === "write" ? "write" : undefined, kind } })} />;
+    body = mode === "chat"
+      ? <Chat key={model.id} model={model} canWrite={writes} header={modes} />
+      : <>{modes}<Writer key={model.id} modelId={model.id} /></>;
+  } else if (arch?.output === "transcript" || arch?.output === "matches") {
+    const speech = arch.output === "transcript";
+    intro = speech ? t("Turn speech into text, the way your apps will.") : t("Find photos by describing them, or sort photos into labels.");
+    body = speech ? <Listen key={model.id} modelId={model.id} /> : <PhotoSearch key={model.id} modelId={model.id} />;
+  } else if (arch?.output === "embeddings" || arch?.output === "relevance") {
+    intro = t("Document search models and re-rankers work inside a collection of documents.");
+    body = (
+      <>
+        <p className="k-says">{arch.output === "embeddings"
+          ? t("Choose it as the model that reads the documents when you make a collection, then ask the collection a question to see which passages it finds.")
+          : t("Choose it as the re-ranker when you make a collection, or in a collection's settings, then ask the collection a question to see which passages it keeps.")}</p>
+        <div className="k-end"><ButtonLink to="/documents">{t("Go to your documents")}</ButtonLink></div>
+      </>
+    );
+  } else {
+    intro = askIntro(arch);
+    const ask = async (q: Question): Promise<Answer> => {
+      if (onDevice) {
+        await ensureSaved(model, arch!);
+        return device.answer({ id: model.id, fields: q.fields, photo: q.photo, sound: q.sound, input: q.input?.values, topK: q.topK });
+      }
+      const r = await predict.mutateAsync({ modelId: model.id, ...q, photo: q.photo ?? new Uint8Array(), sound: q.sound ?? new Uint8Array() });
+      return { number: r.number, value: r.value, guesses: r.guesses, values: arch?.target === "action" || arch?.output === "numbers" ? r.output?.values : undefined, boxes: r.boxes, details: r.details, outline: r.outline ? { width: r.outline.width, height: r.outline.height, classes: r.outline.classes, shares: r.outline.shares } : undefined, ms: Number(r.durationMicros) / 1000 };
+    };
+    body = (
       <Ask key={`${model.id}-${onDevice}`} model={model} arch={arch} answer={ask} where={onDevice ? t("on this device") : undefined} explainable={!onDevice && explains(model, arch)}
-        sample={!onDevice && me.permissions.includes("models.write") ? async () => { const r = await getExample.mutateAsync({ modelId: model.id }); return { fields: r.fields, answer: r.answer }; } : undefined} />
+        sample={!onDevice && writes ? async () => { const r = await getExample.mutateAsync({ modelId: model.id }); return { fields: r.fields, answer: r.answer }; } : undefined} />
+    );
+  }
+
+  // Plan visits, for a model that can plan them and has no plan yet.
+  const plans = !!forecasts && !forecastModels(forecasts.forecasts).has(model.id) && isVisitModel(model, arch);
+  const table = kindOf(arch) === "tables";
+  return (
+    <Page title={t("Try a model")} intro={t("Pick a model and ask it something. Nothing here changes your data.")}
+      actions={writes && table && <ButtonLink variant="default" leftSection={<IconListCheck size={18} />} to="/scoring" search={{ model: model.id }}>{t("Ask about a whole list")}</ButtonLink>}>
+      <Side min={300}>
+        {list}
+        <Pane title={model.name} intro={intro} grow={2} actions={about} label={t("Ask {name}", { name: model.name })}>
+          {body}
+        </Pane>
+      </Side>
+      <Grid min={220}>
+        {writes && table && <GoCard icon={<IconListCheck />} title={t("Ask about a whole list")} text={t("One answer for each row of a file.")} to={{ to: "/scoring", search: { model: model.id } }} />}
+        {writes && plans && <GoCard icon={<IconRoute />} title={t("Plan visits")} text={t("Who to visit, and in which order.")} to={{ to: "/visits/new", search: { model: model.id } }} />}
+        <GoCard icon={<IconFileText />} title={t("Ask your documents")} text={t("Answers with the page they came from.")} to={{ to: "/documents" }} />
+        <GoCard icon={<IconCode />} title={t("Ask it from your app")} text={t("Copy a ready question.")} to={{ to: "/apps", search: { model: model.id } }} />
+      </Grid>
     </Page>
   );
 }
@@ -178,10 +205,10 @@ function DeviceNote({ model }: { model: Model }) {
   const saved = all.find((s) => s.model.id === model.id);
   const current = !!saved && device.current(saved.model, model);
   return (
-    <Alert color={current ? "teal" : "blue"} variant="light" icon={current ? <IconDeviceLaptop /> : <IconDownload />} className="max-w-2xl">
+    <Note tone={current ? "good" : "info"}>
       {current
-        ? <>{t("Saved on this device, so it answers here, even offline.")}{" "}<Anchor component={Link} to="/device" size="sm">{t("Models on this device")}</Anchor></>
+        ? <>{t("Saved on this device, so it answers here, even offline.")}{" "}<Anchor component={Link} to="/device" fw={650}>{t("Models on this device")}</Anchor></>
         : t("{n1}The first question downloads the model ({sizeBytes}) to this device. After that it answers here, even offline.", { n1: saved ? t("A newer version is on the server. ") : "", sizeBytes: bytes(model.sizeBytes) })}
-    </Alert>
+    </Note>
   );
 }

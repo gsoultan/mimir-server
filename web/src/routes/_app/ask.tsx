@@ -1,15 +1,15 @@
 import { ActionIcon, Alert, Badge, Button, Card, Collapse, Group, Loader, ScrollArea, Select, Stack, Table, Text, Textarea, UnstyledButton } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { IconAlertCircle, IconArrowUp, IconCheck, IconChevronDown, IconChevronRight, IconMessagePlus, IconPlayerStopFilled, IconTable } from "@tabler/icons-react";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { z } from "zod";
 
-import { listModels } from "../../api/queries";
+import { listDatasets, listModels, whoAmI } from "../../api/queries";
 import { ButtonLink } from "../../components/links";
 import { HowItWorks } from "../../components/HowItWorks";
-import { Page } from "../../components/Page";
+import { Note, Page, Pane, Says, Side } from "../../components/kit";
 import { count } from "../../lib/templates";
 import { t } from "../../i18n";
 
@@ -29,17 +29,20 @@ type Turn =
   | { role: "user"; content: string }
   | { role: "assistant"; content: string; steps: Step[]; table?: Rows; error?: string };
 
-// examples are questions to start from, as people would ask them.
-const examples = () => [
-  t("Which customers in Surabaya will likely leave?"),
+// examples are questions to start from, as people would ask them, made
+// from the person's own models and data.
+const examples = (model?: string, dataset?: string) => [
   t("What data and models do I have?"),
-  t("Which of my orders are most likely to be returned?"),
+  ...(model ? [t("What can {model} answer?", { model })] : []),
+  ...(model && dataset ? [t("Ask {model} about the rows of {dataset}. Which ones come first?", { model, dataset })] : []),
 ];
 
 function AskData() {
   const { model: selected } = Route.useSearch();
   const navigate = Route.useNavigate();
   const { data } = useSuspenseQuery(listModels);
+  const { data: me } = useSuspenseQuery(whoAmI);
+  const { data: sets } = useQuery({ ...listDatasets, enabled: me.permissions.includes("models.write") });
   const phone = useMediaQuery("(max-width: 48em)") ?? false;
   const language = data.models.filter((m) => m.language);
   const model = language.find((m) => m.id === selected) ?? language[0];
@@ -54,11 +57,10 @@ function AskData() {
 
   if (!model) {
     return (
-      <Page title={t("Ask your data")}>
-        <Card withBorder radius="lg" padding="xl">
-          <Text mb="md">{t("Asking in plain words needs a language model to read your question. Upload one first, such as Qwen 2.5 7B Instruct as a GGUF file, then come back.")}</Text>
-          <ButtonLink to="/models">{t("Go to models")}</ButtonLink>
-        </Card>
+      <Page title={t("Ask your data")} crumbs={[{ label: t("Solutions"), to: "/solutions" }, { label: t("Ask your data") }]}>
+        <Pane title={t("First, a language model")} end={<ButtonLink to="/models">{t("Go to models")}</ButtonLink>}>
+          <Says>{t("Asking in plain words needs a language model to read your question. Upload one first, such as Qwen 2.5 7B Instruct as a GGUF file, then come back.")}</Says>
+        </Pane>
       </Page>
     );
   }
@@ -127,33 +129,33 @@ function AskData() {
     setTurns([]);
   };
 
-  const header = (
-    <div className="flex flex-wrap items-end justify-between gap-3">
+  const asks = data.models.find((m) => !m.language)?.name;
+  const side = (
+    <Pane title={t("Who reads your question")} end={turns.length > 0 && <Button variant="default" leftSection={<IconMessagePlus size={18} />} onClick={fresh}>{t("New question")}</Button>}>
       <Select
         label={t("Language model that reads your question")}
-        className="w-full sm:w-80"
         data={language.map((m) => ({ value: m.id, label: m.name }))}
         value={model.id}
         allowDeselect={false}
         onChange={(id) => { fresh(); void navigate({ search: { model: id ?? undefined } }); }}
       />
-      {turns.length > 0 && <Button variant="default" leftSection={<IconMessagePlus size={18} />} onClick={fresh}>{t("New question")}</Button>}
-    </div>
+      <Says>{t("It picks the model and the data to use and shows you each step, so you can check how it got there.")}</Says>
+      <Note>{t("Answers come from your models, which can be wrong. Check the steps and rows before you act on them.")}</Note>
+    </Pane>
   );
 
   return (
-    <Page title={t("Ask your data")} crumbs={[{ label: t("Solutions"), to: "/solutions" }, { label: t("Ask your data") }]} actions={<HowItWorks kind="ask" />} intro={t("Ask about your customers, sales or anything your models and data know, in plain words. It picks the model and the data to use and shows you each step, so you can check how it got there.")}>
-      <Stack gap="lg">
-        {header}
-        <Card withBorder={!phone} radius="lg" padding={0} className="flex flex-col" mih={phone ? 380 : 460}>
+    <Page title={t("Ask your data")} crumbs={[{ label: t("Solutions"), to: "/solutions" }, { label: t("Ask your data") }]} actions={<HowItWorks kind="ask" />} intro={t("Ask your tables in normal words, and see how mimir found the answer.")}>
+      <Side min={300}>
+        <Card padding={0} className="m-card flex flex-col" mih={phone ? 380 : 460} style={{ "--k-grow": 2, borderRadius: "var(--mantine-radius-lg)" } as CSSProperties}>
           <ScrollArea className="flex-1" px={phone ? "md" : "lg"} py="md" h={phone ? "calc(100dvh - 360px)" : "min(620px, calc(100dvh - 320px))"}>
             <Stack gap="lg" aria-live="polite">
               {turns.length === 0 && (
                 <Stack gap="sm" align="center" mt="xl">
                   <Text c="dimmed" ta="center">{t("Try one of these, or write your own.")}</Text>
                   <Group justify="center" gap="xs">
-                    {examples().map((ex) => (
-                      <Button key={ex} variant="light" radius="xl" size="compact-md" onClick={() => send(ex)}>{ex}</Button>
+                    {examples(asks, sets?.datasets[0]?.name).map((ex) => (
+                      <Button key={ex} variant="light" radius="xl" h="auto" py={8} maw="100%" styles={{ label: { whiteSpace: "normal", textAlign: "center" } }} onClick={() => send(ex)}>{ex}</Button>
                     ))}
                   </Group>
                 </Stack>
@@ -201,10 +203,10 @@ function AskData() {
                 <ActionIcon size="lg" radius="xl" mb={2} aria-label={t("Send")} disabled={!draft.trim()} onClick={() => send()}><IconArrowUp size={18} /></ActionIcon>
               )}
             </div>
-            {!phone && <Text size="xs" c="dimmed" ta="center">{t("Answers come from your models, which can be wrong. Check the steps and rows before you act on them.")}</Text>}
           </Stack>
         </Card>
-      </Stack>
+        {side}
+      </Side>
     </Page>
   );
 }
