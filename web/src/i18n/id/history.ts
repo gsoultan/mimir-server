@@ -39,7 +39,6 @@ export const history: Record<string, string> = {
   "{lists} of things that happened, and one list of details.": "{lists} kejadian, dan satu daftar rincian.",
   "{lists} of things that happened.": "{lists} kejadian.",
   "Not ready": "Belum siap",
-  "Another list that helps? Such as visits next to orders, or tickets next to invoices. It must name the same ids. Details are one row per id, such as its category or branch.": "Ada daftar lain yang membantu? Misalnya kunjungan di samping pesanan, atau tiket di samping faktur. Daftar itu harus memakai id yang sama. Rincian berisi satu baris per id, seperti kategori atau cabangnya.",
   "Details are one row per id, such as its category or branch.": "Rincian berisi satu baris per id, seperti kategori atau cabangnya.",
   "A list with one row per id, such as its category or branch.": "Daftar dengan satu baris per id, seperti kategori atau cabangnya.",
   "Take this list out": "Keluarkan daftar ini",
@@ -150,4 +149,20 @@ export const history: Record<string, string> = {
   "Where the questions come from": "Asal pertanyaannya",
   "Read the rows": "Baca baris-barisnya",
   "Pick the rows to go on.": "Pilih baris-barisnya untuk lanjut.",
+
+  // list names and neutral examples
+  "Your first list": "Daftar pertama Anda",
+  "Taken from the table or file you pick": "Diambil dari tabel atau file yang Anda pilih",
+  "Another list that helps? Such as repairs next to readings, or visits next to invoices. It must name the same ids. Details are one row per id, such as its category or branch.": "Ada daftar lain yang membantu? Misalnya perbaikan di samping pembacaan, atau kunjungan di samping faktur. Daftarnya harus memakai id yang sama. Detail adalah satu baris per id, seperti kategori atau cabangnya.",
+  "One row per thing that happened, as it is in your system: a reading, a ticket, a visit, an invoice. There's no need to add up or rename anything.": "Satu baris untuk tiap kejadian, seperti di sistem Anda: pembacaan, tiket, kunjungan, faktur. Tidak perlu menjumlahkan atau mengganti nama apa pun.",
+  "In the plural, such as readings, tickets, visits or invoices. It names the columns mimir makes.": "Dalam bentuk jamak, seperti readings, tickets, visits, atau invoices. Ini menjadi nama kolom yang dibuat mimir.",
+
+  // routes/_app/visits/forecasts/new.tsx
+  "Only the orders are needed. The rest makes the plans better.": "Hanya pesanan yang wajib. Sisanya membuat rencana lebih baik.",
+  "Where they are": "Tempatnya",
+  "What each list needs": "Yang dibutuhkan tiap daftar",
+  "Orders, visits, promos and days off": "Pesanan, kunjungan, promo, dan hari libur",
+  "customer_id, visit_date and outcome, one row per visit.": "customer_id, visit_date, dan outcome, satu baris per kunjungan.",
+  "promo, start_date and end_date, one row per promo.": "promo, start_date, dan end_date, satu baris per promo.",
+  "Its name, and how much it learns from": "Namanya, dan seberapa banyak yang dipelajari",
 };
