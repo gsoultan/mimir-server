@@ -180,11 +180,16 @@ jobs:
         with:
           name: dist
           path: dist
-      - name: Create the release
+      # A release made by hand on GitHub's page, which makes the tag too, keeps
+      # its text and gets the files.
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          if gh release view "$VERSION" > /dev/null; then
+            exec gh release upload "$VERSION" dist/* --clobber
+          fi
           pre=
           case $VERSION in *-*) pre=--prerelease ;; esac
           gh release create "$VERSION" dist/* --verify-tag --title "$VERSION" $pre --generate-notes \
