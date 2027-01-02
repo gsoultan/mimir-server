@@ -59,8 +59,9 @@ const wrong = () => {
   while (words.nextNode()) {
     const n = words.currentNode, e = n.parentElement;
     if (!n.data.trim() || !e || !seen(e) || scrolls(e) || e.closest("[data-may-cut], .truncate, style, script, td, option, .mantine-VisuallyHidden-root")) continue;
-    // A short word broken over two lines, because its column is too narrow.
-    for (const m of n.data.matchAll(/(?<![\p{L}\p{N}])[\p{L}\p{N}]{3,14}(?![\p{L}\p{N}])/gu)) { range.setStart(n, m.index); range.setEnd(n, m.index + m[0].length); const q = range.getClientRects(); if (q.length > 1 && q[q.length - 1].top > q[0].top + 4) { out.add(`word broken: ${m[0]} in "${name(e)}"`); break; } }
+    // A short word broken over two lines, because its column is too narrow
+    // (not a part of an address or of a name like tool_wear_min).
+    for (const m of n.data.matchAll(/(?<![\p{L}\p{N}_@/.:-])[\p{L}\p{N}]{3,14}(?![\p{L}\p{N}_@/-]|[.:][\p{L}\p{N}])/gu)) { range.setStart(n, m.index); range.setEnd(n, m.index + m[0].length); const q = range.getClientRects(); if (q.length > 1 && q[q.length - 1].top > q[0].top + 4) { out.add(`word broken: ${m[0]} in "${name(e)}"`); break; } }
     // Spaces at the end of a line may hang over; only what can be read counts.
     const r = { left: Infinity, right: -Infinity }; for (const m of [...n.data.matchAll(/\S+/g)].slice(0, 400)) { range.setStart(n, m.index); range.setEnd(n, m.index + m[0].length); for (const q of range.getClientRects()) { r.left = Math.min(r.left, q.left); r.right = Math.max(r.right, q.right); } }
     if (!(r.right - r.left > 3)) continue;

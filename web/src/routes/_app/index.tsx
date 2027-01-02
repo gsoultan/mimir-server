@@ -10,6 +10,7 @@ import { listArchitectures, listJobs, listModels, modelQuality, modelReviews, wh
 import { EightSteps } from "../../components/EightSteps";
 import { Acts, Box, GoCard, GoLine, Grid, Line, Lines, Page, Pane, Pills, Side, Tag } from "../../components/kit";
 import { AnchorLink, ButtonLink } from "../../components/links";
+import { shapeOf, weak } from "../../components/ModelSteps";
 import { isSeen, isUnsure, saysChange } from "../../lib/changes";
 import { ago } from "../../lib/format";
 import { answerWord, rightWord } from "../../lib/models";
@@ -114,8 +115,8 @@ function Home() {
       );
     }
   }
-  const needsLook = (q?: { dropped: boolean; dataChanged: boolean }) => !!q && (q.dropped || q.dataChanged);
-  const dropped = shown.filter((m) => needsLook(qualityOf(m.id))).length;
+  const needsLook = (m: Model) => { const q = qualityOf(m.id); return !!q && (q.dropped || q.dataChanged) || weak(m, shapeOf(m, archOf(m))); };
+  const dropped = shown.filter(needsLook).length;
   const ready = models.length === 1 ? t("1 model is ready to answer.") : t("{n} models are ready to answer.", { n: models.length.toLocaleString(locale) });
   const look = dropped === 0 ? "" : dropped === 1 ? t("One needs a look.") : t("{n} need a look.", { n: dropped.toLocaleString(locale) });
   const summary = look ? `${ready} ${look}` : ready;
@@ -164,7 +165,7 @@ function Home() {
                 <span className="min-w-0"><AnchorLink to="/models/$id" params={{ id: m.id }} c="inherit" className="k-name">{m.name}</AnchorLink><span className="k-says">{answerWord(arch, m)}</span></span>
                 <b className="k-model-right">{right || "–"}</b>
                 <span className="k-says k-model-asked">{!q || q.weekAnswers === 0n ? t("Not asked this week") : t("{n} this week", { n: Number(q.weekAnswers).toLocaleString(locale) })}</span>
-                <span className="k-model-tag"><Tag tone={needsLook(q) ? "look" : "good"}>{needsLook(q) ? t("Needs a look") : t("Ready")}</Tag></span>
+                <span className="k-model-tag"><Tag tone={needsLook(m) ? "look" : "good"}>{needsLook(m) ? t("Needs a look") : t("Ready")}</Tag></span>
                 <ButtonLink size="sm" variant="default" to="/try" search={{ model: m.id }}>{t("Try")}</ButtonLink>
               </div>
             );
