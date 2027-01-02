@@ -134,6 +134,7 @@ await Promise.all([1, 2, 3].map(async () => {
     p.on("pageerror", (e) => errs.push("error: " + String(e).slice(0, 160)));
     for (const path of pages) {
       errs.length = 0; await p.goto(url + path).catch((e) => errs.push("did not open: " + String(e).slice(0, 80))); await p.waitForLoadState("networkidle", { timeout: 6000 }).catch(() => {}); await p.waitForTimeout(250);
+      await p.locator("h1, h2").first().waitFor({ timeout: 6000 }).catch(() => errs.push("the page stays empty"));
       if (opt.open) { await p.evaluate(() => document.querySelectorAll('.k-fold-head[aria-expanded="false"]').forEach((e) => e.click())); await p.waitForTimeout(350); }
       const bad = [...errs, ...await p.evaluate(wrong).catch((e) => [String(e).slice(0, 120)])];
       for (const x of bad) { const k = path + "\n   " + x; found.set(k, [...(found.get(k) ?? []), `${w}${lang === "en" ? "" : " " + lang}${dark ? " dark" : ""}`]); }

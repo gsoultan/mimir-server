@@ -8,7 +8,7 @@ import type { Model } from "../../api/gen/mimir/v1/model_pb";
 import { JobStatus } from "../../api/gen/mimir/v1/training_pb";
 import { listArchitectures, listJobs, listModels, modelQuality, modelReviews, whoAmI } from "../../api/queries";
 import { EightSteps } from "../../components/EightSteps";
-import { Acts, Box, GoCard, GoLine, Grid, Line, Lines, Page, Pane, Pills, Side, Tag } from "../../components/kit";
+import { Acts, Box, GoCard, GoLine, Grid, Line, Lines, More, Page, Pane, Pills, Side, Tag } from "../../components/kit";
 import { AnchorLink, ButtonLink } from "../../components/links";
 import { shapeOf, weak } from "../../components/ModelSteps";
 import { isSeen, isUnsure, saysChange } from "../../lib/changes";
@@ -44,6 +44,7 @@ function Home() {
   const first = (me.user?.name ?? "").split(" ")[0] ?? "";
 
   // Runs, for editors: live ones and those that ended in the last day.
+  const [allNews, setAllNews] = useState(false);
   const { data: jobs } = useQuery({ ...listJobs, enabled: canWrite, refetchInterval: (q) => (q.state.data?.jobs.some(active) ? 3000 : false) });
   // How each model does in use, to spot ones getting fewer answers right.
   const shown = models.slice(0, 12);
@@ -121,6 +122,8 @@ function Home() {
   const look = dropped === 0 ? "" : dropped === 1 ? t("One needs a look.") : t("{n} need a look.", { n: dropped.toLocaleString(locale) });
   const summary = look ? `${ready} ${look}` : ready;
 
+  // What is worth a look, what went wrong first; the rest is under Models.
+  const news = attention.slice(0, 8);
   const openPlaces = (unfinished ? 1 : 0) + toCheck.length;
 
   return (
@@ -131,7 +134,8 @@ function Home() {
         <Side>
           {attention.length > 0 && (
             <Pane title={t("Worth a look")} intro={t("mimir watches your models and tells you what changed.")} grow={openPlaces ? 1.6 : 1}>
-              <Lines>{attention.slice(0, 5)}</Lines>
+              <Lines>{news.slice(0, allNews ? undefined : 3)}</Lines>
+              {news.length > 3 && <More onClick={() => setAllNews(!allNews)}>{allNews ? t("Show fewer") : t("Show all {n}", { n: news.length })}</More>}
             </Pane>
           )}
           {openPlaces > 0 && (

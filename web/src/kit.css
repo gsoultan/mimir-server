@@ -168,7 +168,7 @@ a.k-line:hover, button.k-line:hover, .k-card.k-box:hover { background: var(--k-t
 li[data-first] .k-way-dot { background: var(--mantine-primary-color-filled); color: var(--mantine-primary-color-contrast); }
 .k-eight { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; }
 .k-eight > span { height: 7px; border-radius: 9px; background: var(--k-edge); } .k-eight > span[data-on] { background: var(--mantine-primary-color-filled); }
-.k-model { display: grid; grid-template-columns: auto minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, auto) auto; }
+.k-model { display: grid; grid-template-columns: auto minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 128px) auto; }
 .k-model-tag { display: flex; justify-content: flex-end; }
 @media (max-width: 62em) {
   .k-model { grid-template-columns: auto minmax(0, 1fr) auto; }
