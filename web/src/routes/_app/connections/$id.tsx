@@ -20,7 +20,7 @@ function ConnectionPage() {
   const { data: all } = useSuspenseQuery(listConnections);
   return (
     <ConnectionsFrame now="yours">
-      <Side min={340}>
+      <Side min={380}>
         <ConnectionList connections={all.connections} open={id} />
         <ConnectionDetail data={data} />
       </Side>

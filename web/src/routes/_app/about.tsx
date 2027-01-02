@@ -58,7 +58,7 @@ function About() {
               )}
             </CopyButton>
           </Acts>}>
-          <Facts min={140} items={[
+          <Facts min={170} items={[
             [t("Version"), about.version],
             built ? [t("Built on"), built.toLocaleDateString(locale, { day: "numeric", month: "long", year: "numeric" })] : null,
             [t("Running for"), about.started ? duration(Math.max(0, (Date.now() - timestampDate(about.started).getTime()) / 1000)) : "–"],
@@ -66,7 +66,7 @@ function About() {
             [t("Built with"), about.builtWith || "–"],
             [t("Database"), `PostgreSQL · schema ${about.schemaVersion}`],
             [t("Workers"), workers(about)],
-            [t("Address"), <span key="a" className="break-all">{window.location.host}</span>],
+            [t("Address"), <span key="a" className="break-words">{window.location.host}</span>],
           ]} />
         </Pane>
         <Pane title={t("What mimir is")} intro={t("mimir-server lets you build, teach and run your own models, then ask them questions from this page, from your apps, or on your phone. Everything runs on your own server: your data and your questions stay with you.")}>

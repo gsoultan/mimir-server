@@ -68,7 +68,7 @@ function Users() {
               {found.map((u) => (
                 <Entry key={u.id} on={!adding && u.id === open?.id} onPick={() => go({ person: u.id })} icon={<IconUser size={20} />}
                   title={u.id === me.user?.id ? t("{name} (you)", { name: u.name }) : u.name}
-                  text={[u.email, u.lastSignInTime ? t("Last signed in {lastSignInTime}", { lastSignInTime: ago(u.lastSignInTime) }) : t("Never signed in")].join(" · ")}
+                  text={<><span className="block truncate" title={u.email}>{u.email}</span>{u.lastSignInTime ? t("Last signed in {lastSignInTime}", { lastSignInTime: ago(u.lastSignInTime) }) : t("Never signed in")}</>}
                   right={<Group gap={4} justify="flex-end">{u.disabled ? <Tag tone="look">{t("Disabled")}</Tag> : <Tag>{roleName(u.access?.role)}</Tag>}</Group>} />
               ))}
             </Lines>

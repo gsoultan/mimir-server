@@ -76,7 +76,7 @@ function Settings() {
       <Pills label={t("Parts of the settings")} value={shown} onChange={(v) => navigate({ search: { tab: v }, replace: true })} data={parts} />
       {shown === "audit" && <Pane><AuditLog showTeam={owner} /></Pane>}
       {owner && shown === "people" && <Stack gap="lg"><Pane><Teams /></Pane><Pane><SignInProviders /></Pane><SecurityPolicy /></Stack>}
-      {owner && shown === "data" && <Stack gap="lg"><Database /><Side min={340}><Retention /><DataChecks /></Side><Pane><CompanyDaysOff /></Pane></Stack>}
+      {owner && shown === "data" && <Stack gap="lg"><Database /><Side min={340}><Retention /><DataChecks /></Side><CompanyDaysOff /></Stack>}
       {owner && shown === "alerts" && <Alerts />}
       {owner && shown === "server" && <Stack gap="lg">
         <Pane title={t("Workers")} intro={t("Other computers that teach models or answer questions. You do not need one to start.")}
@@ -218,8 +218,8 @@ function Retention() {
     <Pane title={t("How long to remember")} intro={t("Old history is removed once an hour. Shorter keeps the database small; longer keeps more to look back on.")}>
       <form onSubmit={(e) => { e.preventDefault(); save.mutate({ retention: { auditDays: audit, deliveryDays: delivery } }); }}>
         <Stack>
-          <NumberInput label={t("Keep audit events for")} suffix=" days" description={t("0 keeps them forever.")} min={0} max={3650} value={audit} onChange={(v) => setAudit(Number(v) || 0)} />
-          <NumberInput label={t("Keep webhook delivery history for")} suffix=" days" min={1} max={3650} value={delivery} onChange={(v) => setDelivery(Number(v) || 1)} />
+          <NumberInput label={t("Keep audit events for")} suffix={" " + t("days")} description={t("0 keeps them forever.")} min={0} max={3650} value={audit} onChange={(v) => setAudit(Number(v) || 0)} />
+          <NumberInput label={t("Keep webhook delivery history for")} suffix={" " + t("days")} min={1} max={3650} value={delivery} onChange={(v) => setDelivery(Number(v) || 1)} />
           {save.error && <Alert color="red" icon={<IconAlertCircle />}>{message(save.error)}</Alert>}
           <Button type="submit" loading={save.isPending} className="self-start">{t("Save")}</Button>
         </Stack>

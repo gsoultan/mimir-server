@@ -150,7 +150,7 @@ export function ConnectionDetail({ data }: { data: GetConnectionResponse }) {
       {test.error && <Alert color="red" icon={<IconAlertCircle />}>{message(test.error)}</Alert>}
       {test.data && <TestResult res={test.data} />}
       {!test.data && c.checkTime && !c.checkOk && <Note tone="look" title={t("Last test")}>{c.checkMessage}</Note>}
-      <Facts min={170} items={[
+      <Facts min={270} items={[
         ...facts.map(([a, b]) => [a, <span key={a} className="break-all">{b || "–"}</span>] as [ReactNode, ReactNode]),
         [t("Added"), c.createdBy ? t("By {who}, {when}", { who: c.createdBy, when: ago(c.createTime) }) : ago(c.createTime)],
       ]} />

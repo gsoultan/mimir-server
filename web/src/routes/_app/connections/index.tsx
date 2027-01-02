@@ -18,7 +18,7 @@ function Connections() {
   return (
     <ConnectionsFrame now="yours">
       {!first ? <NoConnections /> : (
-        <Side min={340}>
+        <Side min={380}>
           <ConnectionList connections={data.connections} open={first.id} />
           {open ? <ConnectionDetail data={open} /> : <div />}
         </Side>
