@@ -289,6 +289,27 @@ and sound ZIPs can be sent ahead in both ways too: `CreateDataset`, `AddMedia`
 and `RenewExamples` take an `upload` in place of the file's bytes. In parts a ZIP
 may have 1 GB, whatever the limit on models.
 
+Photos and sounds that are in S3-compatible storage needn't pass through your
+computer. An admin asks for them with `FetchExamples`, which answers at once,
+and the server reads them in the background:
+
+```sh
+curl -H "Authorization: Bearer mimir_..." -H "Content-Type: application/json" \
+  -d '{"dataset": {"name": "Flowers", "kind": "DATASET_KIND_PHOTOS",
+       "bucket": {"connectionId": "..."}, "path": "flowers/"}}' \
+  localhost:8080/mimir.v1.DatasetService/FetchExamples
+```
+
+The path is a folder, or a ZIP of any size, of which only the parts with photos
+are read. `GetFetch` says how far it is and, at the end, which dataset it became,
+and `StopFetch` ends it. What comes to more than 1 GB is made smaller on the way:
+photos get a longer side of 1,024 dots, or 640 or 448 when there are many, and
+of a sound the second that models hear is kept. When there are more than 30,000
+photos or 20,000 sounds, each folder keeps its share. Photos with boxes are read
+as they are, up to 1 GB, since the boxes are in dots of the photo. Without a
+name for the dataset the fetch ends with an `upload`, for `AddMedia` or
+`RenewExamples`.
+
 ### On a server
 
 [docs/deploy.md](docs/deploy.md) runs the console under systemd behind an

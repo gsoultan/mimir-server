@@ -21,6 +21,7 @@
 mod reply;
 pub mod sign;
 
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -32,7 +33,7 @@ use serde_json::Value;
 use crate::connections::conns::{resolve_storage, Storage};
 use crate::gourl;
 use crate::outbound::http::{authority, Client as Http, Request, Settings};
-use crate::outbound::Reach;
+use crate::outbound::{Error, Reach};
 use crate::templates::zip;
 use sign::{canonical_query, escape};
 
@@ -133,6 +134,25 @@ fn has_ext(key: &str, ext: &str) -> bool {
         .is_some_and(|(_, e)| e.eq_ignore_ascii_case(ext))
 }
 
+/// How many seconds to wait before each further try of a read that may well go
+/// through then: two minutes in all, as long as a router takes to start.
+const AGAIN: [u64; 7] = [1, 2, 4, 8, 15, 30, 60];
+
+/// Why a read gave nothing.
+struct Missed {
+    why: Bad,
+    how: How,
+}
+
+/// For how long it does.
+enum How {
+    /// Another try may go well.
+    ForNow,
+    /// There is no such file.
+    Gone,
+    Ever,
+}
+
 /// Lists and downloads from one bucket. Clones share their connections.
 #[derive(Clone)]
 pub struct Client {
@@ -196,6 +216,18 @@ impl Client {
     /// Sends a signed read of `key`, empty for the bucket itself, and gives
     /// up to `limit` bytes of what it holds.
     async fn read(&self, key: &str, query: &str, limit: usize) -> Result<Vec<u8>, Bad> {
+        let read = self.ask(key, query, None, limit).await;
+        read.map_err(|missed| missed.why)
+    }
+
+    /// The same, of `part` of the file alone when that is given.
+    async fn ask(
+        &self,
+        key: &str,
+        query: &str,
+        part: Option<&Range<u64>>,
+        limit: usize,
+    ) -> Result<Vec<u8>, Missed> {
         let at = &*self.inner;
         let key = escape(key, true);
         let headers = sign::sign(
@@ -206,9 +238,11 @@ impl Client {
             &[],
             Utc::now(),
         );
+        let part = part.map(|r| format!("bytes={}-{}", r.start, r.end.saturating_sub(1)));
         let headers: Vec<(&str, &str)> = headers
             .iter()
             .map(|(name, value)| (*name, value.as_str()))
+            .chain(part.iter().map(|part| ("range", part.as_str())))
             .collect();
         let mark = if query.is_empty() { "" } else { "?" };
         let url = format!("{}/{key}{mark}{query}", at.root);
@@ -218,27 +252,66 @@ impl Client {
             headers: &headers,
             body: &[],
         };
-        let answer = at
-            .http
-            .send(request, limit.max(MAX_ERROR))
-            .await
-            .map_err(|e| {
-                if e.began() {
-                    format!("the download stopped: {e}")
-                } else {
-                    format!("couldn't reach {}: {e}", at.host)
-                }
-            })?;
+        let answer = at.http.send(request, limit.max(MAX_ERROR)).await;
+        let answer = answer.map_err(|e| Missed {
+            why: match e.began() {
+                true => format!("the download stopped: {e}"),
+                false => format!("couldn't reach {}: {e}", at.host),
+            },
+            how: match e {
+                Error::Url | Error::Refused { .. } | Error::Tls(_) | Error::Redirects => How::Ever,
+                _ => How::ForNow,
+            },
+        })?;
         if answer.status / 100 != 2 {
-            return Err(reply::refusal(answer.status, &answer.body, &at.conn.bucket));
+            return Err(Missed {
+                why: reply::refusal(answer.status, &answer.body, &at.conn.bucket),
+                how: match answer.status {
+                    404 => How::Gone,
+                    // It is busy, or broken for a moment.
+                    408 | 429 | 500.. => How::ForNow,
+                    _ => How::Ever,
+                },
+            });
         }
-        if answer.more || answer.body.len() > limit {
-            return Err(format!(
-                "a file is bigger than the {} MB that work here",
-                limit >> 20
+        let never = |why: String| Missed {
+            why,
+            how: How::Ever,
+        };
+        if part.is_some() && answer.status != 206 {
+            return Err(never(
+                "the storage can't send a part of a file, so a large ZIP can't be read there; put the files in a folder instead".to_owned(),
             ));
         }
+        if answer.more || answer.body.len() > limit {
+            return Err(never(format!(
+                "a file is bigger than the {} MB that work here",
+                limit >> 20
+            )));
+        }
         Ok(answer.body)
+    }
+
+    /// The file `key`, or `part` of it, asked for again while the storage is
+    /// away or busy; None when it isn't there any more.
+    pub async fn patiently(
+        &self,
+        key: &str,
+        part: Option<Range<u64>>,
+        limit: usize,
+    ) -> Result<Option<Vec<u8>>, Bad> {
+        let mut pauses = AGAIN.iter();
+        loop {
+            let missed = match self.ask(key, "", part.as_ref(), limit).await {
+                Ok(body) => return Ok(Some(body)),
+                Err(missed) => missed,
+            };
+            match (missed.how, pauses.next()) {
+                (How::Gone, _) => return Ok(None),
+                (How::ForNow, Some(&secs)) => kinetio::time::sleep(Duration::from_secs(secs)).await,
+                _ => return Err(format!("{} (reading {key})", missed.why)),
+            }
+        }
     }
 
     /// Up to `max` files whose names start with `prefix`, in order.
@@ -280,10 +353,15 @@ impl Client {
     /// The file `path` names, or the files in the folder it names. Empty
     /// means the whole bucket. Hidden files are left out.
     pub async fn find(&self, path: &str) -> Result<Files, Bad> {
-        bounded(self.look(path)).await
+        self.find_up_to(path, MAX_FILES).await
     }
 
-    async fn look(&self, path: &str) -> Result<Files, Bad> {
+    /// The same for a folder of up to `most` files.
+    pub async fn find_up_to(&self, path: &str, most: usize) -> Result<Files, Bad> {
+        bounded(self.look(path, most)).await
+    }
+
+    async fn look(&self, path: &str, most: usize) -> Result<Files, Bad> {
         let mut folder = path.trim().trim_start_matches('/').to_owned();
         if !folder.is_empty() && !folder.ends_with('/') {
             // The file itself lists first, if there is one by that name.
@@ -297,10 +375,10 @@ impl Client {
             }
             folder.push('/');
         }
-        let mut objects = self.pages(&folder, MAX_FILES + 1).await?;
-        if objects.len() > MAX_FILES {
+        let mut objects = self.pages(&folder, most.saturating_add(1)).await?;
+        if objects.len() > most {
             return Err(format!(
-                "more than {MAX_FILES} files are there; pick a smaller folder"
+                "more than {most} files are there; pick a smaller folder"
             ));
         }
         objects.retain(|o| {
@@ -324,7 +402,7 @@ impl Client {
     /// in a folder must share their header row.
     pub async fn table(&self, path: &str, limit: usize) -> Result<Vec<u8>, Bad> {
         bounded(async {
-            let mut files = self.look(path).await?;
+            let mut files = self.look(path, MAX_FILES).await?;
             if !files.single {
                 files.objects.retain(|o| has_ext(&o.key, "csv"));
                 if files.objects.is_empty() {
@@ -341,7 +419,7 @@ impl Client {
     /// be: names relative to the folder.
     pub async fn archive(&self, path: &str, limit: usize) -> Result<Vec<u8>, Bad> {
         bounded(async {
-            let files = self.look(path).await?;
+            let files = self.look(path, MAX_FILES).await?;
             if files.single && !files.objects.iter().all(|o| has_ext(&o.key, "zip")) {
                 return Err("pick a .zip file or a folder".to_owned());
             }
@@ -414,7 +492,7 @@ async fn bounded<T>(reading: impl std::future::Future<Output = Result<T, Bad>>) 
 
 /// Whether a name, or a folder it is in, is one a computer keeps for
 /// itself.
-fn hidden(name: &str) -> bool {
+pub fn hidden(name: &str) -> bool {
     name.split('/')
         .any(|part| part.starts_with('.') || part == "__MACOSX")
 }

@@ -48,6 +48,7 @@ const READS: &[&str] = &[
     "DatasetService/FindAlike",
     "DatasetService/FindMisplaced",
     "DatasetService/GetDataset",
+    "DatasetService/GetFetch",
     "DatasetService/ListDatasetRows",
     "DatasetService/ListDatasets",
     "DatasetService/ListExampleFiles",

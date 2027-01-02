@@ -595,7 +595,11 @@ fn a_model_file_is_uploaded_and_waits_for_its_owner() {
         std::fs::read_dir(test_data().join("models"))
             .unwrap()
             .flatten()
-            .filter(|e| e.file_name().to_string_lossy().starts_with(".upload-"))
+            .filter(|e| {
+                // How far reading from storage is, is noted there too.
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.starts_with(".upload-") && !name.contains("-fetch-")
+            })
             .count()
     };
     assert_eq!(left(), 4);

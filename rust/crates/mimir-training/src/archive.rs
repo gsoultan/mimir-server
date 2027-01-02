@@ -513,7 +513,7 @@ fn is_csv(name: &str) -> bool {
 
 /// The one folder every file is in, when dropping it still leaves
 /// something useful: a data.csv, or photos inside folders.
-fn shared_folder(files: &BTreeMap<String, Entry>) -> Option<String> {
+fn shared_folder<T>(files: &BTreeMap<String, T>) -> Option<String> {
     let (top, _) = files.keys().next()?.split_once('/')?;
     let mut useful = false;
     for name in files.keys() {
@@ -529,6 +529,32 @@ fn shared_folder(files: &BTreeMap<String, Entry>) -> Option<String> {
 /// The top folder a path is in: the answer of a photo or a sound.
 pub fn folder(path: &str) -> Option<&str> {
     path.split_once('/').map(|(dir, _)| dir)
+}
+
+/// The folder each of these files is in, when a ZIP of them is read: without one
+/// that every file shares. None for a file outside any.
+pub fn folders_in(names: &[String]) -> Vec<Option<String>> {
+    let clean = |name: &String| paths::clean(&name.replace('\\', "/"));
+    let mut files: BTreeMap<String, usize> = (names.iter().enumerate())
+        .map(|(i, name)| (clean(name), i))
+        .collect();
+    while let Some(shared) = shared_folder(&files) {
+        let rest = |name: String| name.get(shared.len() + 1..).unwrap_or_default().to_owned();
+        files = files.into_iter().map(|(name, i)| (rest(name), i)).collect();
+    }
+    let mut out = vec![None; names.len()];
+    for (name, i) in &files {
+        if let Some(out) = out.get_mut(*i) {
+            *out = folder(name).map(str::to_owned);
+        }
+    }
+    out
+}
+
+/// Which of these files to keep when there is room for so many: each answer
+/// keeps its share of them.
+pub fn share(answers: &[usize], most: usize) -> Vec<usize> {
+    crate::room::picked(answers, most)
 }
 
 /// A folder's name as a person wrote it, trimmed; or why it can't be one.
@@ -575,7 +601,7 @@ fn free(taken: &HashSet<String>, dir: &str, base: &str) -> String {
 }
 
 /// Files a computer adds to a ZIP by itself.
-fn hidden(name: &str) -> bool {
+pub fn hidden(name: &str) -> bool {
     name.split('/').any(|part| {
         part.starts_with('.') || part == "__MACOSX" || part.eq_ignore_ascii_case("Thumbs.db")
     })

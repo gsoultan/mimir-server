@@ -8,6 +8,7 @@
 
 pub mod examples;
 pub mod excel;
+pub mod fetches;
 pub mod fields;
 mod parts;
 pub mod pdf;

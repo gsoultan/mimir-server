@@ -98,6 +98,17 @@ service DatasetService {
   // what is there, so the answer column can be picked before anything is
   // saved.
   rpc TestBucket(TestBucketRequest) returns (TestBucketResponse);
+  // FetchExamples reads photos or sounds from storage in the background: many
+  // gigabytes take longer than one call may. Those that come to more than a
+  // dataset holds are made smaller on the way, which a model doesn't notice. Ask
+  // GetFetch how far it is.
+  rpc FetchExamples(FetchExamplesRequest) returns (FetchExamplesResponse);
+  // GetFetch says how far a fetch is, to who started it.
+  rpc GetFetch(GetFetchRequest) returns (GetFetchResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // StopFetch ends a fetch and throws away what it read.
+  rpc StopFetch(StopFetchRequest) returns (StopFetchResponse);
   // CheckDataset checks a dataset against a template, with the columns
   // matched as given, and can keep that match.
   rpc CheckDataset(CheckDatasetRequest) returns (CheckDatasetResponse);
@@ -965,6 +976,75 @@ message TestBucketResponse {
   repeated string columns = 4;
   repeated Row sample = 5;
   int64 rows = 6;
+}
+
+message FetchExamplesRequest {
+  // dataset says what to read: its kind, bucket and path. With a name, it is
+  // made once everything is here, as CreateDataset makes one of a ZIP. Without
+  // one, the fetch ends with an upload, for AddMedia or RenewExamples.
+  CreateDatasetRequest dataset = 1;
+}
+
+message FetchExamplesResponse {
+  Fetch fetch = 1;
+}
+
+message GetFetchRequest {
+  // id is the fetch's; empty for the last one the caller started.
+  string id = 1;
+}
+
+message GetFetchResponse {
+  // fetch is unset when the caller started none of late.
+  Fetch fetch = 1;
+}
+
+message StopFetchRequest {
+  string id = 1;
+}
+
+message StopFetchResponse {}
+
+// FetchState is how far a fetch is.
+enum FetchState {
+  FETCH_STATE_UNSPECIFIED = 0;
+  // LOOKING lists what is there.
+  FETCH_STATE_LOOKING = 1;
+  FETCH_STATE_READING = 2;
+  // CHECKING makes the dataset of what was read.
+  FETCH_STATE_CHECKING = 3;
+  FETCH_STATE_DONE = 4;
+  FETCH_STATE_FAILED = 5;
+}
+
+// Fetch is photos or sounds that are read from storage in the background. It is
+// known for six hours after it ends.
+message Fetch {
+  string id = 1;
+  FetchState state = 2;
+  // files counts those to read and size_bytes what they come to in storage;
+  // files_read and bytes_read how many of them are here.
+  int64 files = 3;
+  int64 size_bytes = 4;
+  int64 files_read = 5;
+  int64 bytes_read = 6;
+  // left_out counts the photos or sounds that were too many for one dataset;
+  // each folder keeps its share. skipped counts those of no use: too large, in
+  // no folder where others are, or gone meanwhile.
+  int64 left_out = 7;
+  int64 skipped = 8;
+  // side is how long the longer side of a photo may be, when they were made
+  // smaller; 0 when they are as they were.
+  int32 side = 9;
+  // error says what went wrong, as a sentence.
+  string error = 10;
+  // upload names the ZIP of them, when no dataset was to be made.
+  string upload = 11;
+  // dataset_id is the dataset made of them.
+  string dataset_id = 12;
+  // name and kind are those of the dataset that was asked for.
+  string name = 13;
+  DatasetKind kind = 14;
 }
 
 // Connection is how to reach a database.

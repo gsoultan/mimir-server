@@ -80,13 +80,13 @@ fn size_in(id: &str) -> Option<u64> {
 }
 
 /// What the files of `owner` are marked with.
-fn mark(owner: &str) -> String {
+pub(super) fn mark(owner: &str) -> String {
     let sum = Sha256::digest(owner.as_bytes());
     sum.iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 
 /// A random name for an upload.
-fn name() -> Result<String> {
+pub(super) fn name() -> Result<String> {
     let mut b = [0u8; 16];
     getrandom::fill(&mut b).map_err(|e| internal("upload id", e))?;
     Ok(b.iter().map(|b| format!("{b:02x}")).collect())
@@ -245,6 +245,21 @@ impl Parts {
         let removed = files::aside(move || std::fs::remove_file(path)).await;
         removed.map_err(missing)?;
         Ok(done(StatusCode::NO_CONTENT))
+    }
+
+    /// Keeps the file at `path`, all of which is here, for `owner` and gives
+    /// it an id, as if they had sent it.
+    ///
+    /// # Errors
+    /// When the disk can't.
+    pub async fn keep(&self, path: PathBuf, owner: &str) -> Result<String> {
+        let (name, dir, mark) = (name()?, self.dir.clone(), mark(owner));
+        let kept = files::aside(move || {
+            let id = format!("{name}-{}", std::fs::metadata(&path)?.len());
+            std::fs::rename(&path, dir.join(format!("{PREFIX}{id}-{mark}")))?;
+            io::Result::Ok(id)
+        });
+        kept.await.map_err(|e| internal("upload", e))
     }
 
     /// Takes the file `id` from `owner`, once all of it is here.
@@ -477,7 +492,7 @@ async fn open(path: PathBuf) -> Result<Option<File>> {
 
 /// Whether the disk `dir` is on has room for a file of `size` bytes. One that
 /// can't be asked may have it.
-fn fits(dir: &Path, size: u64) -> bool {
+pub(super) fn fits(dir: &Path, size: u64) -> bool {
     mimir_os::machine::disk(dir).is_none_or(|disk| disk.free >= size)
 }
 

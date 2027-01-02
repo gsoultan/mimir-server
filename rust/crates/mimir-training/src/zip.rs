@@ -25,6 +25,10 @@ const CENTRAL_LEN: usize = 46;
 const END_LEN: usize = 22;
 const LOCATOR64_LEN: usize = 20;
 
+/// How much is read beyond what an entry's own numbers say, for what stands
+/// beside its name where it is, which the list doesn't tell.
+const BESIDE: usize = 4 << 10;
+
 /// The longest comment a ZIP may end with.
 const MAX_COMMENT: usize = u16::MAX as usize;
 
@@ -105,6 +109,27 @@ impl Entry {
         self.packed + 2 * self.name.len() + CENTRAL_LEN
     }
 
+    /// Where it is in its ZIP, with room for what else may be written beside
+    /// its name there.
+    pub fn place(&self) -> std::ops::Range<u64> {
+        let from = self.at as u64;
+        let names = (self.name.len() + BESIDE) as u64;
+        from..from
+            .saturating_add(LOCAL_LEN as u64 + names)
+            .saturating_add(self.packed as u64)
+    }
+
+    /// Reads it from a part of its ZIP that starts at byte `from`, as
+    /// [`read`] does.
+    pub fn read_from(&self, part: &[u8], from: u64, most: usize) -> Told<Vec<u8>> {
+        let from = usize::try_from(from).map_err(|_| Bad::TooBig)?;
+        let here = Entry {
+            at: self.at.checked_sub(from).ok_or(Bad::Broken)?,
+            ..self.clone()
+        };
+        read(part, &here, most)
+    }
+
     /// Whether both hold the same, as far as their sizes and checksums say.
     pub fn is_like(&self, other: &Entry) -> bool {
         self.stamp() == other.stamp()
@@ -115,6 +140,9 @@ impl Entry {
 struct Directory {
     at: usize,
     files: usize,
+    /// How much further on everything is than the ZIP says, as something may
+    /// stand before it.
+    off: usize,
 }
 
 /// Finds the end of the list, which only a comment may follow.
@@ -126,7 +154,9 @@ fn end_of(b: &[u8]) -> Option<usize> {
     })
 }
 
-fn directory(b: &[u8]) -> Option<Directory> {
+/// Finds the list of a ZIP that ends with b, after `before` bytes that aren't
+/// here.
+fn directory(b: &[u8], before: usize) -> Option<Directory> {
     let end = end_of(b)?;
     let mut files = u64::from(u16_at(b, end + 10)?);
     let mut len = u64::from(u32_at(b, end + 12)?);
@@ -137,7 +167,7 @@ fn directory(b: &[u8]) -> Option<Directory> {
         let wide = end
             .checked_sub(LOCATOR64_LEN)
             .filter(|&at| u32_at(b, at) == Some(LOCATOR64))
-            .and_then(|at| size(u64_at(b, at + 8)?))
+            .and_then(|at| size(u64_at(b, at + 8)?)?.checked_sub(before))
             .filter(|&at| u32_at(b, at) == Some(END64));
         if let Some(at) = wide {
             files = u64_at(b, at.checked_add(32)?)?;
@@ -149,14 +179,16 @@ fn directory(b: &[u8]) -> Option<Directory> {
     let (len, offset) = (size(len)?, size(offset)?);
     // Something may stand before the ZIP itself, and the places in it
     // count from where it starts; the list then ends where its end is.
-    let at = if u32_at(b, offset) == Some(CENTRAL) {
+    let here = offset.checked_sub(before).and_then(|at| u32_at(b, at));
+    let at = if here == Some(CENTRAL) {
         offset
     } else {
-        ends.checked_sub(len)?
+        before.checked_add(ends)?.checked_sub(len)?
     };
     Some(Directory {
         at,
         files: size(files)?,
+        off: at.saturating_sub(offset),
     })
 }
 
@@ -220,22 +252,52 @@ fn line(b: &[u8], at: usize) -> Option<Entry> {
     })
 }
 
-/// The files a ZIP lists, in order; no more than most of them.
-pub fn entries(b: &[u8], most: usize) -> Told<Vec<Entry>> {
-    let dir = directory(b).ok_or(Bad::NotZip)?;
-    if dir.files > most {
+/// So many lines of the list, from a place on; no more than most of them.
+fn lines(b: &[u8], mut at: usize, files: usize, most: usize) -> Told<Vec<Entry>> {
+    if files > most {
         return Err(Bad::TooMany);
     }
-    // Where the ZIP starts, from where its list is and says it is.
-    let mut out: Vec<Entry> = Vec::with_capacity(dir.files.min(b.len() / CENTRAL_LEN));
-    let mut at = dir.at;
-    while out.len() < dir.files {
-        let Some(e) = line(b, at) else {
-            return Err(Bad::NotZip);
-        };
+    let mut out: Vec<Entry> = Vec::with_capacity(files.min(b.len() / CENTRAL_LEN));
+    while out.len() < files {
+        let e = line(b, at).ok_or(Bad::NotZip)?;
         at = e.line.end;
         out.push(e);
     }
+    Ok(out)
+}
+
+/// What the end of a ZIP that is somewhere else says.
+#[derive(Debug, PartialEq)]
+pub enum Listed {
+    /// The files in it, in order.
+    Files(Vec<Entry>),
+    /// This many bytes of its end are needed to read the list.
+    Needs(u64),
+}
+
+/// The files that a ZIP of `size` bytes lists, of which `end` are the last;
+/// no more than most of them.
+pub fn listed(end: &[u8], size: u64, most: usize) -> Told<Listed> {
+    let whole = usize::try_from(size).map_err(|_| Bad::TooBig)?;
+    let before = whole.checked_sub(end.len()).ok_or(Bad::Broken)?;
+    let dir = directory(end, before).ok_or(Bad::NotZip)?;
+    let Some(at) = dir.at.checked_sub(before) else {
+        // Nothing is before the whole of it.
+        let needs = whole.saturating_sub(dir.at);
+        return Ok(Listed::Needs(needs as u64));
+    };
+    let mut files = lines(end, at, dir.files, most)?;
+    for e in &mut files {
+        e.at = e.at.checked_add(dir.off).ok_or(Bad::NotZip)?;
+    }
+    Ok(Listed::Files(files))
+}
+
+/// The files a ZIP lists, in order; no more than most of them.
+pub fn entries(b: &[u8], most: usize) -> Told<Vec<Entry>> {
+    let dir = directory(b, 0).ok_or(Bad::NotZip)?;
+    let mut out = lines(b, dir.at, dir.files, most)?;
+    // Where the ZIP starts, from where its list is and says it is.
     let base = out.first().map_or(0, |first| {
         // Every local header starts with its mark; when the first isn't
         // where it says, something stands before the ZIP.
@@ -532,7 +594,7 @@ fn as_written(line: &[u8]) -> Option<(&[u8], &[u8])> {
 
 /// Makes ZIP files for tests.
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::panic)]
 pub(crate) mod tests {
     use super::*;
 
@@ -563,8 +625,28 @@ pub(crate) mod tests {
             out.extend(name.as_bytes());
             out.extend(packed);
         }
-        let (n, at, len) = (files.len() as u16, out.len() as u32, lines.len() as u32);
+        let n = files.len().min(0xffff) as u16;
+        let (at, len) = (out.len() as u32, lines.len() as u32);
         out.extend(lines);
+        if n == 0xffff {
+            // More than the short record counts.
+            let wide = (at + len) as u64;
+            out.extend(END64.to_le_bytes());
+            out.extend(44u64.to_le_bytes());
+            out.extend([0; 12]);
+            for n in [
+                files.len() as u64,
+                files.len() as u64,
+                len.into(),
+                at.into(),
+            ] {
+                out.extend(n.to_le_bytes());
+            }
+            out.extend(LOCATOR64.to_le_bytes());
+            out.extend([0; 4]);
+            out.extend(wide.to_le_bytes());
+            out.extend([1, 0, 0, 0]);
+        }
         out.extend(END.to_le_bytes());
         out.extend([0; 4]);
         out.extend(n.to_le_bytes());
@@ -618,6 +700,106 @@ pub(crate) mod tests {
         assert_eq!(read(&after, &list[0], 100).unwrap(), b"hello");
     }
 
+    /// The files in a ZIP that is elsewhere, of which `first` bytes of the end
+    /// are read first, each read with only what is around it.
+    fn from_afar(z: &[u8], first: usize) -> Vec<(String, Vec<u8>)> {
+        let end = |n: usize| &z[z.len() - n.min(z.len())..];
+        let size = z.len() as u64;
+        let list = match listed(end(first), size, 100_000).unwrap() {
+            Listed::Files(files) => files,
+            Listed::Needs(n) => match listed(end(n as usize), size, 100_000).unwrap() {
+                Listed::Files(files) => files,
+                Listed::Needs(more) => panic!("needed {n}, then {more}"),
+            },
+        };
+        (list.into_iter())
+            .map(|e| {
+                let at = e.place();
+                let (from, to) = (at.start as usize, (at.end as usize).min(z.len()));
+                let body = e.read_from(&z[from..to], at.start, 1 << 20).unwrap();
+                (e.name, body)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_zip_elsewhere_is_read_from_its_end() {
+        let long = b"id,answer\n".repeat(500);
+        let files: [(&str, &[u8]); 3] = [("a.txt", b"hello"), ("d/data.csv", &long), ("e", b"")];
+        let z = zip(&files);
+        let want: Vec<(String, Vec<u8>)> = files.map(|(n, b)| (n.to_owned(), b.to_vec())).into();
+        for first in [END_LEN, END_LEN + 30, 200, z.len(), 1 << 20] {
+            assert_eq!(from_afar(&z, first), want, "{first}");
+        }
+        // Something before it.
+        let mut after = b"#!/bin/sh\n".to_vec();
+        after.extend(&z);
+        for first in [END_LEN, after.len()] {
+            assert_eq!(from_afar(&after, first), want);
+        }
+        // More files than the short record counts.
+        let names: Vec<String> = (0..80_000).map(|i| format!("{i}")).collect();
+        let many: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), n.as_bytes())).collect();
+        let all = zip(&many);
+        let (end, size) = (|n: usize| &all[all.len() - n..], all.len() as u64);
+        let Listed::Needs(n) = listed(end(100), size, 100_000).unwrap() else {
+            panic!("the list is longer");
+        };
+        let Listed::Files(files) = listed(end(n as usize), size, 100_000).unwrap() else {
+            panic!("all of it is there");
+        };
+        let last = files.last().unwrap();
+        let from = last.place().start;
+        let body = last.read_from(&all[from as usize..], from, 10).unwrap();
+        assert_eq!((files.len(), body.as_slice()), (80_000, &b"79999"[..]));
+        assert_eq!(listed(&all, all.len() as u64, 79_999), Err(Bad::TooMany));
+        assert_eq!(listed(b"id,answer", 9, 10), Err(Bad::NotZip));
+        assert_eq!(listed(&z, 9, 10), Err(Bad::Broken));
+    }
+
+    #[test]
+    fn a_file_far_into_a_large_zip_is_found() {
+        // A ZIP of 6 GB with one file, 5 GB from its start.
+        let (at, size) = (5u64 << 30, 6u64 << 30);
+        let mut end = CENTRAL.to_le_bytes().to_vec();
+        end.extend([45, 3, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        end.extend(crc32(b"far").to_le_bytes());
+        end.extend([3u32.to_le_bytes(), 3u32.to_le_bytes()].concat());
+        end.extend([1, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        end.extend([0xff; 4]);
+        end.push(b'f');
+        end.extend([1, 0, 8, 0]);
+        end.extend(at.to_le_bytes());
+        let len = end.len() as u64;
+        let list = size - len - 56 - 20 - 22;
+        end.extend(END64.to_le_bytes());
+        end.extend(44u64.to_le_bytes());
+        end.extend([0; 12]);
+        for n in [1, 1, len, list] {
+            end.extend(n.to_le_bytes());
+        }
+        end.extend(LOCATOR64.to_le_bytes());
+        end.extend([0; 4]);
+        end.extend((list + len).to_le_bytes());
+        end.extend([1, 0, 0, 0]);
+        end.extend(END.to_le_bytes());
+        end.extend([0xff; 16]);
+        end.extend([0; 2]);
+
+        let needs = listed(&end[len as usize..], size, 10).unwrap();
+        assert_eq!(needs, Listed::Needs(end.len() as u64));
+        let Listed::Files(files) = listed(&end, size, 10).unwrap() else {
+            panic!("all of it is there");
+        };
+        assert_eq!((files.len(), files[0].place().start), (1, at));
+        let mut part = LOCAL.to_le_bytes().to_vec();
+        part.extend([0; 22]);
+        part.extend([1, 0, 2, 0]);
+        part.extend(b"f..far");
+        assert_eq!(files[0].read_from(&part, at, 10).unwrap(), b"far");
+        assert_eq!(files[0].read_from(&part, at + 1, 10), Err(Bad::Broken));
+    }
+
     #[test]
     fn a_broken_zip_never_panics() {
         let z = zip(&[("a.txt", b"hello hello hello"), ("b/c.txt", b"more")]);
@@ -628,6 +810,14 @@ pub(crate) mod tests {
                 bad[i] = v;
                 for e in entries(&bad, 100).unwrap_or_default() {
                     let _ = read(&bad, &e, 1 << 16);
+                }
+                for from in [0, 20] {
+                    let end = bad.get(from..).unwrap_or_default();
+                    if let Ok(Listed::Files(all)) = listed(end, bad.len() as u64, 100) {
+                        for e in all {
+                            let _ = (e.place(), e.read_from(end, from as u64, 1 << 16));
+                        }
+                    }
                 }
                 for e in entries(&bad, 1).unwrap_or_default() {
                     let _ = replace(&bad, &e, b"x".to_vec()).map(|new| written(&new));

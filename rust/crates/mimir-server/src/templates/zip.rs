@@ -25,6 +25,8 @@ struct Entry {
 #[derive(Default)]
 pub struct Writer {
     out: Vec<u8>,
+    /// How much of the archive was taken before what `out` holds.
+    taken: usize,
     dir: Vec<Entry>,
 }
 
@@ -54,7 +56,7 @@ impl Writer {
             crc: crc32(raw),
             size: raw.len() as u32,
             compressed: data.len() as u32,
-            offset: self.out.len() as u32,
+            offset: self.size() as u32,
         };
         let o = &mut self.out;
         o.extend_from_slice(&0x0403_4b50_u32.to_le_bytes());
@@ -74,9 +76,23 @@ impl Writer {
         self.dir.push(e);
     }
 
-    /// The central directory and the end record; the archive.
+    /// How large the archive is so far.
+    pub fn size(&self) -> usize {
+        self.taken + self.out.len()
+    }
+
+    /// What came to the archive since the last time, to be written elsewhere.
+    pub fn take(&mut self) -> Vec<u8> {
+        let out = std::mem::take(&mut self.out);
+        self.taken += out.len();
+        out
+    }
+
+    /// The central directory and the end record; the archive, or what of it
+    /// wasn't taken yet.
     pub fn finish(mut self) -> Vec<u8> {
-        let mut start = self.out.len() as u32;
+        let mut start = self.size() as u32;
+        let taken = self.taken;
         let o = &mut self.out;
         for e in &self.dir {
             o.extend_from_slice(&0x0201_4b50_u32.to_le_bytes());
@@ -94,11 +110,11 @@ impl Writer {
             o.extend_from_slice(&e.offset.to_le_bytes());
             o.extend_from_slice(e.name.as_bytes());
         }
-        let mut size = o.len() as u32 - start;
+        let mut size = (taken + o.len()) as u32 - start;
         let records = (self.dir.len().min(0xffff) as u16).to_le_bytes();
         if self.dir.len() >= 0xffff {
             // More files than the end record counts: Go adds a zip64 one.
-            let end = o.len() as u64;
+            let end = (taken + o.len()) as u64;
             o.extend_from_slice(&0x0606_4b50_u32.to_le_bytes());
             o.extend_from_slice(&44_u64.to_le_bytes()); // what follows
             o.extend_from_slice(&45_u16.to_le_bytes()); // made by
@@ -156,6 +172,25 @@ pub fn crc32(data: &[u8]) -> u32 {
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_archive_taken_in_pieces_is_the_same() {
+        let body = |i: usize| format!("file {i}").into_bytes();
+        for n in [3, 70_000] {
+            let (mut whole, mut parts, mut got) = (Writer::new(), Writer::new(), Vec::new());
+            for i in 0..n {
+                let (name, b) = (format!("d/{i}"), body(i));
+                whole.add(&name, STORE, &b, &b);
+                parts.add(&name, STORE, &b, &b);
+                if i % 7 == 0 {
+                    got.extend(parts.take());
+                    assert_eq!(parts.size(), got.len());
+                }
+            }
+            got.extend(parts.finish());
+            assert!(got == whole.finish());
+        }
+    }
 
     #[test]
     fn crc() {

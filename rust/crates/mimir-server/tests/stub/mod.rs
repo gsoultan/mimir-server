@@ -10,6 +10,8 @@
 
 #![allow(dead_code, clippy::unwrap_used)]
 
+pub mod s3;
+
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
