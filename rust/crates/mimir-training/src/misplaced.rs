@@ -42,7 +42,7 @@ const SURE: f64 = 0.8;
 const CLEAR: f64 = 2.0 / 3.0;
 
 /// The fewest photos that show what an answer looks like.
-const SHOWS: usize = 5;
+pub(crate) const SHOWS: usize = 5;
 
 /// How many photos are worked on together, and in how many threads.
 const TOGETHER: usize = 256;
@@ -67,8 +67,13 @@ impl Sight {
         ))
     }
 
+    /// How many things are looked for.
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
     /// As numbers whose squares add up to 1.
-    fn numbers(&self, to: &mut [f64]) {
+    pub(crate) fn numbers(&self, to: &mut [f64]) {
         for (to, &v) in to.iter_mut().zip(&self.0) {
             *to = f64::from(v);
         }
@@ -103,12 +108,14 @@ pub struct Found {
 
 /// What the lines say of one photo.
 #[derive(Clone, Copy, Debug, Default)]
-struct Said {
+pub(crate) struct Said {
     /// How much it is like the answer it is under.
-    own: f64,
+    pub own: f64,
     /// The other answer it is most like, and how much.
-    like: usize,
-    other: f64,
+    pub like: usize,
+    pub other: f64,
+    /// How much it is like the one after that.
+    pub third: f64,
 }
 
 /// Looks for those of `photos` that are under the wrong answer: what is seen in
@@ -168,12 +175,12 @@ pub fn misplaced(photos: &[(&Sight, usize)], answers: usize) -> Result<Found> {
     Ok(found)
 }
 
-fn odd() -> Error {
+pub(crate) fn odd() -> Error {
     Error::Other("a photo's answer isn't one of the answers".into())
 }
 
 /// The lines between the answers.
-struct Lines {
+pub(crate) struct Lines {
     /// The average of what is seen, and one over how far photos are from it.
     middle: Vec<f64>,
     scale: f64,
@@ -190,7 +197,7 @@ struct Lines {
 }
 
 impl Lines {
-    fn drawn(photos: &[(&Sight, usize)], each: &[usize]) -> Result<Lines> {
+    pub(crate) fn drawn(photos: &[(&Sight, usize)], each: &[usize]) -> Result<Lines> {
         let wide = photos.first().map_or(0, |(s, _)| s.0.len());
         let n = photos.len() as f64;
         let used = each.iter().filter(|&&n| n > 0).count() as f64;
@@ -274,7 +281,7 @@ impl Lines {
 
     /// What they say of each photo they were drawn from, had it not been one of
     /// those.
-    fn say(&self, photos: &[(&Sight, usize)]) -> Result<Vec<Said>> {
+    pub(crate) fn say(&self, photos: &[(&Sight, usize)]) -> Result<Vec<Said>> {
         let said = self.in_parts(photos, |lines, part| {
             let seen = lines.seen(part)?;
             let shares = seen.matmul(&lines.slopes)?;
@@ -286,6 +293,7 @@ impl Lines {
                 let rest = (1.0 - count * pull).max(f64::EPSILON);
                 let mut said = Said {
                     other: f64::MIN,
+                    third: f64::MIN,
                     ..Said::default()
                 };
                 let shares = shares.row(i).iter().zip(&lines.counts).enumerate();
@@ -294,8 +302,11 @@ impl Lines {
                     if a == answer {
                         said.own = (share - count * pull) / rest;
                     } else if share / rest > said.other {
+                        said.third = said.other;
                         said.other = share / rest;
                         said.like = a;
+                    } else {
+                        said.third = said.third.max(share / rest);
                     }
                 }
                 said
@@ -303,6 +314,27 @@ impl Lines {
             Ok(said.collect::<Vec<Said>>())
         })?;
         Ok(said.into_iter().flatten().collect())
+    }
+
+    /// What `make` makes of how much each of other photos is like each answer, in
+    /// order; what is said of an answer without photos means nothing.
+    pub(crate) fn of_others<T: Send>(
+        &self,
+        photos: &[&Sight],
+        make: impl Fn(&Sight, &[f64]) -> T + Sync,
+    ) -> Result<Vec<T>> {
+        // They are under none, which nothing here looks at.
+        let photos: Vec<(&Sight, usize)> = photos.iter().map(|&sight| (sight, 0)).collect();
+        let made = self.in_parts(&photos, |lines, part| {
+            let mut shares = lines.seen(part)?.matmul(&lines.slopes)?;
+            let made = part.iter().enumerate().map(|(i, (sight, _))| {
+                let row = shares.row_mut(i);
+                row.iter_mut().for_each(|share| *share += lines.base);
+                make(sight, row)
+            });
+            Ok(made.collect::<Vec<T>>())
+        })?;
+        Ok(made.into_iter().flatten().collect())
     }
 
     /// What `make` makes of the photos, some at a time, in order.

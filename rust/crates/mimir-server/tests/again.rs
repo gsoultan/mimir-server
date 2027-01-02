@@ -301,6 +301,11 @@ fn newer_files_are_taken() {
                     &["id", "createTime", "createdBy", "jobId"],
                 );
             }
+            let columns = got.pointer_mut("/check/dataCheck/columns");
+            for c in columns.and_then(Value::as_array_mut).into_iter().flatten() {
+                // Go's had no count beyond a thousand.
+                without(c, &["values"]);
+            }
             settle(&mut got);
             settle(&mut want);
             if !same(&got, &want) {

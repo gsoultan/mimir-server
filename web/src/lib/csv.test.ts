@@ -29,6 +29,14 @@ group("profile", () => {
     expect(describe(cols[1]!)).toBe("one of 3 values");
     expect(describe(cols[0]!)).toBe("an ID, different in every row");
   });
+  test("tells long codes that come back from IDs that don't", () => {
+    const code = (i: number) => `${(i * 2654435761 % 2 ** 32).toString(16).padStart(8, "0")}-ff2b-7659-959b-${i.toString(16).padStart(12, "0")}`;
+    const orders = (sellers: number, buyers: number, rows = 3000) => profile(parse(["seller,buyer,amount", ...Array.from({ length: rows }, (_, i) => `${code(i % sellers)},${code(i % buyers)},${i * 7 % 101}`)].join("\n")));
+    const kinds = (cols: ReturnType<typeof orders>) => cols.slice(0, 2).map((c) => `${c.kind}: ${describe(c)}`);
+    expect(kinds(orders(136, 1500))).toEqual(["category: one of 136 values", "id: an ID that comes back"]);
+    expect(kinds(orders(400, 3000))).toEqual(["text: one of 400 codes", "id: an ID, different in every row"]);
+    expect(tips(orders(136, 1500), "amount").map((t) => t.text)).toEqual(["is an ID that comes back. The model doesn't learn from the ID itself, but it knows which rows belong together."]);
+  });
   test("guesses the last column that can be an answer", () => {
     expect(guess(cols)).toBe("left");
     expect(guess(profile(parse("a,b,order_id\n" + Array.from({ length: 30 }, (_, i) => `${i % 2},${i % 3},${i}`).join("\n"))))).toBe("b");

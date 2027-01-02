@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { MediaView } from "../api/gen/mimir/v1/training_pb";
-import { fileName, lopsided, undoing } from "./folders";
+import { badFolder, fileName, lopsided, sameFolder, undoing } from "./folders";
 
 const at = (...folders: string[]) => folders.map((folder, i) => ({ name: `new/${i}.jpg`, folder }));
 
@@ -20,7 +20,7 @@ test("those of several folders each go back to their own", () => {
 
 test("one left out is left out again, and one in no folder goes back to none", () => {
   expect(undoing(MediaView.LEFT_OUT, at(""))[0]?.to).toEqual({ case: "leaveOut", value: true });
-  expect(undoing(MediaView.LOOSE, at(""))[0]?.to).toEqual({ case: "putBack", value: true });
+  expect(undoing(MediaView.LOOSE, at(""))[0]?.to).toEqual({ case: "noFolder", value: true });
 });
 
 test("folders are lopsided from five times as many on", () => {
@@ -34,4 +34,14 @@ test("folders are lopsided from five times as many on", () => {
 test("a file's name is the end of its path", () => {
   expect(fileName("cat/old/1.jpg")).toBe("1.jpg");
   expect(fileName("1.jpg")).toBe("1.jpg");
+});
+
+test("a folder's name has no slash in it and starts with no dot", () => {
+  expect(["cat", "red cat", "v1.2"].some(badFolder)).toBe(false);
+  expect(["a/b", "a\\b", ".hidden", "a\tb"].every(badFolder)).toBe(true);
+});
+
+test("folders that differ in their capitals are one", () => {
+  expect(sameFolder(" Cat ", ["dog", "cat"])).toBe("cat");
+  expect(sameFolder("bird", ["dog", "cat"])).toBeUndefined();
 });

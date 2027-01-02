@@ -41,16 +41,16 @@ const MOST: usize = 60;
 /// a second, and the other calls need the cores too.
 const AT_ONCE: usize = 4;
 
-fn invalid(why: impl Into<String>) -> Error {
+pub(super) fn invalid(why: impl Into<String>) -> Error {
     Error::new(Code::INVALID, why)
 }
 
-fn refused(why: &str) -> Error {
+pub(super) fn refused(why: &str) -> Error {
     Error::new(failed_precondition(), why)
 }
 
 /// What is wrong with a move, as a sentence for people.
-fn bad_move(e: mimir_training::Error) -> Error {
+pub(super) fn bad_move(e: mimir_training::Error) -> Error {
     match e {
         mimir_training::Error::Table(why) => invalid(format!("{}.", capital(&why))),
         e => bad_table(e),
@@ -76,17 +76,25 @@ impl Kind {
     }
 
     /// Whether a file's name says it is one.
-    fn is(self, name: &str) -> bool {
+    pub(super) fn is(self, name: &str) -> bool {
         match self {
             Kind::Photos => schema::is_photo_name(name),
             Kind::Sounds => schema::is_sound_name(name),
         }
     }
 
-    fn count(self, n: usize) -> String {
+    pub(super) fn count(self, n: usize) -> String {
         match self {
             Kind::Photos => plural(count(n), "photo", "photos"),
             Kind::Sounds => plural(count(n), "sound", "sounds"),
+        }
+    }
+
+    /// The dataset's kind.
+    pub(super) fn dataset(self) -> i32 {
+        match self {
+            Kind::Photos => archs::PHOTOS,
+            Kind::Sounds => archs::SOUNDS,
         }
     }
 
@@ -203,7 +211,8 @@ fn shown(file: &[u8], kind: Kind, req: &pb::ListMediaRequest) -> Result<pb::List
     let of = |names: &mut dyn Iterator<Item = &str>| -> Vec<String> {
         names.filter(|n| kind.is(n)).map(str::to_owned).collect()
     };
-    let moved = of(&mut zip.moved());
+    // Those someone took out of their folder are to be sorted.
+    let moved = of(&mut zip.moved().filter(|n| folder(n).is_some()));
     let left_out = of(&mut zip.left_out());
     let mut res = pb::ListMediaResponse {
         moved: count(moved.len()),
@@ -280,7 +289,7 @@ fn one_of(zip: &Archive, kind: Kind, name: &str) -> pb::Media {
         name: name.to_owned(),
         folder: folder(name).filter(|_| !out).unwrap_or_default().to_owned(),
         came_from: came.and_then(folder).unwrap_or_default().to_owned(),
-        moved: came.is_some() && !out,
+        moved: came.is_some() && folder(name).is_some() && !out,
         preview: kind.preview(zip, name).unwrap_or_default(),
     }
 }
@@ -329,6 +338,7 @@ fn moved(file: Vec<u8>, kind: Kind, req: pb::MoveMediaRequest) -> Result<Moved> 
         Some(To::LeaveOut(true)) => Place::LeftOut,
         Some(To::PutBack(true)) => Place::Back,
         Some(To::Stay(true)) => Place::Stay,
+        Some(To::NoFolder(true)) => Place::Loose,
         _ => return Err(invalid("Pick where they belong.")),
     };
     let named = !req.from.is_empty() || req.copies;
@@ -363,35 +373,39 @@ fn moved(file: Vec<u8>, kind: Kind, req: pb::MoveMediaRequest) -> Result<Moved> 
         Place::LeftOut => format!("{n} left out"),
         Place::Back => format!("{n} put back"),
         Place::Stay => format!("{n} said to be in the right folder"),
+        Place::Loose => format!("{n} taken out of their folder"),
     };
-    let (left, _) = Archive::open(&new)
+    let (left, loose) = Archive::open(&new)
         .map_err(bad_table)?
         .folders_of(|name| kind.is(name));
-    if left.len() < least(kind, folders.len()) {
+    if left.len() < least(kind, folders.len()) && !(kind == Kind::Photos && loose > 0) {
         return Err(refused(match kind {
-            Kind::Photos => "At least one photo has to stay in a folder.",
+            Kind::Photos => "At least one photo has to stay.",
             Kind::Sounds => {
                 "That would leave sounds of one answer only, with nothing to tell apart."
             }
         }));
     }
+    let new = described(kind, new)?;
+    Ok(Moved {
+        new: Some(new),
+        names: now,
+        folders: before,
+        what,
+    })
+}
+
+/// A ZIP with what it teaches.
+pub(super) fn described(kind: Kind, file: Vec<u8>) -> Result<(Vec<u8>, Described)> {
     let upload = Upload {
-        kind: match kind {
-            Kind::Photos => archs::PHOTOS,
-            Kind::Sounds => archs::SOUNDS,
-        },
-        file: new,
+        kind: kind.dataset(),
+        file,
         ..Upload::default()
     };
     let (described, _) = upload
         .describe()
         .map_err(|e| Error::new(e.code, format!("{}.", capital(&e.message))))?;
-    Ok(Moved {
-        new: Some((upload.file, described)),
-        names: now,
-        folders: before,
-        what,
-    })
+    Ok((upload.file, described))
 }
 
 /// How many answers have to stay, of `now`. Photos of one answer teach a

@@ -67,6 +67,7 @@ mod room;
 pub mod runner;
 pub mod score;
 pub mod settings;
+pub mod sorting;
 mod story;
 pub mod study;
 pub mod task;

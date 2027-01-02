@@ -19,6 +19,7 @@ pub mod gosort;
 pub mod gotime;
 pub mod grid;
 pub mod keys;
+mod many;
 pub mod plain;
 pub mod schema;
 pub mod table;

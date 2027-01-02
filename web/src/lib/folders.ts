@@ -4,9 +4,12 @@ import { locale } from "../i18n";
 // either joins folders as people do: "cat or dog".
 export const either = (folders: string[]) => new Intl.ListFormat(locale, { type: "disjunction" }).format(folders);
 
+// both joins them so too: "cat and dog".
+export const both = (folders: string[]) => new Intl.ListFormat(locale, { type: "conjunction" }).format(folders);
+
 // To is where photos or sounds of a dataset are put. To stay is for one that
-// belongs where it is.
-export type To = { case: "folder"; value: string } | { case: "leaveOut"; value: true } | { case: "putBack"; value: true } | { case: "stay"; value: true };
+// belongs where it is, and no folder for those that are to be sorted.
+export type To = { case: "folder"; value: string } | { case: "leaveOut" | "putBack" | "stay" | "noFolder"; value: true };
 
 // Step is one move: these, to there.
 export type Step = { names: string[]; to: To };
@@ -14,8 +17,7 @@ export type Step = { names: string[]; to: To };
 // placeOf is where one of a view is, as a move would put it there.
 function placeOf(view: MediaView, folder: string): To {
   if (view === MediaView.LEFT_OUT) return { case: "leaveOut", value: true };
-  // One in no folder came that way.
-  if (view === MediaView.LOOSE || !folder) return { case: "putBack", value: true };
+  if (view === MediaView.LOOSE || !folder) return { case: "noFolder", value: true };
   return { case: "folder", value: folder };
 }
 
@@ -53,3 +55,11 @@ export function lopsided(folders: { name: string; count: bigint }[]) {
 
 // fileName is the last part of a path.
 export const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+// badFolder says whether a folder can't have this name, as the server does
+// (mimir-training/src/archive.rs).
+export const badFolder = (name: string) => name.startsWith(".") || /[\\/\p{Cc}]/u.test(name);
+
+// likeOf is the name among these that differs from this one in its capitals
+// at most, as such folders are one.
+export const sameFolder = (name: string, folders: string[]) => folders.find((f) => f.toLowerCase() === name.trim().toLowerCase());

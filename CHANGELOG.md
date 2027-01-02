@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+### Add photos, and sort them with mimir's help
+
+Photos straight from a phone or a camera aren't in folders, and a model learns
+from nothing else. Now a heap of them can be saved as it is, and mimir helps
+to sort it.
+
+- **Add photos** or sounds to a dataset you have, from a ZIP or a folder. What
+  is there already isn't added twice, and a new folder can be one on purpose
+  or be taken apart again.
+- **Name the kinds and answer a few questions.** mimir asks about the photos
+  it knows least about and guesses where the others belong. Those it is sure
+  of go in together, after a look at the ones most likely to be wrong.
+- **Far fewer taps than photos:** 139 for 400 photos of 10 flowers, none of
+  them in a wrong folder, and 941 for 2,996 from a satellite, with 4 in a
+  wrong one. Each step can be undone.
+- Photos that are all in one folder can be taken out and sorted as well.
+- The API: `DatasetService.AddMedia` and `SortMedia`, and `no_folder` in
+  `MoveMediaRequest`.
+
+### A table's codes and IDs are read for what they are
+
+- **Long codes that come back**, such as a `sales_person_id` of
+  `0191d2c5-ff2b-7659-959b-799f262dedb8`, were called "text, about 5 words".
+  Up to 200 of them are now read as one of a few values, like a name, and
+  more are called codes. Models taught before answer as they did.
+- **An ID that comes back**, such as the `customer_id` of someone who orders
+  again, was said to only tell rows apart once there were over 1,000. The
+  check now says in about how many rows each one is, and that it knows which
+  rows belong together.
+- **Nearly the answer.** A number that goes up and down with the answer, such
+  as a `total_amount` the answer is a part of, gets a warning.
+- Dates and sentences that are never the same aren't called IDs any more, and
+  the columns a model learns from are counted without the IDs.
+- The API: `values` and `codes` in `ColumnCheck`.
+
 ### Hear when photos or sounds stop looking like the examples
 
 A camera gets dirty, a light breaks or a microphone is changed, and a model
