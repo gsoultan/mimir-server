@@ -1,15 +1,16 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Code, CopyButton, Group, Modal, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Badge, Button, Code, CopyButton, Group, Modal, Stack, Table, Text } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconCheck, IconCopy, IconDownload, IconPencil, IconPhoto, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 
 import { message } from "../../../api/client";
 import { TemplateService, type Template } from "../../../api/gen/mimir/v1/template_pb";
 import { listArchitectures, listTemplates } from "../../../api/queries";
+import { Acts, Facts, Grid, Pane, Side } from "../../../components/kit";
 import { ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { ago } from "../../../lib/format";
@@ -66,24 +67,23 @@ function Detail() {
         {tm.team && <Text size="sm" c="dimmed">{tm.mine ? t("Made by you, {when}", { when: ago(tm.createTime) }) : t("Made by {name}, {when}", { name: tm.madeBy || t("someone in your team"), when: ago(tm.createTime) })}{tm.private ? ` · ${t("Only you can see it")}` : ""}</Text>}
       </Group>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <Stack gap="lg">
-          <Card withBorder radius="lg" padding="lg">
-            <SimpleGrid cols={{ base: 1, sm: 3 }}>
-              <Fact label={t("The model answers")} value={tm.predicts} />
-              <Fact label={photos ? t("One photo is") : t("One row is")} value={tm.rowMeans} />
-              <Fact label={t("Usually found in")} value={tm.source} />
-            </SimpleGrid>
-          </Card>
+      <Side min={280}>
+        <Stack gap="lg" style={{ "--k-grow": 3, "--k-min": "480px" } as CSSProperties}>
+          <Pane label={t("About this template")}>
+            <Facts min={180} items={[
+              [t("The model answers"), tm.predicts],
+              [photos ? t("One photo is") : t("One row is"), tm.rowMeans],
+              [t("Usually found in"), tm.source],
+            ]} />
+          </Pane>
 
           {photos ? <PhotoNeeds t={tm} onExample={() => example.mutate({ templateId: tm.id })} loading={example.isPending} /> : <TableNeeds t={tm} onExample={() => example.mutate({ templateId: tm.id })} loading={example.isPending} />}
           {example.error && <Alert color="red" icon={<IconAlertCircle />}>{message(example.error)}</Alert>}
         </Stack>
 
         <Stack gap="lg">
-          <Card withBorder radius="lg" padding="lg">
-            <Title order={2} fz="lg">{t("How much data?")}</Title>
-            <Stack gap="xs" mt="sm">
+          <Pane title={t("How much data?")}>
+            <Stack gap="xs">
               {[
                 [tm.rowsMin, t("{unit} to start", { unit }), 34],
                 [tm.rowsGood, t("{unit}, good", { unit }), 67],
@@ -95,28 +95,24 @@ function Detail() {
                 </div>
               ))}
             </Stack>
-            <Text size="sm" c="dimmed" mt="sm">{tm.balance}</Text>
-          </Card>
+            <Text size="sm" c="dimmed">{tm.balance}</Text>
+          </Pane>
           {algo && (
-            <Card withBorder radius="lg" padding="lg">
-              <Title order={2} fz="lg">{t("How it learns")}</Title>
-              <Text fw={600} size="sm" mt="sm">{algo.title}</Text>
+            <Pane title={t("How it learns")}>
+              <Text fw={600} size="sm">{algo.title}</Text>
               {algo.algorithm && <Text size="sm" mt={4}>{algo.algorithm}</Text>}
               <Text size="sm" c="dimmed" mt="xs">{algo.description}</Text>
               <Text size="xs" c="dimmed" mt="xs">{t("You can pick another model type when you teach.")}</Text>
-            </Card>
+            </Pane>
           )}
-          <Card withBorder radius="lg" padding="lg">
-            <Title order={2} fz="lg">{t("Ready to try it?")}</Title>
-            <Stack gap="sm" mt="sm">
-              <ButtonLink to="/models/teach" search={{ template: tm.id }} size="md">{t("Use this template")}</ButtonLink>
+          <Pane title={t("Ready to try it?")}>
+            <Stack gap="sm">
               {!tm.team && <ButtonLink to="/models/teach" search={{ template: tm.id, example: true }} variant="default" size="md">{t("Try it with the example data first")}</ButtonLink>}
               <Text size="xs" c="dimmed">{t("Nothing is shared. Your data stays on this server.")}</Text>
             </Stack>
-          </Card>
-          {tm.tips.length > 0 && <Card withBorder radius="lg" padding="lg">
-            <Text fw={700}>{t("Tips for this template")}</Text>
-            <Stack gap={6} mt="xs">
+          </Pane>
+          {tm.tips.length > 0 && <Pane title={t("Tips for this template")}>
+            <Stack gap={6}>
               {tm.tips.map((tip) => (
                 <Group key={tip} wrap="nowrap" align="flex-start" gap="xs">
                   <span aria-hidden="true" className="mt-2 size-1.5 shrink-0 rounded-full bg-[var(--mantine-color-teal-6)]" />
@@ -124,16 +120,14 @@ function Detail() {
                 </Group>
               ))}
             </Stack>
-          </Card>}
+          </Pane>}
           {tm.canEdit && (
-            <Card withBorder radius="lg" padding="lg">
-              <Text fw={700}>{t("Delete this template")}</Text>
-              <Text size="sm" c="dimmed" mt={4}>{t("Models built from it keep working.")}</Text>
-              <Button color="red" variant="light" mt="sm" leftSection={<IconTrash size={16} />} onClick={confirm.open}>{t("Delete")}</Button>
-            </Card>
+            <Pane title={t("Delete this template")} intro={t("Models built from it keep working.")}>
+              <Button color="red" variant="light" className="self-start" leftSection={<IconTrash size={16} />} onClick={confirm.open}>{t("Delete")}</Button>
+            </Pane>
           )}
         </Stack>
-      </div>
+      </Side>
       <Modal opened={confirming} onClose={confirm.close} title={<Text fw={700}>{t("Delete {name}?", { name: tm.name })}</Text>} centered radius="lg">
         <Text size="sm">{t("It goes from your team's templates for everyone. Models built from it keep working.")}</Text>
         {remove.error && <Alert color="red" icon={<IconAlertCircle />} mt="sm">{message(remove.error)}</Alert>}
@@ -146,30 +140,16 @@ function Detail() {
   );
 }
 
-function Fact({ label, value }: { label: string; value: string }) {
-  return <div><Text size="xs" c="dimmed" fw={600} tt="uppercase">{label}</Text><Text size="sm" mt={2}>{value}</Text></div>;
-}
-
-function Head({ title, hint, children }: { title: string; hint: string; children?: React.ReactNode }) {
-  return (
-    <Group justify="space-between" align="flex-start" gap="sm">
-      <div className="max-w-2xl"><Title order={2} fz="lg">{title}</Title><Text size="sm" c="dimmed">{hint}</Text></div>
-      {children}
-    </Group>
-  );
-}
-
 const tones = ["#DDE5E1", "#E8E2D6", "#D9E0EA", "#E6DCE8"];
 
 function PhotoNeeds({ t: tm, onExample, loading }: { t: Template; onExample: () => void; loading: boolean }) {
   const tree = "my-photos/\n" + tm.folders.map((f, i) => `${i === tm.folders.length - 1 ? "└── " : "├── "}${f.name}/`).join("\n");
   return (
     <>
-      <Card withBorder radius="lg" padding="lg">
-        <Head title={t("The photos you need")} hint={t("Put the photos in one folder per answer. The folder name is the answer. Then zip the top folder, or drop the whole folder in.")}>
+      <Pane title={t("The photos you need")} intro={t("Put the photos in one folder per answer. The folder name is the answer. Then zip the top folder, or drop the whole folder in.")} actions={<Acts>
           <Button variant="default" leftSection={<IconDownload size={18} />} loading={loading} onClick={onExample}>{t("Download example photos (ZIP)")}</Button>
-        </Head>
-        <div className="mt-4 grid gap-4 sm:grid-cols-[180px_minmax(0,1fr)]">
+        </Acts>}>
+        <Side min={180}>
           <pre className="m-0 rounded-lg bg-[var(--mantine-color-default-hover)] p-3 font-mono text-sm">{tree}</pre>
           <Stack gap="sm">
             {tm.folders.map((f, i) => (
@@ -183,20 +163,19 @@ function PhotoNeeds({ t: tm, onExample, loading }: { t: Template; onExample: () 
               </Group>
             ))}
           </Stack>
-        </div>
+        </Side>
         <Text size="xs" c="dimmed" mt="sm">{t("Grey boxes stand for the example photos. JPG, PNG and GIF work, any size; we resize them.")}</Text>
-      </Card>
-      <Card withBorder radius="lg" padding="lg">
-        <Title order={2} fz="lg">{t("How to take good photos")}</Title>
-        <SimpleGrid cols={{ base: 1, sm: 2 }} mt="sm">
+      </Pane>
+      <Pane title={t("How to take good photos")}>
+        <Grid min={220}>
           {[
             [t("Same set-up every time"), t("Same camera, distance, angle and light as you'll use later.")],
             [t("One thing per photo"), t("Fill the frame with the item. Crop out hands, tables and other parts.")],
             [t("Include the hard cases"), t("Small faults and borderline items teach the most.")],
             [t("Sort carefully"), t("A photo in the wrong folder teaches the wrong answer.")],
           ].map(([a, b]) => <div key={a}><Text fw={600} size="sm">{a}</Text><Text size="sm" c="dimmed">{b}</Text></div>)}
-        </SimpleGrid>
-      </Card>
+        </Grid>
+      </Pane>
     </>
   );
 }
@@ -209,9 +188,8 @@ function TableNeeds({ t: tm, onExample, loading }: { t: Template; onExample: () 
   const header = tm.columns.map((c) => c.name).join(",");
   return (
     <>
-      <Card withBorder radius="lg" padding="lg">
-        <Head title={t("The data you need")} hint={t("One column per line below. Names can differ in your file; we help you match them later. The highlighted column is the answer the model learns to give. Optional columns and any others you have make answers more specific.")} />
-        <Table.ScrollContainer minWidth={560} mt="sm">
+      <Pane title={t("The data you need")} intro={t("One column per line below. Names can differ in your file; we help you match them later. The highlighted column is the answer the model learns to give. Optional columns and any others you have make answers more specific.")}>
+        <Table.ScrollContainer minWidth={560}>
           <Table verticalSpacing="sm">
             <Table.Thead><Table.Tr><Table.Th>{t("Column")}</Table.Th><Table.Th>{t("What it means")}</Table.Th><Table.Th>{t("Kind of value")}</Table.Th><Table.Th>{t("Example")}</Table.Th></Table.Tr></Table.Thead>
             <Table.Tbody>
@@ -231,28 +209,26 @@ function TableNeeds({ t: tm, onExample, loading }: { t: Template; onExample: () 
             <Text key={k} size="xs" c="dimmed"><b>{v.label}</b> {v.hint}</Text>
           ))}
         </Group>
-      </Card>
+      </Pane>
 
       {tm.data === "photo_table" && (
-        <Card withBorder radius="lg" padding="lg">
-          <Head title={t("How to pack photos with details")} hint={t("Put the table and a photos folder in one ZIP. Each row names its photo in the photo column.")} />
-          <div className="mt-4 grid gap-4 sm:grid-cols-[220px_minmax(0,1fr)]">
+        <Pane title={t("How to pack photos with details")} intro={t("Put the table and a photos folder in one ZIP. Each row names its photo in the photo column.")}>
+          <Side min={220}>
             <pre className="m-0 rounded-lg bg-[var(--mantine-color-default-hover)] p-3 font-mono text-sm">{pack}</pre>
             <Stack gap="sm">
               <div><Text fw={600} size="sm">{t("1. Make the table")}</Text><Text size="sm" c="dimmed">{t("Same columns as above, saved as data.csv. In the")}{" "}{photo?.name}{" "}{t("column, write the photo's path, like")}{" "}{photo?.examples[0]}.</Text></div>
               <div><Text fw={600} size="sm">{t("2. Add the photos folder")}</Text><Text size="sm" c="dimmed">{t("Next to the table. One photo per row; file names must match exactly.")}</Text></div>
               <div><Text fw={600} size="sm">{t("3. Zip both and upload")}</Text><Text size="sm" c="dimmed">{t("Rows whose photo is missing are left out, and we list them for you.")}</Text></div>
             </Stack>
-          </div>
-        </Card>
+          </Side>
+        </Pane>
       )}
 
       {tm.columns.some((c) => c.kind === "text") && (
         <Alert color="cyan" variant="light" title={t("About the text columns")}>{t("Put each piece of text in one cell, as people wrote it. No need to clean it up. Very long texts are read up to the first 500 words. Remove names and phone numbers if the text is about people.")}</Alert>
       )}
 
-      <Card withBorder radius="lg" padding="lg">
-        <Head title={t("What your file should look like")} hint={tm.team ? t("A header row on top, then one row per example. Templates your team makes don't come with a made-up file to try; start your own from the header row.") : t("The first rows of the example file. A header row on top, then one row per example.")}>
+      <Pane title={t("What your file should look like")} intro={tm.team ? t("A header row on top, then one row per example. Templates your team makes don't come with a made-up file to try; start your own from the header row.") : t("The first rows of the example file. A header row on top, then one row per example.")} actions={<Acts>
           <Group gap="xs">
             {tm.team
               ? <Button variant="default" leftSection={<IconDownload size={18} />} onClick={() => download(`${tm.name}.csv`, "text/csv", header + "\n")}>{t("Download header row (CSV)")}</Button>
@@ -261,8 +237,8 @@ function TableNeeds({ t: tm, onExample, loading }: { t: Template; onExample: () 
               {({ copied, copy }) => <Button variant="subtle" leftSection={copied ? <IconCheck size={18} /> : <IconCopy size={18} />} onClick={copy}>{copied ? t("Copied") : t("Copy header row")}</Button>}
             </CopyButton>
           </Group>
-        </Head>
-        <Table.ScrollContainer minWidth={560} mt="sm">
+        </Acts>}>
+        <Table.ScrollContainer minWidth={560}>
           <Table withTableBorder fz="sm">
             <Table.Thead><Table.Tr>{tm.columns.map((c, i) => <Table.Th key={c.name} ff="monospace" bg={i === last ? "var(--mantine-color-teal-light)" : undefined}>{c.name}</Table.Th>)}</Table.Tr></Table.Thead>
             <Table.Tbody>
@@ -273,15 +249,14 @@ function TableNeeds({ t: tm, onExample, loading }: { t: Template; onExample: () 
           </Table>
         </Table.ScrollContainer>
         {!tm.team && <Text size="xs" c="dimmed" mt="sm">{t("The example file has")}{" "}{tm.data === "photo_table" ? t("600 rows with photos") : t("2,000 rows")}{t(", made up but enough to teach a working model, so you can see how it behaves before using your own data.")}</Text>}
-      </Card>
+      </Pane>
 
       {tm.query && tm.data !== "photo_table" && (
-        <Card withBorder radius="lg" padding="lg">
-          <Head title={t("Data in a database?")} hint={t("A starting query. Change the table and column names to match yours; we test it before anything is saved.")}>
+        <Pane title={t("Data in a database?")} intro={t("A starting query. Change the table and column names to match yours; we test it before anything is saved.")} actions={<Acts>
             <Button variant="default" onClick={() => setSql(!sql)}>{sql ? t("Hide the query") : t("Show a starting query")}</Button>
-          </Head>
+        </Acts>}>
           {sql && <Code block mt="sm">{tm.query}</Code>}
-        </Card>
+        </Pane>
       )}
     </>
   );

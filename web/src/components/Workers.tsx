@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Code, CopyButton, Group, Modal, Progress, Radio, Select, SimpleGrid, Stack, Switch, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Badge, Button, Card, Code, CopyButton, Group, Modal, Progress, Radio, Select, SimpleGrid, Stack, Switch, Text, TextInput } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconAlertTriangle, IconArrowsExchange, IconCheck, IconChevronRight, IconCopy, IconLock, IconLockOpen, IconMessageCheck, IconSchool } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
@@ -13,7 +13,7 @@ import { allSettingsQueries, allWorkerQueries, cloudGpu, listWorkers, settings }
 import { ago, bytes, duration, loadColor, share } from "../lib/format";
 import { CloudGpu } from "./CloudGpu";
 import { StatusDot } from "./Placement";
-import { Grid } from "./kit";
+import { Grid, Pane, Side } from "./kit";
 import { t } from "../i18n";
 
 // plainConsole says workers on other machines can't join this page's
@@ -89,8 +89,10 @@ export function Workers({ part = "yours" }: { part?: "yours" | "add" | "rent" })
           {ws.map((w) => <WorkerCard key={w.id} w={w} rented={w.id === rented} gpuProvider={gpuProvider} />)}
         </Grid>
       )}
-      <TrainHere />
-      <TrainTogether />
+      <Side min={320}>
+        <TrainHere />
+        <TrainTogether />
+      </Side>
       </>}
       </>}
 
@@ -235,8 +237,7 @@ function TrainHere() {
     },
   });
   return (
-    <Card withBorder radius="lg" padding="lg" className="max-w-xl">
-      <Title order={3} fz="md" mb={4}>{t("Training on this console")}</Title>
+    <Pane title={t("Training on this console")}>
       {training?.canTrainHere ? (
         <Stack gap="sm">
           <Text size="sm" c="dimmed">{t("On, the console trains runs in its own process when no worker takes them, sharing its CPUs with the API. Off, every run waits for a worker that teaches, so training never slows the API served here.")}</Text>
@@ -246,7 +247,7 @@ function TrainHere() {
       ) : (
         <Text size="sm" c="dimmed">{t("This console runs no models itself (it was started as")}{" "}<Code>-role console</Code>{t("): every training run goes to a worker that teaches, and every prediction to one that answers.")}</Text>
       )}
-    </Card>
+    </Pane>
   );
 }
 
@@ -267,15 +268,14 @@ function TrainTogether() {
   });
   const choices = Array.from({ length: 16 }, (_, i) => i + 1).map((k) => ({ value: String(k), label: k === 1 ? t("One worker") : t("Up to {k} workers", { k }) }));
   return (
-    <Card withBorder radius="lg" padding="lg" className="max-w-xl">
-      <Title order={3} fz="md" mb={4}>{t("One run on several workers")}</Title>
+    <Pane title={t("One run on several workers")}>
       <Stack gap="sm">
         <Text size="sm" c="dimmed">{t("Split a run between workers that teach and are free: each learns from its share of the examples, and every few steps they combine what they learned, so the run finishes sooner. It uses as many as are free, at least two, and otherwise trains on one. Runs asked to train on a particular worker stay there.")}</Text>
         <Select label={t("Train each run on")} data={choices} value={String(n)} allowDeselect={false} disabled={save.isPending} className="max-w-xs"
           onChange={(v) => v && save.mutate({ trainHere: training?.trainHere ?? false, groupWorkers: Number(v) })} />
         {save.error && <Alert color="red" icon={<IconAlertCircle />}>{message(save.error)}</Alert>}
       </Stack>
-    </Card>
+    </Pane>
   );
 }
 

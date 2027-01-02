@@ -116,13 +116,11 @@ function Database() {
         </Table>
         <Text size="sm" c="dimmed" mt="sm">{t("Database updates run on their own each time the server starts, so there's nothing to click here.")}</Text>
       </Pane>
-      <Stack>
         <Pane>
           <Title order={2} fz="lg">{t("Back it up")}</Title>
           <Text size="sm" c="dimmed" mb="md">{t("Download a copy of the database, made with pg_dump in its custom format: people, keys, settings and model details. Restore it with pg_restore. The server needs pg_dump installed for this; without it, run pg_dump yourself. Model files live in the data folder and aren't included")}{data.logPath ? t(", and neither is the separate audit log database; back that up with pg_dump") : ""}.</Text>
-          <Button component="a" href="/api/backup" download leftSection={<IconDownload size={18} />}>{t("Download a backup")}</Button>
+          <Button component="a" href="/api/backup" download className="self-start" leftSection={<IconDownload size={18} />}>{t("Download a backup")}</Button>
         </Pane>
-      </Stack>
     </Side>
   );
 }

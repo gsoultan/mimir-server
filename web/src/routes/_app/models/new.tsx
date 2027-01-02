@@ -133,12 +133,7 @@ function AddModel() {
           <GoLine icon={<IconCode size={20} />} title={t("I will write it myself")} text={t("In Rust, for developers")} to={{ to: "/models/build/code" }} />
         </Pane>
         <Pane grow={1.2} title={picked0?.title ?? t("The file")} intro={picked0?.description ?? (whole || custom ? t("Upload the model") : t("Upload the weights"))}
-          end={<>
-            <Acts>
-              <Button loading={busy} disabled={!name.trim() || !picked || !specOk} onClick={() => picked && add(picked)}>{t("Add model")}</Button>
-            </Acts>
-            <Text size="sm" c="dimmed" mt="xs">{!picked ? t("Pick the file first.") : !name.trim() ? t("Give it a name first.") : t("mimir checks the file before it adds it.")}</Text>
-          </>}>
+>
           <Dropzone
             onDrop={(files) => files[0] && pick(files[0])}
             onReject={() => setFileError(t("Pick a single {whole} file.", { whole: takes(whole) }))}
@@ -176,6 +171,12 @@ function AddModel() {
           {send.sending && <Sending sending={send.sending} onStop={send.stop} />}
           {create.isPending && <Text size="sm" c="dimmed">{picked && picked.format !== "mim" && picked.format !== "own" ? t("Converting and checking the model…") : t("Checking the model…")}</Text>}
           {(sendError ?? create.error) && <Alert color="red" icon={<IconAlertCircle />}>{sendError ?? message(create.error)}</Alert>}
+          <div>
+            <Acts>
+              <Button loading={busy} disabled={!name.trim() || !picked || !specOk} onClick={() => picked && add(picked)}>{t("Add model")}</Button>
+            </Acts>
+            <Text size="sm" c="dimmed" mt="xs">{!picked ? t("Pick the file first.") : !name.trim() ? t("Give it a name first.") : t("mimir checks the file before it adds it.")}</Text>
+          </div>
         </Pane>
       </Side>
     </Page>
