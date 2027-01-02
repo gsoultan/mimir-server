@@ -1,17 +1,17 @@
-import { ActionIcon, Badge, Button, Card, Divider, Group, SimpleGrid, Stack, Text, TextInput, ThemeIcon, Tooltip } from "@mantine/core";
-import { IconArrowRight, IconPin, IconPinFilled, IconPlus, IconSearch } from "@tabler/icons-react";
+import { Button, TextInput } from "@mantine/core";
+import { IconChartBar, IconDatabase, IconFileText, IconListCheck, IconPin, IconPinFilled, IconPlus, IconRoute, IconSearch } from "@tabler/icons-react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { listCollections, listModels, listSolutionPins, listSolutions, listVisitForecasts, listVisitPlans, whoAmI } from "../../../api/queries";
+import { Acts, Entry, GoCard, Grid, Lines, Note, Page, Pane, Pills, Says, Side, Small, Tag } from "../../../components/kit";
 import { ButtonLink } from "../../../components/links";
-import { Page } from "../../../components/Page";
-import { StatusPill } from "../../../components/ui";
+import { ToneTag } from "../../../components/UseParts";
 import { t } from "../../../i18n";
-import { kindColor, SolutionLinkTo, solutionKinds, usePins, useSolutions, type Solution } from "../../../lib/solutions";
+import { pinKey, SolutionLinkTo, solutionKinds, usePins, useSolutions, type Solution } from "../../../lib/solutions";
 
-const search = z.object({ kind: z.enum(["own", "forecast", "visits", "documents", "ask"]).optional(), q: z.string().optional() });
+const search = z.object({ kind: z.enum(["own", "forecast", "visits", "documents", "ask", "menu"]).optional(), q: z.string().optional(), open: z.string().optional() });
 
 export const Route = createFileRoute("/_app/solutions/")({
   validateSearch: search,
@@ -35,78 +35,81 @@ function Solutions() {
   const { solutions } = useSolutions();
   const pins = usePins();
   const q = (s.q ?? "").trim().toLowerCase();
-  const shown = solutions.filter((x) => (!s.kind || x.kind === s.kind) && (!q || x.name.toLowerCase().includes(q)));
-  const chips = [{ id: undefined, label: t("All"), n: solutions.length }, ...solutionKinds.map((k) => ({ id: k.id, label: k.label, n: solutions.filter((x) => x.kind === k.id).length }))];
+  const inKind = (x: Solution) => !s.kind || (s.kind === "menu" ? pins.pinned(x.kind, x.ref) : x.kind === s.kind);
+  const shown = solutions.filter((x) => inKind(x) && (!q || x.name.toLowerCase().includes(q)));
+  const tabs = [
+    { value: "all", label: t("All"), n: solutions.length },
+    { value: "menu", label: t("In the menu"), n: solutions.filter((x) => pins.pinned(x.kind, x.ref)).length },
+    ...solutionKinds.map((k) => ({ value: k.id, label: k.label, n: solutions.filter((x) => x.kind === k.id).length })),
+  ].filter((c) => c.n > 0 || c.value === (s.kind ?? "all") || c.value === "menu");
+  const open = shown.find((x) => pinKey(x.kind, x.ref) === s.open) ?? shown[0];
 
   return (
     <Page
       title={t("Solutions")}
-      intro={t("Everything that puts your models to work, about anything: machines, invoices, customers or shipments. Build your own from your data and models, or start from a ready-made one. Pin the ones you use most to the menu.")}
+      intro={t("Put answers to work: a list, a plan, or something your team can ask.")}
       actions={canMake && <ButtonLink to="/solutions/new" leftSection={<IconPlus size={18} />}>{t("New solution")}</ButtonLink>}
     >
-      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-        <TextInput placeholder={t("Find a solution")} aria-label={t("Find a solution")} leftSection={<IconSearch size={18} />}
-          value={s.q ?? ""} onChange={(e) => set({ q: e.currentTarget.value || undefined })} className="w-full sm:w-64" />
-        <div role="group" aria-label={t("Kind of solution")} className="flex flex-wrap gap-1.5">
-          {chips.filter((c) => c.n > 0 || c.id === s.kind).map((c) => {
-            const on = s.kind === c.id;
-            return (
-              <Button key={c.id ?? "all"} radius="xl" size="compact-sm" fw={600} variant={on ? "filled" : "default"} color={on ? "dark" : undefined}
-                aria-pressed={on} onClick={() => set({ kind: on ? undefined : c.id })}
-                rightSection={<Text span size="xs" opacity={0.7}>{c.n}</Text>}>{c.label}</Button>
-            );
-          })}
-        </div>
-      </div>
-      {shown.length === 0 ? (
-        <Card withBorder padding="xl" className="text-center">
-          <Text c="dimmed">{t("No solution matches.")}</Text>
-        </Card>
-      ) : (
-        <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
-          {shown.map((x) => <SolutionCard key={x.kind + x.ref} solution={x} pinned={pins.pinned(x.kind, x.ref)} onPin={() => pins.toggle(x.kind, x.ref)} busy={pins.busy} />)}
-        </SimpleGrid>
+      <Side min={320}>
+        <Pane title={t("Yours")}>
+          <Pills label={t("Kind of solution")} value={s.kind ?? "all"} onChange={(v) => set({ kind: v === "all" ? undefined : v as z.infer<typeof search>["kind"], open: undefined })} data={tabs.map((c) => ({ value: c.value, label: c.label }))} />
+          {solutions.length > 6 && (
+            <TextInput placeholder={t("Find a solution")} aria-label={t("Find a solution")} leftSection={<IconSearch size={18} />}
+              value={s.q ?? ""} onChange={(e) => set({ q: e.currentTarget.value || undefined })} />
+          )}
+          {shown.length === 0
+            ? <Says>{s.kind === "menu" ? t("Nothing is in the menu yet. Open a solution and put it in the menu, so it is one click away.") : t("No solution matches.")}</Says>
+            : (
+              <Lines label={t("Your solutions")}>
+                {shown.map((x) => (
+                  <Entry key={x.kind + x.ref} on={x === open} icon={<x.icon />} title={x.name} text={solutionKinds.find((k) => k.id === x.kind)?.label}
+                    onPick={() => set({ open: pinKey(x.kind, x.ref) })} />
+                ))}
+              </Lines>
+            )}
+        </Pane>
+        {open && <Opened key={open.kind + open.ref} x={open} pinned={pins.pinned(open.kind, open.ref)} onPin={() => pins.toggle(open.kind, open.ref)} busy={pins.busy} />}
+      </Side>
+      {canMake && (
+        <>
+          <Small>{t("Make a new one")}</Small>
+          <Grid min={260}>
+            <GoCard icon={<IconPlus />} title={t("Put together your own")} text={t("Your list, your questions, your rules. 4 small steps.")} to={{ to: "/solutions/build" }} />
+            <GoCard icon={<IconChartBar />} title={t("Order forecast")} text={t("Who will order, and how much? Ready-made.")} to={{ to: "/visits/forecasts/new" }} />
+            <GoCard icon={<IconRoute />} title={t("Plan visits")} text={t("Who goes where, and when? Ready-made.")} to={{ to: "/visits/new" }} />
+            <GoCard icon={<IconFileText />} title={t("Ask your documents")} text={t("Add files, then ask. No teaching.")} to={{ to: "/documents", search: { new: true } }} />
+            <GoCard icon={<IconDatabase />} title={t("Ask your data")} text={t("Ask your tables in normal words.")} to={{ to: "/ask" }} />
+            <GoCard icon={<IconListCheck />} title={t("Ask about a whole list")} text={t("Just the answers, without rules.")} to={{ to: "/scoring" }} />
+          </Grid>
+        </>
       )}
     </Page>
   );
 }
 
-function SolutionCard({ solution: x, pinned, onPin, busy }: { solution: Solution; pinned: boolean; onPin: () => void; busy: boolean }) {
+// Opened is the solution picked on the left: what it does, and its buttons.
+function Opened({ x, pinned, onPin, busy }: { x: Solution; pinned: boolean; onPin: () => void; busy: boolean }) {
   const kind = solutionKinds.find((k) => k.id === x.kind)!;
   return (
-    <Card withBorder padding="lg" radius="lg" className="relative flex flex-col transition-colors hover:border-[var(--mantine-color-teal-6)]">
-      <Group justify="space-between" align="flex-start" mb="xs" wrap="nowrap">
-        <ThemeIcon variant="light" size={38} radius="md"><x.icon size={22} /></ThemeIcon>
-        <Group gap={6} wrap="nowrap" className="relative z-10">
-          <Tooltip label={pinned ? t("Unpin from the menu") : t("Pin to the menu")}>
-            <ActionIcon variant="subtle" color={pinned ? "teal" : "gray"} onClick={onPin} disabled={busy}
-              aria-label={pinned ? t("Unpin {name} from the menu", { name: x.name }) : t("Pin {name} to the menu", { name: x.name })} aria-pressed={pinned}>
-              {pinned ? <IconPinFilled size={18} /> : <IconPin size={18} />}
-            </ActionIcon>
-          </Tooltip>
-          <StatusPill tone={x.tone}>{x.status}</StatusPill>
-        </Group>
-      </Group>
-      <SolutionLinkTo link={x.link} className="text-inherit no-underline after:absolute after:inset-0 after:content-['']">
-        <Text fw={700} fz="lg" lh={1.25}>{x.name}</Text>
-      </SolutionLinkTo>
-      <Group gap={6} mt={4}>
-        <Badge variant="light" color={kindColor[x.kind]} size="sm">{kind.label}</Badge>
-        <Text size="xs" c="dimmed">{x.about}</Text>
-      </Group>
-      <Stack gap={4} mt="sm">
-        {x.asks.map((a) => (
-          <Group key={a} gap={8} wrap="nowrap" align="flex-start">
-            <span aria-hidden className="mt-[7px] size-2 shrink-0 rounded-full" style={{ background: `var(--mantine-color-${kindColor[x.kind]}-6)` }} />
-            <Text size="sm">{a}</Text>
-          </Group>
-        ))}
-      </Stack>
-      <Divider my="sm" />
-      <Group gap={6} wrap="nowrap" className="mt-auto">
-        <IconArrowRight size={14} color="var(--mantine-color-dimmed)" className="shrink-0" />
-        <Text size="sm" c="dimmed">{x.out}</Text>
-      </Group>
-    </Card>
+    <Pane title={x.name} intro={x.about} grow={1.4}
+      end={
+        <Acts>
+          <Button component={SolutionLinkTo} link={x.link} variant="light">{t("Open")}</Button>
+          <Button variant="default" onClick={onPin} disabled={busy} leftSection={pinned ? <IconPinFilled size={18} /> : <IconPin size={18} />} aria-pressed={pinned}>
+            {pinned ? t("Take out of the menu") : t("Put in the menu")}
+          </Button>
+        </Acts>
+      }>
+      <Acts><Tag>{kind.label}</Tag><ToneTag tone={x.tone}>{x.status}</ToneTag></Acts>
+      {x.asks.length > 0 && (
+        <div className="k-box">
+          <b className="k-name">{t("What it does")}</b>
+          <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
+            {x.asks.map((a) => <li key={a} className="k-says">{a}</li>)}
+          </ul>
+        </div>
+      )}
+      {x.out && <Note>{x.out}</Note>}
+    </Pane>
   );
 }

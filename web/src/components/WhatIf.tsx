@@ -47,7 +47,7 @@ export function WhatIf({ model, columns, asked, first, answer, flips }: {
   const changed = moved && now.data && said(now.data) !== said(first);
 
   return (
-    <Card withBorder radius="lg" padding="lg">
+    <div className="k-box">
       <Group justify="space-between" wrap="nowrap" align="flex-start" mb={4}>
         <Text fw={700}>{t("What if")}</Text>
         {moved && <Button variant="subtle" size="compact-sm" color="gray" leftSection={<IconArrowBackUp size={16} />} onClick={() => { find.reset(); setRow(asked); }}>{t("Back to the row you asked")}</Button>}
@@ -105,7 +105,7 @@ export function WhatIf({ model, columns, asked, first, answer, flips }: {
           ))}
         </Stack>
       )}
-    </Card>
+    </div>
   );
 }
 

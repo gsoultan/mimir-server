@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### A new look, in eight steps
+
+- **Every model is made in the same eight steps**, whatever it learns from:
+  collect, clean, split, prepare, train, evaluate, serve, monitor. Each step is
+  one page with one question, filled in already, so **Next** is always fine.
+- **New model** asks what you have: your data, photos or sounds, text, or
+  nothing yet. Databases, files and other apps can be mixed.
+- **Home shows where you stopped**, what is worth a look and your newest
+  models, each one press away.
+- **Find** (Ctrl K) finds every model, dataset, solution and part of mimir, by
+  what it is for or by the name experts use.
+- **Text is checked before it teaches**: type examples in or bring a table, a
+  document or JSON Lines, and mimir shows what is worth fixing first.
+- **The menu is narrow, and opens wide** when you want it. On a phone it sits
+  at the bottom.
+- **Everything fits**, from a 360 pixel phone to a wide screen, in English and
+  Indonesian, light and dark. Nothing that was there before is gone.
+
 ### A lost connection no longer starts an upload over
 
 - **Models, photos, sounds and tables are sent in parts of 8 MB.** When the

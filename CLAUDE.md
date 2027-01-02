@@ -54,6 +54,21 @@ people see in English inside `t("...")` from web/src/i18n, with `{name}`
 placeholders for values: `t("Try {name}", { name: model.name })`. Write whole
 sentences rather than gluing fragments together, and use separate strings for
 singular and plural (or `count()` from web/src/lib/templates). Then add the
-Indonesian to web/src/i18n/id.ts in the same plain, friendly tone;
+Indonesian in the same plain, friendly tone to the file of its part of the app
+in web/src/i18n/id/ (frame.ts for the menu, Home, New model and Find), or to
+web/src/i18n/id.ts for anything older;
 `cd web && bun run i18n:check` lists text still missing a translation. Text
 without one shows in English, so nothing breaks while it waits.
+
+# Web app look
+
+The pages share one kit, so use it before writing anything new:
+web/src/components/kit.tsx and kit.css hold the cards, rows, choices, steps and
+side-by-side columns that stay even in height, and web/src/styles.css dresses
+Mantine. A new place people can go to also gets a line in web/src/lib/places.ts,
+with the words people may look for it by, so Find knows it.
+
+Nothing may stick out, be cut off or overlap on any screen. With the server and
+`bun run dev` running, `cd web && bun scripts/space.mjs <paths>` looks at pages
+at widths from 1440 to 360 in both languages and lists what does; `--dark` and
+`--open` look at the dark look and behind tabs and pop-ups.

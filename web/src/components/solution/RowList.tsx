@@ -136,7 +136,7 @@ export function RowList({ sheet, rows, look }: { sheet: Sheet; rows?: string[][]
 export function FullTable({ sheet, title, name = 0 }: { sheet: Sheet; title: string; name?: number }) {
   const [open, setOpen] = useState(false);
   const [off, setOff] = useState<string[]>([]);
-  const phone = useMediaQuery("(max-width: 48em)", false, { getInitialValueInEffect: false });
+  const phone = useMediaQuery("(max-width: 47.99em)", false, { getInitialValueInEffect: false });
   const order = [name, ...sheet.columns.map((_, i) => i).filter((i) => i !== name)];
   const rest = order.slice(1).filter((i) => !off.includes(sheet.columns[i]!));
   return (

@@ -3,14 +3,13 @@ import { Alert, Badge, Button, CloseButton, Group, NativeSelect, Table, Text, Te
 import { IconAlertCircle, IconAlignLeft, IconArrowRight, IconDownload, IconLock, IconPhoto, IconPlus, IconSearch, IconTable, IconWaveSine } from "@tabler/icons-react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
 import { z } from "zod";
 
 import { message } from "../../../api/client";
 import { TemplateService, type Template } from "../../../api/gen/mimir/v1/template_pb";
 import { listTemplates, whoAmI } from "../../../api/queries";
 import { ButtonLink } from "../../../components/links";
-import { Acts, Entry, Facts, Fold, Lines, More, Note, Page, Pane, Pills, Side, Small, Tag, Wide } from "../../../components/kit";
+import { Acts, Entry, Facts, Fold, Lines, Note, Page, Pane, Pills, Side, Small, Tag, Wide } from "../../../components/kit";
 import { count, dataTypeOf, dataTypes, download, kindColor, kindLabel, kinds, matches, teamCategory } from "../../../lib/templates";
 import { t } from "../../../i18n";
 
@@ -46,11 +45,7 @@ function Gallery() {
     matches(tm, label(tm.category), s.q ?? "");
   // In the order of their groups, the team's own first.
   const shown = categories.flatMap((c) => data.templates.filter((tm) => tm.category === c.id && fits(tm)));
-  const [all, setAll] = useState(false);
-  // The one picked stays in the short list, even when it is further down.
-  const picked = shown.find((tm) => tm.id === s.open);
-  if (picked && !all && shown.indexOf(picked) >= 8) shown.splice(shown.indexOf(picked), 1), shown.splice(7, 0, picked);
-  const open = picked ?? shown[0];
+  const open = shown.find((tm) => tm.id === s.open) ?? shown[0];
   const kind = kinds.find((k) => k.id === s.kind);
   const types = [{ value: "all", label: t("All") }, ...dataTypes.filter((d) => data.templates.some((tm) => tm.data === d.id) || s.data === d.id).map((d) => ({ value: d.id as string, label: d.chip }))];
   return (
@@ -80,12 +75,11 @@ function Gallery() {
           )}
           {shown.length === 0 ? <Text c="dimmed" size="sm">{t("No template fits all of that. Clear a filter, or start from scratch below.")}</Text> : (
             <Lines label={t("Templates")}>
-              {(all ? shown : shown.slice(0, 8)).map((tm) => <Entry key={tm.id} on={tm.id === open?.id} onPick={() => set({ open: tm.id })} icon={<KindIcon data={tm.data} />}
+              {shown.map((tm) => <Entry key={tm.id} on={tm.id === open?.id} onPick={() => set({ open: tm.id })} icon={<KindIcon data={tm.data} />}
                 title={tm.name} text={`${kindLabel(tm.kind)} · ${label(tm.category)}`}
                 right={tm.team ? <Tag tone={tm.mine ? "good" : "plain"}>{tm.mine ? t("Made by you") : t("Made by your team")}</Tag> : undefined} />)}
             </Lines>
           )}
-          {shown.length > 8 && <More onClick={() => setAll(!all)}>{all ? t("Show fewer") : t("Show all {sorted}", { sorted: shown.length })}</More>}
         </Pane>
         {open ? <Summary tm={open} /> : <div />}
       </Side>

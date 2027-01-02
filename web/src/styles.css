@@ -288,3 +288,6 @@ h1, h2, h3 { letter-spacing: -0.01em; }
   .side-slim .side-link svg { width: 19px; height: 19px; }
   .side-slim .side-rule { margin-block: 2px; }
 }
+
+/* The buttons beside a page's title: an even gap, and they wrap. */
+.page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
