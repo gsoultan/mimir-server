@@ -38,6 +38,7 @@ a.k-step:hover, button.k-step:hover { color: var(--mantine-color-text); }
 .k-step-line { position: absolute; left: 38px; right: 8px; top: 14px; height: 2px; background: var(--k-edge); }
 li[data-state="done"] .k-step-line { background: var(--mantine-primary-color-filled); }
 @media (max-width: 48em) { .k-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 24em) { .k-step { font-size: 14px; } .k-step-name { padding-right: 2px; } }
 
 .k-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding-top: 8px; }
 .k-hint { min-width: 0; font-size: 15px; color: var(--k-text-2); }
@@ -54,7 +55,8 @@ li[data-state="done"] .k-step-line { background: var(--mantine-primary-color-fil
 .k-small { font-size: 17px; }
 .k-end { margin-top: auto; padding-top: 4px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .k-side { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--k-gap); }
-.k-side > * { flex: var(--k-grow, 1) 1 min(100%, var(--k-min)); }
+/* Times ten, so a part that stands alone on its line still fills it. */
+.k-side > * { flex: calc(var(--k-grow, 1) * 10) 1 min(100%, var(--k-min)); }
 .k-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--k-min)), 1fr)); gap: 14px; }
 .k-page > .k-grid { gap: var(--k-gap); }
 .k-lines { display: flex; flex-direction: column; gap: 8px; }
@@ -155,3 +157,37 @@ a.k-line:hover, button.k-line:hover, .k-card.k-box:hover { background: var(--k-t
 .k-wide { overflow-x: auto; max-width: 100%; border-radius: 12px; box-shadow: 0 0 0 1px var(--mimir-line); }
 .k-wide:focus-visible { outline: 3px solid var(--mantine-primary-color-light-color); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .k-turn { transition: none; } }
+
+/* Home: the way into a new model, and a model on one line. */
+.k-way { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.k-way > li { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 14px; border-radius: 12px; background: var(--k-soft); overflow-wrap: anywhere; }
+.k-way > li[data-first] { background: var(--k-tint); }
+.k-way-dot { width: 30px; height: 30px; border-radius: 99px; display: grid; place-items: center; font-size: 14px; font-weight: 700; background: var(--k-ink); color: var(--k-ink-text); margin-bottom: 3px; }
+li[data-first] .k-way-dot { background: var(--mantine-primary-color-filled); color: var(--mantine-primary-color-contrast); }
+.k-eight { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; }
+.k-eight > span { height: 7px; border-radius: 9px; background: var(--k-edge); } .k-eight > span[data-on] { background: var(--mantine-primary-color-filled); }
+.k-model { display: grid; grid-template-columns: auto minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, auto) auto; }
+.k-model-tag { display: flex; justify-content: flex-end; }
+@media (max-width: 62em) {
+  .k-model { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .k-model-right { grid-column: 2; } .k-model-asked { grid-column: 2; } .k-model-tag { grid-row: 1; grid-column: 3; }
+  .k-model > :last-child { grid-column: 3; grid-row: 2 / 4; align-self: end; }
+}
+.k-way-in { container-type: inline-size; }
+@container (max-width: 980px) { .k-way { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@container (max-width: 540px) { .k-way { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* A talk: what someone asks on the left, what is answered on the right. */
+.k-talk { display: flex; flex-direction: column; gap: 10px; padding: 18px; border-radius: 14px; background: var(--k-track); }
+.k-talk > span { font-size: 14px; color: var(--k-text-2); } .k-talk > span[data-me] { align-self: flex-end; text-align: right; }
+.k-talk > p { margin: 0; max-width: 88%; padding: 10px 14px; border-radius: 12px; background: var(--mimir-surface); overflow-wrap: anywhere; white-space: pre-wrap; align-self: flex-start; }
+.k-talk > p[data-me] { align-self: flex-end; background: var(--k-tint-2); color: var(--k-tint-text); }
+.k-pieces { display: flex; flex-wrap: wrap; gap: 6px; }
+.k-pieces > span { display: flex; flex-direction: column; align-items: center; padding: 6px 10px; border-radius: 9px; font-weight: 650; background: var(--k-tint-2); color: var(--k-tint-text); max-width: 100%; overflow-wrap: anywhere; }
+.k-pieces small { font-weight: 450; font-size: 13px; }
+.k-squares { display: flex; flex-wrap: wrap; gap: 6px; }
+.k-squares > i { width: 24px; height: 24px; border-radius: 6px; background: var(--mimir-surface); box-shadow: inset 0 0 0 1px var(--k-edge); }
+.k-squares > i[data-test] { background: var(--mantine-primary-color-filled); box-shadow: none; }
+/* A list of choices beside a card fills the height of that card. */
+.k-side > .k-lines > .k-pick { flex: 1 1 auto; max-height: 128px; }
+.k-pane > .k-switch, .k-box > .k-switch { align-self: flex-start; }
