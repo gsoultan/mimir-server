@@ -1,4 +1,4 @@
-import { Button, Card, Group, Select, Text } from "@mantine/core";
+import { Button, Card, Group, Select, Text, Title } from "@mantine/core";
 import { IconDownload } from "@tabler/icons-react";
 import { useState } from "react";
 
@@ -33,7 +33,7 @@ export function RunOnItsOwn({ model: m, arch }: { model: Model; arch?: Architect
   ];
   return (
     <Card withBorder radius="lg" padding="lg">
-      <Text fw={700} mb={4}>{t("Run it on its own")}</Text>
+      <Title order={2} mb={4}>{t("Run it on its own")}</Title>
       <Text size="sm" c="dimmed">{t("Download this model with a small program that answers over HTTP, for a place that can't run the whole server, like a shop PC or a machine on a factory line. It needs no database or internet, and its questions don't reach this server.")}</Text>
       {why ? (
         <Text size="xs" c="dimmed" mt="sm">{why}</Text>

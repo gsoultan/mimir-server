@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Checkbox, Group, Loader, Modal, Radio, Stack, Text } from "@mantine/core";
+import { Alert, Badge, Button, Card, Checkbox, Group, Loader, Modal, Radio, Stack, Text, Title } from "@mantine/core";
 import { Dropzone, type FileWithPath } from "@mantine/dropzone";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
@@ -377,7 +377,7 @@ export function RenewalSettings({ model: m, canWrite }: { model: Model; canWrite
   -F file=@${zip ? "examples.zip" : "examples.csv"}${zip ? "" : " -F use=replace"}`;
   return (
     <Card withBorder padding="lg">
-      <Text fw={700} mb={4}>{t("Newer files")}</Text>
+      <Title order={2} mb={4}>{t("Newer files")}</Title>
       <Text size="sm" c="dimmed" mb="md">{t("How newer versions of the file it learned from reach this model.")}</Text>
       <Stack gap="md">
         <div>

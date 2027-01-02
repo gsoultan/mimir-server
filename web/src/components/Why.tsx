@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Box, Button, Card, Group, Progress, Stack, Text, Tooltip } from "@mantine/core";
+import { Alert, Box, Button, Card, Group, Progress, Stack, Text, Tooltip, Title } from "@mantine/core";
 import { IconAlertCircle, IconBulb } from "@tabler/icons-react";
 
 import { message } from "../api/client";
@@ -69,7 +69,7 @@ export function ColumnsThatMatter({ model }: { model: Model }) {
   const x = explain.data;
   return (
     <Card withBorder radius="lg" padding="lg">
-      <Text fw={700} mb={4}>{t("Columns that matter")}</Text>
+      <Title order={2} mb={4}>{t("Columns that matter")}</Title>
       {!x ? (
         <Stack gap="sm" align="flex-start">
           <Text size="sm" c="dimmed">{t("See which columns move its answers most, from the questions it was asked lately or the examples it learned from.")}</Text>
