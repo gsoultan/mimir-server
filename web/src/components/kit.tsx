@@ -1,7 +1,7 @@
 import { Anchor, Badge, Button, Collapse, NativeSelect, Text, Title, UnstyledButton, type ButtonProps } from "@mantine/core";
 import { IconArrowRight, IconBulb, IconCheck, IconChevronRight, IconExclamationMark, IconInfoSmall } from "@tabler/icons-react";
 import { Link, type LinkProps } from "@tanstack/react-router";
-import { Children, useId, useState, type CSSProperties, type ReactNode } from "react";
+import { Children, isValidElement, useId, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 
 import { stepAt, steps, type StepId } from "../lib/steps";
 import { t } from "../i18n";
@@ -256,10 +256,25 @@ export function Bars({ rows, top }: { rows: { name: ReactNode; value: number; sh
 // the whole line.
 export function Acts({ children }: { children: ReactNode }) { return <div className="k-acts">{children}</div>; }
 
-// Lines are things of one kind under each other, with an even gap.
+// Lines are things of one kind under each other, with an even gap. A long
+// list to pick from (Entry) shows its first ones, with the one picked, until
+// all are asked for, so the card beside it isn't pulled apart.
 export function Lines({ children, label }: { children: ReactNode; label?: string }) {
-  return Children.count(children) ? <div className="k-lines" role={label ? "group" : undefined} aria-label={label}>{children}</div> : null;
+  const [all, setAll] = useState(false);
+  const items = Children.toArray(children), long = items.length > atFirst + 2 && items.every(isEntry);
+  if (items.length === 0) return null;
+  const shown = long && !all ? items.filter((x, i) => i < atFirst || (isEntry(x) && x.props.on)) : items;
+  return (
+    <>
+      <div className="k-lines" role={label ? "group" : undefined} aria-label={label}>{shown}</div>
+      {long && <More onClick={() => setAll(!all)}>{all ? t("Show fewer") : t("Show all {n}", { n: items.length })}</More>}
+    </>
+  );
 }
+
+// How many things a long list shows at first.
+const atFirst = 8;
+const isEntry = (x: ReactNode): x is ReactElement<{ on: boolean }> => isValidElement(x) && x.type === Entry;
 
 // Wide keeps a table that may be wider than its card inside the card: it
 // scrolls on its own, and the keyboard can scroll it too.

@@ -436,10 +436,12 @@ function Inside({ d }: { d: Dataset }) {
                 <Table.Tr>
                   <Table.Th w={56} c="dimmed">#</Table.Th>
                   {rows.data.columns.map((c, i) => (
-                    <Table.Th key={i} className="whitespace-nowrap">
-                      {c}
-                      {c === d.target ? <Badge ml={6} size="xs" color="teal" variant="light">{t("Answer")}</Badge>
-                        : kinds.get(c) && columnKinds[kinds.get(c)!] && <Badge ml={6} size="xs" color={columnKinds[kinds.get(c)!]!.color} variant="light">{columnKinds[kinds.get(c)!]!.label}</Badge>}
+                    <Table.Th key={i} className="whitespace-nowrap align-top">
+                      <div className="flex flex-col items-start gap-1">
+                        {c}
+                        {c === d.target ? <Badge size="xs" color="teal" variant="light">{t("Answer")}</Badge>
+                          : kinds.get(c) && columnKinds[kinds.get(c)!] && <Badge size="xs" color={columnKinds[kinds.get(c)!]!.color} variant="light">{columnKinds[kinds.get(c)!]!.label}</Badge>}
+                      </div>
                     </Table.Th>
                   ))}
                 </Table.Tr>

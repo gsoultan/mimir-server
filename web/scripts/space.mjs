@@ -84,6 +84,12 @@ const wrong = () => {
     const k = [...row.children].filter(seen);
     for (let i = 1; i < k.length; i++) { const a = k[i - 1].getBoundingClientRect(), b = k[i].getBoundingClientRect(); if (Math.abs(a.top - b.top) < 3 && Math.abs(a.height - b.height) > 3) out.add(`not equally high: ${name(k[i - 1])} ${a.height | 0} / ${name(k[i])} ${b.height | 0}`); }
   }
+  // A cell whose words run into the next column.
+  for (const e of root.querySelectorAll("td, th")) {
+    if (!seen(e) || /hidden|clip/.test(getComputedStyle(e).overflowX)) continue;
+    const c = e.getBoundingClientRect(); range.selectNodeContents(e);
+    if ([...range.getClientRects()].some((q) => q.width > 1 && (q.right > c.right + 1 || q.left < c.left - 1))) out.add(`runs into the next column: ${name(e)}`);
+  }
   // A card with a large hole in the middle: its parts pulled apart.
   for (const card of root.querySelectorAll(".m-card, .k-box, .k-side > *")) {
     const k = [...card.children].filter(seen).map((e) => [e, e.getBoundingClientRect()]).sort((a, b) => a[1].top - b[1].top);

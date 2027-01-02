@@ -5,7 +5,7 @@ import { useDisclosure, useHotkeys, useLocalStorage, useMediaQuery } from "@mant
 import { Spotlight, spotlight, type SpotlightActionData } from "@mantine/spotlight";
 import { IconBox, IconDeviceDesktop, IconKey, IconLanguage, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLogout, IconMenu2, IconMoon, IconPlus, IconSearch, IconSelector, IconShieldLock, IconSun } from "@tabler/icons-react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, Link, Outlet, redirect, SearchParamError, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 
 import { message } from "../api/client";
@@ -46,11 +46,6 @@ function ErrorPage({ error, reset }: { error: unknown; reset: () => void }) {
   const router = useRouter();
   // Loads the page anew, and shows it when that works.
   const again = () => void router.invalidate();
-  // An address with a part that isn't there any more: the page without it.
-  if (error instanceof SearchParamError && location.search) {
-    location.replace(location.pathname);
-    return null;
-  }
   const code = ConnectError.from(error).code;
   if (code === Code.FailedPrecondition && message(error).includes("two-step")) {
     location.assign("/security");
