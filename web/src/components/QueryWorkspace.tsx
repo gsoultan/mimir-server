@@ -93,7 +93,6 @@ export function QueryWorkspace({ connectionId, title, names, current, start, mod
     <div className="ws-rows" style={!phone && rowsHeight ? { height: rowsHeight, flex: "none" } : undefined}>
       <Group justify="space-between" wrap="nowrap" gap="xs" className="ws-bar">
         <Group gap={8} wrap="nowrap"><IconTable size={16} className="opacity-70" /><Text size="sm" fw={650}>{t("The rows")}</Text></Group>
-        <Text size="xs" c="dimmed" visibleFrom="sm">{t("It only reads, and stops after {seconds} seconds.", { seconds: 30 })}</Text>
       </Group>
       <div className="flex min-h-0 flex-1 flex-col px-3 pb-3">
         {tries > 0 ? <Preview connectionId={connectionId} query={query} trigger={tries} fill />
@@ -108,7 +107,7 @@ export function QueryWorkspace({ connectionId, title, names, current, start, mod
   const header = (
     <div className="ws-head">
       <div className="min-w-0">
-        <Text fw={700} size="lg" ff="var(--font-display)" lh={1.2}>{t("The query")}</Text>
+        <Text component="h2" fw={700} size="xl" ff="var(--font-display)" lh={1.2} m={0}>{t("The query")}</Text>
         <Text size="xs" c="dimmed" truncate>{title && conn ? t("For: {name} · from {connection}", { name: title, connection: conn.name }) : conn?.name}</Text>
       </div>
       <SegmentedControl value={mode} onChange={(v) => v === "sql" ? toSql() : setMode("pick")} className="ws-mode" onKeyDown={keepArrows} onClick={backToEditor}
@@ -125,8 +124,12 @@ export function QueryWorkspace({ connectionId, title, names, current, start, mod
   return (
     // Escape is the editor's, such as to close its suggestions, so it
     // never throws the query away; Cancel does.
-    <Modal opened onClose={onClose} fullScreen withCloseButton={false} closeOnEscape={false} padding={0} styles={{ body: { height: "100dvh", padding: 0 } }}>
-      <div className="ws">
+    // On a phone it takes the whole screen; elsewhere it is a big window
+    // over the page, so people still see where they came from.
+    <Modal opened onClose={onClose} fullScreen={phone} withCloseButton={false} closeOnEscape={false} padding={0} radius={phone ? 0 : "xl"}
+      size={phone ? "100%" : "min(1440px, calc(100vw - 48px))"} yOffset={phone ? 0 : 24}
+      styles={{ body: { height: phone ? "100dvh" : "calc(100dvh - 48px)", padding: 0 }, content: { overflow: "hidden" } }}>
+      <div className="ws" style={{ height: "100%" }}>
         {header}
         {phone ? (
           <>
@@ -151,7 +154,7 @@ export function QueryWorkspace({ connectionId, title, names, current, start, mod
             </div>
           </div>
         )}
-        <Group gap={8} wrap="nowrap" className="ws-note" visibleFrom="sm"><IconLock size={14} /><Text size="xs" c="dimmed">{t("mimir only reads. It never changes your database.")}</Text></Group>
+        <Group gap={8} wrap="nowrap" className="ws-note" visibleFrom="sm"><IconLock size={14} className="shrink-0" /><Text size="xs" c="dimmed">{t("mimir only reads, and stops after {seconds} seconds. It never changes your database.", { seconds: 30 })}</Text></Group>
       </div>
     </Modal>
   );

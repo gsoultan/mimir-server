@@ -1,9 +1,7 @@
 import { useMutation } from "@connectrpc/connect-query";
+import { ActionIcon, Anchor, Button, Chip, Group, MultiSelect, NumberInput, Paper, Select, Stack, Switch, Table, Text, TextInput } from "@mantine/core";
 import {
-  ActionIcon, Alert, Anchor, Badge, Button, Card, Chip, Group, List, Menu, NumberInput, Paper, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, ThemeIcon, Title,
-} from "@mantine/core";
-import {
-  IconAlertCircle, IconAlertTriangle, IconArrowLeft, IconArrowRight, IconCheck, IconCircleCheck, IconDownload, IconHash, IconHourglass, IconInfoCircle, IconLink, IconPlus, IconSchool, IconSparkles, IconSum, IconThumbUp, IconTrash,
+  IconCalendarEvent, IconDatabase, IconDownload, IconFile, IconHash, IconLink, IconList, IconPlus, IconSparkles, IconSum, IconThumbUp, IconTrash,
 } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -15,25 +13,33 @@ import { VisitService, type CheckHistoryResponse, type HistorySpec, type History
 import { allVisitQueries, whoAmI } from "../../../../api/queries";
 import { ConnectionPicker } from "../../../../components/Connections";
 import { CsvDrop, type CsvFile } from "../../../../components/CsvDrop";
-import { Page } from "../../../../components/Page";
+import { Acts, Entry, Facts, Fold, Grid, Lines, Line, Note, Pane, Pick, Says, Side, Small, StepPage, Switcher, Tag, Wide } from "../../../../components/kit";
 import { QueryEditor } from "../../../../components/QueryBuilder";
-import { StatTile } from "../../../../components/ui";
 import { percent } from "../../../../lib/format";
 import { handoffOf, stem } from "../../../../lib/handoff";
 import { columnWords, guessWhen, guessWho, joined, matchWho, numberColumns, periodName, periods, dateWords, questionWords, slug, spanOn, spanWords, starts, whoOf, yesNoColumn, type Span } from "../../../../lib/history";
-import { download } from "../../../../lib/templates";
+import type { StepId } from "../../../../lib/steps";
+import { count, download } from "../../../../lib/templates";
 import { historyChoices } from "../../../../lib/visits";
 import { t } from "../../../../i18n";
 
+// The parts of the page, in order. The lists and the question are both
+// step 1, Collect; the rest are one step each. The part is in the address,
+// so Back in the browser goes back a part.
+const parts = ["lists", "ask", "clean", "split", "prepare", "train"] as const;
+type Part = (typeof parts)[number];
+const stepOf: Record<Part, StepId> = { lists: "collect", ask: "collect", clean: "clean", split: "split", prepare: "prepare", train: "train" };
+
 // /models/build/history builds a model from raw records, one row per
-// thing that happened, in four steps: the records, what they are about,
-// what to predict, and a check of the examples mimir built from them.
+// thing that happened: the lists and how mimir reads them, the question,
+// a check of what mimir made from them, the test, the clues, and teaching.
 export const Route = createFileRoute("/_app/models/build/history")({
   validateSearch: z.object({
     kind: z.enum(["yes_no", "number", "count"]).optional(),
     start: z.enum(["orders", "visits", "readings", "usage", "other"]).optional(),
     // handoff carries the table picked on Start from your data.
     handoff: z.string().optional(),
+    part: z.enum(parts).optional(),
   }),
   component: FromHistory,
 });
@@ -69,37 +75,30 @@ const week = 7n * 24n * 3600n;
 // kinds are the three questions a model from a history can answer. One
 // model answers one of them; the wizard shows which all along.
 const kinds = (): { value: Kind; title: string; hint: string; icon: ReactNode }[] => [
-  { value: "yes_no", title: t("Yes or no"), hint: t("Will it happen? A chance from 0 to 100% for each one, such as whether a customer orders again."), icon: <IconThumbUp size={18} /> },
-  { value: "number", title: t("How much?"), hint: t("A total of a column, such as the money each customer spends."), icon: <IconSum size={18} /> },
-  { value: "count", title: t("How many?"), hint: t("A count of rows, such as how many orders each customer places."), icon: <IconHash size={18} /> },
+  { value: "yes_no", title: t("Yes or no"), hint: t("Will it happen? A chance from 0 to 100 for each one."), icon: <IconThumbUp size={18} /> },
+  { value: "number", title: t("How much?"), hint: t("Add up a number column for each one."), icon: <IconSum size={18} /> },
+  { value: "count", title: t("How many?"), hint: t("Count the rows of each one."), icon: <IconHash size={18} /> },
 ];
 const kindOf = (k: Kind) => kinds().find((x) => x.value === k)!;
 
-// aboutNote says, in the banner on the "What it's about" step, why the
-// answer is shown there and how this step and the next one lead to it.
-const aboutNote = (k: Kind) =>
-  k === "yes_no" ? t("You picked this on the first page. On this page, tell mimir who each answer is about and which clues to learn from. On the next page, you say what counts as a yes.")
-  : k === "number" ? t("You picked this on the first page. On this page, tell mimir who each answer is about and which clues to learn from. On the next page, you say what to add up.")
-  : t("You picked this on the first page. On this page, tell mimir who each answer is about and which clues to learn from. On the next page, you say what to count.");
-
-// whoHint and cluesHint explain the first two questions of that step with
-// an example that fits the kind of answer.
-const whoHint = (k: Kind) =>
-  k === "yes_no" ? t("Pick the column that names them, such as a customer id. mimir gives each one its own chance, such as the chance that this customer orders again.")
-  : k === "number" ? t("Pick the column that names them, such as a customer id. mimir gives each one its own amount, such as how much this customer will spend.")
-  : t("Pick the column that names them, such as a customer id. mimir gives each one its own count, such as how many orders this customer will place.");
-
+// cluesHint says where the clues come from, with what they lead to.
 const cluesHint = (k: Kind, who: string) =>
   k === "yes_no" ? t("For each {who}, mimir sums up their recent rows into clues, such as how many there were and their total. It learns which clues usually come before a yes. We picked some for you; change them as you like.", { who })
   : k === "number" ? t("For each {who}, mimir sums up their recent rows into clues, such as how many there were and their total. It learns how these clues lead to the amount. We picked some for you; change them as you like.", { who })
   : t("For each {who}, mimir sums up their recent rows into clues, such as how many there were and their total. It learns how these clues lead to the count. We picked some for you; change them as you like.", { who });
 
-// learnNote says, above the clues, how they lead to the answer: they are
-// what mimir learns from, not what it predicts.
-const learnNote = (k: Kind, who: string) =>
-  k === "yes_no" ? t("Clues are what mimir looks at to work out each {who}'s chance of a yes. It learns from all of them together. None of them is the answer: you say what counts as a yes on the next page.", { who })
-  : k === "number" ? t("Clues are what mimir looks at to work out how much each {who} will have. It learns from all of them together. None of them is the answer: you pick what to add up on the next page.", { who })
-  : t("Clues are what mimir looks at to work out how many each {who} will have. It learns from all of them together. None of them is the answer: you pick what to count on the next page.", { who });
+// maxLists is how many lists of things that happened a model can read.
+const maxLists = 3;
+
+// aims are what people do with the answer. Each one leads to the question
+// that fits it best, which mimir then picks; people can still change it.
+type Aim = "act" | "plan" | "stop" | "unsure";
+const aims = (): { value: Aim; title: string; text: string; why: string }[] => [
+  { value: "act", title: t("Act before it happens"), text: t("A warning, with time to do something"), why: t("A chance for each one, so you can start with the most likely.") },
+  { value: "plan", title: t("Plan for it"), text: t("People, stock or money to have ready"), why: t("An amount for each one, so you know how much to plan for.") },
+  { value: "stop", title: t("Find what stops"), text: t("The ones that go quiet for a long time"), why: t("The chance that nothing happens, so you can reach them before they stop.") },
+  { value: "unsure", title: t("I do not know yet"), text: t("Start simple, and look at the answers"), why: t("A yes or no is the simplest to start with and to check.") },
+];
 
 function FromHistory() {
   const search = Route.useSearch();
@@ -109,34 +108,39 @@ function FromHistory() {
   const queryClient = useQueryClient();
   const { data: me } = useSuspenseQuery(whoAmI);
   const canConnect = me.permissions.includes("databases.query");
+  const part: Part = search.part ?? "lists";
+  const setPart = (p: Part) => void goTo({ search: (cur) => ({ ...cur, part: p === "lists" ? undefined : p }) });
 
-  const [step, setStep] = useState(1);
-  // 1. The records.
-  // handed is the table brought from Start from your data, if any: its
-  // steps start at what it's about, with the table already read.
+  // 1. The lists, and how mimir reads them.
+  // handed is the table brought from Start from your data, if any: it is
+  // read straight away.
   const handed = handoffOf(search.handoff);
   const [from, setFrom] = useState<"upload" | "database">(handed ? (handed.file ? "upload" : "database") : canConnect ? "database" : "upload");
   const [connId, setConnId] = useState(handed?.connectionId ?? "");
   const [sources, setSources] = useState<Source[]>([handed ? { name: handed.file ? stem(handed.file.name) : start.rows, file: handed.file, query: handed.query ?? "" } : { name: start.rows, query: "" }]);
   const [details, setDetails] = useState<Source | null>(null);
+  // open is the list shown on the right: its number, or -1 for the details.
+  const [open, setOpen] = useState(0);
   const [example, setExample] = useState(false);
   const [tables, setTables] = useState<HistoryTable[]>([]);
-  // 2. What it's about.
   const [logs, setLogs] = useState<Log[]>(handed?.who && handed.when ? [{ who: [handed.who, ...(handed.also ?? [])], when: handed.when }] : []);
   const [measures, setMeasures] = useState<Measure[]>([]);
   const [keep, setKeep] = useState<string[]>([]);
   const [detailsWho, setDetailsWho] = useState<string[]>([]);
   const [detailsCols, setDetailsCols] = useState<string[]>([]);
-  // 3. What to predict.
+  // 2. The question.
+  const [aim, setAim] = useState<Aim>();
   const [question, setQuestion] = useState<Question>({ kind: search.kind ?? "yes_no", log: 0, column: "", none: false, ahead: 30, period: "", count: 1, skip: 0, rest: false });
   const [recent, setRecent] = useState<number | string>(30);
   const [longer, setLonger] = useState<number | string>(90);
   const [usual, setUsual] = useState<number | string>(365);
   const [months, setMonths] = useState("0");
-  // 4. Check and teach.
+  // 3. Check and teach.
   const [name, setName] = useState("");
   const [weekly, setWeekly] = useState(true);
   const [checked, setChecked] = useState<CheckHistoryResponse>();
+  // clueList is the list whose clues show on the Prepare step; -1 the details.
+  const [clueList, setClueList] = useState(0);
 
   const columns = (i: number) => tables[i]?.columns ?? [];
   const rowsOf = (i: number) => (tables[i]?.rows ?? []).map((r) => r.cells);
@@ -183,9 +187,9 @@ function FromHistory() {
         setMeasures(ms);
         if (question.kind === "number" && nums[0]) { const c = nums[0]; setQuestion((q) => ({ ...q, column: c })); }
       } else {
-        // A history added after the clues were picked, such as visits
-        // next to orders brought from the first page, starts with a count
-        // of its rows, as it would have with the others.
+        // A list added after the clues were picked, such as visits next to
+        // orders brought from the first page, starts with a count of its
+        // rows, as it would have with the others.
         setMeasures((ms) => {
           const more: Measure[] = [];
           for (let i = 1; i < ls.length; i++) if (!ms.some((m) => m.log === i)) more.push({ log: i, agg: "count", column: "", name: "" });
@@ -199,7 +203,6 @@ function FromHistory() {
           setDetailsCols((cs) => cs.filter((c) => dt.columns.includes(c)));
         }
       }
-      setStep(2);
     },
   });
   const check = useMutation(VisitService.method.checkHistory, { onSuccess: setChecked });
@@ -211,12 +214,30 @@ function FromHistory() {
     },
   });
 
+  // What mimir made from the lists is checked again on each step that shows
+  // it, and whenever what it answers or how far it looks changes there.
+  const showsCheck = part === "clean" || part === "split" || part === "train";
   const runCheck = () => check.mutate({ spec, historyMonths: Number(months), ...tablesIn() });
   useEffect(() => {
-    if (step === 4) runCheck();
-    // Checked again whenever step 4 is reached or its fixes change the spec.
+    if (showsCheck && tables.length > 0) runCheck();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, recent, longer, usual, question.ahead, question.period, question.count, question.skip, question.rest]);
+  }, [part, recent, longer, usual, months, question.ahead, question.period, question.count, question.skip, question.rest]);
+
+  // A part after the lists needs the lists read; after a reload the files
+  // are gone, so it starts again from the lists.
+  useEffect(() => {
+    if (part !== "lists" && tables.length === 0 && !peek.isPending) setPart("lists");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [part, tables.length]);
+
+  // Changing where a list comes from means reading it again.
+  const sourceKey = [from, connId, ...sources.map((s) => `${s.file?.name ?? ""}:${s.file?.csv.length ?? 0}:${s.query}`), details ? `${details.file?.name ?? ""}:${details.file?.csv.length ?? 0}:${details.query}` : "-"].join("|");
+  const firstKey = useRef(sourceKey);
+  useEffect(() => {
+    if (sourceKey === firstKey.current) return;
+    firstKey.current = sourceKey;
+    if (!example) setTables([]);
+  }, [sourceKey, example]);
 
   const fillExample = async () => {
     const res = await exampleData.mutateAsync({});
@@ -236,21 +257,24 @@ function FromHistory() {
     setQuestion({ kind, log: q.log, column: kind === "number" ? q.column || money : "", none: kind === "yes_no" && q.none, ahead: q.aheadDays, period: q.period, count: q.count || 1, skip: q.skip, rest: q.rest, where: q.where ? { column: q.where.column, value: q.where.value, not: q.where.not } : undefined });
     setName(kind === "yes_no" ? t("Will they buy again?") : kind === "number" ? t("How much will they buy?") : t("How many times will they buy?"));
     setExample(true);
+    setOpen(0);
     setTables([]);
+    const csvs = [...res.logCsvs, res.detailsCsv];
+    peek.mutate({ csvs });
   };
   const saveExample = async () => {
     const res = await exampleData.mutateAsync({});
     res.logCsvs.forEach((csv, i) => download(res.logNames[i] ?? `rows-${i + 1}.csv`, "text/csv", csv));
     download(res.detailsName, "text/csv", res.detailsCsv);
   };
+  const clearExample = () => { setSources([{ name: start.rows, query: "" }]); setDetails(null); setExample(false); setLogs([]); setMeasures([]); setTables([]); setOpen(0); };
 
-  const sourcesReady = from === "upload"
-    ? sources.every((s) => !!s.file) && (!details || !!details.file)
-    : !!connId && sources.every((s) => s.query.trim() !== "") && (!details || details.query.trim() !== "");
+  const sourceReady = (s: Source) => from === "upload" ? !!s.file : !!connId && s.query.trim() !== "";
+  const sourcesReady = sources.every(sourceReady) && (!details || sourceReady(details));
   const lookAt = () => peek.mutate(from === "upload"
     ? { csvs: [...sources.map((s) => s.file!.csv), ...(details ? [details.file!.csv] : [])] }
     : { connection: { connectionId: connId }, queries: [...sources.map((s) => s.query), ...(details ? [details.query] : [])] });
-  // A handed table is read straight away, which moves on to what it's about.
+  // A handed table is read straight away.
   const readHanded = useRef(false);
   useEffect(() => {
     if (!handed || readHanded.current) return;
@@ -259,8 +283,10 @@ function FromHistory() {
     // Only once, for the table handed over when the page opened.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const aboutReady = logs.length === sources.length && logs.every((l) => l.who.some(Boolean) && l.when) && measures.length > 0 && measures.every((m) => m.agg === "count" || (m.column && m.from !== ""))
-    && (!details || detailsCols.length === 0 || detailsWho.some(Boolean));
+  const read = tables.length > 0;
+  const logReady = (i: number) => !!logs[i] && logs[i].who.some(Boolean) && !!logs[i].when;
+  const listsReady = read && logs.length === sources.length && sources.every((_, i) => logReady(i)) && (!details || detailsCols.length === 0 || detailsWho.some(Boolean));
+  const cluesReady = measures.length > 0 && measures.every((m) => m.agg === "count" || (m.column && m.from !== ""));
   const questionReady = question.kind !== "number" || !!question.column;
   const numbersIn = (log: number) => numberColumns(columns(log), rowsOf(log), [...(logs[log]?.who ?? []), logs[log]?.when ?? ""]);
   // pickKind changes what the model answers, wherever it is changed.
@@ -268,12 +294,18 @@ function FromHistory() {
     setQuestion((q) => ({ ...q, kind, column: kind === "number" ? q.column || numbersIn(q.log)[0] || "" : q.column, none: kind === "yes_no" && q.none }));
     void goTo({ search: (cur) => ({ ...cur, kind }), replace: true });
   };
-  const kind = kindOf(question.kind);
+  // pickAim picks the question that fits what the answer is for.
+  const pickAim = (a: Aim) => {
+    setAim(a);
+    if (a === "plan") pickKind(numbersIn(question.log).length > 0 ? "number" : "count");
+    else { pickKind("yes_no"); setQuestion((q) => ({ ...q, none: a === "stop" })); }
+  };
   const found = checked?.findings;
   const teachable = !!found && !found.problem;
   const fromDB = from === "database";
   const error = peek.error ?? check.error ?? create.error ?? exampleData.error;
   const rowsName = (i: number) => (sources[i]?.name || t("rows")).trim();
+  const listName = (i: number) => sources[i]?.name.trim() || t("List {n}", { n: i + 1 });
   const main = logs[0]?.who ?? [];
   const who = joined(main) || t("id");
   // pickMain changes what each answer is about; the other tables' columns
@@ -288,14 +320,24 @@ function FromHistory() {
     if (details) setDetailsWho((w) => line(w, detailsAt));
     setKeep((ks) => ks.filter((c) => !next.includes(c)));
   };
+  const removeList = (i: number) => {
+    setSources((ss) => ss.filter((_, j) => j !== i));
+    setLogs((ls) => ls.filter((_, j) => j !== i));
+    setMeasures((ms) => ms.filter((m) => m.log !== i).map((m) => ({ ...m, log: m.log > i ? m.log - 1 : m.log })));
+    setQuestion((q) => ({ ...q, log: 0 }));
+    setOpen(0); setClueList(0);
+    setTables([]);
+  };
+  const removeDetails = () => { setDetails(null); setDetailsCols([]); setTables([]); setOpen(0); setClueList(0); };
 
+  const clueName = (m: Measure) => m.name.trim() || (m.agg === "count"
+    ? t("How many {rows}", { rows: rowsName(m.log) })
+    : m.from !== undefined ? t("Days from {from} to {to}", { from: m.from || "…", to: m.column || "…" })
+    : t("{what}: {column}", { what: aggs().find((a) => a.value === m.agg)?.label ?? "", column: m.column || "…" }));
   // clueNames lists, in words, every clue the model learns from: the ones
-  // picked on the "What it's about" step and the two always included.
+  // picked on the Prepare step and the ones always included.
   const clueNames = [
-    ...measures.map((m) => m.name.trim() || (m.agg === "count"
-      ? t("How many {rows}", { rows: rowsName(m.log) })
-      : m.from !== undefined ? t("Days from {from} to {to}", { from: m.from || "…", to: m.column || "…" })
-      : t("{what}: {column}", { what: aggs().find((a) => a.value === m.agg)?.label ?? "", column: m.column || "…" }))),
+    ...measures.map(clueName),
     ...keep,
     ...(details ? detailsCols : []),
     t("Days since the last one"),
@@ -304,466 +346,435 @@ function FromHistory() {
   ];
 
   const teach = () => create.mutate({ name: name.trim(), history: spec, teach: true, historyMonths: Number(months), repeatSeconds: fromDB && weekly ? week : 0n, ...tablesIn() });
+  const saveForLater = () => create.mutate({ name: name.trim(), history: spec, teach: false, historyMonths: Number(months), repeatSeconds: week, ...tablesIn() });
 
-  return (
-    <Page
-      title={t("Build a model from a history")}
-      crumbs={[{ label: t("Models"), to: "/models" }, { label: t("Build a model"), to: "/models/build" }, { label: t("From a history") }]}
-      intro={t("Bring your raw records as they are, one row per thing that happened. mimir turns them into examples for you, so you don't have to add anything up first.")}
-    >
-      <Steps step={step} onStep={(n) => n < step && setStep(n)} />
-      <Answers kind={question.kind} sentence={step >= 3 && main.length > 0 ? questionWords(spec) : ""} note={step === 2 ? aboutNote(question.kind) : ""} onPick={pickKind} />
-      {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
+  // Which steps can be opened: every one before the open one, and after it
+  // as far as everything before is ready.
+  const reach: Record<Part, boolean> = { lists: true, ask: listsReady, clean: listsReady && questionReady, split: listsReady && questionReady && teachable, prepare: listsReady && questionReady && teachable, train: listsReady && questionReady && teachable && cluesReady };
+  const goStep = (id: StepId) => {
+    const p = id === "collect" ? "lists" : (parts.find((x) => stepOf[x] === id) as Part | undefined);
+    return p && reach[p] ? () => setPart(p) : undefined;
+  };
+  const sentence = listsReady && main.length > 0 ? questionWords(spec) : "";
+  const about = [sentence, count(sources.length + (details ? 1 : 0), "list")].filter(Boolean).join(" · ");
+  const errorNote = error && <Note tone="look" title={t("That did not work.")}>{message(error)}</Note>;
+  const answerKinds = kinds();
 
-      {step === 1 && (
-        <>
-          {example ? (
-            <Alert color="teal" icon={<IconSparkles />} title={t("Using made-up example data")}>
-              <Stack gap="xs">
-                <Text size="sm">{t("Two years of invoices and sales visits for 150 made-up companies, and a list of the companies with their category and branch. Some buy more over time, some less, and some stop.")}</Text>
-                <Group gap="xs">
-                  <Button size="xs" variant="default" onClick={() => { setSources([{ name: start.rows, query: "" }]); setDetails(null); setExample(false); setLogs([]); setMeasures([]); setTables([]); }}>{t("Clear the example")}</Button>
-                  <Anchor component="button" type="button" size="sm" onClick={() => void saveExample()}><Group gap={4} component="span"><IconDownload size={14} />{t("Download the example files")}</Group></Anchor>
-                </Group>
-              </Stack>
-            </Alert>
-          ) : (
-            <Card withBorder padding="lg">
-              <Group justify="space-between" gap="md" wrap="wrap">
-                <Stack gap={2} className="min-w-0 flex-1 basis-72">
-                  <Text fw={650}>{t("Want to see it work first?")}</Text>
-                  <Text size="sm" c="dimmed">{t("Fill in made-up invoices, visits and companies, and go through the steps before you bring your own.")}</Text>
-                </Stack>
+  // ---- 1. Collect: the lists.
+  if (part === "lists") {
+    const openSource = open < 0 ? details : sources[open];
+    const setOpenSource = (f: (s: Source) => Source) => (open < 0 ? setDetails((d) => d && f(d)) : setSources((ss) => ss.map((x, j) => (j === open ? f(x) : x))));
+    const tableAt = open < 0 ? detailsAt : open;
+    const sourceText = (s: Source) => from === "upload" ? (s.file ? s.file.name : t("No file yet")) : s.query.trim() ? t("A query on the database") : t("No query yet");
+    const rowsText = (i: number) => tables[i] ? t("{n} rows read, {m} columns", { n: tables[i].rows.length.toLocaleString(), m: tables[i].columns.length.toLocaleString() }) : "";
+    return (
+      <StepPage step="collect" about={about} goTo={goStep} title={t("Put your data together")}
+        intro={t("Add your raw lists, as your systems keep them, one row per thing that happened. mimir puts them together and works out how to learn from them.")}
+        back={{ to: { to: "/models/build" } }}
+        next={read
+          ? { label: t("Next: what to know"), disabled: !listsReady, onClick: () => setPart("ask"), why: listsReady ? t("You can change or add lists later.") : t("Say who and when for every list first.") }
+          : { label: t("Read the lists"), disabled: !sourcesReady, loading: peek.isPending, onClick: lookAt, why: sourcesReady ? t("mimir reads the first rows of each list.") : from === "upload" ? t("Add a file for every list first.") : t("Pick the rows of every list first.") }}>
+        {errorNote}
+        {example ? (
+          <Note tone="good" title={t("Using made-up example data.")}>
+            {t("Two years of invoices and sales visits for 150 made-up companies, and a list of the companies with their category and branch. Some buy more over time, some less, and some stop.")}
+            <Acts>
+              <Button size="sm" variant="default" onClick={clearExample}>{t("Clear the example")}</Button>
+              <Anchor component="button" type="button" size="sm" onClick={() => void saveExample()}><Group gap={4} component="span"><IconDownload size={14} />{t("Download the example files")}</Group></Anchor>
+            </Acts>
+          </Note>
+        ) : null}
+        <Side min={300}>
+          <Pane title={t("Your lists")} intro={details ? t("{lists} of things that happened, and one list of details.", { lists: count(sources.length, "list") }) : t("{lists} of things that happened.", { lists: count(sources.length, "list") })}
+            end={!example && (
+              <Line title={t("Want to see it work first?")} text={t("Fill in made-up invoices, visits and companies, and go through the steps before you bring your own.")}>
                 <Button variant="light" leftSection={<IconSparkles size={18} />} loading={exampleData.isPending} onClick={() => void fillExample()}>{t("Use example data")}</Button>
-              </Group>
-            </Card>
-          )}
-          <Card withBorder padding="lg">
-            <Stack gap="md">
-              <div>
-                <Title order={2}>{t("Where is your history?")}</Title>
-                <Text size="sm" c="dimmed">{t("One row per thing that happened, as it is in your system: an invoice, an order, a visit, a reading. There's no need to add up or rename anything.")}</Text>
-              </div>
-              <SegmentedControl className="self-start" value={from} onChange={(v) => { setFrom(v as "upload" | "database"); setExample(false); }} data={[
-                ...(canConnect ? [{ value: "database", label: t("From a database") }] : []),
-                { value: "upload", label: t("Upload files") },
-              ]} />
-              {fromDB && <ConnectionPicker only={["database"]} value={connId} onChange={setConnId} />}
+              </Line>
+            )}>
+            {canConnect && (
+              <Switcher label={t("Where your lists are")} value={from} onChange={(v) => { setFrom(v); setExample(false); }}
+                data={[{ value: "database", label: t("In a database") }, { value: "upload", label: t("In files") }]} />
+            )}
+            <Lines label={t("Your lists")}>
               {sources.map((s, i) => (
-                <Paper key={i} withBorder p="md" radius="md">
-                  <Stack gap="sm">
-                    <Group justify="space-between" wrap="nowrap" align="flex-end">
-                      <TextInput className="flex-1" label={i === 0 ? t("What is one row?") : t("What is one row of this history?")} description={t("In the plural, such as invoices, visits or readings. It names the columns mimir makes.")}
-                        value={s.name} onChange={(e) => { const v = e.currentTarget.value; setSources((ss) => ss.map((x, j) => (j === i ? { ...x, name: v } : x))); }} />
-                      {i > 0 && <ActionIcon variant="subtle" color="red" size={36} aria-label={t("Remove this history")} onClick={() => { setSources((ss) => ss.filter((_, j) => j !== i)); setMeasures((ms) => ms.filter((m) => m.log !== i).map((m) => ({ ...m, log: m.log > i ? m.log - 1 : m.log }))); setQuestion((q) => ({ ...q, log: 0 })); setTables([]); }}><IconTrash size={18} /></ActionIcon>}
-                    </Group>
-                    {fromDB
-                      ? connId
-                        ? <QueryEditor connectionId={connId} label={t("Where its rows come from")} minRows={3} query={s.query} onQuery={(q) => setSources((ss) => ss.map((x, j) => (j === i ? { ...x, query: q } : x)))} keepLearning={weekly} stacked
-                            description={t("Pick the table, and keep only the rows that count, such as not cancelled. No adding up: mimir does that.")} />
-                        : <Text size="sm" c="dimmed">{t("Pick a connection above first.")}</Text>
-                      : <CsvDrop file={s.file} onFile={(f) => { setSources((ss) => ss.map((x, j) => (j === i ? { ...x, file: f } : x))); setExample(false); }} hint={t("A CSV with one row per thing that happened")} />}
-                  </Stack>
-                </Paper>
+                <Entry key={i} on={open === i} onPick={() => setOpen(i)} icon={fromDB ? <IconDatabase size={18} /> : <IconFile size={18} />}
+                  title={listName(i)} text={rowsText(i) || sourceText(s)}
+                  right={read && !logReady(i) ? <Tag tone="look">{t("Needs a look")}</Tag> : !sourceReady(s) ? <Tag>{t("Not ready")}</Tag> : undefined} />
               ))}
-              {sources.length < 3 && (
-                <Group justify="space-between" wrap="wrap" gap="sm">
-                  <Text size="sm" c="dimmed" className="min-w-0 flex-1 basis-72">{t("Another history that helps? Such as sales visits next to orders, or support tickets next to invoices. It must name the same ids.")}</Text>
-                  <Button variant="default" leftSection={<IconPlus size={16} />} onClick={() => setSources((ss) => [...ss, { name: "", query: "" }])}>{t("Add another history")}</Button>
-                </Group>
+              {details && (
+                <Entry on={open < 0} onPick={() => setOpen(-1)} icon={<IconList size={18} />} title={t("Details about each one")} text={rowsText(detailsAt) || sourceText(details)}
+                  right={!sourceReady(details) ? <Tag>{t("Not ready")}</Tag> : undefined} />
               )}
-              {details ? (
-                <Paper withBorder p="md" radius="md">
-                  <Stack gap="sm">
-                    <Group justify="space-between" wrap="nowrap">
-                      <div>
-                        <Text fw={600}>{t("Details about each one")}</Text>
-                        <Text size="sm" c="dimmed">{t("A list with one row per customer, machine or account, such as its category or branch.")}</Text>
-                      </div>
-                      <ActionIcon variant="subtle" color="red" size={36} aria-label={t("Remove the details")} onClick={() => { setDetails(null); setDetailsCols([]); setTables([]); }}><IconTrash size={18} /></ActionIcon>
-                    </Group>
-                    {fromDB
-                      ? connId
-                        ? <QueryEditor connectionId={connId} label={t("Where the details come from")} minRows={2} query={details.query} onQuery={(q) => setDetails((d) => d && { ...d, query: q })} stacked />
-                        : <Text size="sm" c="dimmed">{t("Pick a connection above first.")}</Text>
-                      : <CsvDrop file={details.file} onFile={(f) => setDetails((d) => d && { ...d, file: f })} hint={t("One row per id, with its details")} />}
-                  </Stack>
-                </Paper>
+            </Lines>
+            <Acts>
+              {sources.length < maxLists && <Button variant="default" leftSection={<IconPlus size={16} />} onClick={() => { setSources((ss) => [...ss, { name: "", query: "" }]); setOpen(sources.length); }}>{t("Add another list")}</Button>}
+              {!details && <Button variant="default" leftSection={<IconLink size={16} />} onClick={() => { setDetails({ name: "details", query: "" }); setOpen(-1); }}>{t("Add details")}</Button>}
+            </Acts>
+            <Says>{sources.length < maxLists
+              ? t("Another list that helps? Such as visits next to orders, or tickets next to invoices. It must name the same ids. Details are one row per id, such as its category or branch.")
+              : t("Details are one row per id, such as its category or branch.")}</Says>
+          </Pane>
+          {openSource && (
+            <Pane title={open < 0 ? t("Details about each one") : listName(open)}
+              intro={open < 0 ? t("A list with one row per id, such as its category or branch.") : t("One row per thing that happened, as it is in your system: an invoice, an order, a visit, a reading. There's no need to add up or rename anything.")}
+              actions={(open > 0 || open < 0) && <Button variant="subtle" color="red" size="sm" leftSection={<IconTrash size={16} />} onClick={() => (open < 0 ? removeDetails() : removeList(open))}>{t("Take this list out")}</Button>}>
+              {open >= 0 && (
+                <TextInput label={open === 0 ? t("What is one row?") : t("What is one row of this history?")} description={t("In the plural, such as invoices, visits or readings. It names the columns mimir makes.")}
+                  value={openSource.name} onChange={(e) => { const v = e.currentTarget.value; setOpenSource((x) => ({ ...x, name: v })); }} />
+              )}
+              {fromDB && <ConnectionPicker only={["database"]} value={connId} onChange={setConnId} />}
+              {fromDB
+                ? connId
+                  ? <QueryEditor connectionId={connId} label={open < 0 ? t("Where the details come from") : t("Where its rows come from")} minRows={open < 0 ? 2 : 3} query={openSource.query}
+                      onQuery={(q) => setOpenSource((x) => ({ ...x, query: q }))} keepLearning={open >= 0 && weekly} stacked
+                      description={open < 0 ? undefined : t("Pick the table, and keep only the rows that count, such as not cancelled. No adding up: mimir does that.")} />
+                  : <Says>{t("Pick a connection above first.")}</Says>
+                : <CsvDrop file={openSource.file} onFile={(f) => { setOpenSource((x) => ({ ...x, file: f })); setExample(false); }} hint={open < 0 ? t("One row per id, with its details") : t("A CSV with one row per thing that happened")} />}
+            </Pane>
+          )}
+        </Side>
+
+        {read && tables[tableAt] && (open >= 0 ? (
+          <Pane title={t("How mimir reads {list}", { list: listName(open) })} intro={t("mimir found who and when by itself. Change one if it is wrong.")}>
+            <Grid min={220}>
+              {open === 0 ? (
+                <MultiSelect label={t("Who or what is each answer about?")} description={main.length > 1 ? t("One answer for each {who} together.", { who }) : t("Pick more than one when it is about things together, such as each product at each place.")}
+                  data={columns(0)} value={main} onChange={pickMain} maxValues={maxWho} />
+              ) : main.length > 1 ? (
+                <Stack gap={4}><Text size="sm" fw={600}>{t("Who or what is each of the {rows} about?", { rows: rowsName(open) })}</Text><WhoIn main={main} columns={columns(open)} value={logs[open]?.who ?? []} onChange={(v) => setLogs((ls) => ls.map((l, j) => (j === open ? { ...l, who: v } : l)))} /></Stack>
               ) : (
-                <Group justify="space-between" wrap="wrap" gap="sm">
-                  <Text size="sm" c="dimmed" className="min-w-0 flex-1 basis-72">{t("Have a list with details about each one, such as a customer list with a category or branch? It can help.")}</Text>
-                  <Button variant="default" leftSection={<IconLink size={16} />} onClick={() => setDetails({ name: "details", query: "" })}>{t("Add details")}</Button>
-                </Group>
+                <Select label={t("Who or what is each of the {rows} about?", { rows: rowsName(open) })} description={t("The same ids as in the {rows}.", { rows: rowsName(0) })} data={columns(open)} value={logs[open]?.who[0] || null} allowDeselect={false}
+                  onChange={(v) => setLogs((ls) => ls.map((l, j) => (j === open ? { ...l, who: [v ?? ""] } : l)))} />
               )}
-            </Stack>
-          </Card>
-          <Footer back={null} next={<Button rightSection={<IconArrowRight size={18} />} disabled={!sourcesReady} loading={peek.isPending} onClick={lookAt}>{t("Next")}</Button>} />
-        </>
-      )}
+              <Select label={t("Which column says when each row happened?")} description={t("With the dates, mimir can look back from any day and check what came after it.")} data={columns(open)} value={logs[open]?.when || null} allowDeselect={false}
+                onChange={(v) => setLogs((ls) => ls.map((l, j) => (j === open ? { ...l, when: v ?? "" } : l)))} />
+            </Grid>
+            {logReady(open)
+              ? <Note tone="good" title={t("mimir understands it.")}>{t("Each row is something that happened to one {who}, on a date.", { who })}</Note>
+              : <Note tone="look">{t("Pick who it is about and when it happened.")}</Note>}
+            <Small>{t("The first rows")}</Small>
+            <Wide label={t("The first rows of {list}", { list: listName(open) })}>
+              <RawTable table={tables[open]!} roles={{
+                ...Object.fromEntries((open === 0 ? main : logs[open]?.who ?? []).filter(Boolean).map((c) => [c, t("who")])), [logs[open]?.when ?? ""]: t("when"),
+                ...Object.fromEntries((open === 0 ? keep : []).map((c) => [c, t("clue")])),
+                ...Object.fromEntries(measures.filter((m) => m.log === open && m.column).map((m) => [m.column, aggs().find((a) => a.value === m.agg)?.label ?? ""])),
+              }} />
+            </Wide>
+          </Pane>
+        ) : (
+          <Pane title={t("How mimir reads the details")} intro={t("Say which column names each one. You pick which details to learn from on the Prepare step.")}>
+            {main.length > 1
+              ? <WhoIn main={main} columns={columns(detailsAt)} value={detailsWho} onChange={setDetailsWho} />
+              : <Select label={t("Its id column")} data={columns(detailsAt)} value={detailsWho[0] ?? null} onChange={(v) => setDetailsWho([v ?? ""])} allowDeselect={false} />}
+            <Small>{t("The first rows")}</Small>
+            <Wide label={t("The first rows of the details")}>
+              <RawTable table={tables[detailsAt]!} roles={{ ...Object.fromEntries(detailsWho.filter(Boolean).map((c) => [c, t("who")])), ...Object.fromEntries(detailsCols.map((c) => [c, t("clue")])) }} />
+            </Wide>
+          </Pane>
+        ))}
+      </StepPage>
+    );
+  }
 
-      {step === 2 && (
-        <>
-          <Card withBorder padding={0}>
-            {sources.map((_, i) => (
-              <Ask key={i} n={i + 1} title={sources.length > 1 ? t("Who or what is each of the {rows} about?", { rows: rowsName(i) }) : t("Who or what should each answer be about?")}
-                hint={i === 0 ? whoHint(question.kind) : main.length > 1 ? t("Say which column is which. A table with only some of them still helps: its rows then count for every {who} they fit.", { who }) : t("The same ids as in the {rows}.", { rows: rowsName(0) })}>
-                {i === 0 ? (
-                  <>
-                    <Chip.Group multiple value={main} onChange={pickMain}>
-                      <Group gap="xs" mt="xs">{columns(0).map((c) => <Chip key={c} value={c} size="sm" variant="outline" ff="monospace" disabled={main.length >= maxWho && !main.includes(c)}>{c}</Chip>)}</Group>
-                    </Chip.Group>
-                    <Text size="sm" c="dimmed" mt="xs">{main.length > 1
-                      ? t("One answer for each {who} together.", { who })
-                      : t("Is it about more than one thing together, such as each product a customer buys, or each machine at each site? Pick every column that names them.")}</Text>
-                  </>
-                ) : (
-                  <WhoIn main={main} columns={columns(i)} value={logs[i]?.who ?? []} onChange={(v) => setLogs((ls) => ls.map((l, j) => (j === i ? { ...l, who: v } : l)))} />
-                )}
-                <Text size="sm" fw={600} mt="sm">{t("Which column says when each row happened?")}</Text>
-                <Text size="sm" c="dimmed">{t("With the dates, mimir can look back from any day and check what came after it.")}</Text>
-                <Picks columns={columns(i)} value={logs[i]?.when ?? ""} onChange={(v) => setLogs((ls) => ls.map((l, j) => (j === i ? { ...l, when: v } : l)))} />
-              </Ask>
-            ))}
-          </Card>
-          <Card withBorder padding={0}>
-            <Stack gap={4} p="md" pb={0}>
-              <Title order={2}>{t("What mimir learns from")}</Title>
-              <Text size="sm" c="dimmed">{learnNote(question.kind, who)}</Text>
-            </Stack>
-            <Ask n={sources.length + 1} title={t("Which clues should mimir learn from?")} hint={cluesHint(question.kind, who)}>
-              <Stack gap="xs" mt="xs">
-                {measures.map((m, k) => (
-                  <MeasureRow key={k} m={m} logs={sources.map((_, i) => rowsName(i))} columns={columns(m.log)} columnsIn={columns} share={m.agg === "avg" && yesNoColumn(columns(m.log), rowsOf(m.log), m.column)}
-                    onChange={(x) => setMeasures((ms) => ms.map((y, j) => (j === k ? x : y)))} onRemove={measures.length > 1 ? () => setMeasures((ms) => ms.filter((_, j) => j !== k)) : undefined} />
-                ))}
-                <Group gap="xs">
-                  <Button size="xs" variant="default" leftSection={<IconPlus size={14} />} onClick={() => setMeasures((ms) => [...ms, { log: 0, agg: "sum", column: "", name: "" }])}>{t("Add up a column")}</Button>
-                  <Button size="xs" variant="default" leftSection={<IconPlus size={14} />} onClick={() => setMeasures((ms) => [...ms, { log: 0, agg: "count", column: "", name: "", where: { column: "", value: "", not: false } }])}>{t("Count only some rows")}</Button>
-                  <Button size="xs" variant="default" leftSection={<IconPlus size={14} />} onClick={() => setMeasures((ms) => [...ms, { log: 0, agg: "avg", column: "", from: "", name: "" }])}>{t("Days between two dates")}</Button>
-                </Group>
-                <Text size="xs" c="dimmed">{t("Two clues are always included: how many days since the last row of each {who}, and how many days usually pass between their rows.", { who })}</Text>
-              </Stack>
-            </Ask>
-            <Ask n={sources.length + 2} title={t("More clues: what else describes each {who}?", { who })} hint={t("Optional. Tick the columns of the {rows} that describe each {who}, such as a category. mimir learns from them along with the clues above, using the latest value from before each date.", { rows: rowsName(0), who })}>
-              <Chip.Group multiple value={keep} onChange={setKeep}>
-                <Group gap="xs" mt="xs">{columns(0).filter((c) => !main.includes(c) && c !== logs[0]?.when).map((c) => <Chip key={c} value={c} size="sm" variant="outline" ff="monospace">{c}</Chip>)}</Group>
-              </Chip.Group>
-              {details && tables[detailsAt] && (
-                <Stack gap="xs" mt="md">
-                  <Text size="sm" fw={600}>{t("From the details table")}</Text>
-                  {main.length > 1
-                    ? <WhoIn main={main} columns={columns(detailsAt)} value={detailsWho} onChange={setDetailsWho} />
-                    : <Select label={t("Its id column")} data={columns(detailsAt)} value={detailsWho[0] ?? null} onChange={(v) => setDetailsWho([v ?? ""])} allowDeselect={false} className="max-w-xs" />}
-                  <Chip.Group multiple value={detailsCols} onChange={setDetailsCols}>
-                    <Group gap="xs">{columns(detailsAt).filter((c) => !detailsWho.includes(c)).map((c) => <Chip key={c} value={c} size="sm" variant="outline" ff="monospace">{c}</Chip>)}</Group>
-                  </Chip.Group>
-                  <Alert color="orange" variant="light" icon={<IconAlertTriangle />}>
-                    <Text size="sm">{t("These are today's values, used for every past date too. Leave out anything that changes because of what you predict, such as an \"account closed\" flag.")}</Text>
-                  </Alert>
-                </Stack>
-              )}
-            </Ask>
-          </Card>
-          {tables[0] && (
-            <Card withBorder padding={0}>
-              <Text fw={650} p="md" pb={0}>{t("What mimir understood")}</Text>
-              <Text size="sm" c="dimmed" px="md" pb="xs">{t("mimir learns from the clues and the columns it adds up, and from the counts and days between rows it works out itself. Who and when only say which rows belong together.")}</Text>
-              {sources.map((_, i) => tables[i] && (
-                <div key={i}>
-                  {sources.length > 1 && <Text size="sm" fw={600} px="md" pt="xs">{rowsName(i)}</Text>}
-                  <RawTable table={tables[i]} roles={{
-                    ...Object.fromEntries((i === 0 ? main : logs[i]?.who ?? []).filter(Boolean).map((c) => [c, t("who")])), [logs[i]?.when ?? ""]: t("when"),
-                    ...Object.fromEntries((i === 0 ? keep : []).map((c) => [c, t("clue")])),
-                    ...Object.fromEntries(measures.filter((m) => m.log === i && m.column).map((m) => [m.column, aggs().find((a) => a.value === m.agg)?.label ?? ""])),
-                  }} />
-                </div>
-              ))}
-              {details && tables[detailsAt] && detailsCols.length > 0 && (
-                <>
-                  <Text size="sm" fw={600} px="md" pt="xs">{t("From the details table")}</Text>
-                  <RawTable table={tables[detailsAt]} roles={{
-                    ...Object.fromEntries(detailsWho.filter(Boolean).map((c) => [c, t("who")])),
-                    ...Object.fromEntries(detailsCols.map((c) => [c, t("clue")])),
-                  }} />
-                </>
-              )}
-            </Card>
-          )}
-          <Footer back={() => setStep(1)} next={<Button rightSection={<IconArrowRight size={18} />} disabled={!aboutReady} onClick={() => setStep(3)}>{t("Next")}</Button>} />
-        </>
-      )}
-
-      {step === 3 && (
-        <>
-          <Card withBorder padding="lg">
-            <Stack gap="md">
-              <div>
-                <Title order={2}>{question.kind === "yes_no" ? t("What should it say yes or no to?") : question.kind === "number" ? t("What should it add up?") : t("What should it count?")}</Title>
-                <Text size="sm" c="dimmed">{t("Read it as a sentence and change the parts in boxes.")}</Text>
-              </div>
-              {question.kind !== "yes_no" && (
-                <SegmentedControl className="self-start" value={question.kind} onChange={(v) => pickKind(v as Kind)} data={[
-                  { value: "number", label: t("Add up a column") }, { value: "count", label: t("Count the rows") },
-                ]} aria-label={t("Add up or count")} />
-              )}
-              <Group gap="xs" align="center" wrap="wrap">
-                {question.kind === "yes_no" && <Text fw={550}>{t("Will each {who} have", { who })}</Text>}
-                {question.kind === "yes_no" && (
-                  <Select w={170} data={[{ value: "some", label: t("any") }, { value: "none", label: t("no") }]} value={question.none ? "none" : "some"} allowDeselect={false}
-                    onChange={(v) => setQuestion((q) => ({ ...q, none: v === "none" }))} aria-label={t("Any, or none")} />
-                )}
-                {question.kind === "number" && <Text fw={550}>{t("How much")}</Text>}
-                {question.kind === "number" && (
-                  <Select w={190} data={numbersIn(question.log)} value={question.column || null} placeholder={t("Pick a column")}
-                    onChange={(v) => setQuestion((q) => ({ ...q, column: v ?? "" }))} aria-label={t("The column to add up")} />
-                )}
-                {question.kind === "number" && <Text fw={550}>{t("will each {who} have", { who })}</Text>}
-                {question.kind === "count" && <Text fw={550}>{t("How many")}</Text>}
-                {question.kind !== "number" ? (
-                  <Select w={170} data={sources.map((_, i) => ({ value: String(i), label: rowsName(i) }))} value={String(question.log)} allowDeselect={false}
-                    onChange={(v) => setQuestion((q) => ({ ...q, log: Number(v), where: undefined }))} aria-label={t("Which rows")} />
-                ) : sources.length > 1 && (
-                  <Select w={170} data={sources.map((_, i) => ({ value: String(i), label: t("in the {rows}", { rows: rowsName(i) }) }))} value={String(question.log)} allowDeselect={false}
-                    onChange={(v) => setQuestion((q) => ({ ...q, log: Number(v), column: "", where: undefined }))} aria-label={t("Which rows")} />
-                )}
-                {question.kind === "count" && <Text fw={550}>{t("will each {who} have", { who })}</Text>}
-                <Text fw={550}>{t("in")}</Text>
-                <Select w={210} allowDeselect={false} aria-label={t("Which time")} value={!question.period ? "days" : question.rest ? "rest" : "next"}
-                  data={[{ value: "days", label: t("the next number of days") }, { value: "next", label: t("the next whole") }, { value: "rest", label: t("the rest of this") }]}
-                  onChange={(v) => setQuestion((q) => v === "days" ? { ...q, period: "" } : { ...q, period: q.period || "month", rest: v === "rest", skip: v === "rest" ? 0 : q.skip })} />
-                {!question.period && <>
-                  <NumberInput w={90} min={1} max={365} value={question.ahead} onChange={(v) => setQuestion((q) => ({ ...q, ahead: Number(v) || 0 }))} aria-label={t("Days ahead")} />
-                  <Text fw={550}>{t("days?")}</Text>
-                </>}
-                {question.period && !question.rest && (
-                  <NumberInput w={80} min={1} max={24} value={question.count} onChange={(v) => setQuestion((q) => ({ ...q, count: Math.max(1, Number(v) || 1) }))} aria-label={t("How many periods")} />
-                )}
-                {question.period && (
-                  <Select w={150} allowDeselect={false} aria-label={t("Which period")} value={question.period}
-                    data={periods.map((p) => ({ value: p, label: periodName(p, question.rest ? 1 : question.count) }))}
-                    onChange={(v) => setQuestion((q) => ({ ...q, period: v ?? "month" }))} />
-                )}
-                {question.period && <Text fw={550}>?</Text>}
-              </Group>
-              {question.period && (
-                <Paper withBorder p="md" radius="md">
-                  <Stack gap="sm">
-                    <Group gap="xs" align="center" wrap="wrap">
-                      {question.rest ? <>
-                        <Text size="sm">{t("Also count the next")}</Text>
-                        <NumberInput w={80} min={0} max={23} value={question.count - 1} onChange={(v) => setQuestion((q) => ({ ...q, count: Math.max(0, Number(v) || 0) + 1 }))} aria-label={t("How many more periods")} />
-                        <Text size="sm">{periodName(question.period, question.count - 1)}</Text>
-                      </> : <>
-                        <Text size="sm">{t("Skip")}</Text>
-                        <NumberInput w={80} min={0} max={23} value={question.skip} onChange={(v) => setQuestion((q) => ({ ...q, skip: Math.max(0, Number(v) || 0) }))} aria-label={t("Periods to skip")} />
-                        <Text size="sm">{t("{periods} first, to answer for later ones", { periods: periodName(question.period, question.skip) })}</Text>
-                      </>}
-                    </Group>
-                    <Text size="sm">{(() => { const [a, b] = spanOn(spanOf(question), new Date()); const v = { today: dateWords(new Date()), from: dateWords(a), to: dateWords(b), period: periodName(question.period), periods: periodName(question.period, 2) }; return question.rest ? t("Asked today, {today}, it answers for {from} to {to}. It follows the calendar, so on any day it answers up to the end of the {period}.", v) : t("Asked today, {today}, it answers for {from} to {to}. It follows the calendar, so the answer always covers whole {periods}, whatever day it is asked.", v); })()}</Text>
-                    {question.period === "week" && <Text size="xs" c="dimmed">{t("A week runs from Monday to Sunday.")}</Text>}
-                    {question.period === "semester" && <Text size="xs" c="dimmed">{t("A half year runs from January to June or from July to December.")}</Text>}
-                    {question.period === "quarter" && <Text size="xs" c="dimmed">{t("A quarter runs from January to March, April to June, July to September or October to December.")}</Text>}
-                  </Stack>
-                </Paper>
-              )}
-              <CondEditor cond={question.where} columns={columns(question.log)} label={t("Count only rows where")}
-                onChange={(c) => setQuestion((q) => ({ ...q, where: c }))} />
-              <Paper withBorder p="md" radius="md">
-                <Text size="sm" fw={600}>{t("To answer this, mimir learns from these clues about each {who}:", { who })}</Text>
-                <Group gap={6} mt="xs">
-                  {clueNames.map((c, i) => <Badge key={i} variant="outline" color="teal" tt="none" fw={500} size="lg" radius="sm">{c}</Badge>)}
-                </Group>
-                <Anchor component="button" type="button" size="sm" mt="xs" onClick={() => setStep(2)}>{t("Change the clues")}</Anchor>
-              </Paper>
-              <Alert color="gray" variant="light" icon={<IconInfoCircle />}>
-                <Text size="sm">{question.kind === "yes_no"
-                  ? t("One model answers one question. Want to know how much as well? Teach this one, then build a second model from the same history and pick How much? there.")
-                  : t("One model answers one question. Want a yes or no as well, such as whether they buy at all? Teach this one, then build a second model from the same history and pick Yes or no there.")}</Text>
-              </Alert>
-            </Stack>
-          </Card>
-          <Card withBorder padding="lg">
-            <Stack gap="md">
-              <div>
-                <Title order={2}>{t("How far back it looks")}</Title>
-                <Text size="sm" c="dimmed">{t("Side by side, a short stretch and a longer one show whether a {who} is more active lately or going quiet. Shorter for those with rows every few days, longer for those with rows every month or two.", { who })}</Text>
-              </div>
-              <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="sm">
-                <NumberInput label={t("Recent: the last … days")} description={t("7 to 180; usually 30.")} min={7} max={180} value={recent} onChange={setRecent} />
-                <NumberInput label={t("Longer: the last … days")} description={t("Up to 365; usually 90.")} min={8} max={365} value={longer} onChange={setLonger} />
-                <NumberInput label={t("Usual: over … days")} description={t("For the usual days between rows. 30 to 730.")} min={30} max={730} value={usual} onChange={setUsual} />
-                <Select label={t("Learn from")} data={historyChoices} value={months} onChange={(v) => setMonths(v ?? "0")} allowDeselect={false} description={t("Older rows can mislead when things changed.")} />
-              </SimpleGrid>
-              <Paper withBorder p="md" radius="md" bg="var(--mantine-color-default-hover)">
-                <Text size="sm">{t("mimir steps through your history one week at a time. On each date it describes every {who} only from rows before that date, and writes down what happened in {span}, counted from that date. That way the model never learns from the future.", { who, span: spanWords(spanOf(question)) })}</Text>
-              </Paper>
-            </Stack>
-          </Card>
-          <Footer back={() => setStep(2)} next={<Button rightSection={<IconArrowRight size={18} />} disabled={!questionReady} onClick={() => { setChecked(undefined); setStep(4); }}>{t("Build the examples")}</Button>} />
-        </>
-      )}
-
-      {step === 4 && (
-        <>
-          {check.isPending && !checked && <Card withBorder padding="lg"><Text c="dimmed">{t("Building the examples…")}</Text></Card>}
-          {found?.problem && (
-            <Card withBorder padding="lg">
-              <Stack gap="md">
-                <Group gap="sm" wrap="nowrap" align="flex-start">
-                  <IconHourglass size={28} color="var(--mantine-color-orange-6)" />
-                  <div>
-                    <Title order={2}>{found.fixes.length > 0 || found.readyOn ? t("There isn't enough history yet") : t("It can't be taught yet")}</Title>
-                    <Text size="sm" c="dimmed" mt={4}>{found.problem}</Text>
-                  </div>
-                </Group>
-                {found.fixes.map((f) => (
-                  <Paper key={f.kind} withBorder p="md" radius="md">
-                    <Group justify="space-between" wrap="wrap" gap="sm">
-                      <div className="min-w-0 flex-1 basis-72">
-                        <Text fw={600}>{f.kind === "longer" ? t("Look back {n} days instead of {m}", { n: f.days, m: Number(longer) }) : t("Answer for the next {n} days instead of {m}", { n: f.days, m: question.ahead })}</Text>
-                        <Text size="sm" c="dimmed">{f.dates === 1 ? t("Gives 1 past date to learn from.") : t("Gives {n} past dates to learn from.", { n: f.dates })}</Text>
-                      </div>
-                      <Button variant="light" onClick={() => (f.kind === "longer" ? (setLonger(f.days), Number(recent) >= f.days && setRecent(Math.max(7, Math.floor(f.days / 3)))) : setQuestion((q) => ({ ...q, ahead: f.days })))}>
-                        {f.kind === "longer" ? t("Look back {n} days", { n: f.days }) : t("Use {n} days", { n: f.days })}
-                      </Button>
-                    </Group>
-                  </Paper>
-                ))}
-                {found.readyOn && (
-                  <Paper withBorder p="md" radius="md">
-                    <Text fw={600}>{t("Bring older rows, or wait")}</Text>
-                    <Text size="sm" c="dimmed">{fromDB
-                      ? t("Save it now: it reads the history every week and you can teach it once there is enough, around {date}.", { date: found.readyOn })
-                      : t("At this pace there will be enough history around {date}.", { date: found.readyOn })}</Text>
-                  </Paper>
-                )}
-              </Stack>
-            </Card>
-          )}
-          {checked?.sample && found && (
-            <>
-              <Alert color="blue" variant="light" title={t("Here is what mimir made from your {rows}", { rows: rowsName(0) })}>
-                <Text size="sm">{t("Each row is one {who} on one past date. The numbers only use rows from before that date; the last column is what happened in {span}, counted from that date.", { who, span: spanWords(spanOf(question)) })}</Text>
-              </Alert>
-              <SimpleGrid cols={{ base: 2, md: 4 }} spacing={{ base: "xs", sm: "md" }}>
-                <StatTile value={found.entities.toLocaleString()} label={t("ids, each with its own examples")} />
-                <StatTile value={found.dates.toLocaleString()} label={found.stepDays === 7 ? t("past dates, a week apart") : t("past dates, {n} days apart", { n: found.stepDays })} />
-                <StatTile value={Number(found.examples).toLocaleString()} label={t("examples to learn from")} />
-                <StatTile value={percent(found.happened)} label={question.kind === "yes_no" ? t("answered yes") : t("had any {rows}", { rows: rowsName(question.log) })} />
-              </SimpleGrid>
-              <Card withBorder padding={0}>
-                <Stack gap={2} p="md" pb="xs">
-                  <Text fw={650}>{t("Some of the examples")}</Text>
-                  <Text size="sm" c="dimmed">{t("The columns between the date and the last one are the clues mimir learns from. The last column, in orange, is the answer it learns to predict. Scroll sideways to see every clue.")}</Text>
-                </Stack>
-                <BuiltTable table={checked.sample} spec={spec} answer={found.answer} />
-              </Card>
-              <Card withBorder padding="lg">
-                <Title order={3} mb="xs">{t("Checked for you")}</Title>
-                <List size="sm" spacing={6} icon={<IconCircleCheck size={18} color="var(--mantine-color-teal-6)" />}>
-                  {found.rows.map((n, i) => (
-                    <List.Item key={i}>{(found.skipped[i] ?? 0) > 0
-                      ? t("{n} of the {rows} read; {m} had no id or no date and were left out.", { n: n.toLocaleString(), rows: rowsName(i), m: (found.skipped[i] ?? 0).toLocaleString() })
-                      : t("All {n} of the {rows} read.", { n: n.toLocaleString(), rows: rowsName(i) })}</List.Item>
-                  ))}
-                  <List.Item>{t("The history runs from {from} to {to}: enough to look back {longer} days and then answer for {span}.", { from: found.from, to: found.to, longer: Number(longer), span: spanWords(spanOf(question)) })}</List.Item>
-                  <List.Item>{question.period ? t("The latest dates aren't used as answers yet: the {periods} after them haven't finished.", { periods: periodName(question.period, 2) }) : t("The last {n} days aren't used as answers yet: what happens after them isn't known.", { n: question.ahead })}</List.Item>
-                  {details && <List.Item>{t("{n} ids found in the details table.", { n: found.detailRows.toLocaleString() })}</List.Item>}
-                </List>
-                {found.leaks.length > 0 && (
-                  <Alert color="orange" variant="light" icon={<IconAlertTriangle />} mt="md" title={t("This may give the answer away")}>
-                    <Text size="sm">{t("{columns} alone tells the answer almost every time. That usually means it is written after what you predict. Check it, and remove it if so.", { columns: found.leaks.join(", ") })}</Text>
-                  </Alert>
-                )}
-              </Card>
-              <Card withBorder padding="lg">
-                <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                  <TextInput label={t("Name")} placeholder={kind.title} maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)} />
-                  {fromDB && <Switch mt={{ sm: 28 }} label={t("Learn again every week from fresh rows")} checked={weekly} onChange={(e) => setWeekly(e.currentTarget.checked)}
-                    description={t("So it learns from new rows and from those that change.")} />}
-                </SimpleGrid>
-              </Card>
-            </>
-          )}
-          <Footer back={() => setStep(3)} next={(
-            <Group gap="xs">
-              {found?.problem && fromDB && found.readyOn && (
-                <Button variant="default" loading={create.isPending} onClick={() => create.mutate({ name: name.trim(), history: spec, teach: false, historyMonths: Number(months), repeatSeconds: week, ...tablesIn() })}>{t("Save for later")}</Button>
-              )}
-              <Button leftSection={<IconSchool size={18} />} disabled={!teachable} loading={create.isPending || check.isPending} onClick={teach}>{t("Teach it")}</Button>
-            </Group>
-          )} />
-        </>
-      )}
-    </Page>
-  );
-}
-
-// Answers says, above every step, what the model will answer, and lets
-// it be changed there; it is the one place the question is picked.
-function Answers({ kind, sentence, note, onPick }: { kind: Kind; sentence: string; note: string; onPick: (k: Kind) => void }) {
-  const k = kindOf(kind);
-  return (
-    <Paper withBorder radius="md" p="sm" bg="var(--mantine-color-teal-light)">
-      <Group justify="space-between" wrap="nowrap" gap="sm" align="center">
-        <Group gap="sm" wrap="nowrap" className="min-w-0">
-          <ThemeIcon size={36} radius="xl" variant="filled" color="teal" className="shrink-0">{k.icon}</ThemeIcon>
-          <div className="min-w-0">
-            <Text size="sm" fw={700}>{t("This model answers: {kind}", { kind: k.title })}</Text>
-            <Text size="sm" c="dimmed">{sentence || k.hint}</Text>
-            {note && <Text size="sm" mt={4}>{note}</Text>}
+  // ---- 1. Collect: the question.
+  if (part === "ask") {
+    const aimNow = aims().find((a) => a.value === aim);
+    return (
+      <StepPage step="collect" about={about} goTo={goStep} title={t("What do you want to know?")}
+        intro={t("Pick how you want to know it, and for how long. mimir finds the answers in what happened before.")}
+        back={{ onClick: () => setPart("lists") }}
+        next={{ label: t("Next: clean"), disabled: !questionReady, onClick: () => { setChecked(undefined); setPart("clean"); }, why: questionReady ? t("You can change this later.") : t("Pick the column to add up first.") }}>
+        {errorNote}
+        <Pane title={t("What will you do with the answer?")} intro={t("Think of this first. mimir picks the question that fits it, and you can change it below.")}>
+          <div role="radiogroup" aria-label={t("What will you do with the answer?")}>
+            <Grid min={200}>
+              {aims().map((a) => <Pick key={a.value} on={aim === a.value} onPick={() => pickAim(a.value)} title={a.title} text={a.text} />)}
+            </Grid>
           </div>
-        </Group>
-        <Menu position="bottom-end" withinPortal width={320}>
-          <Menu.Target><Button variant="default" size="xs" className="shrink-0">{t("Change")}</Button></Menu.Target>
-          <Menu.Dropdown>
-            <Menu.Label>{t("What should this model answer?")}</Menu.Label>
-            {kinds().map((x) => (
-              <Menu.Item key={x.value} leftSection={x.icon} rightSection={x.value === kind ? <IconCheck size={16} /> : undefined} onClick={() => onPick(x.value)}>
-                <Text size="sm" fw={600}>{x.title}</Text>
-                <Text size="xs" c="dimmed">{x.hint}</Text>
-              </Menu.Item>
-            ))}
-          </Menu.Dropdown>
-        </Menu>
-      </Group>
-    </Paper>
-  );
-}
+          {aimNow && <Note tone="tip" title={t("mimir picked: {kind}.", { kind: kindOf(question.kind).title })}>{aimNow.why}</Note>}
+        </Pane>
+        <Pane title={sentence || kindOf(question.kind).title} intro={t("Read it as a sentence and change the parts in boxes.")}>
+          <div role="radiogroup" aria-label={t("What should this model answer?")}>
+            <Grid min={180}>
+              {answerKinds.map((k) => <Pick key={k.value} on={question.kind === k.value} onPick={() => pickKind(k.value)} icon={k.icon} title={k.title} text={k.hint} />)}
+            </Grid>
+          </div>
+          <Paper p="md" radius="md" className="k-box">
+            <Group gap="xs" align="center" wrap="wrap">
+              {question.kind === "yes_no" && <Text fw={550}>{t("Will each {who} have", { who })}</Text>}
+              {question.kind === "yes_no" && (
+                <Select w={130} data={[{ value: "some", label: t("any") }, { value: "none", label: t("no") }]} value={question.none ? "none" : "some"} allowDeselect={false}
+                  onChange={(v) => setQuestion((q) => ({ ...q, none: v === "none" }))} aria-label={t("Any, or none")} />
+              )}
+              {question.kind === "number" && <Text fw={550}>{t("How much")}</Text>}
+              {question.kind === "number" && (
+                <Select miw={150} data={numbersIn(question.log)} value={question.column || null} placeholder={t("Pick a column")}
+                  onChange={(v) => setQuestion((q) => ({ ...q, column: v ?? "" }))} aria-label={t("The column to add up")} />
+              )}
+              {question.kind === "number" && <Text fw={550}>{t("will each {who} have", { who })}</Text>}
+              {question.kind === "count" && <Text fw={550}>{t("How many")}</Text>}
+              {question.kind !== "number" ? (
+                <Select miw={150} data={sources.map((_, i) => ({ value: String(i), label: rowsName(i) }))} value={String(question.log)} allowDeselect={false}
+                  onChange={(v) => setQuestion((q) => ({ ...q, log: Number(v), where: undefined }))} aria-label={t("Which rows")} />
+              ) : sources.length > 1 && (
+                <Select miw={150} data={sources.map((_, i) => ({ value: String(i), label: t("in the {rows}", { rows: rowsName(i) }) }))} value={String(question.log)} allowDeselect={false}
+                  onChange={(v) => setQuestion((q) => ({ ...q, log: Number(v), column: "", where: undefined }))} aria-label={t("Which rows")} />
+              )}
+              {question.kind === "count" && <Text fw={550}>{t("will each {who} have", { who })}</Text>}
+              <Text fw={550}>{t("in")}</Text>
+              <Select miw={180} allowDeselect={false} aria-label={t("Which time")} value={!question.period ? "days" : question.rest ? "rest" : "next"}
+                data={[{ value: "days", label: t("the next number of days") }, { value: "next", label: t("the next whole") }, { value: "rest", label: t("the rest of this") }]}
+                onChange={(v) => setQuestion((q) => v === "days" ? { ...q, period: "" } : { ...q, period: q.period || "month", rest: v === "rest", skip: v === "rest" ? 0 : q.skip })} />
+              {!question.period && <>
+                <NumberInput w={90} min={1} max={365} value={question.ahead} onChange={(v) => setQuestion((q) => ({ ...q, ahead: Number(v) || 0 }))} aria-label={t("Days ahead")} />
+                <Text fw={550}>{t("days?")}</Text>
+              </>}
+              {question.period && !question.rest && (
+                <NumberInput w={80} min={1} max={24} value={question.count} onChange={(v) => setQuestion((q) => ({ ...q, count: Math.max(1, Number(v) || 1) }))} aria-label={t("How many periods")} />
+              )}
+              {question.period && (
+                <Select miw={130} allowDeselect={false} aria-label={t("Which period")} value={question.period}
+                  data={periods.map((p) => ({ value: p, label: periodName(p, question.rest ? 1 : question.count) }))}
+                  onChange={(v) => setQuestion((q) => ({ ...q, period: v ?? "month" }))} />
+              )}
+              {question.period && <Text fw={550}>?</Text>}
+            </Group>
+          </Paper>
+          {question.period && (
+            <Stack gap="xs">
+              <Group gap="xs" align="center" wrap="wrap">
+                {question.rest ? <>
+                  <Text size="sm">{t("Also count the next")}</Text>
+                  <NumberInput w={80} min={0} max={23} value={question.count - 1} onChange={(v) => setQuestion((q) => ({ ...q, count: Math.max(0, Number(v) || 0) + 1 }))} aria-label={t("How many more periods")} />
+                  <Text size="sm">{periodName(question.period, question.count - 1)}</Text>
+                </> : <>
+                  <Text size="sm">{t("Skip")}</Text>
+                  <NumberInput w={80} min={0} max={23} value={question.skip} onChange={(v) => setQuestion((q) => ({ ...q, skip: Math.max(0, Number(v) || 0) }))} aria-label={t("Periods to skip")} />
+                  <Text size="sm">{t("{periods} first, to answer for later ones", { periods: periodName(question.period, question.skip) })}</Text>
+                </>}
+              </Group>
+              <Note tone="info">{(() => { const [a, b] = spanOn(spanOf(question), new Date()); const v = { today: dateWords(new Date()), from: dateWords(a), to: dateWords(b), period: periodName(question.period), periods: periodName(question.period, 2) }; return question.rest ? t("Asked today, {today}, it answers for {from} to {to}. It follows the calendar, so on any day it answers up to the end of the {period}.", v) : t("Asked today, {today}, it answers for {from} to {to}. It follows the calendar, so the answer always covers whole {periods}, whatever day it is asked.", v); })()}
+                {question.period === "week" && <> {t("A week runs from Monday to Sunday.")}</>}
+                {question.period === "semester" && <> {t("A half year runs from January to June or from July to December.")}</>}
+                {question.period === "quarter" && <> {t("A quarter runs from January to March, April to June, July to September or October to December.")}</>}
+              </Note>
+            </Stack>
+          )}
+          <CondEditor cond={question.where} columns={columns(question.log)} label={t("Count only rows where")}
+            onChange={(c) => setQuestion((q) => ({ ...q, where: c }))} />
+          <Note tone="info">{question.kind === "yes_no"
+            ? t("One model answers one question. Want to know how much as well? Teach this one, then build a second model from the same history and pick How much? there.")
+            : t("One model answers one question. Want a yes or no as well, such as whether they buy at all? Teach this one, then build a second model from the same history and pick Yes or no there.")}</Note>
+        </Pane>
+      </StepPage>
+    );
+  }
 
-function Steps({ step, onStep }: { step: number; onStep: (n: number) => void }) {
-  const names = [t("Your history"), t("What it's about"), t("What to predict"), t("Check and teach")];
-  return (
-    <Group gap={6} wrap="wrap">
-      {names.map((n, i) => (
-        <Badge key={n} size="lg" radius="xl" tt="none" fw={600} variant={i + 1 === step ? "filled" : i + 1 < step ? "light" : "default"} color={i + 1 <= step ? "teal" : "gray"}
-          className={i + 1 < step ? "cursor-pointer" : undefined} onClick={() => onStep(i + 1)} leftSection={i + 1 < step ? <IconCircleCheck size={14} /> : `${i + 1}`}>
-          <span className={i + 1 === step ? undefined : "hidden sm:inline"}>{n}</span>
-        </Badge>
-      ))}
-    </Group>
-  );
-}
+  const checking = check.isPending && !checked;
+  const waitNote = checking && <Pane><Says>{t("Building the examples…")}</Says></Pane>;
 
-function Footer({ back, next }: { back: (() => void) | null; next: ReactNode }) {
-  return (
-    <Group justify="space-between" wrap="wrap-reverse" gap="sm">
-      {back ? <Button variant="subtle" color="gray" leftSection={<IconArrowLeft size={18} />} onClick={back}>{t("Back")}</Button> : <span />}
-      {next}
-    </Group>
-  );
-}
+  // ---- 2. Clean: what mimir checked.
+  if (part === "clean") {
+    const skipped = (found?.skipped ?? []).reduce((n, x) => n + x, 0);
+    const things = (found?.leaks.length ? 1 : 0) + (skipped > 0 ? 1 : 0);
+    return (
+      <StepPage step="clean" about={about} goTo={goStep}
+        title={!found ? t("Looking at your lists") : found.problem ? (found.fixes.length > 0 || found.readyOn ? t("There isn't enough history yet") : t("It can't be taught yet")) : things === 0 ? t("Nothing to clean up") : things === 1 ? t("1 thing to look at") : t("{n} things to look at", { n: things })}
+        intro={t("mimir read every row of every list and checked what it made from them.")}
+        back={{ onClick: () => setPart("ask") }}
+        next={{ label: t("Next: split"), disabled: !teachable, loading: check.isPending, onClick: () => setPart("split"), why: teachable ? t("You can also go on as it is. mimir will still learn.") : found?.problem ? t("Make one of the changes above first.") : undefined }}>
+        {errorNote}
+        {waitNote}
+        {found?.problem && (
+          <Pane title={t("What to do")} intro={found.problem}>
+            <Lines>
+              {found.fixes.map((f) => (
+                <Line key={f.kind} title={f.kind === "longer" ? t("Look back {n} days instead of {m}", { n: f.days, m: Number(longer) }) : t("Answer for the next {n} days instead of {m}", { n: f.days, m: question.ahead })}
+                  text={f.dates === 1 ? t("Gives 1 past date to learn from.") : t("Gives {n} past dates to learn from.", { n: f.dates })}>
+                  <Button variant="light" onClick={() => (f.kind === "longer" ? (setLonger(f.days), Number(recent) >= f.days && setRecent(Math.max(7, Math.floor(f.days / 3)))) : setQuestion((q) => ({ ...q, ahead: f.days })))}>
+                    {f.kind === "longer" ? t("Look back {n} days", { n: f.days }) : t("Use {n} days", { n: f.days })}
+                  </Button>
+                </Line>
+              ))}
+              {found.readyOn && (
+                <Line title={t("Bring older rows, or wait")} text={fromDB
+                  ? t("Save it now: it reads the history every week and you can teach it once there is enough, around {date}.", { date: found.readyOn })
+                  : t("At this pace there will be enough history around {date}.", { date: found.readyOn })}>
+                  {fromDB && <Button variant="default" loading={create.isPending} onClick={saveForLater}>{t("Save for later")}</Button>}
+                </Line>
+              )}
+            </Lines>
+            {fromDB && found.readyOn && <TextInput label={t("Name")} placeholder={kindOf(question.kind).title} maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)} />}
+          </Pane>
+        )}
+        {found && !found.problem && found.leaks.length > 0 && (
+          <Pane title={t("This may give the answer away")}>
+            <Note tone="look">{t("{columns} alone tells the answer almost every time. That usually means it is written after what you predict. Check it, and remove it if so.", { columns: found.leaks.join(", ") })}</Note>
+            <Acts><Button variant="light" onClick={() => setPart("prepare")}>{t("Change the clues")}</Button></Acts>
+          </Pane>
+        )}
+        {found && (
+          <Pane title={t("Checked for you")}>
+            <Lines>
+              {found.rows.map((n, i) => (found.skipped[i] ?? 0) > 0
+                ? <Note key={i} tone="look">{t("{n} of the {rows} read; {m} had no id or no date and were left out.", { n: n.toLocaleString(), rows: rowsName(i), m: (found.skipped[i] ?? 0).toLocaleString() })}</Note>
+                : <Note key={i} tone="good">{t("All {n} of the {rows} read.", { n: n.toLocaleString(), rows: rowsName(i) })}</Note>)}
+              {!found.problem && <Note tone="good">{t("The history runs from {from} to {to}: enough to look back {longer} days and then answer for {span}.", { from: found.from, to: found.to, longer: Number(longer), span: spanWords(spanOf(question)) })}</Note>}
+              {details && <Note tone="info">{t("{n} ids found in the details table.", { n: found.detailRows.toLocaleString() })}</Note>}
+            </Lines>
+          </Pane>
+        )}
+      </StepPage>
+    );
+  }
 
-function Ask({ n, title, hint, children }: { n: number; title: string; hint: string; children: ReactNode }) {
+  // ---- 3. Split: the examples, and the test.
+  if (part === "split") {
+    return (
+      <StepPage step="split" about={about} goTo={goStep} title={t("Can it guess what comes next?")}
+        intro={t("A test is only fair if it asks about a time that mimir has not seen. mimir makes its examples so that it never learns from the future.")}
+        back={{ onClick: () => setPart("clean") }}
+        next={{ label: t("Next: prepare"), disabled: !teachable, loading: check.isPending, onClick: () => setPart("prepare"), why: t("You can change this later.") }}>
+        {errorNote}
+        {waitNote}
+        {found && !found.problem && (
+          <>
+            <Side min={300}>
+              <Pane title={t("How mimir makes the examples")}>
+                <Says>{t("mimir steps through your history one week at a time. On each date it describes every {who} only from rows before that date, and writes down what happened in {span}, counted from that date. That way the model never learns from the future.", { who, span: spanWords(spanOf(question)) })}</Says>
+                <Note tone="tip">{question.period ? t("The latest dates aren't used as answers yet: the {periods} after them haven't finished.", { periods: periodName(question.period, 2) }) : t("The last {n} days aren't used as answers yet: what happens after them isn't known.", { n: question.ahead })}</Note>
+              </Pane>
+              <Pane title={t("How many examples you get")} intro={t("Each example is one {who} on one past date.", { who })}>
+                <Facts items={[
+                  [t("Ids"), found.entities.toLocaleString()],
+                  [found.stepDays === 7 ? t("Past dates, a week apart") : t("Past dates, {n} days apart", { n: found.stepDays }), found.dates.toLocaleString()],
+                  [t("Examples"), Number(found.examples).toLocaleString()],
+                  [question.kind === "yes_no" ? t("Answered yes") : t("Had any {rows}", { rows: rowsName(question.log) }), percent(found.happened)],
+                ]} />
+              </Pane>
+            </Side>
+            {checked?.sample && (
+              <Pane title={t("Some of the examples")} intro={t("The columns between the date and the last one are the clues mimir learns from. The last column, in orange, is the answer it learns to predict. Scroll sideways to see every clue.")}>
+                <Wide label={t("Some of the examples")}><BuiltTable table={checked.sample} spec={spec} answer={found.answer} /></Wide>
+              </Pane>
+            )}
+          </>
+        )}
+        {found?.problem && <Note tone="look">{found.problem}</Note>}
+        <Fold title={t("How much history it learns from")} names={t("Older rows can mislead when things changed.")}>
+          <Select label={t("Learn from")} data={historyChoices} value={months} onChange={(v) => setMonths(v ?? "0")} allowDeselect={false} description={t("Older rows can mislead when things changed.")} maw={360} />
+        </Fold>
+      </StepPage>
+    );
+  }
+
+  // ---- 4. Prepare: the clues.
+  if (part === "prepare") {
+    const onList = clueList >= 0 ? clueList : -1;
+    const shown = measures.map((m, k) => ({ m, k })).filter(({ m }) => onList >= 0 && m.log === onList);
+    const cluesIn = (i: number) => measures.filter((m) => m.log === i).length + (i === 0 ? keep.length : 0);
+    const addClue = (m: Omit<Measure, "log">) => setMeasures((ms) => [...ms, { ...m, log: Math.max(0, onList) }]);
+    return (
+      <StepPage step="prepare" about={about} goTo={goStep} title={t("What could be the reason why?")}
+        intro={t("These are the clues. mimir works them out for every {who} on every past date, and only looks back.", { who })}
+        back={{ onClick: () => setPart("split") }}
+        next={{ label: t("Next: train"), disabled: !cluesReady, onClick: () => setPart("train"), why: cluesReady ? t("mimir picked these for you. You can go on.") : t("Finish the clue that is not filled in first.") }}>
+        {errorNote}
+        <Side min={300}>
+          <Pane title={t("Your lists")} intro={t("Each list gives its own clues.")} grow={1}>
+            <Lines label={t("Your lists")}>
+              {sources.map((_, i) => <Entry key={i} on={onList === i} onPick={() => setClueList(i)} icon={<IconCalendarEvent size={18} />} title={listName(i)} text={count(cluesIn(i), "clue")} />)}
+              {details && tables[detailsAt] && <Entry on={onList < 0} onPick={() => setClueList(-1)} icon={<IconList size={18} />} title={t("Details about each one")} text={count(detailsCols.length, "clue")} />}
+            </Lines>
+          </Pane>
+          <Pane title={onList < 0 ? t("Clues from the details") : t("Clues from {list}", { list: listName(onList) })} grow={2}
+            intro={onList < 0 ? t("Tick the details mimir should learn from.") : cluesHint(question.kind, who)}>
+            {onList >= 0 ? (
+              <>
+                <Lines>
+                  {shown.map(({ m, k }) => (
+                    <MeasureRow key={k} m={m} logs={sources.map((_, i) => rowsName(i))} columns={columns(m.log)} columnsIn={columns} share={m.agg === "avg" && yesNoColumn(columns(m.log), rowsOf(m.log), m.column)}
+                      onChange={(x) => setMeasures((ms) => ms.map((y, j) => (j === k ? x : y)))} onRemove={measures.length > 1 ? () => setMeasures((ms) => ms.filter((_, j) => j !== k)) : undefined} />
+                  ))}
+                </Lines>
+                {shown.length === 0 && <Says>{t("No clues from this list yet. Add one below.")}</Says>}
+                {onList === 0 && (
+                  <Stack gap={4}>
+                    <Small>{t("More clues: what else describes each {who}?", { who })}</Small>
+                    <Says>{t("Optional. Tick the columns of the {rows} that describe each {who}, such as a category. mimir learns from them along with the clues above, using the latest value from before each date.", { rows: rowsName(0), who })}</Says>
+                    <Chip.Group multiple value={keep} onChange={setKeep}>
+                      <Group gap="xs">{columns(0).filter((c) => !main.includes(c) && c !== logs[0]?.when).map((c) => <Chip key={c} value={c} size="sm" variant="outline" ff="monospace">{c}</Chip>)}</Group>
+                    </Chip.Group>
+                  </Stack>
+                )}
+                <Note tone="good" title={count(clueNames.length, "clue") + "."}>{t("Two clues are always included: how many days since the last row of each {who}, and how many days usually pass between their rows.", { who })}</Note>
+              </>
+            ) : (
+              <>
+                <Chip.Group multiple value={detailsCols} onChange={setDetailsCols}>
+                  <Group gap="xs">{columns(detailsAt).filter((c) => !detailsWho.includes(c)).map((c) => <Chip key={c} value={c} size="sm" variant="outline" ff="monospace">{c}</Chip>)}</Group>
+                </Chip.Group>
+                <Note tone="look">{t("These are today's values, used for every past date too. Leave out anything that changes because of what you predict, such as an \"account closed\" flag.")}</Note>
+              </>
+            )}
+          </Pane>
+        </Side>
+        {onList >= 0 && (
+          <Pane title={t("Know something that matters?")} intro={t("Make your own clue from any column of {list}.", { list: listName(onList) })}>
+            <Acts>
+              <Button variant="default" leftSection={<IconPlus size={16} />} onClick={() => addClue({ agg: "sum", column: "", name: "" })}>{t("Add up a column")}</Button>
+              <Button variant="default" leftSection={<IconPlus size={16} />} onClick={() => addClue({ agg: "count", column: "", name: "", where: { column: "", value: "", not: false } })}>{t("Count only some rows")}</Button>
+              <Button variant="default" leftSection={<IconPlus size={16} />} onClick={() => addClue({ agg: "avg", column: "", from: "", name: "" })}>{t("Days between two dates")}</Button>
+            </Acts>
+          </Pane>
+        )}
+        <Fold title={t("How far back it looks")} names={t("Side by side, a short stretch and a longer one show whether a {who} is more active lately or going quiet.", { who })}>
+          <Says>{t("Shorter for those with rows every few days, longer for those with rows every month or two.")}</Says>
+          <Grid min={200}>
+            <NumberInput label={t("Recent: the last … days")} description={t("7 to 180; usually 30.")} min={7} max={180} value={recent} onChange={setRecent} />
+            <NumberInput label={t("Longer: the last … days")} description={t("Up to 365; usually 90.")} min={8} max={365} value={longer} onChange={setLonger} />
+            <NumberInput label={t("Usual: over … days")} description={t("For the usual days between rows. 30 to 730.")} min={30} max={730} value={usual} onChange={setUsual} />
+          </Grid>
+        </Fold>
+      </StepPage>
+    );
+  }
+
+  // ---- 5. Train.
   return (
-    <Group gap="md" align="flex-start" wrap="nowrap" p="md" className="border-0 border-b border-solid border-[var(--mantine-color-default-border)] last:border-b-0">
-      <Badge size="lg" circle variant="light" color="teal">{n}</Badge>
-      <div className="min-w-0 flex-1">
-        <Text fw={650}>{title}</Text>
-        <Text size="sm" c="dimmed">{hint}</Text>
-        {children}
-      </div>
-    </Group>
+    <StepPage step="train" about={about} goTo={goStep} title={t("Ready to learn?")}
+      intro={t("mimir makes one model for this question. You can close this page while it studies.")}
+      back={{ onClick: () => setPart("prepare") }}
+      next={{ label: t("Teach it now"), disabled: !teachable, loading: create.isPending || check.isPending, onClick: teach, why: found?.problem ? found.problem : t("You can stop it any time.") }}>
+      {errorNote}
+      {waitNote}
+      <Side min={300}>
+        <Pane title={t("What it will learn")} intro={sentence}>
+          {found && !found.problem && <Facts items={[[t("Examples"), Number(found.examples).toLocaleString()], [t("Ids"), found.entities.toLocaleString()]]} />}
+          <Small>{t("To answer this, mimir learns from these clues about each {who}:", { who })}</Small>
+          <Group gap={6}>{clueNames.map((c, i) => <Tag key={i}>{c}</Tag>)}</Group>
+          <Anchor component="button" type="button" size="sm" className="self-start" onClick={() => setPart("prepare")}>{t("Change the clues")}</Anchor>
+        </Pane>
+        <Pane title={t("How it learns")} intro={t("It practices on your past, where the answer is already known.")}>
+          <Lines>
+            <Line icon={<b>1</b>} title={t("It goes back to one week in the past.")} />
+            <Line icon={<b>2</b>} title={t("It looks at the clues of that day, and guesses.")} />
+            <Line icon={<b>3</b>} title={t("Then it looks at what really happened.")} />
+            <Line icon={<b>4</b>} title={t("It learns from the mistake, and takes the next week.")} />
+          </Lines>
+        </Pane>
+      </Side>
+      {found?.problem && <Note tone="look">{found.problem}</Note>}
+      {found && !found.problem && found.leaks.length > 0 && <Note tone="look" title={t("This may give the answer away")}>{t("{columns} alone tells the answer almost every time. That usually means it is written after what you predict. Check it, and remove it if so.", { columns: found.leaks.join(", ") })}</Note>}
+      <Pane title={t("Its name, and learning again")}>
+        <Grid min={260}>
+          <TextInput label={t("Name")} placeholder={kindOf(question.kind).title} maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)} />
+          {fromDB && <Switch label={t("Learn again every week from fresh rows")} checked={weekly} onChange={(e) => setWeekly(e.currentTarget.checked)}
+            description={t("So it learns from new rows and from those that change.")} />}
+        </Grid>
+        <Says>{t("mimir picks the algorithm that fits examples like these, and tests it on dates it has not learned from.")}</Says>
+      </Pane>
+    </StepPage>
   );
 }
 
