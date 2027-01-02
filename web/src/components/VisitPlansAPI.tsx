@@ -1,11 +1,14 @@
-import { Badge, Card, Group, Stack, Tabs, Text, Title } from "@mantine/core";
+import { Stack, Text } from "@mantine/core";
+import { useState } from "react";
 
 import { CodeBlock } from "./CodeBlock";
+import { Line, Lines, Pane, Pills, Side, Tag } from "./kit";
 import { t } from "../i18n";
 
 // VisitPlansAPI shows how an app reads and makes visit plans: the calls,
 // who may make them, and an example of each kind.
 export function VisitPlansAPI() {
+  const [part, setPart] = useState<"mine" | "make" | "schedule" | "once" | "example">("mine");
   const base = `${location.origin}/mimir.v1.VisitService`;
   const call = (method: string, body: string) => `curl ${base}/${method} \\
   -H 'Authorization: Bearer mimir_...' \\
@@ -41,7 +44,7 @@ export function VisitPlansAPI() {
     ["GetSalespersonPlan", t("One salesperson's days of visits, in order, with arrival times and the map points. Leave out planId to get their newest plan."), t("Viewer")],
     ["ListVisitPlans · GetVisitPlan", t("The saved plans, or one plan's totals and status."), t("Viewer")],
     ["ListPlanSalespeople", t("A plan's salespeople a page at a time, by area, search or those that need a look."), t("Viewer")],
-    ["GET /api/visit-plans/{id}/visits.csv", t("Every visit in a plan as a CSV file. Add ?salesperson_id= for one salesperson's visits."), t("Viewer")],
+    ["GET /api/visit-plans/PLAN_ID/visits.csv", t("Every visit in a plan as a CSV file. Add ?salesperson_id= for one salesperson's visits."), t("Viewer")],
     ["SimulateVisitPlan", t("Makes a plan now and returns it, saving nothing. Up to 20,000 customers and 100 salespeople."), t("Editor")],
     ["CreateVisitPlan", t("Saves a plan and makes it in the background, once or on a schedule."), t("Editor")],
     ["RunVisitPlan · CancelVisitPlan · SetVisitPlanRepeat · DeleteVisitPlan", t("Make a saved plan again now, stop it, change when it repeats, or delete it."), t("Editor")],
@@ -50,68 +53,56 @@ export function VisitPlansAPI() {
   ];
 
   return (
-    <Stack gap="lg">
-      <Card withBorder padding="lg">
-        <Title order={2} mb={4}>{t("Visit plans from your apps")}</Title>
-        <Text size="sm" c="dimmed" mb="md">{t("A salesperson's app can show today's visits, and your own systems can make plans. Every call is an HTTP POST with JSON, or gRPC, with a key in the Authorization header. The key's role decides which calls it may make.")}</Text>
-        <Stack gap={0}>
+    <Side min={320}>
+      <Pane title={t("Visit plans from your apps")} intro={t("A salesperson's app can show today's visits, and your own systems can make plans. Every call is an HTTP POST with JSON, or gRPC, with a key in the Authorization header. The key's role decides which calls it may make.")}>
+        <Lines>
           {calls.map(([name, what, role]) => (
-            <div key={name} className="border-t border-[var(--mantine-color-default-border)] py-2.5">
-              <Group justify="space-between" gap="xs" wrap="nowrap" align="flex-start">
-                <Text size="sm" ff="monospace" fw={600} className="min-w-0 break-words">{name}</Text>
-                <Badge variant="light" color={role === t("Viewer") ? "gray" : "blue"} className="shrink-0">{role}</Badge>
-              </Group>
-              <Text size="sm" c="dimmed" mt={2}>{what}</Text>
-            </div>
+            <Line key={name} title={<span className="font-mono text-[15px] break-words">{name}</span>} text={what}><Tag tone={role === t("Viewer") ? "plain" : "good"}>{role}</Tag></Line>
           ))}
-        </Stack>
-      </Card>
-
-      <Card withBorder padding="lg">
-        <Title order={2} mb="sm">{t("Examples")}</Title>
-        <Tabs defaultValue="mine">
-          <Tabs.List>
-            <Tabs.Tab value="mine">{t("A salesperson's plan")}</Tabs.Tab>
-            <Tabs.Tab value="make">{t("Make a plan")}</Tabs.Tab>
-            <Tabs.Tab value="schedule">{t("Every morning")}</Tabs.Tab>
-            <Tabs.Tab value="once">{t("Plan stops once")}</Tabs.Tab>
-            <Tabs.Tab value="example">{t("Example data")}</Tabs.Tab>
-          </Tabs.List>
-          <Tabs.Panel value="mine" pt="sm">
-            <Stack gap="xs">
+        </Lines>
+      </Pane>
+      <Pane title={t("Examples")}>
+        <Pills label={t("Examples")} value={part} onChange={setPart} data={[
+          { value: "mine", label: t("A salesperson's plan") },
+          { value: "make", label: t("Make a plan") },
+          { value: "schedule", label: t("Every morning") },
+          { value: "once", label: t("Plan stops once") },
+          { value: "example", label: t("Example data") },
+        ]} />
+          {part === "mine" && (
+              <Stack gap="xs">
               <Text size="sm" c="dimmed">{t("Their newest plan, by their id alone:")}</Text>
               <CodeBlock code={mine} />
               <Text size="sm" c="dimmed">{t("Or from one plan:")}</Text>
               <CodeBlock code={byPlan} />
             </Stack>
-          </Tabs.Panel>
-          <Tabs.Panel value="make" pt="sm">
-            <Stack gap="xs">
+          )}
+          {part === "make" && (
+              <Stack gap="xs">
               <Text size="sm" c="dimmed">{t("Send the customers as a CSV file (base64 in JSON), from a dataset by its id, or from a database query. Send the salespeople as a list like this, a CSV file or a query.")}</Text>
               <CodeBlock code={make} />
               <Text size="sm" c="dimmed">{t("It answers with the plan's id. Ask GetVisitPlan until its status is JOB_STATUS_SUCCEEDED, then read each salesperson's plan.")}</Text>
             </Stack>
-          </Tabs.Panel>
-          <Tabs.Panel value="schedule" pt="sm">
-            <Stack gap="xs">
+          )}
+          {part === "schedule" && (
+              <Stack gap="xs">
               <Text size="sm" c="dimmed">{t("Make a plan from a database again at 06:00 every day but Sunday, with fresh rows:")}</Text>
               <CodeBlock code={schedule} />
             </Stack>
-          </Tabs.Panel>
-          <Tabs.Panel value="once" pt="sm">
-            <Stack gap="xs">
+          )}
+          {part === "once" && (
+              <Stack gap="xs">
               <Text size="sm" c="dimmed">{t("When you already have each customer's priority, plan their routes straight away:")}</Text>
               <CodeBlock code={once} />
             </Stack>
-          </Tabs.Panel>
-          <Tabs.Panel value="example" pt="sm">
-            <Stack gap="xs">
+          )}
+          {part === "example" && (
+              <Stack gap="xs">
               <Text size="sm" c="dimmed">{t("Get made-up customers and salespeople to try the calls with. Add a modelId to get the columns that model reads too.")}</Text>
               <CodeBlock code={example} />
             </Stack>
-          </Tabs.Panel>
-        </Tabs>
-      </Card>
-    </Stack>
+          )}
+      </Pane>
+    </Side>
   );
 }
