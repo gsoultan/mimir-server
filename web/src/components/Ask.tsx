@@ -1,5 +1,5 @@
 import { ConnectError } from "@connectrpc/connect";
-import { Alert, Autocomplete, Button, Card, FileInput, Group, NumberInput, Progress, SegmentedControl, Select, SimpleGrid, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { Alert, Autocomplete, Button, FileInput, Group, NumberInput, Progress, SegmentedControl, Select, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { IconAlertCircle, IconDice5, IconMusic, IconPhoto, IconPlayerPlay } from "@tabler/icons-react";
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -14,6 +14,7 @@ import { DrawPad, type DrawPadHandle } from "./DrawPad";
 import { WhatIf } from "./WhatIf";
 import { WhyAnswer } from "./Why";
 import { locale, t } from "../i18n";
+import "./use.css";
 
 // Question is one thing to ask a model: the numbers it reads, fields by
 // column name and a photo, or a sound.
@@ -203,15 +204,9 @@ export function Ask({ model, arch, answer, where, explainable, sample }: { model
   const took = predict.data && <Text size="xs" c="dimmed" mt="md">{t("Answered in")}{" "}{predict.data.ms < 0.1 ? t("under 0.1") : predict.data.ms.toFixed(1)}{" "}{t("ms")}{where ? <> {where}</> : null}.</Text>;
 
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+    <div className="u-two">
       {table ? (
-        <Card withBorder padding="lg">
-          {columns.length > 1 && (
-            <Group justify="space-between" mb="sm">
-              <Text fw={650}>{t("One example")}</Text>
-              <Button variant="subtle" size="compact-sm" leftSection={<IconDice5 size={16} />} loading={picking} onClick={() => void example()}>{t("Fill with an example")}</Button>
-            </Group>
-          )}
+        <div className="flex min-w-0 flex-col gap-3">
           <Stack gap="sm">
               {wantsSound && (
                 <FileInput
@@ -239,13 +234,13 @@ export function Ask({ model, arch, answer, where, explainable, sample }: { model
                 />
               )}
               {preview && !finds && !outlines && (arch?.input === "image" ? <Framed src={preview} piece={model.piece} side={arch.name === "photo-pretrained" ? 160 : 48} /> : <img src={preview} alt={t("The photo you picked")} className="max-h-48 self-start rounded-lg object-contain" />)}
-              <SimpleGrid cols={{ base: 1, sm: columns.length > 3 ? 2 : 1 }} spacing="md" verticalSpacing="sm">
+              <div className="u-fields">
                 {columns.map((c) => (
-                  <div key={c.name} className={c.kind === "text" ? "sm:col-span-2" : undefined}>
+                  <div key={c.name} className={c.kind === "text" ? "u-wide" : undefined}>
                     <Field column={c} value={values[c.name] ?? ""} onChange={(v) => change(c.name, v)} />
                   </div>
                 ))}
-              </SimpleGrid>
+              </div>
               {raw && (
                 <Textarea
                   label={want === 1 ? t("The number it reads") : t("The {n} numbers it reads", { n: want })}
@@ -259,11 +254,12 @@ export function Ask({ model, arch, answer, where, explainable, sample }: { model
               )}
           </Stack>
           {real !== undefined && <Text size="sm" c="dimmed" mt="md">{t("A real example the model learned from. Its answer there was {answer}.", { answer: real })}</Text>}
-          <Group gap="sm" mt="lg">
-            <Button leftSection={<IconPlayerPlay size={18} />} loading={predict.isPending} disabled={!filled} onClick={() => void ask()}>{t("Ask")}</Button>
-            <Button variant="subtle" color="gray" onClick={clear}>{t("Clear")}</Button>
-          </Group>
-        </Card>
+          <div className="k-acts">
+            <Button size="md" leftSection={<IconPlayerPlay size={18} />} loading={predict.isPending} disabled={!filled} onClick={() => void ask()}>{t("Ask it")}</Button>
+            {columns.length > 1 && <Button size="md" variant="default" leftSection={<IconDice5 size={16} />} loading={picking} onClick={() => void example()}>{t("Fill with an example")}</Button>}
+            <Button size="md" variant="subtle" color="gray" onClick={clear}>{t("Clear")}</Button>
+          </div>
+        </div>
       ) : (
         <Stack>
           <DrawPad ref={pad} onStroke={() => predict.reset()} />
@@ -276,7 +272,7 @@ export function Ask({ model, arch, answer, where, explainable, sample }: { model
       <Stack>
         {predict.error && <Alert color="red" icon={<IconAlertCircle />}>{predict.error instanceof ConnectError ? message(predict.error) : predict.error.message}</Alert>}
         {finds && preview ? (
-          <Card withBorder radius="lg" padding="lg" aria-live="polite">
+          <div className="k-box u-answer" aria-live="polite">
             <Text c="dimmed" size="sm">{predict.data ? (predict.data.boxes?.length ? t("Found {length}", { length: predict.data.boxes.length }) : t("Found nothing it knows")) : t("The photo")}</Text>
             <div className="relative mt-2 self-start">
               <img src={preview} alt={t("The photo you picked")} className="block max-h-96 max-w-full rounded-lg" />
@@ -298,9 +294,9 @@ export function Ask({ model, arch, answer, where, explainable, sample }: { model
               </Stack>
             )}
             {took}
-          </Card>
+          </div>
         ) : outlines && preview ? (
-          <Card withBorder radius="lg" padding="lg" aria-live="polite">
+          <div className="k-box u-answer" aria-live="polite">
             <Text c="dimmed" size="sm">{predict.data?.outline ? (predict.data.outline.shares.some((s) => s.value > 0) ? t("Outlined what it found") : t("Found nothing it knows")) : t("The photo")}</Text>
             <div className="relative mt-2 self-start">
               <img src={preview} alt={t("The photo you picked")} className="block max-h-96 max-w-full rounded-lg" />
@@ -320,9 +316,9 @@ export function Ask({ model, arch, answer, where, explainable, sample }: { model
               </Stack>
             )}
             {took}
-          </Card>
+          </div>
         ) : pulls && predict.data?.details ? (
-          <Card withBorder radius="lg" padding="lg" aria-live="polite">
+          <div className="k-box u-answer" aria-live="polite">
             <Text size="xs" fw={700} c="dimmed" tt="uppercase" style={{ letterSpacing: ".06em" }}>{t("Details found")}</Text>
             <Stack gap="sm" mt="xs">
               {predict.data.details.map((d) => (
@@ -339,9 +335,9 @@ export function Ask({ model, arch, answer, where, explainable, sample }: { model
             {asked && columns[0] && <Marked text={asked[columns[0].name] ?? ""} details={predict.data.details} />}
             <Text size="sm" c="dimmed" mt="sm">{sureOfDetails(predict.data.details)}</Text>
             {took}
-          </Card>
+          </div>
         ) : predict.data?.number ? (
-          <Card withBorder radius="lg" padding="lg" aria-live="polite">
+          <div className="k-box u-answer" aria-live="polite">
             <Text size="xs" fw={700} c="dimmed" tt="uppercase" style={{ letterSpacing: ".06em" }}>{several ? model.labels[0] : t("Answer")}</Text>
             <Title order={2} fz={44} mt={4} c="var(--mantine-primary-color-light-color)">{chanceGap ? points(predict.data.value ?? 0) : (predict.data.value ?? 0).toLocaleString(locale, { maximumFractionDigits: 2 })}</Title>
             {several && (predict.data.values?.length ?? 0) > 1 && (
@@ -371,9 +367,9 @@ export function Ask({ model, arch, answer, where, explainable, sample }: { model
             )}
             {took}
             {explainable && asked && <WhyAnswer key={JSON.stringify(asked)} model={model} fields={asked} />}
-          </Card>
+          </div>
         ) : best && predict.data ? (
-          <Card withBorder radius="lg" padding="lg" aria-live="polite">
+          <div className="k-box u-answer" aria-live="polite">
             <Text size="xs" fw={700} c="dimmed" tt="uppercase" style={{ letterSpacing: ".06em" }}>{ranked ? t("First pick") : t("Answer")}</Text>
             <Group align="baseline" gap="md" mt={4} wrap="wrap">
               <Text component="p" ff="var(--font-display)" fw={750} fz={table ? 40 : 56} lh={1.05} c="var(--mantine-primary-color-light-color)" className="break-words">{best.label}</Text>
@@ -413,11 +409,11 @@ export function Ask({ model, arch, answer, where, explainable, sample }: { model
               {took}
             </Stack>
             {explainable && asked && !predict.data.values && <WhyAnswer key={JSON.stringify(asked)} model={model} fields={asked} label={best.label} />}
-          </Card>
+          </div>
         ) : (
-          <Card withBorder radius="lg" padding="lg" className="border-dashed">
+          <div className="k-box">
             <Text c="dimmed">{table ? t("{n1}, then press Ask. {n2}", { n1: wantsPhoto ? t("Pick a photo") : wantsSound ? t("Pick a sound") : t("Fill in the details"), n2: finds ? t("The answer draws a box around each {n1} it finds.", { n1: model.labels.slice(0, 12).join(", ") }) : outlines ? t("The answer outlines each {n1} it finds and says how much of the photo it covers.", { n1: model.labels.slice(0, 12).join(", ") }) : arch?.output === "number" ? t("The answer will be a number.") : pulls ? t("Paste a text. The answer pulls out each of: {n1}.", { n1: model.labels.join(", ") }) : several ? t("The answer will be a number for each of: {n1}{n2}.", { n1: model.labels.slice(0, 12).join(", "), n2: model.labels.length > 12 ? "…" : "" }) : ranked ? t("The answer lists the {topK} that fit best{n2}.", { topK, n2: model.labels.length <= 12 ? ` of: ${model.labels.join(", ")}` : "" }) : t("The answer will be one of: {n1}{n2}.", { n1: model.labels.slice(0, 12).join(", "), n2: model.labels.length > 12 ? "…" : "" }) }) : t("Draw one digit, 0 to 9, as big as the box. Then press \"What number is this?\"")}</Text>
-          </Card>
+          </div>
         )}
         {explainable && asked && predict.data && (predict.data.number || (best && !predict.data.values)) && (
           <WhatIf key={JSON.stringify(asked)} model={model} columns={columns} asked={asked} first={predict.data} answer={answer} flips={!predict.data.number} />

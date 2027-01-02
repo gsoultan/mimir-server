@@ -53,6 +53,23 @@ const wrong = () => {
     // Words broken into single letters: a column squeezed to nothing.
     if (e.childElementCount === 0 && e.innerText?.trim().length > 6 && e.clientWidth > 0 && e.getBoundingClientRect().width < 34 && e.getBoundingClientRect().height > 60) out.add(`squeezed: ${name(e)}`);
   }
+  // Words that end outside the part around them that hides what sticks out,
+  // with or without three dots. data-may-cut marks where that is meant.
+  const words = document.createTreeWalker(root === document ? document.body : root, NodeFilter.SHOW_TEXT), range = document.createRange();
+  while (words.nextNode()) {
+    const n = words.currentNode, e = n.parentElement;
+    if (!n.data.trim() || !e || !seen(e) || scrolls(e) || e.closest("[data-may-cut], .truncate, style, script, td, option, .mantine-VisuallyHidden-root")) continue;
+    // A short word broken over two lines, because its column is too narrow.
+    for (const m of n.data.matchAll(/(?<![\p{L}\p{N}])[\p{L}\p{N}]{3,14}(?![\p{L}\p{N}])/gu)) { range.setStart(n, m.index); range.setEnd(n, m.index + m[0].length); const q = range.getClientRects(); if (q.length > 1 && q[q.length - 1].top > q[0].top + 4) { out.add(`word broken: ${m[0]} in "${name(e)}"`); break; } }
+    // Spaces at the end of a line may hang over; only what can be read counts.
+    const r = { left: Infinity, right: -Infinity }; for (const m of [...n.data.matchAll(/\S+/g)].slice(0, 400)) { range.setStart(n, m.index); range.setEnd(n, m.index + m[0].length); for (const q of range.getClientRects()) { r.left = Math.min(r.left, q.left); r.right = Math.max(r.right, q.right); } }
+    if (!(r.right - r.left > 3)) continue;
+    for (let a = e, i = 0; a && i < 4; a = a.parentElement, i++) {
+      if (getComputedStyle(a).position === "absolute") break;
+      if (!/hidden|clip/.test(getComputedStyle(a).overflowX)) continue;
+      const c = a.getBoundingClientRect(); if (c.width > 8 && (r.right > c.right + 2 || r.left < c.left - 2)) out.add(`words cut off: ${name(e)}`); break;
+    }
+  }
   // Buttons and fields lying on top of each other.
   const hits = [...root.querySelectorAll("button, a[href], input:not([type=hidden]), select, textarea")].filter((e) => seen(e) && !e.closest('.cm-editor, svg, .mantine-AppShell-footer, .mantine-AppShell-header, .mantine-AppShell-navbar, [role="slider"]') && !/Checkbox|Radio|Switch|Slider|Segmented|Chip/.test(e.className));
   for (let i = 0; i < hits.length && i < 400; i++) for (let j = i + 1; j < hits.length && j < i + 12; j++) {

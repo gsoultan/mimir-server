@@ -1,5 +1,5 @@
 import { ConnectError, Code, createClient } from "@connectrpc/connect";
-import { Alert, Button, Card, SegmentedControl, SimpleGrid, Stack, Text, Textarea } from "@mantine/core";
+import { Alert, Button, SegmentedControl, Stack, Text, Textarea } from "@mantine/core";
 import { IconAlertCircle, IconPlayerStopFilled } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -7,6 +7,7 @@ import { message, transport } from "../api/client";
 import { PredictService } from "../api/gen/mimir/v1/model_pb";
 import { wordChoices } from "../lib/chats";
 import { t } from "../i18n";
+import "./use.css";
 
 const predict = createClient(PredictService, transport);
 
@@ -55,9 +56,9 @@ export function Writer({ modelId }: { modelId: string }) {
   };
 
   return (
-    <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl">
+    <div className="u-two">
       <Stack>
-        <Card withBorder radius="lg" padding="lg">
+        <div className="flex min-w-0 flex-col gap-3">
           <Stack gap="sm">
             <Textarea
               label={t("Start of the text")}
@@ -74,7 +75,7 @@ export function Writer({ modelId }: { modelId: string }) {
               <SegmentedControl className="self-start" data={wordChoices} value={style} onChange={setStyle} />
             </Stack>
           </Stack>
-        </Card>
+        </div>
         {writing
           ? <Button size="lg" variant="default" leftSection={<IconPlayerStopFilled size={16} />} onClick={() => stop.current?.abort()}>{t("Stop")}</Button>
           : <Button size="lg" disabled={!prompt.trim()} onClick={() => void write()}>{t("Write")}</Button>}
@@ -82,7 +83,7 @@ export function Writer({ modelId }: { modelId: string }) {
       <Stack>
         {error && <Alert color="red" icon={<IconAlertCircle />}>{error}</Alert>}
         {result ? (
-          <Card withBorder radius="lg" padding="lg" aria-live="polite">
+          <div className="k-box u-answer" aria-live="polite">
             <Text className="whitespace-pre-wrap">
               <Text span c="dimmed">{prompt}</Text>
               <Text span fw={600}>{result.text}</Text>
@@ -95,13 +96,13 @@ export function Writer({ modelId }: { modelId: string }) {
                 ? t("Wrote {tokens} word pieces in {n2} s{n3}", { tokens: result.tokens, n2: result.seconds.toFixed(1), n3: result.finished ? t(" and came to an end.") : "." })
                 : t("Stopped.")}
             </Text>
-          </Card>
+          </div>
         ) : (
-          <Card withBorder radius="lg" padding="lg" className="border-dashed">
+          <div className="k-box">
             <Text c="dimmed">{t("Write the start of a text, then press Write. The model adds up to a paragraph or so. Steady always writes the same thing; Varied and Wild pick less likely words.")}</Text>
-          </Card>
+          </div>
         )}
       </Stack>
-    </SimpleGrid>
+    </div>
   );
 }
