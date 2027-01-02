@@ -6,6 +6,7 @@ import {
 import type { ReactNode } from "react";
 
 import type { GoalId, Ready } from "../lib/goals";
+import { Box, Pane, Tag } from "./kit";
 import { t } from "../i18n";
 
 export const goalIcons: Record<GoalId, Icon> = {
@@ -84,27 +85,13 @@ export function WayCard({ icon: Icon, title, hint, who }: { icon: Icon; title: s
 // PathOption is one way to build a goal, ranked on its guide.
 export function PathOption({ best, title, hint, action, children }: { best?: boolean; title: string; hint: string; action?: ReactNode; children?: ReactNode }) {
   return (
-    <Card withBorder radius="lg" padding="lg" style={best ? { borderColor: "var(--mantine-color-teal-6)", borderWidth: 2 } : undefined}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <Group gap="xs">
-            <Text fw={700}>{title}</Text>
-            {best && <Badge size="sm">{t("Best for you")}</Badge>}
-          </Group>
-          <Text size="sm" c="dimmed">{hint}</Text>
-        </div>
-        {action}
-      </div>
+    <Pane title={<span className="inline-flex flex-wrap items-center gap-2">{title}{best && <Tag tone="good">{t("Best for you")}</Tag>}</span>} label={title} intro={hint} actions={action} className={best ? "k-best" : undefined}>
       {children}
-    </Card>
+    </Pane>
   );
 }
 
+// Stat is one fact about a way to build it, such as how long it takes.
 export function Stat({ k, v }: { k: string; v: string }) {
-  return (
-    <div className="rounded-md bg-[var(--mantine-color-default-hover)] p-2">
-      <Text size="xs" c="dimmed">{k}</Text>
-      <Text size="sm" fw={600}>{v}</Text>
-    </div>
-  );
+  return <Box title={v} text={k} />;
 }

@@ -1,7 +1,6 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Anchor, Badge, Button, Card, Group, SegmentedControl, Stack, Text, ThemeIcon, Title } from "@mantine/core";
-import { IconAlertCircle, IconArrowLeft, IconArrowRight, IconCalendar, IconCircleCheck, IconCopy, IconHistory, IconListNumbers, IconRepeat, IconSparkles, IconTable } from "@tabler/icons-react";
-import { useMediaQuery } from "@mantine/hooks";
+import { Alert, Anchor, Badge, Button, Group, Stack, Text, ThemeIcon } from "@mantine/core";
+import { IconAlertCircle, IconCalendar, IconCircleCheck, IconCopy, IconDatabase, IconFile, IconHistory, IconListNumbers, IconRepeat, IconSparkles, IconTable } from "@tabler/icons-react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -14,7 +13,8 @@ import { listModelData, whoAmI } from "../../../../api/queries";
 import { ConnectionPicker, kindOf } from "../../../../components/Connections";
 import { CsvDrop, type CsvFile } from "../../../../components/CsvDrop";
 import { ProfileView } from "../../../../components/DataProfile";
-import { Page } from "../../../../components/Page";
+import { Lines, Pane, Pick, Says, Side, StepPage } from "../../../../components/kit";
+import { count } from "../../../../lib/templates";
 import { QueryEditor } from "../../../../components/QueryBuilder";
 import { ago } from "../../../../lib/format";
 import { goalOf } from "../../../../lib/goals";
@@ -49,8 +49,6 @@ function FromData() {
   const [like, setLike] = useState<ModelData>();
   const reused = useQuery({ ...listModelData, enabled: canConnect });
   const others = reused.data?.data ?? [];
-  // Three ways don't fit side by side on a phone, so they stack there.
-  const narrow = useMediaQuery("(max-width: 36em)");
   const [file, setFile] = useState<CsvFile>();
   const [connId, setConnId] = useState("");
   const [connKind, setConnKind] = useState("");
@@ -111,78 +109,72 @@ function FromData() {
   };
 
   const name = fromDB ? (like ? t("the rows of {model}", { model: like.modelName }) : t("your query")) : file?.name ?? "";
+  const ways = [
+    { value: "upload" as const, icon: <IconFile size={22} />, title: t("A file on my computer"), text: t("A CSV with a header row") },
+    ...(canConnect ? [{ value: "database" as const, icon: <IconDatabase size={22} />, title: t("A database"), text: t("Rows from a saved connection, read again whenever it learns.") }] : []),
+    ...(canConnect && (others.length > 0 || from === "model") ? [{ value: "model" as const, icon: <IconCopy size={22} />, title: t("The same rows as a model"), text: t("Start from the rows a model you have was taught from.") }] : []),
+  ];
+  const about = <>{goal?.title}{profile ? <>{" · "}{count(Number(profile.rows), "row")}{" · "}{count(profile.columns.length, "column")}</> : null}</>;
+
+  if (step === 2 && profile) {
+    return (
+      <StepPage step="collect" about={about} title={t("Look at your data")}
+        intro={<>
+          {way === "history"
+            ? t("What's in {name}, before anything is taught. mimir reads it as a history of each {who}, by {when}.", { name, who: profile.who, when: profile.when })
+            : t("What's in {name}, before anything is taught. mimir reads it as a table, one row per thing.", { name })}
+          {" "}<Anchor component="button" type="button" fw={650} onClick={() => setStep(1)}>{t("Read it another way")}</Anchor>
+        </>}
+        back={{ onClick: () => setStep(1) }}
+        next={{ label: way === "history" ? t("Next: what it's about") : t("Next: the answer"), onClick: next, why: t("You can change this later.") }}>
+        <Pane title={t("Look inside your table")} intro={t("The data profile. mimir read every row for you.")}>
+          <ProfileView p={profile} />
+        </Pane>
+      </StepPage>
+    );
+  }
+
   return (
-    <Page
-      title={t("Start from your data")}
-      crumbs={[{ label: t("Build a model"), to: "/models/build" }, { label: goal?.title ?? "", to: `/models/build/${kind}` }, { label: t("Start from your data") }]}
+    <StepPage step="collect" about={about} title={t("Add your data")}
       intro={t("Bring one table as it is, from a file or a database. mimir looks at it, picks the steps that fit, and shows you what's in it before anything is taught.")}
-    >
-      <Steps step={step} way={way} onStep={(n) => n < step && setStep(n)} />
+      back={{ onClick: () => void navigate({ to: "/models/build/$goal", params: { goal: kind } }) }}
+      next={profile && way
+        ? { label: t("Next: look at your data"), onClick: () => setStep(2), why: t("You can change this later.") }
+        : { label: t("Look at it"), onClick: () => void read(), disabled: !ready || from === "model", loading: look.isPending, why: from === "model" ? t("Pick the model whose rows to use.") : !ready ? t("Add your data first.") : t("mimir reads it before anything is taught.") }}>
       {look.error && <Alert color="red" icon={<IconAlertCircle />}>{message(look.error)}</Alert>}
-
-      {step === 1 && (
-        <>
-          <Card withBorder radius="lg" padding="lg">
-            <Stack gap="md">
-              <div>
-                <Title order={2}>{t("Where is your data?")}</Title>
-                <Text size="sm" c="dimmed">{t("Any table works: a log of things that happened, such as orders, readings or logins, or one row per example with the answer in a column.")}</Text>
-              </div>
-              {canConnect && (
-                <SegmentedControl className={narrow ? undefined : "self-start"} fullWidth={narrow} orientation={narrow && others.length > 0 ? "vertical" : "horizontal"} value={from} onChange={(v) => { setFrom(v as "upload" | "database" | "model"); clear(); }} data={[
-                  { value: "upload", label: t("Upload a file") },
-                  { value: "database", label: t("From a database") },
-                  ...(others.length > 0 || from === "model" ? [{ value: "model", label: t("Same as a model") }] : []),
-                ]} />
-              )}
-              {from === "model" ? (
-                <SameAs data={others} loading={reused.isPending} onPick={reuse} />
-              ) : fromDB ? (
-                <>
-                  {like && (
-                    <Text size="sm" c="dimmed">
-                      {t("The same rows {model} was taught from. Change them below if you need to.", { model: like.modelName })}{" "}
-                      <Anchor component="button" type="button" size="sm" onClick={() => { setFrom("model"); changed(); }}>{t("Pick another model")}</Anchor>
-                    </Text>
-                  )}
-                  <ConnectionPicker only={["database"]} value={connId} onChange={(id, c) => { setConnId(id); setConnKind(c?.kind ?? ""); changed(); }} />
-                  {connId
-                    ? <QueryEditor connectionId={connId} label={t("Where its rows come from")} minRows={3} query={query} onQuery={(q) => { setQuery(q); changed(); }} stacked />
-                    : <Text size="sm" c="dimmed">{t("Pick a connection above first.")}</Text>}
-                </>
-              ) : (
-                <CsvDrop file={file} onFile={(f) => { setFile(f); clear(); }} hint={t("A CSV with a header row")} />
-              )}
-              {!profile && from !== "model" && (
-                <Button className="self-start" variant="light" disabled={!ready} loading={look.isPending} leftSection={<IconSparkles size={18} />} onClick={() => void read()}>{t("Look at it")}</Button>
-              )}
-            </Stack>
-          </Card>
-          {profile && way && <Pick p={profile} way={way} answer={answer} name={name} kind={kind} onSwitch={() => setWay(way === "history" ? "table" : "history")} />}
-          <Footer
-            back={() => void navigate({ to: "/models/build/$goal", params: { goal: kind } })}
-            next={<Button rightSection={<IconArrowRight size={18} />} disabled={!profile || !way} onClick={() => setStep(2)}>{t("Next: look at your data")}</Button>}
-          />
-        </>
-      )}
-
-      {step === 2 && profile && (
-        <>
-          <ProfileView p={profile} intro={
-            <Text size="sm" c="dimmed">
-              {way === "history"
-                ? t("What's in {name}, before anything is taught. mimir reads it as a history of each {who}, by {when}.", { name, who: profile.who, when: profile.when })
-                : t("What's in {name}, before anything is taught. mimir reads it as a table, one row per thing.", { name })}
-              {" "}<Anchor component="button" type="button" size="sm" onClick={() => setStep(1)}>{t("Read it another way")}</Anchor>
-            </Text>
-          } />
-          <Footer
-            back={() => setStep(1)}
-            next={<Button rightSection={<IconArrowRight size={18} />} onClick={next}>{way === "history" ? t("Next: what it's about") : t("Next: the answer")}</Button>}
-          />
-        </>
-      )}
-    </Page>
+      <Side min={300}>
+        <Pane grow={1} title={t("Where is your data?")} intro={t("Any table works: a log of things that happened, such as orders, readings or logins, or one row per example with the answer in a column.")}>
+          <div role="radiogroup" aria-label={t("Where is your data?")}>
+            <Lines>
+              {ways.map((w) => <Pick key={w.value} on={from === w.value} onPick={() => { setFrom(w.value); clear(); }} icon={w.icon} title={w.title} text={w.text} />)}
+            </Lines>
+          </div>
+        </Pane>
+        <Pane grow={1} title={ways.find((w) => w.value === from)?.title} label={t("Your data")}>
+          <Stack gap="sm">
+            {from === "model" ? (
+              <SameAs data={others} loading={reused.isPending} onPick={reuse} />
+            ) : fromDB ? (
+              <>
+                {like && (
+                  <Says>
+                    {t("The same rows {model} was taught from. Change them below if you need to.", { model: like.modelName })}{" "}
+                    <Anchor component="button" type="button" fw={650} onClick={() => { setFrom("model"); changed(); }}>{t("Pick another model")}</Anchor>
+                  </Says>
+                )}
+                <ConnectionPicker only={["database"]} value={connId} onChange={(id, c) => { setConnId(id); setConnKind(c?.kind ?? ""); changed(); }} />
+                {connId
+                  ? <QueryEditor connectionId={connId} label={t("Where its rows come from")} minRows={3} query={query} onQuery={(q) => { setQuery(q); changed(); }} stacked />
+                  : <Says>{t("Pick a connection above first.")}</Says>}
+              </>
+            ) : (
+              <CsvDrop file={file} onFile={(f) => { setFile(f); clear(); }} hint={t("A CSV with a header row")} />
+            )}
+          </Stack>
+        </Pane>
+      </Side>
+      {profile && way && <Pick2 p={profile} way={way} answer={answer} name={name} kind={kind} onSwitch={() => setWay(way === "history" ? "table" : "history")} />}
+    </StepPage>
   );
 }
 
@@ -220,7 +212,7 @@ function SameAs({ data, loading, onPick }: { data: ModelData[]; loading: boolean
 
 // Pick says how mimir read the table and why, with a way to read it the
 // other way.
-function Pick({ p, way, answer, name, kind, onSwitch }: { p: DataProfile; way: Way; answer: string; name: string; kind: "yes_no" | "number"; onSwitch: () => void }) {
+function Pick2({ p, way, answer, name, kind, onSwitch }: { p: DataProfile; way: Way; answer: string; name: string; kind: "yes_no" | "number"; onSwitch: () => void }) {
   const tp = p.time;
   const why: { icon: ReactNode; text: string }[] = [];
   const canHistory = !!p.who && !!p.when;
@@ -245,12 +237,8 @@ function Pick({ p, way, answer, name, kind, onSwitch }: { p: DataProfile; way: W
     if (clues > 0) why.push({ icon: <IconSparkles size={16} />, text: clues === 1 ? t("The other column is the clue mimir learns from.") : t("The other {n} columns are the clues mimir learns from.", { n: clues }) });
   }
   return (
-    <Card radius="lg" padding="lg" bg="var(--mantine-color-teal-light)">
-      <Group align="flex-start" wrap="nowrap" gap="md">
-        <ThemeIcon size={40} radius="md" variant="white" color="teal">{way === "history" ? <IconHistory size={22} /> : <IconTable size={22} />}</ThemeIcon>
+    <Pane title={way === "history" ? t("This looks like a log of things that happened") : t("This looks like a table with the answer in it")} intro={t("mimir's pick for {name}", { name })}>
         <Stack gap={6} className="min-w-0 flex-1">
-          <Text size="xs" fw={700} tt="uppercase" c="var(--mantine-color-teal-text)">{t("mimir's pick for {name}", { name })}</Text>
-          <Title order={3} fz="lg">{way === "history" ? t("This looks like a log of things that happened") : t("This looks like a table with the answer in it")}</Title>
           {why.map((w, i) => (
             <Group key={i} gap="xs" wrap="nowrap" align="flex-start">
               <Text c="var(--mantine-color-teal-text)" mt={2} className="shrink-0" component="span">{w.icon}</Text>
@@ -264,33 +252,9 @@ function Pick({ p, way, answer, name, kind, onSwitch }: { p: DataProfile; way: W
             </Anchor>
           </Text>
         </Stack>
-      </Group>
-    </Card>
+    </Pane>
   );
 }
 
 // day shows a YYYY-MM-DD date as "3 Jun 2026".
 const day = (s: string) => (s ? new Date(s + "T00:00:00").toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" }) : "");
-
-function Steps({ step, way, onStep }: { step: number; way?: Way; onStep: (n: number) => void }) {
-  const names = [t("Your data"), t("Look at your data"), ...(way === "table" ? [t("The answer"), t("Check and teach")] : [t("What it's about"), t("What to predict"), t("Check and teach")])];
-  return (
-    <Group gap={6} wrap="wrap">
-      {names.map((n, i) => (
-        <Badge key={n} size="lg" radius="xl" tt="none" fw={600} variant={i + 1 === step ? "filled" : i + 1 < step ? "light" : "default"} color={i + 1 <= step ? "teal" : "gray"}
-          className={i + 1 < step ? "cursor-pointer" : undefined} onClick={() => onStep(i + 1)} leftSection={i + 1 < step ? <IconCircleCheck size={14} /> : `${i + 1}`}>
-          <span className={i + 1 === step ? undefined : "hidden sm:inline"}>{n}</span>
-        </Badge>
-      ))}
-    </Group>
-  );
-}
-
-function Footer({ back, next }: { back: () => void; next: ReactNode }) {
-  return (
-    <Group justify="space-between" wrap="wrap-reverse" gap="sm">
-      <Button variant="subtle" color="gray" leftSection={<IconArrowLeft size={18} />} onClick={back}>{t("Back")}</Button>
-      {next}
-    </Group>
-  );
-}
