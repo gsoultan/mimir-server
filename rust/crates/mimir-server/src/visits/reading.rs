@@ -689,12 +689,10 @@ fn one_way(spec: &Spec, csvs: &[Vec<u8>], details: &[u8]) -> Result<()> {
             ));
         }
     }
-    if spec.details.is_some() {
-        if places::read_of(spec, -1) != Read::Upload && !details.is_empty() {
-            return Err(invalid(
-                "Give the details one way: a file or a database query.",
-            ));
-        }
+    if spec.details.is_some() && places::read_of(spec, -1) != Read::Upload && !details.is_empty() {
+        return Err(invalid(
+            "Give the details one way: a file or a database query.",
+        ));
     }
     Ok(())
 }

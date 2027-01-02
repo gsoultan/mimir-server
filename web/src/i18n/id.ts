@@ -1214,7 +1214,7 @@ export const id: Record<string, string> = {
   "Reading the customers": "Membaca pelanggan",
   "{n1} visits for {n2} salespeople": "{n1} kunjungan untuk {n2} sales",
   // routes/__root.tsx
-  "That page doesn't exist. Use the menu to find your way back.": "Halaman itu tidak ada. Pakai menu untuk kembali.",
+  "Nothing is at this address. It may have been deleted, or the link has a typing mistake.": "Tidak ada apa-apa di alamat ini. Mungkin sudah dihapus, atau tautannya salah ketik.",
   // routes/_app.tsx
   "You're offline": "Anda sedang offline",
   "mimir needs the server for this page. Models saved on this device still answer.": "mimir butuh server untuk halaman ini. Model yang disimpan di perangkat ini tetap bisa menjawab.",

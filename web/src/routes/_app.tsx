@@ -15,7 +15,7 @@ import { aboutItem, deviceItem, groups, isActive, nav, navItem, settingsItem, ty
 import { NavItemLink } from "../components/links";
 import { linkPath, pinKey, usePinnedSolutions, usePins, type Solution } from "../lib/solutions";
 import { ChangePasswordModal } from "../components/ChangePasswordModal";
-import { Broken, NotYours, Offline } from "../components/data/Trouble";
+import { Broken, NoPage, NotYours, Offline } from "../components/data/Trouble";
 import { roleLabel } from "../lib/roles";
 import { lang, languages, setLang, t } from "../i18n";
 
@@ -38,6 +38,8 @@ export const Route = createFileRoute("/_app")({
   },
   component: Layout,
   errorComponent: ({ error, reset }) => <ErrorPage error={error} reset={reset} />,
+  // An address under a page that is there, with nothing at it: the menu stays.
+  notFoundComponent: () => <NoPage />,
 });
 
 // A page's loader failed: most often a session that ended, or a screen the

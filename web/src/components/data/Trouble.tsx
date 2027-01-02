@@ -74,7 +74,7 @@ export function Offline({ onAgain }: { onAgain: () => void }) {
 
 export function NoPage() {
   return (
-    <Frame title={t("That page isn't here")} intro={t("That page doesn't exist. Use the menu to find your way back.")} icon={IconMapSearch}
+    <Frame title={t("That page isn't here")} intro={t("Nothing is at this address. It may have been deleted, or the link has a typing mistake.")} icon={IconMapSearch}
       acts={<><ButtonLink to="/">{t("Go home")}</ButtonLink><ButtonLink variant="default" to="/find">{t("Look for it")}</ButtonLink></>} />
   );
 }
