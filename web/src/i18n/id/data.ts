@@ -13,6 +13,8 @@ export const data: Record<string, string> = {
   "And see why it says so": "Dan lihat alasannya",
   "No account yet? Ask the person who looks after mimir in your team.":
     "Belum punya akun? Tanyakan kepada orang yang mengurus mimir di tim Anda.",
+  "You become this server's owner. You can add your team afterwards, under People.":
+    "Anda menjadi pemilik server ini. Nanti Anda bisa menambahkan tim Anda di halaman Orang.",
   "Welcome back": "Selamat datang kembali",
   "Sign in to mimir.": "Masuk ke mimir.",
 

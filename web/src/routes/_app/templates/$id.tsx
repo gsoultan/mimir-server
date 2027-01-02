@@ -5,7 +5,7 @@ import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconCheck, IconCopy, IconDownload, IconPencil, IconPhoto, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
-import { useState, type CSSProperties } from "react";
+import { useState } from "react";
 
 import { message } from "../../../api/client";
 import { TemplateService, type Template } from "../../../api/gen/mimir/v1/template_pb";
@@ -67,67 +67,59 @@ function Detail() {
         {tm.team && <Text size="sm" c="dimmed">{tm.mine ? t("Made by you, {when}", { when: ago(tm.createTime) }) : t("Made by {name}, {when}", { name: tm.madeBy || t("someone in your team"), when: ago(tm.createTime) })}{tm.private ? ` · ${t("Only you can see it")}` : ""}</Text>}
       </Group>
 
-      <Side min={280}>
-        <Stack gap="lg" style={{ "--k-grow": 3, "--k-min": "480px" } as CSSProperties}>
-          <Pane label={t("About this template")}>
-            <Facts min={180} items={[
-              [t("The model answers"), tm.predicts],
-              [photos ? t("One photo is") : t("One row is"), tm.rowMeans],
-              [t("Usually found in"), tm.source],
-            ]} />
+      <Pane label={t("About this template")}>
+        <Facts min={400} items={[[t("The model answers"), tm.predicts]]} />
+        <Facts min={200} items={[
+          [photos ? t("One photo is") : t("One row is"), tm.rowMeans],
+          [t("Usually found in"), tm.source],
+        ]} />
+        <div>
+          {!tm.team && <Acts><ButtonLink to="/models/teach" search={{ template: tm.id, example: true }} variant="default">{t("Try it with the example data first")}</ButtonLink></Acts>}
+          <Text size="xs" c="dimmed" mt="xs">{t("Nothing is shared. Your data stays on this server.")}</Text>
+        </div>
+      </Pane>
+      <Side min={260}>
+        <Pane title={t("How much data?")}>
+          <Stack gap="xs">
+            {[
+              [tm.rowsMin, t("{unit} to start", { unit }), 34],
+              [tm.rowsGood, t("{unit}, good", { unit }), 67],
+              [tm.rowsGreat, t("{unit}, best", { unit }), 100],
+            ].map(([n, what, w]) => (
+              <div key={String(what)}>
+                <Group justify="space-between" gap={4}><Text fw={700}>{Number(n).toLocaleString()}</Text><Text size="sm" c="dimmed">{what}</Text></Group>
+                <div className="mt-1 h-1.5 rounded-full bg-[var(--mantine-color-teal-light)]"><div className="h-1.5 rounded-full bg-[var(--mantine-color-teal-6)]" style={{ width: `${w}%` }} /></div>
+              </div>
+            ))}
+          </Stack>
+          <Text size="sm" c="dimmed">{tm.balance}</Text>
+        </Pane>
+        {algo && (
+          <Pane title={t("How it learns")}>
+            <Text fw={600} size="sm">{algo.title}</Text>
+            {algo.algorithm && <Text size="sm" mt={4}>{algo.algorithm}</Text>}
+            <Text size="sm" c="dimmed" mt="xs">{algo.description}</Text>
+            <Text size="xs" c="dimmed" mt="xs">{t("You can pick another model type when you teach.")}</Text>
           </Pane>
-
-          {photos ? <PhotoNeeds t={tm} onExample={() => example.mutate({ templateId: tm.id })} loading={example.isPending} /> : <TableNeeds t={tm} onExample={() => example.mutate({ templateId: tm.id })} loading={example.isPending} />}
-          {example.error && <Alert color="red" icon={<IconAlertCircle />}>{message(example.error)}</Alert>}
-        </Stack>
-
-        <Stack gap="lg">
-          <Pane title={t("How much data?")}>
-            <Stack gap="xs">
-              {[
-                [tm.rowsMin, t("{unit} to start", { unit }), 34],
-                [tm.rowsGood, t("{unit}, good", { unit }), 67],
-                [tm.rowsGreat, t("{unit}, best", { unit }), 100],
-              ].map(([n, what, w]) => (
-                <div key={String(what)}>
-                  <Group justify="space-between" gap={4}><Text fw={700}>{Number(n).toLocaleString()}</Text><Text size="sm" c="dimmed">{what}</Text></Group>
-                  <div className="mt-1 h-1.5 rounded-full bg-[var(--mantine-color-teal-light)]"><div className="h-1.5 rounded-full bg-[var(--mantine-color-teal-6)]" style={{ width: `${w}%` }} /></div>
-                </div>
-              ))}
-            </Stack>
-            <Text size="sm" c="dimmed">{tm.balance}</Text>
-          </Pane>
-          {algo && (
-            <Pane title={t("How it learns")}>
-              <Text fw={600} size="sm">{algo.title}</Text>
-              {algo.algorithm && <Text size="sm" mt={4}>{algo.algorithm}</Text>}
-              <Text size="sm" c="dimmed" mt="xs">{algo.description}</Text>
-              <Text size="xs" c="dimmed" mt="xs">{t("You can pick another model type when you teach.")}</Text>
-            </Pane>
-          )}
-          <Pane title={t("Ready to try it?")}>
-            <Stack gap="sm">
-              {!tm.team && <ButtonLink to="/models/teach" search={{ template: tm.id, example: true }} variant="default" size="md">{t("Try it with the example data first")}</ButtonLink>}
-              <Text size="xs" c="dimmed">{t("Nothing is shared. Your data stays on this server.")}</Text>
-            </Stack>
-          </Pane>
-          {tm.tips.length > 0 && <Pane title={t("Tips for this template")}>
-            <Stack gap={6}>
-              {tm.tips.map((tip) => (
-                <Group key={tip} wrap="nowrap" align="flex-start" gap="xs">
-                  <span aria-hidden="true" className="mt-2 size-1.5 shrink-0 rounded-full bg-[var(--mantine-color-teal-6)]" />
-                  <Text size="sm">{tip}</Text>
-                </Group>
-              ))}
-            </Stack>
-          </Pane>}
-          {tm.canEdit && (
-            <Pane title={t("Delete this template")} intro={t("Models built from it keep working.")}>
-              <Button color="red" variant="light" className="self-start" leftSection={<IconTrash size={16} />} onClick={confirm.open}>{t("Delete")}</Button>
-            </Pane>
-          )}
-        </Stack>
+        )}
+        {tm.tips.length > 0 && <Pane title={t("Tips for this template")}>
+          <Stack gap={6}>
+            {tm.tips.map((tip) => (
+              <Group key={tip} wrap="nowrap" align="flex-start" gap="xs">
+                <span aria-hidden="true" className="mt-2 size-1.5 shrink-0 rounded-full bg-[var(--mantine-color-teal-6)]" />
+                <Text size="sm">{tip}</Text>
+              </Group>
+            ))}
+          </Stack>
+        </Pane>}
       </Side>
+      {photos ? <PhotoNeeds t={tm} onExample={() => example.mutate({ templateId: tm.id })} loading={example.isPending} /> : <TableNeeds t={tm} onExample={() => example.mutate({ templateId: tm.id })} loading={example.isPending} />}
+      {example.error && <Alert color="red" icon={<IconAlertCircle />}>{message(example.error)}</Alert>}
+      {tm.canEdit && (
+        <Pane title={t("Delete this template")} intro={t("Models built from it keep working.")}>
+          <Button color="red" variant="light" className="self-start" leftSection={<IconTrash size={16} />} onClick={confirm.open}>{t("Delete")}</Button>
+        </Pane>
+      )}
       <Modal opened={confirming} onClose={confirm.close} title={<Text fw={700}>{t("Delete {name}?", { name: tm.name })}</Text>} centered radius="lg">
         <Text size="sm">{t("It goes from your team's templates for everyone. Models built from it keep working.")}</Text>
         {remove.error && <Alert color="red" icon={<IconAlertCircle />} mt="sm">{message(remove.error)}</Alert>}

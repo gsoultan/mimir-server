@@ -13,6 +13,7 @@ import { message } from "../../../api/client";
 import { WorkerService, type GetWorkerResponse, type Worker } from "../../../api/gen/mimir/v1/worker_pb";
 import { allModelQueries, allWorkerQueries, getWorker, listArchitectures } from "../../../api/queries";
 import { AreaChart } from "../../../components/AreaChart";
+import { Pane, Side } from "../../../components/kit";
 import { AnchorLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { StatusPill } from "../../../components/ui";
@@ -121,8 +122,8 @@ function WorkerPage() {
 
       <History data={data} hours={hours} onHours={(v) => navigate({ to: ".", search: { hours: v as "1" }, replace: true })} />
 
-      <SimpleGrid cols={{ base: 1, md: 2 }}>
-        <Card withBorder padding="lg">
+      <Side min={300}>
+        <Pane>
           <Title order={2} mb="sm">{t("Running now")}</Title>
           {data.tasks.length === 0 ? <Text size="sm" c="dimmed">{w.online ? t("Nothing right now. It's ready for work.") : t("Nothing, it's offline.")}</Text> : (
             <Stack gap="xs">
@@ -144,9 +145,9 @@ function WorkerPage() {
           {w.online && w.readsData && (
             <Text size="xs" c="dimmed" mt={4}>{t("Reads databases on its network for connections that name it.")}</Text>
           )}
-        </Card>
+        </Pane>
 
-        <Card withBorder padding="lg">
+        <Pane>
           <Title order={2} mb="sm">{t("What it takes")}</Title>
           <Text size="sm" c="dimmed" mb="sm">{t("Keep training off the machines that answer: a worker that only teaches gets no predictions, and one that only answers gets no training runs. The change applies at once; work already on it finishes.")}</Text>
           <Select
@@ -174,9 +175,9 @@ function WorkerPage() {
           />
           {w.online && w.readData && !w.canReadData && <Alert color="yellow" icon={<IconAlertCircle />} mt="sm">{t("This worker's version can't read databases. Update it, and it starts reading when it reconnects.")}</Alert>}
           {setReadData.error && <Alert color="red" icon={<IconAlertCircle />} mt="sm">{message(setReadData.error)}</Alert>}
-        </Card>
+        </Pane>
 
-        <Card withBorder padding="lg">
+        <Pane>
           <Title order={2} mb="sm">{t("Placed here")}</Title>
           {data.models.length === 0 && data.runs.length === 0 && (
             <Text size="sm" c="dimmed">{t("No models or runs are set to use only this worker. It takes work for any model set to Automatic.")}</Text>
@@ -205,8 +206,8 @@ function WorkerPage() {
               </Stack>
             </>
           )}
-        </Card>
-      </SimpleGrid>
+        </Pane>
+      </Side>
 
       <Connection w={w} data={data} />
 

@@ -66,24 +66,7 @@ function Datasets() {
           end={<ButtonLink to="/models/build">{t("Build a model")}</ButtonLink>} />
       ) : (
         <Side min={340}>
-          <Pane grow={1} label={t("Datasets")}
-            end={list.length > 0 && (picking ? (
-              <Stack gap="xs">
-                <Checkbox
-                  disabled={pickable.length === 0}
-                  checked={pickable.length > 0 && chosen.length === pickable.length}
-                  indeterminate={chosen.length > 0 && chosen.length < pickable.length}
-                  onChange={(e) => pickAll(e.currentTarget.checked)}
-                  label={chosen.length === 0 ? t("Select all shown") : chosen.length === 1 ? t("1 dataset selected") : t("{n} datasets selected", { n: chosen.length })}
-                />
-                <Acts>
-                  <Button color="red" variant="light" disabled={chosen.length === 0} leftSection={<IconTrash size={16} />} onClick={() => setDeleting(true)}>
-                    {chosen.length <= 1 ? t("Delete 1 dataset…") : t("Delete {n} datasets…", { n: chosen.length })}
-                  </Button>
-                  <Button variant="default" onClick={() => { pickAll(false); setPicking(false); }}>{t("Cancel")}</Button>
-                </Acts>
-              </Stack>
-            ) : <Acts><Button variant="default" onClick={() => setPicking(true)}>{t("Pick several")}</Button></Acts>)}>
+          <Pane grow={1} label={t("Datasets")}>
             <TextInput label={t("Find data")} leftSection={<IconSearch size={16} />} placeholder={t("Find by name")} value={q} onChange={(e) => setQ(e.currentTarget.value)} />
             <Pills label={t("Whose data")} value={show} onChange={(v) => { setPicked(new Set()); go({ show: v, open: undefined }); }} data={[
               { value: "yours", label: t("Yours ({n})", { n: yours.length }) },
@@ -110,6 +93,23 @@ function Datasets() {
                 })}
               </Lines>
             )}
+            {list.length > 0 && (picking ? (
+              <Stack gap="xs">
+                <Checkbox
+                  disabled={pickable.length === 0}
+                  checked={pickable.length > 0 && chosen.length === pickable.length}
+                  indeterminate={chosen.length > 0 && chosen.length < pickable.length}
+                  onChange={(e) => pickAll(e.currentTarget.checked)}
+                  label={chosen.length === 0 ? t("Select all shown") : chosen.length === 1 ? t("1 dataset selected") : t("{n} datasets selected", { n: chosen.length })}
+                />
+                <Acts>
+                  <Button color="red" variant="light" disabled={chosen.length === 0} leftSection={<IconTrash size={16} />} onClick={() => setDeleting(true)}>
+                    {chosen.length <= 1 ? t("Delete 1 dataset…") : t("Delete {n} datasets…", { n: chosen.length })}
+                  </Button>
+                  <Button variant="default" onClick={() => { pickAll(false); setPicking(false); }}>{t("Cancel")}</Button>
+                </Acts>
+              </Stack>
+            ) : <Acts><Button variant="default" onClick={() => setPicking(true)}>{t("Pick several")}</Button></Acts>)}
           </Pane>
           {open ? <Summary d={open} uses={usesOf.get(open.id) ?? []} /> : <div />}
         </Side>
