@@ -274,30 +274,29 @@ Windows, with these differences.
 | `-addr :8080` | IPv4 and IPv6 | IPv4 only |
 | Updates | replaces itself | keeps the new version in `updates/` and starts it from there |
 
-## Later: photo and table uploads of 1 GB and more
+## Photo and table uploads of 1 GB and more
 
-Today a photo ZIP may have 200 MB, 30,000 photos and 100,000 files, and a table
-1,000,000 rows, since the ZIP is read into memory and every photo, shrunk to
-48×48, stays there for the whole run. The agreed plan (2026-12-28) keeps memory
-fixed whatever the size, as PyTorch and TensorFlow do with sharded datasets,
-and uses what mimir knows: every photo is trained on at 48×48, so each is
-exactly 6,912 bytes, and a million photos are about 7 GB on disk.
+A photo ZIP may have 200 MB, 30,000 photos and 100,000 files, and a table
+1,000,000 rows. One piece of a gigabyte in one request isn't how large files
+are sent anywhere: a dropped connection starts it over, and S3, Google Cloud
+Storage and Hugging Face all ask for parts that can be sent again. It is also
+mostly dots that no model looks at. The plan of 2027-01-02, in this
+order:
 
-1. Upload in parts of 8 MiB that resume after a dropped connection, saved to
-   the data folder as they arrive, or read from an S3 bucket. A disk quota per
-   team in place of the caps, and several ZIPs can add to one dataset.
-2. Keep the originals, as they came, in shards: for previews, and for a later
-   model that trains at another size.
-3. Decode each photo once into training shards that hold pixels only: 48×48
-   photos, one byte a colour, packed photo, row, column, colour, stored once as
-   they came (not flipped, not shifted). Each shard holds 8,192 photos (about
-   57 MB), the last one fewer, so photo i is in shard i / 8,192 at byte
-   (i % 8,192) × 6,912. The labels go in a separate small file, kept in memory.
-   Each shard also keeps, per colour, the count, sum and sum of squares of its
-   bytes, so training needs no pass of its own for the mean and spread. This
-   gives a true random order and never decodes a JPEG twice.
-4. Train by streaming the shards with a shard reader in ferrostat: a few
-   batches read ahead, under a memory limit the server passes in. ferrostat's
-   image network does the random mirroring and shifts itself. A batch of 64 is
-   about 1.8 MB as floats, so the reader holds 10 to 20 MB whatever the count.
-5. Newer photos add shards rather than rewrite the set.
+1. **Done: the browser makes photos smaller** before it sends them, when they
+   come to more than 200 MB (`web/src/lib/shrink.ts`). Their longer side becomes
+   1,024 dots, or 640 or 448 when they don't fit otherwise. A model looks at
+   48×48 to 224×224 dots. 550 phone photos of 1,047 MB became 72 MB in 48
+   seconds on 4 cores, with Chromium.
+2. **Uploads in parts of 8 MB** that go on after a dropped connection, saved to
+   the data folder as they arrive. They follow [tus](https://tus.io), an open
+   protocol for this, so other programs can send files too.
+3. **The server reads large files from the disk**: a ZIP is mapped in place of
+   read, so that it takes no memory of its own, and the limit of 200 MB goes
+   up. What a model learns from is decoded once and stays on the disk as dots.
+   PyTorch and TensorFlow do the same with sharded datasets.
+4. **Many gigabytes are read from cloud storage**, such as S3, rather than sent
+   through a browser.
+
+Newer photos are added to a dataset without sending the old ones again, which
+works today for up to 200 MB in all.
