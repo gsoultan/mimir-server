@@ -1,0 +1,7 @@
+/* Layout for the pages that use a model (try, ask, documents, apps,
+   solutions, scoring). Only the kit's own sizes and colours. */
+.u-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: var(--k-gap); align-items: start; }
+.u-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px 16px; }
+.u-fields > .u-wide { grid-column: 1 / -1; }
+.u-answer { background: var(--k-tint); }
+.u-big { font-family: var(--font-display); font-weight: 750; font-size: clamp(30px, 5vw, 44px); line-height: 1.05; color: var(--k-tint-text); overflow-wrap: anywhere; margin: 0; }

@@ -54,6 +54,8 @@ li[data-state="done"] .k-step-line { background: var(--mantine-primary-color-fil
 .k-name { display: block; font-size: 17px; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; min-width: 0; }
 .k-small { font-size: 17px; }
 .k-end { margin-top: auto; padding-top: 4px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+/* Beside a list to pick from, the buttons stay with what was picked. */
+.k-side:has(.k-entry) > :not(:has(.k-entry)) > .k-end { margin-top: 0; }
 .k-side { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--k-gap); }
 /* Times ten, so a part that stands alone on its line still fills it. */
 .k-side > * { flex: calc(var(--k-grow, 1) * 10) 1 min(100%, var(--k-min)); }

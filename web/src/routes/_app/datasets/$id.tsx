@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Anchor, Badge, Button, Card, Code, CopyButton, Group, List, Loader, Menu, Modal, Pagination, SimpleGrid, Stack, Table, Text, ThemeIcon, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Code, CopyButton, Group, List, Loader, Menu, Modal, Pagination, SimpleGrid, Stack, Table, Text, ThemeIcon } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconBox, IconCheck, IconChevronDown, IconCopy, IconHistory, IconLayoutGrid, IconListCheck, IconListSearch, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { keepPreviousData, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
@@ -20,8 +20,11 @@ import { SampleNote, sampled } from "../../../components/SampleCard";
 import { ago, bytes } from "../../../lib/format";
 import { columnKinds, count } from "../../../lib/templates";
 import { locale, t } from "../../../i18n";
+import { Pills } from "../../../components/kit";
+import { z } from "zod";
 
 export const Route = createFileRoute("/_app/datasets/$id")({
+  validateSearch: z.object({ tab: z.enum(["inside", "source", "versions", "uses"]).optional() }),
   loader: ({ context, params }) => context.queryClient.ensureQueryData(getDataset(params.id)),
   errorComponent: ({ error }) => (
     <Alert color="red" icon={<IconAlertCircle />} className="mx-auto max-w-5xl">
@@ -53,6 +56,16 @@ function DatasetPage() {
   // Photos that are all in no folder teach nothing yet.
   const teach = d.versionOf || d.rows === 0n ? undefined : d.kind === DatasetKind.PHOTOS ? "photos" : d.kind === DatasetKind.SOUNDS ? "sounds" : undefined;
 
+  const navigate = useNavigate();
+  const tab = Route.useSearch().tab ?? "inside";
+  const tabs = [
+    { value: "inside" as const, label: t("What's inside") },
+    { value: "source" as const, label: t("Where from") },
+    ...(data.versions.length > 0 ? [{ value: "versions" as const, label: t("Versions") }] : []),
+    { value: "uses" as const, label: uses.length > 0 ? t("Used by ({n})", { n: uses.length }) : t("Used by") },
+  ];
+  const shown = tabs.some((x) => x.value === tab) ? tab : "inside";
+
   return (
     <Page
       title={d.name}
@@ -79,14 +92,11 @@ function DatasetPage() {
           <AnchorLink to="/datasets/$id" params={{ id: d.versionOf }} fw={650}>{t("Go to the newest rows")}</AnchorLink>
         </Alert>
       )}
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <Stack gap="md" className="min-w-0 [&>*:last-child]:grow">
-          <Source d={d} madeFrom={data.madeFromQueries} madeFromDriver={data.madeFromDriver} modelId={data.historyModelId} modelName={data.historyModelName} />
-          {data.versions.length > 0 && <Versions d={d} versions={data.versions} uses={data.versionUses} />}
-        </Stack>
-        <UsedBy d={d} uses={uses} />
-      </div>
-      <Inside d={d} />
+      <Pills label={t("Parts of this page")} value={shown} onChange={(v) => navigate({ to: "/datasets/$id", params: { id }, search: { tab: v }, replace: true })} data={tabs} />
+      {shown === "inside" && <Inside d={d} />}
+      {shown === "source" && <Source d={d} madeFrom={data.madeFromQueries} madeFromDriver={data.madeFromDriver} modelId={data.historyModelId} modelName={data.historyModelName} />}
+      {shown === "versions" && <Versions d={d} versions={data.versions} uses={data.versionUses} />}
+      {shown === "uses" && <UsedBy d={d} uses={uses} />}
       <Card withBorder radius="lg" padding="lg">
         <Group justify="space-between" wrap="wrap">
           <div className="min-w-0 flex-1 basis-[260px]">
@@ -382,7 +392,7 @@ function Inside({ d }: { d: Dataset }) {
   return (
     <section>
       <Group justify="space-between" align="flex-end" wrap="wrap" gap="xs">
-        <Title order={2}>{t("What's inside")}</Title>
+        <span />
         {table && <ProfileTabs value={view} onChange={setView} />}
       </Group>
       <Text size="sm" c="dimmed" mb="sm">
@@ -426,10 +436,12 @@ function Inside({ d }: { d: Dataset }) {
                 <Table.Tr>
                   <Table.Th w={56} c="dimmed">#</Table.Th>
                   {rows.data.columns.map((c, i) => (
-                    <Table.Th key={i} className="whitespace-nowrap">
-                      {c}
-                      {c === d.target ? <Badge ml={6} size="xs" color="teal" variant="light">{t("Answer")}</Badge>
-                        : kinds.get(c) && columnKinds[kinds.get(c)!] && <Badge ml={6} size="xs" color={columnKinds[kinds.get(c)!]!.color} variant="light">{columnKinds[kinds.get(c)!]!.label}</Badge>}
+                    <Table.Th key={i} className="whitespace-nowrap align-top">
+                      <div className="flex flex-col items-start gap-1">
+                        {c}
+                        {c === d.target ? <Badge size="xs" color="teal" variant="light">{t("Answer")}</Badge>
+                          : kinds.get(c) && columnKinds[kinds.get(c)!] && <Badge size="xs" color={columnKinds[kinds.get(c)!]!.color} variant="light">{columnKinds[kinds.get(c)!]!.label}</Badge>}
+                      </div>
                     </Table.Th>
                   ))}
                 </Table.Tr>

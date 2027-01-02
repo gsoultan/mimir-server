@@ -1,5 +1,5 @@
 import { ConnectError, Code, createClient } from "@connectrpc/connect";
-import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, Progress, SegmentedControl, SimpleGrid, Stack, TagsInput, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, Group, Loader, Progress, SegmentedControl, SimpleGrid, Stack, TagsInput, Text, TextInput } from "@mantine/core";
 import { Dropzone } from "@mantine/dropzone";
 import { IconAlertCircle, IconPlayerStopFilled, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
@@ -8,6 +8,7 @@ import { message, transport } from "../api/client";
 import { MediaService } from "../api/gen/mimir/v1/media_pb";
 import { t } from "../i18n";
 import { shrinkPhoto } from "../lib/media";
+import "./use.css";
 
 const media = createClient(MediaService, transport);
 
@@ -86,9 +87,9 @@ export function PhotoSearch({ modelId }: { modelId: string }) {
   };
 
   return (
-    <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl">
+    <div className="u-two">
       <Stack>
-        <Card withBorder radius="lg" padding="lg">
+        <div className="flex min-w-0 flex-col gap-3">
           <Stack gap="sm">
             <Dropzone
               onDrop={(f) => void add(f)}
@@ -145,7 +146,7 @@ export function PhotoSearch({ modelId }: { modelId: string }) {
               />
             )}
           </Stack>
-        </Card>
+        </div>
         {busy
           ? <Button size="lg" variant="default" leftSection={<IconPlayerStopFilled size={16} />} onClick={() => cancel.current?.abort()}>{t("Stop")}</Button>
           : <Button size="lg" disabled={!ready} onClick={() => void match()}>{mode === "find" ? t("Find") : t("Sort")}</Button>}
@@ -153,21 +154,21 @@ export function PhotoSearch({ modelId }: { modelId: string }) {
       <Stack>
         {error && <Alert color="red" icon={<IconAlertCircle />}>{error}</Alert>}
         {busy ? (
-          <Card withBorder radius="lg" padding="lg" aria-live="polite">
+          <div className="k-box u-answer" aria-live="polite">
             <Group gap="sm"><Loader size="sm" /><Text>{t("Looking at the photos…")}</Text></Group>
-          </Card>
+          </div>
         ) : result && result.similarity.length === photos.length ? (
-          <Card withBorder radius="lg" padding="lg" aria-live="polite">
+          <div className="k-box u-answer" aria-live="polite">
             {result.mode === "find" ? <Found result={result} photos={photos} /> : <Sorted result={result} photos={photos} />}
             <Text size="xs" c="dimmed" mt="md">{photos.length === 1 ? t("Looked at 1 photo in {seconds} s.", { seconds: result.seconds.toFixed(1) }) : t("Looked at {count} photos in {seconds} s.", { count: photos.length, seconds: result.seconds.toFixed(1) })}</Text>
-          </Card>
+          </div>
         ) : (
-          <Card withBorder radius="lg" padding="lg" className="border-dashed">
+          <div className="k-box">
             <Text c="dimmed">{t("Add some photos. Then describe the one you're looking for to see them best match first, or give labels to see which label fits each photo.")}</Text>
-          </Card>
+          </div>
         )}
       </Stack>
-    </SimpleGrid>
+    </div>
   );
 }
 

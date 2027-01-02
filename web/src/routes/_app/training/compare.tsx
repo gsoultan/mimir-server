@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Group, Modal, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Badge, Button, Group, Modal, Stack, Table, Text, TextInput } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconRepeat } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
@@ -12,6 +12,7 @@ import { JobStatus, TrainingService, type Job } from "../../../api/gen/mimir/v1/
 import { allTrainingQueries, compareJobs, listArchitectures } from "../../../api/queries";
 import { AnchorLink, ButtonLink } from "../../../components/links";
 import { CompareChart } from "../../../components/CompareChart";
+import { Acts, Note, Pane, Wide } from "../../../components/kit";
 import { Page } from "../../../components/Page";
 import { ago } from "../../../lib/format";
 import { againName, bestPass, parseIds, runColor, shapeWord, took, trainingSeconds } from "../../../lib/compare";
@@ -41,11 +42,8 @@ function Compare() {
   if (ids.length < 2) {
     return (
       <Page title={t("Compare runs")} crumbs={[{ label: t("Training"), to: "/training" }, { label: t("Compare") }]} intro={t("See how runs did side by side.")}>
-        <Card withBorder radius="lg" padding="xl" className="text-center">
-          <Text fw={600}>{t("Pick two or more runs first")}</Text>
-          <Text c="dimmed" mb="md">{t("Tick the runs you want on the training page, then choose Compare.")}</Text>
-          <Group justify="center"><ButtonLink to="/training">{t("Go to training")}</ButtonLink></Group>
-        </Card>
+        <Pane title={t("Pick two or more runs first")} intro={t("Tick the runs you want on the training page, then choose Compare.")}
+          end={<ButtonLink to="/training" search={{ part: "side" }}>{t("Go to training")}</ButtonLink>} />
       </Page>
     );
   }
@@ -113,23 +111,18 @@ function Runs({ ids }: { ids: string[] }) {
       intro={best ? <>{best.name}{" "}{t("scored best: it")}{" "}{score(best.accuracy, isNumber(best))}.{differs.size > 0 && t(" Highlighted rows are the settings that differ.")}</> : t("None of these runs has finished yet.")}
       actions={<ButtonLink variant="default" to="/training">{t("Back to training")}</ButtonLink>}
     >
-      <Card withBorder radius="lg" padding="lg">
-        <Title order={3} fz="lg" mb="sm">{allNumber ? t("Close answers") : anyNumber ? t("Right or close answers") : t("Right answers")}{" "}{t("per pass")}</Title>
-        <CompareChart jobs={jobs} number={allNumber} />
-      </Card>
-
-      <Card withBorder radius="lg" padding="lg">
-        <Title order={3} fz="lg" mb="sm">{t("Side by side")}</Title>
-        <Table.ScrollContainer minWidth={220 + 200 * jobs.length}>
-          <Table verticalSpacing="xs" fz="sm" withColumnBorders>
+      <Pane title={t("Side by side")} intro={differs.size > 0 ? t("Highlighted rows are the choices that differ.") : undefined}
+        end={best && <Acts><Button variant="light" leftSection={<IconRepeat size={16} />} disabled={!best.datasetName} onClick={() => setAgain(best)}>{t("Teach with the choices of {name}", { name: best.name })}</Button><ButtonLink variant="default" to="/benchmarks">{t("See more models at once")}</ButtonLink></Acts>}>
+        <Wide label={t("Side by side")}>
+          <Table verticalSpacing="xs" withColumnBorders style={{ minWidth: 220 + 200 * jobs.length }}>
             <Table.Thead>
               <Table.Tr>
                 <Table.Th w={220} />
                 {jobs.map((j, i) => (
                   <Table.Th key={j.id}>
-                    <Group gap={6} wrap="nowrap" align="center">
+                    <Group gap={6} wrap="wrap" align="center">
                       <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: runColor(i) }} aria-hidden />
-                      <AnchorLink to="/training/$id" params={{ id: j.id }} fw={700} c="inherit" truncate>{j.name}</AnchorLink>
+                      <AnchorLink to="/training/$id" params={{ id: j.id }} fw={700} c="inherit" className="break-words">{j.name}</AnchorLink>
                       {j.id === data.bestId && <Badge color="teal" variant="light" size="sm">{t("Best")}</Badge>}
                     </Group>
                   </Table.Th>
@@ -145,7 +138,7 @@ function Runs({ ids }: { ids: string[] }) {
                       {r.label}
                       {differ && <Text span size="xs" fw={600} c="var(--mantine-color-text)" ml={6}>{t("· differs")}</Text>}
                     </Table.Td>
-                    {jobs.map((j) => <Table.Td key={j.id} fw={differ ? 600 : undefined}>{r.cell(j)}</Table.Td>)}
+                    {jobs.map((j) => <Table.Td key={j.id} fw={differ || j.id === data.bestId ? 600 : undefined} bg={j.id === data.bestId ? "var(--mantine-primary-color-light)" : undefined}>{r.cell(j)}</Table.Td>)}
                   </Table.Tr>
                 );
               })}
@@ -159,8 +152,13 @@ function Runs({ ids }: { ids: string[] }) {
               </Table.Tr>
             </Table.Tbody>
           </Table>
-        </Table.ScrollContainer>
-      </Card>
+        </Wide>
+        {best && <Note tone="good">{best.name}{" "}{t("scored best: it")}{" "}{score(best.accuracy, isNumber(best))}.</Note>}
+      </Pane>
+
+      <Pane title={(allNumber ? t("Close answers") : anyNumber ? t("Right or close answers") : t("Right answers")) + " " + t("per pass")}>
+        <CompareChart jobs={jobs} number={allNumber} />
+      </Pane>
       <TrainAgain job={again} title={again ? arch(again)?.title ?? again.architecture : ""} onClose={() => setAgain(undefined)} />
     </Page>
   );
@@ -200,7 +198,7 @@ function AgainForm({ job, title, onDone }: { job: Job; title: string; onDone: ()
         <Text size="sm" c="dimmed">{t("A new")}{" "}{title}{" "}{t("learns from")}{" "}{job.datasetName}{" "}{t("with")}{" "}{s?.epochs}{" "}{t("passes,")}{" "}{s?.batchSize}{" "}{t("examples per step, a learning rate of")}{" "}{round(s?.learningRate ?? 0)}{" "}{t("and")}{" "}{Math.round((s?.holdOut ?? 0) * 100)}{t("% kept aside")}{s && s.layers.length > 0 ? t(", shaped {layers}", { layers: shapeWord(s.layers) }) : ""}{t(". It reads the examples as they are now.")}</Text>
         <TextInput label={t("Name")} data-autofocus required value={name} onChange={(e) => setName(e.currentTarget.value)} />
         {create.error && <Alert color="red" icon={<IconAlertCircle />}>{message(create.error)}</Alert>}
-        <Group justify="flex-end">
+        <Group justify="flex-end" wrap="wrap">
           <Button variant="default" onClick={onDone}>{t("Cancel")}</Button>
           <Button type="submit" loading={create.isPending} disabled={!name.trim()}>{t("Start")}</Button>
         </Group>

@@ -47,7 +47,7 @@ function SignIn() {
   const others = options?.options ?? [];
 
   return (
-    <AuthCard title={t("Sign in")} intro={t("Welcome back.")}>
+    <AuthCard title={t("Welcome back")} intro={t("Sign in to mimir.")}>
       <form onSubmit={(e) => { e.preventDefault(); signIn.mutate({ email, password }); }}>
         <Stack>
           <TextInput label={t("Email")} type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.currentTarget.value)} data-autofocus />
