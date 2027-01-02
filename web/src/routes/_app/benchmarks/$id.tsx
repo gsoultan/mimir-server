@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Group, Loader, Modal, Stack, Table, Text } from "@mantine/core";
+import { Alert, Badge, Box, Button, Group, Loader, Modal, Stack, Table, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconPlus } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
@@ -53,6 +53,11 @@ function Leaderboard() {
     onSuccess: async () => { await navigate({ to: "/benchmarks" }); await refresh(); notifications.show({ message: t("Benchmark deleted.") }); },
   });
   const shown = data.scores.find((s) => s.modelId === open);
+  type Row = (typeof data.scores)[number];
+  const result = (s: Row) => waiting(s) ? <Group gap={6}><Loader size={14} /><Text size="sm" c="dimmed">{s.status === JobStatus.QUEUED ? t("Waiting") : t("Scoring")}</Text></Group>
+    : s.status === JobStatus.FAILED ? <Text size="sm" c="red">{whyFailed(s.error)}</Text>
+      : <Group gap="xs" wrap="wrap"><Text fw={600}>{headlineText(b, s.headline)}</Text>
+        {s.report && <Button size="compact-xs" variant="subtle" onClick={() => setOpen(s.modelId)}>{t("How it did")}</Button>}</Group>;
   const report = shown && howItDid(shown);
 
   return (
@@ -83,9 +88,9 @@ function Leaderboard() {
                 <Table.Tr>
                   <Table.Th w={60}>{t("Place")}</Table.Th>
                   <Table.Th>{t("Model")}</Table.Th>
-                  <Table.Th>{metricTitle(b)}</Table.Th>
-                  <Table.Th visibleFrom="sm">{t("Behind the best")}</Table.Th>
-                  <Table.Th visibleFrom="sm">{t("Scored")}</Table.Th>
+                  <Table.Th visibleFrom="md">{metricTitle(b)}</Table.Th>
+                  <Table.Th visibleFrom="md">{t("Behind the best")}</Table.Th>
+                  <Table.Th visibleFrom="md">{t("Scored")}</Table.Th>
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
@@ -93,21 +98,18 @@ function Leaderboard() {
                   <Table.Tr key={s.modelId}>
                     <Table.Td>{s.rank > 0 ? <>{medal(s.rank)} {s.rank}</> : "—"}</Table.Td>
                     <Table.Td>
-                      <Group gap="xs">
-                        <AnchorLink fw={600} className="break-words" to="/models/$id" params={{ id: s.modelId }} c="inherit">{s.modelName}</AnchorLink>
-                        {s.stale && <Badge color="yellow" variant="light" title={t("It has learned more since this score")}>{t("Learned since")}</Badge>}
-                        {s.learned && <Badge color="yellow" variant="light" title={sawRows}>{t("Saw some of these rows")}</Badge>}
+                      <Group gap="xs" wrap="wrap" className="min-w-0">
+                        <AnchorLink fw={600} className="break-words min-w-0" to="/models/$id" params={{ id: s.modelId }} c="inherit">{s.modelName}</AnchorLink>
+                        {s.stale && <Badge color="yellow" variant="light" h="auto" maw="100%" styles={{ label: { whiteSpace: "normal" } }} title={t("It has learned more since this score")}>{t("Learned since")}</Badge>}
+                        {s.learned && <Badge color="yellow" variant="light" h="auto" maw="100%" styles={{ label: { whiteSpace: "normal" } }} title={sawRows}>{t("Saw some of these rows")}</Badge>}
                       </Group>
-                      <Text size="xs" c="dimmed">{s.architecture}</Text>
+                      <Text size="xs" c="dimmed" className="break-words">{s.architecture}</Text>
+                      {/* On a phone the score sits under the name instead of in its own column. */}
+                      <Box hiddenFrom="md" mt={6}>{result(s)}</Box>
                     </Table.Td>
-                    <Table.Td>
-                      {waiting(s) ? <Group gap={6}><Loader size={14} /><Text size="sm" c="dimmed">{s.status === JobStatus.QUEUED ? t("Waiting") : t("Scoring")}</Text></Group>
-                        : s.status === JobStatus.FAILED ? <Text size="sm" c="red">{whyFailed(s.error)}</Text>
-                          : <Group gap="xs"><Text fw={600}>{headlineText(b, s.headline)}</Text>
-                            {s.report && <Button size="compact-xs" variant="subtle" onClick={() => setOpen(s.modelId)}>{t("How it did")}</Button>}</Group>}
-                    </Table.Td>
-                    <Table.Td visibleFrom="sm"><Text size="sm" c="dimmed">{behind(b, data.scores, s) || "—"}</Text></Table.Td>
-                    <Table.Td visibleFrom="sm"><Text size="sm" c="dimmed">{s.scoredTime ? ago(s.scoredTime) : "—"}</Text></Table.Td>
+                    <Table.Td visibleFrom="md">{result(s)}</Table.Td>
+                    <Table.Td visibleFrom="md"><Text size="sm" c="dimmed">{behind(b, data.scores, s) || "—"}</Text></Table.Td>
+                    <Table.Td visibleFrom="md"><Text size="sm" c="dimmed">{s.scoredTime ? ago(s.scoredTime) : "—"}</Text></Table.Td>
                   </Table.Tr>
                 ))}
               </Table.Tbody>
