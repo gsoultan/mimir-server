@@ -1,7 +1,6 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Group, NumberInput, PasswordInput, Radio, SimpleGrid, Stack, Switch, Table, Tabs, TagsInput, Text, TextInput, Title } from "@mantine/core";
-import { useMediaQuery } from "@mantine/hooks";
+import { Alert, Badge, Button, Card, Group, NumberInput, PasswordInput, Radio, SimpleGrid, Stack, Switch, Table, TagsInput, Text, TextInput, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconDownload, IconUsers } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
@@ -14,7 +13,7 @@ import { SettingsService, TwoFactorPolicy } from "../../api/gen/mimir/v1/setting
 import { allSettingsQueries, auditLog, companyDaysOff, databaseInfo, listTeams, settings, signInProviders, whoAmI } from "../../api/queries";
 import { CompanyDaysOff } from "../../components/CompanyDaysOff";
 import { AnchorLink, ButtonLink } from "../../components/links";
-import { Page } from "../../components/Page";
+import { Page, Pills, Side } from "../../components/kit";
 import { SignInProviders } from "../../components/SignInProviders";
 import { Teams } from "../../components/Teams";
 import { Limits, Usage } from "../../components/Usage";
@@ -23,7 +22,7 @@ import { ago, bytes } from "../../lib/format";
 import { t } from "../../i18n";
 
 export const Route = createFileRoute("/_app/settings")({
-  validateSearch: z.object({ tab: z.enum(["audit", "teams", "database", "alerts", "retention", "security", "signin", "workers", "limits", "usage", "daysoff", "data"]).optional() }),
+  validateSearch: z.object({ tab: z.enum(["people", "server", "audit", "teams", "database", "alerts", "retention", "security", "signin", "workers", "limits", "usage", "daysoff", "data"]).optional() }),
   loader: async ({ context }) => {
     const me = await context.queryClient.ensureQueryData(whoAmI);
     // Admins run their team; the server-wide tabs are the owners'.
@@ -40,50 +39,46 @@ export const Route = createFileRoute("/_app/settings")({
   component: Settings,
 });
 
+// The old names of the parts still open the part they are in now, so old
+// links and bookmarks keep working.
+const partOf: Record<string, Part> = {
+  people: "people", teams: "people", signin: "people", security: "people",
+  data: "data", database: "data", retention: "data", daysoff: "data",
+  alerts: "alerts", server: "server", workers: "server", limits: "server",
+  usage: "usage", audit: "audit",
+};
+type Part = "people" | "data" | "alerts" | "server" | "usage" | "audit";
+
 function Settings() {
   const { tab } = Route.useSearch();
   const navigate = Route.useNavigate();
   const { data: me } = useSuspenseQuery(whoAmI);
   const owner = me.permissions.includes("settings.manage");
-  const wide = useMediaQuery("(min-width: 62em)", true, { getInitialValueInEffect: false });
-  const shown = owner || tab === "audit" || tab === "usage" ? tab ?? "audit" : "audit";
+  // Admins run their team; the server-wide parts are the owners'.
+  const parts: { value: Part; label: string }[] = owner ? [
+    { value: "people", label: t("People and sign-in") },
+    { value: "data", label: t("Data") },
+    { value: "alerts", label: t("Messages to you") },
+    { value: "server", label: t("This server") },
+    { value: "usage", label: t("Usage") },
+    { value: "audit", label: t("Who did what") },
+  ] : [{ value: "audit", label: t("Who did what") }, { value: "usage", label: t("Usage") }];
+  const want = tab ? partOf[tab] : undefined;
+  const shown: Part = want && parts.some((p) => p.value === want) ? want : parts[0]!.value;
   return (
     <Page title={t("Settings")}
-      actions={me.permissions.includes("users.read") && <ButtonLink variant="default" leftSection={<IconUsers size={18} />} to="/users">{t("People")}</ButtonLink>}
-      intro={owner ? t("How this server stores data and keeps you informed.") : t("What's happening in {n1}.", { n1: me.user?.teamName ?? t("your team") })}>
-      <Tabs value={shown} onChange={(t) => navigate({ search: { tab: (t ?? "audit") as "audit" }, replace: true })}
-        orientation={wide ? "vertical" : "horizontal"} variant={wide ? "pills" : "default"} classNames={wide ? { list: "settings-list", tab: "side-link", panel: "settings-panel" } : undefined}>
-        <Tabs.List>
-          <Tabs.Tab value="audit">{t("Audit log")}</Tabs.Tab>
-          {owner && <>
-            <Tabs.Tab value="teams">{t("Teams")}</Tabs.Tab>
-            <Tabs.Tab value="database">{t("Database")}</Tabs.Tab>
-            <Tabs.Tab value="daysoff">{t("Days off")}</Tabs.Tab>
-            <Tabs.Tab value="alerts">{t("Alerts")}</Tabs.Tab>
-            <Tabs.Tab value="retention">{t("Log retention")}</Tabs.Tab>
-            <Tabs.Tab value="security">{t("Security")}</Tabs.Tab>
-            <Tabs.Tab value="signin">{t("Sign-in")}</Tabs.Tab>
-            <Tabs.Tab value="workers">{t("Workers")}</Tabs.Tab>
-            <Tabs.Tab value="data">{t("Data checks")}</Tabs.Tab>
-            <Tabs.Tab value="limits">{t("Limits")}</Tabs.Tab>
-          </>}
-          <Tabs.Tab value="usage">{t("Usage")}</Tabs.Tab>
-        </Tabs.List>
-        <Tabs.Panel value="audit" pt={wide ? 0 : "md"}><AuditLog showTeam={owner} /></Tabs.Panel>
-        {owner && <>
-          <Tabs.Panel value="teams" pt={wide ? 0 : "md"}><Teams /></Tabs.Panel>
-          <Tabs.Panel value="database" pt={wide ? 0 : "md"}><Database /></Tabs.Panel>
-          <Tabs.Panel value="daysoff" pt={wide ? 0 : "md"}><CompanyDaysOff /></Tabs.Panel>
-          <Tabs.Panel value="alerts" pt={wide ? 0 : "md"}><Alerts /></Tabs.Panel>
-          <Tabs.Panel value="retention" pt={wide ? 0 : "md"}><Retention /></Tabs.Panel>
-          <Tabs.Panel value="security" pt={wide ? 0 : "md"}><SecurityPolicy /></Tabs.Panel>
-          <Tabs.Panel value="signin" pt={wide ? 0 : "md"}><SignInProviders /></Tabs.Panel>
-          <Tabs.Panel value="workers" pt={wide ? 0 : "md"}><Workers /></Tabs.Panel>
-          <Tabs.Panel value="data" pt={wide ? 0 : "md"}><DataChecks /></Tabs.Panel>
-          <Tabs.Panel value="limits" pt={wide ? 0 : "md"}><Limits /></Tabs.Panel>
-        </>}
-        <Tabs.Panel value="usage" pt={wide ? 0 : "md"}><Usage /></Tabs.Panel>
-      </Tabs>
+      actions={<Group gap="xs">
+        {me.permissions.includes("users.read") && <ButtonLink variant="default" leftSection={<IconUsers size={18} />} to="/users">{t("People")}</ButtonLink>}
+        <ButtonLink variant="default" to="/security">{t("Your own account")}</ButtonLink>
+      </Group>}
+      intro={owner ? t("You only need these now and then. mimir works well as it is.") : t("What's happening in {n1}.", { n1: me.user?.teamName ?? t("your team") })}>
+      <Pills label={t("Parts of the settings")} value={shown} onChange={(v) => navigate({ search: { tab: v }, replace: true })} data={parts} />
+      {shown === "audit" && <AuditLog showTeam={owner} />}
+      {owner && shown === "people" && <Stack gap="lg"><Teams /><SignInProviders /><SecurityPolicy /></Stack>}
+      {owner && shown === "data" && <Stack gap="lg"><Database /><Side min={340}><Retention /><DataChecks /></Side><CompanyDaysOff /></Stack>}
+      {owner && shown === "alerts" && <Alerts />}
+      {owner && shown === "server" && <Stack gap="lg"><Workers /><Limits /></Stack>}
+      {shown === "usage" && <Usage />}
     </Page>
   );
 }
