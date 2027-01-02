@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 fn model(db: &PgDb, team: &str, name: &str, arch: &str, minutes: i64) -> String {
     let mut m = tables::MlModel {
         piece: 0,
+        shown: 0,
         id: id(),
         name: name.into(),
         description: String::new(),

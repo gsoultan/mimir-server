@@ -130,10 +130,17 @@ fn a_photo_is_sent_as_base64() {
                 .await
                 .unwrap();
             let a: Value = serde_json::from_slice(r.body()).unwrap();
-            assert_eq!(
-                (r.status().as_u16(), a["guesses"].as_array().unwrap().len()),
-                (200, 1)
-            );
+            assert_eq!(r.status().as_u16(), 200, "{a}");
+            let [guess] = a["guesses"].as_array().unwrap().as_slice() else {
+                panic!("not one guess: {a}");
+            };
+            // As sure as the Go server was.
+            let said = q["output"].as_array().unwrap().iter();
+            let said: Vec<f64> = said.map(|v| v.as_f64().unwrap()).collect();
+            let all: f64 = said.iter().map(|v| v.exp()).sum();
+            let most = said.iter().fold(f64::MIN, |a, b| a.max(*b)).exp() / all;
+            let sure = guess["probability"].as_f64().unwrap();
+            assert!((sure - most).abs() < 1e-4, "{a} where Go said {most}");
         }
     });
 }

@@ -10,19 +10,21 @@
 use std::sync::Arc;
 
 use ferrostat::ml::Loss;
-use mimir_data::schema::parse_number;
+use mimir_data::schema::{parse_number, NUMBER};
 use mimir_data::text::go_quote;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::cells::{auc, is_yes, numbers, table_error, yes_no};
 use super::rows::{
-    answer, ask_even_nothing, cell, chances, named, only, part, Described, Trees, YES_OR_NO,
+    answer, ask_even_nothing, cell, chances, made_from, named, only, part, shares, with, Described,
+    Trees, YES_OR_NO,
 };
 use super::trees::SHALLOW;
 use crate::error::{Error, Result};
-use crate::learner::{Cells, Data, How, Learned, Learner, Stage, Watch};
+use crate::learner::{ByCells, Cells, Data, How, Learned, Learner, Makes, Stage, Watch};
 use crate::module::Module;
+use crate::sheet::Row;
 use crate::tensors::Tensors;
 
 /// What the column of the discount given may be called.
@@ -167,6 +169,32 @@ fn levels(given: Vec<f64>) -> Vec<f64> {
     out
 }
 
+/// The column that says the discount given.
+fn discount(c: &Cells, ans: usize) -> Option<usize> {
+    (0..c.header.len()).find(|&j| j != ans && named(c, j, DISCOUNT) && numbers(&c.column(j)))
+}
+
+/// The discount a deal was given and how it came out, when a row says both.
+fn deal(r: Row<'_>, disc: usize, ans: usize) -> Option<(f64, &str)> {
+    let said = Some(cell(r, ans)).filter(|v| !v.is_empty());
+    Some((parse_number(cell(r, disc))?, said?))
+}
+
+/// What [`discount_response`] makes of a table: each deal, and its discount.
+fn makes(c: &Cells) -> Makes {
+    let at = answer(c)
+        .ok()
+        .and_then(|ans| Some((discount(c, ans)?, ans)));
+    let Some((disc, ans)) = at else {
+        return Makes::default();
+    };
+    let made = made_from(c, &[ans, disc], |r| deal(r, disc, ans).is_some());
+    Makes {
+        width: made.width + 1,
+        ..made
+    }
+}
+
 /// Learns, from past deals and whether each closed, how the chance of
 /// closing moves with the discount, and answers it for every level with
 /// the one that keeps the most revenue.
@@ -178,9 +206,7 @@ fn discount_response(c: &Cells, w: &dyn Watch) -> Result<Learned> {
             go_quote(&c.target)
         ));
     }
-    let Some(disc) =
-        (0..c.header.len()).find(|&j| j != ans && named(c, j, DISCOUNT) && numbers(&c.column(j)))
-    else {
+    let Some(disc) = discount(c, ans) else {
         return table_error(
             "no column says the discount given; name one like discount_pct, in % or as an amount",
         );
@@ -188,8 +214,7 @@ fn discount_response(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     let mut rows = Vec::new();
     let mut deals: Vec<(f64, f32)> = Vec::new();
     for (i, r) in c.rows.iter().enumerate() {
-        let won = cell(r, ans);
-        if let (Some(d), false) = (parse_number(cell(r, disc)), won.is_empty()) {
+        if let Some((d, won)) = deal(r, disc, ans) {
             rows.push(i);
             deals.push((d, f32::from(u8::from(is_yes(won)))));
         }
@@ -212,13 +237,15 @@ fn discount_response(c: &Cells, w: &dyn Watch) -> Result<Learned> {
         data.x.push(*given as f32);
         data.y.push(*won);
     }
+    let columns = with(&d.columns, NUMBER, Vec::new());
     let fit = |d: &Data, at: usize| {
         let stage = Stage {
             of: 2,
             at,
             whole: w,
         };
-        Trees::grow(d, YES_OR_NO, &[], &stage, SHALLOW, Loss::SquaredError)
+        let loss = Loss::SquaredError;
+        Trees::grow(d, YES_OR_NO, &columns, &stage, SHALLOW, loss)
     };
     // Scored on deals held back from a first fit.
     let mut accuracy = 0.0;
@@ -278,7 +305,11 @@ fn open(shape: &str, t: &Tensors) -> Result<Arc<dyn Module>> {
 }
 
 pub static DISCOUNT_RESPONSE: Learner = Learner {
-    how: How::Cells(discount_response),
+    how: How::Cells(ByCells {
+        learn: discount_response,
+        makes,
+        keeps: shares,
+    }),
     build: open,
     merge: None,
     holds_back: false,

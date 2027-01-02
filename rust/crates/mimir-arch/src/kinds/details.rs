@@ -30,7 +30,7 @@ use self::shapes::{exact, loose, Pattern};
 use super::cells::table_error;
 use super::recommend::{cell, no_column};
 use crate::error::{Error, Result};
-use crate::learner::{go_on, Cells, How, Learned, Learner, Watch};
+use crate::learner::{go_on, ByCells, Cells, How, Keeps, Learned, Learner, Makes, Watch};
 use crate::module::{questions, Module};
 use crate::tensors::Tensors;
 
@@ -180,11 +180,16 @@ struct Page<'a> {
     words: Vec<Span>,
 }
 
+/// The part of a text that is read.
+fn start(text: &str) -> &str {
+    let end = text.char_indices().nth(READ).map_or(text.len(), |(i, _)| i);
+    text.get(..end).unwrap_or(text)
+}
+
 impl<'a> Page<'a> {
     /// Reads the first characters of text.
     fn of(text: &'a str) -> Page<'a> {
-        let end = text.char_indices().nth(READ).map_or(text.len(), |(i, _)| i);
-        let text = text.get(..end).unwrap_or(text);
+        let text = start(text);
         let mut words = Vec::new();
         let mut from = None;
         for (i, c) in text.char_indices() {
@@ -445,7 +450,7 @@ impl Columns {
         let mut most = (0, None);
         for j in (0..c.header.len()).filter(|j| !details.contains(j)) {
             let cells = c.rows.iter().filter_map(|r| r.get(j));
-            let n = cells.map(|v| count_words(v)).sum();
+            let n = cells.map(count_words).sum();
             if n > most.0 {
                 most = (n, Some(j));
             }
@@ -550,6 +555,19 @@ fn learn_one(
     Ok(f)
 }
 
+/// What [`details`] makes of a table: clues, as many as the texts it reads
+/// are long, and no numbers of a row.
+fn makes(c: &Cells) -> Makes {
+    let Ok(at) = Columns::of(c) else {
+        return Makes::default();
+    };
+    let texts = c.rows.iter().map(|r| r.get(at.text).unwrap_or_default());
+    Makes {
+        beside: texts.map(|v| start(v).len()).sum(),
+        ..Makes::default()
+    }
+}
+
 /// Learns to pull details out of a column of text.
 fn details(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     let at = Columns::of(c)?;
@@ -557,7 +575,7 @@ fn details(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     let pages: Vec<Page<'_>> = c
         .rows
         .iter()
-        .map(|r| Page::of(r.get(at.text).map_or("", String::as_str)))
+        .map(|r| Page::of(r.get(at.text).unwrap_or_default()))
         .collect();
     let n = pages.len();
     let aside = (n >= 50).then(|| {
@@ -594,7 +612,11 @@ fn details(c: &Cells, w: &dyn Watch) -> Result<Learned> {
 }
 
 pub static DETAILS: Learner = Learner {
-    how: How::Cells(details),
+    how: How::Cells(ByCells {
+        learn: details,
+        makes,
+        keeps: |_| Keeps::Any,
+    }),
     build: open,
     merge: None,
     holds_back: false,

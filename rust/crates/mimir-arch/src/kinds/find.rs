@@ -34,11 +34,16 @@ const COUNTS: f64 = 0.05;
 /// How much of a thing's true box a found one must share to be right.
 const OVERLAP: f64 = 0.5;
 
-const LESSONS: Lessons = Lessons {
-    rate: 1e-3,
-    at_a_time: 8,
-    seed: 11,
-};
+/// How many photos it learns from at a time, and what its random choices start
+/// from.
+const AT_A_TIME: usize = 8;
+const SEED: u64 = 11;
+
+/// The bytes that teaching it these many kinds of thing takes at least, beside
+/// the photos.
+pub fn takes(labels: usize) -> usize {
+    (26 << 20) + labels * (200 << 10)
+}
 
 pub static FINDER: Learner = Learner {
     how: How::Boxes(fit),
@@ -111,7 +116,7 @@ fn fit(b: &Boxed, epochs: usize, w: &dyn Watch) -> Result<Scored> {
         return Err(Error::Table("no box says what it holds".into()));
     }
     b.learned_from()?;
-    let mut rng = Rng::seed_from_u64(LESSONS.seed);
+    let mut rng = Rng::seed_from_u64(SEED);
     let mut tape = Tape::new();
     let mut net = lay(&mut tape, shape, &mut rng)?;
     // ferrostat's detector knows what to learn from boxes and how to read
@@ -123,7 +128,12 @@ fn fit(b: &Boxed, epochs: usize, w: &dyn Watch) -> Result<Scored> {
     teach(
         (&mut tape, &mut net),
         b,
-        &LESSONS,
+        &Lessons {
+            rate: 1e-3,
+            at_a_time: AT_A_TIME,
+            seed: SEED,
+            another: &|tape| lay(tape, shape, &mut Rng::seed_from_u64(SEED)),
+        },
         epochs,
         w,
         |tape, y, batch| {
@@ -132,7 +142,7 @@ fn fit(b: &Boxed, epochs: usize, w: &dyn Watch) -> Result<Scored> {
         },
     )?;
     let mut out = Scored::default();
-    b.held(LESSONS.at_a_time, |batch| {
+    b.held(AT_A_TIME, |batch| {
         tape.reset();
         let y = ask(&mut tape, &mut net, batch)?;
         let found = judge.detect(tape.value(y)?, COUNTS, FIND_TOP)?;

@@ -31,7 +31,11 @@ fn furthest(f: &Fixture) -> Result<f32, String> {
         } else {
             (&q.file[..], &[][..])
         };
-        let files = Files { photo, sound };
+        let files = Files {
+            photo,
+            sound,
+            ..Files::default()
+        };
         let x = encode(&f.arch, &f.columns, &f.features, &q.fields, files);
         if !q.reason.is_empty() {
             let said = x.err().map(|e| e.to_string()).unwrap_or_default();

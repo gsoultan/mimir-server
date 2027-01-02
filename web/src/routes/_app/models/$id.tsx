@@ -188,7 +188,7 @@ function ModelDetails() {
           <Tabs.Panel value="scores">
             <Stack gap="md">
               <Text size="sm" c="dimmed">{report.kind !== "groups" && report.kind !== "map" && <>{t("How it did on examples it never learned from, kept aside before teaching.")}{" "}</>}{m.jobId && <Link to="/training/$id" params={{ id: m.jobId }}>{t("See how it learned")}</Link>}</Text>
-              <RunReport report={report} />
+              <RunReport report={report} input={arch?.input} />
             </Stack>
           </Tabs.Panel>
         )}

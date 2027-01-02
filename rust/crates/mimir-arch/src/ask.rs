@@ -13,6 +13,7 @@ use mimir_data::schema::{encode_row, parse_number, Column, NUMBER};
 use mimir_data::text::go_quote;
 
 use crate::error::{Error, Result};
+use crate::media::Shown;
 use crate::registry::{input, Architecture};
 
 /// The numbers of the photo and sound of a question, already read, since
@@ -21,6 +22,9 @@ use crate::registry::{input, Architecture};
 pub struct Files<'a> {
     pub photo: &'a [u8],
     pub sound: &'a [u8],
+    /// How the model is shown the photo: as its own file notes it
+    /// ([`Tensors::shown`](crate::tensors::Tensors::shown)).
+    pub shown: Shown,
 }
 
 fn bad<T>(m: impl Into<String>) -> Result<T> {
@@ -42,8 +46,9 @@ pub fn encode(
             if files.photo.is_empty() {
                 return bad("This model finds things in a photo. Send one.");
             }
-            return crate::media::scene(files.photo)
-                .map(|s| crate::media::floats(&s.pixels))
+            let scene = files.shown.scene(files.photo);
+            return scene
+                .map(|pixels| crate::media::floats(&pixels))
                 .or_else(|_| bad("That photo can't be read. Send a JPG, PNG or GIF."));
         }
         input::SOUND => {
@@ -63,7 +68,7 @@ pub fn encode(
         if files.photo.is_empty() {
             return bad("This model looks at a photo. Send one.");
         }
-        out = match crate::media::photo_of(files.photo, a.photo_size()) {
+        out = match files.shown.photo(files.photo, a.photo_size()) {
             Ok(px) => crate::media::floats(&px),
             Err(_) => return bad("That photo can't be read. Send a JPG, PNG or GIF."),
         };

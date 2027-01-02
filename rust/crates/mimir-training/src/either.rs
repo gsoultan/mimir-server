@@ -171,6 +171,7 @@ pub(crate) fn either(
         out.history = kept.map(|e| as_one(e, won.millis)).into_iter().collect();
         (out, kept.map(|e| e.epoch))
     } else {
+        drop((won, lost));
         let quiet = Quiet(follow);
         (learn::learn(t, learner, l, even, &quiet, None)?, None)
     };

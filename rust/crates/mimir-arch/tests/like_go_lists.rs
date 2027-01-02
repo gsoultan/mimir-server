@@ -19,7 +19,7 @@ use std::sync::Arc;
 use flate2::read::GzDecoder;
 use mimir_arch::kinds::details::Details;
 use mimir_arch::kinds::learner;
-use mimir_arch::learner::{DayOff, How, Learned};
+use mimir_arch::learner::{ByCells, DayOff, How, Learned};
 use mimir_arch::{Cells, Module, Tensors, Unwatched};
 use mimir_data::gotime::{days_from_civil, from_unix};
 use mimir_data::schema::Column;
@@ -51,7 +51,7 @@ fn cells(go: &Value) -> Cells {
     };
     Cells {
         header: rows.remove(0),
-        rows,
+        rows: rows.into_iter().collect(),
         target: go["target"].as_str().unwrap().into(),
         also: strings(&go["also"]),
         days_off: go["days_off"]
@@ -122,7 +122,7 @@ fn from_monday(mut c: Column) -> Column {
 /// questions and answers.
 fn teach(name: &str) -> Vec<Both> {
     let l = learner(name).unwrap();
-    let How::Cells(fit) = l.how else {
+    let How::Cells(ByCells { learn: fit, .. }) = l.how else {
         panic!("{name} doesn't read cells")
     };
     let mut out = Vec::new();

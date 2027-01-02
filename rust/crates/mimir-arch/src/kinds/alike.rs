@@ -14,9 +14,9 @@ use mimir_data::text::go_quote;
 use serde::{Deserialize, Serialize};
 
 use super::cells::{auc, is_yes, table_error, yes_no};
-use super::rows::{answer, aside, cell, only, Described};
+use super::rows::{answer, answered, aside, cell, only, shares, Described};
 use crate::error::{Error, Result};
-use crate::learner::{go_on, Cells, How, Learned, Learner, Watch};
+use crate::learner::{go_on, ByCells, Cells, How, Learned, Learner, Watch};
 use crate::module::{questions, Module};
 use crate::tensors::Tensors;
 
@@ -351,7 +351,11 @@ fn open(shape: &str, t: &Tensors) -> Result<Arc<dyn Module>> {
 }
 
 pub static LOOK_ALIKE: Learner = Learner {
-    how: How::Cells(look_alike),
+    how: How::Cells(ByCells {
+        learn: look_alike,
+        makes: |c| answered(c, |v| !v.is_empty()),
+        keeps: shares,
+    }),
     build: open,
     merge: None,
     holds_back: false,

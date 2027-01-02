@@ -163,13 +163,20 @@ impl Settings {
     /// The defaults for a dataset of kind k with this many rows. A large table
     /// takes larger batches: a step costs nearly the same for 32 rows as for a
     /// few hundred. It still takes at least a thousand steps an epoch, enough
-    /// to learn as well.
+    /// to learn as well. A few photos or sounds are gone over more often, see
+    /// [`times_over`].
     pub fn for_rows(k: DatasetKind, rows: i64) -> Settings {
         let mut s = Settings::defaults_for(k);
-        if k == DatasetKind::Table {
-            while s.batch_size < MAX_TABLE_BATCH && (s.batch_size * 2 * 1000) as i64 <= rows {
-                s.batch_size *= 2;
+        match k {
+            DatasetKind::Table => {
+                while s.batch_size < MAX_TABLE_BATCH && (s.batch_size * 2 * 1000) as i64 <= rows {
+                    s.batch_size *= 2;
+                }
             }
+            DatasetKind::Photos | DatasetKind::PhotoTable | DatasetKind::Sounds => {
+                s.epochs = times_over(s.epochs, rows);
+            }
+            _ => {}
         }
         s
     }
@@ -192,6 +199,24 @@ impl Settings {
             .collect()
     }
 }
+
+/// How many passes do for this many photos or sounds what `passes` do for
+/// [`PLENTY`] of them: as many times more as there are fewer, up to
+/// [`MOST_TIMES`]. What a network learns goes by its steps, and a small set has
+/// few of those in a pass. Of photos of stripes nobody had shown it, one taught
+/// with 100 told 41% in 10 passes and 86% in 40, and with 200 52% in 10 and 90%
+/// in 30. The teach page works its choices out the same way (`timesOver`).
+fn times_over(passes: usize, n: i64) -> usize {
+    if n <= 0 {
+        return passes;
+    }
+    let times = (PLENTY as f64 / n as f64).clamp(1.0, MOST_TIMES);
+    (passes as f64 * times).round() as usize
+}
+
+/// So many photos or sounds make enough steps in the usual passes.
+const PLENTY: i64 = 600;
+const MOST_TIMES: f64 = 4.0;
 
 /// Defaults for the built-in digits. Tables are usually small, so they
 /// take smaller steps more often and learn a bit faster. A table network's
@@ -252,6 +277,30 @@ mod tests {
             Settings::for_rows(DatasetKind::Photos, 1_000_000),
             PHOTO_DEFAULTS
         );
+    }
+
+    #[test]
+    fn a_few_photos_are_gone_over_more_often() {
+        for (photos, want) in [
+            (0, 10),
+            (20, 40),
+            (150, 40),
+            (200, 30),
+            (300, 20),
+            (400, 15),
+            (600, 10),
+            (30_000, 10),
+        ] {
+            for k in [DatasetKind::Photos, DatasetKind::Sounds] {
+                let s = Settings::for_rows(k, photos);
+                assert_eq!(s.epochs, want, "{photos} of {k:?}");
+                assert_eq!(s.batch_size, 32);
+            }
+        }
+        // One that already knows how things look needs no more.
+        let a = mimir_arch::lookup("photo-pretrained").unwrap();
+        let s = Settings::for_kind(a, DatasetKind::Photos, 100);
+        assert_eq!(s, READY_DEFAULTS);
     }
 
     #[test]

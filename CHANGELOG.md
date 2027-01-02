@@ -209,9 +209,15 @@ There is no Go left.
 - **Trained models keep working** and give the same answers, up to rounding
   in the last digits. Workers of the versions before still link to the
   server, and the new ones to a server of the versions before.
-- **Faster and smaller.** On the same computer it answers about twice as many
-  predictions a second as 0.7.1, trains more than twice as fast and starts in
-  half the memory. [capacity.md](docs/capacity.md) has the measurements.
+- **Phone photos the right way up.** A phone saves a photo as its sensor saw
+  it, often on its side, with a note of how it was held. Models taught from
+  now on learn from photos turned by that note and are asked about them so,
+  and every dot of a large photo counts when it is made small. A photo model
+  taught before is shown photos as it learned them: teach it again to have
+  this too.
+- **Faster and smaller.** On the same computer it answers more than twice as
+  many predictions a second as 0.7.1, trains twice as fast and starts in half
+  the memory. [capacity.md](docs/capacity.md) has the measurements.
 - **Solutions with long lists answer at once.** A list that a solution looks
   things up in is read once and kept in memory, not read again for every
   question an app asks.
@@ -219,6 +225,12 @@ There is no Go left.
   are refused, large uploads take turns, and a document, training run, scoring,
   visit plan or run of a solution that the server goes down with again and
   again is left alone, instead of taking it down at every start.
+- **Large tables and photo sets on small servers.** A run of any model type
+  learns from as many rows, photos or sounds as fit the server's memory, where a
+  large table or a large photo network could take it down before. The last step
+  of teaching says how many rows that is and which types would learn from all of
+  them, and when a server is too small for a type of photo model at all. The run
+  says how many it left out, and why it failed when it did, in a plain sentence.
 - **Files from Excel.** "CSV UTF-8" files and tables with semicolons are read
   everywhere a table is taken, also in ZIPs of photos. A fix to a column works
   when its name in the file has a space beside it. Workers of 0.7.1 and before
@@ -282,10 +294,19 @@ questions. mimir now does more to catch that, and to put it right:
   network kept and whether boosted trees or a network won, and were then
   scored on, so the score came out a little better than in use. Those
   choices now go by some of the rows it learns from, held back for them; a
-  small table's model then learns once more from those too. Average and
+  small table's model then learns once more from those too, and one of up to
+  500 photos or sounds goes over all of them a little longer. Average and
   spread, which numbers are put on one scale with, also come from the rows
   it learns from alone. Scores can come out a little lower than before for
   the same model: they are nearer to what it does in use.
+- **Small sets of photos and sounds learn much better.** What a network
+  learns goes by its steps, and a few photos make few steps a pass. Fewer
+  than 600 photos or sounds are now gone over up to four times as often as
+  before. Taught with 100 photos of stripes, the picture classifier tells
+  86% of new ones right instead of 41%, and with 200 it is 91% instead of
+  52%, in a second or two. The sound classifier tells 90% right after 150
+  sounds instead of 67%. The teach page shows the passes, and the expert
+  settings change them.
 - **Keep rows of the same one together.** When a table has several rows of
   one customer, machine or patient, pick that column on the last step of
   teaching: all rows of each are then kept aside or all learned from, so the
@@ -346,7 +367,8 @@ them learned from.
 - **A network keeps its best pass.** When a network starts to
   overfit, the model kept is the one from the pass with the lowest loss
   on the rows kept aside, not the last one. The chart still shows every
-  pass. On credit-g the table network's log loss went from 1.36 to 0.51.
+  pass, and the run's score is that of the one kept. On credit-g the table
+  network's log loss went from 1.36 to 0.51.
 - **Text is read into 1,024 numbers per column instead of 128**, so
   fewer words share a number (up to 2,048 across all text columns).
   On the SMS spam set, accuracy rose from about 94-95% to about 97-98%.

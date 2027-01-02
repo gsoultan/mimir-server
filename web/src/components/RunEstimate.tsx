@@ -1,3 +1,4 @@
+import type { MessageInitShape } from "@bufbuild/protobuf";
 import { useQuery } from "@connectrpc/connect-query";
 import { Alert, Button, Card, Group, Stack, Text } from "@mantine/core";
 import { IconAlertTriangle, IconClock, IconCpu } from "@tabler/icons-react";
@@ -6,6 +7,9 @@ import { TrainingService, type JobEstimate, type MemoryPlan } from "../api/gen/m
 import { dollars, roughly } from "../lib/estimate";
 import { bytes } from "../lib/format";
 import { t } from "../i18n";
+
+// Ahead is a run to ask about before there is one.
+export type Ahead = MessageInitShape<typeof TrainingService.method.estimateJob.input>;
 
 // where names the place a guess is for.
 function where(e: JobEstimate) {
@@ -27,14 +31,13 @@ function machine(e: JobEstimate) {
 
 // RunEstimate says about how long a run would take in each place it could
 // train, and what a rented GPU would cost, learned from earlier runs of
-// the same model type. epochs is 0 for a type that learns in one go.
+// the same model type; and whether all of its rows fit the memory here.
 // titleOf names a model type; onPick switches to one, for the memory
 // advice to offer the types that learn from every row.
-export function RunEstimate({ architecture, datasetId, epochs, titleOf, onPick }: {
-  architecture: string; datasetId: string; epochs: number;
-  titleOf?: (name: string) => string; onPick?: (name: string) => void;
+export function RunEstimate({ run, titleOf, onPick }: {
+  run: Ahead; titleOf?: (name: string) => string; onPick?: (name: string) => void;
 }) {
-  const { data } = useQuery(TrainingService.method.estimateJob, { architecture, datasetId, epochs }, { enabled: !!architecture && !!datasetId, retry: false });
+  const { data } = useQuery(TrainingService.method.estimateJob, run, { retry: false });
   if (!data) return null;
   return (
     <>
@@ -77,33 +80,77 @@ export function RunEstimate({ architecture, datasetId, epochs, titleOf, onPick }
   );
 }
 
+// rowsKept says how many rows a run here learns from when they don't all
+// fit, and which ones.
+function rowsKept(m: MemoryPlan) {
+  const keep = m.keep.toLocaleString();
+  switch (m.picked) {
+    case "answers": return t("On this server it would learn from {keep} of them, picked at random so that each answer keeps its share.", { keep });
+    case "together": return t("On this server it would learn from {keep} of them, picked at random but with rows that belong together kept together.", { keep });
+    case "latest": return t("On this server it would learn from the latest {keep} of them.", { keep });
+    case "first": return t("On this server it would learn from the first {keep} of them.", { keep });
+    default: return t("On this server it would learn from {keep} of them, picked at random.", { keep });
+  }
+}
+
+// rowsMade says how many made-up rows of the rarer answers there is memory
+// for, when that isn't all of them.
+function rowsMade(m: MemoryPlan) {
+  if (m.made >= m.wanted) return undefined;
+  if (m.made === 0n) return t("There is no memory left for extra rows of the rarer answers.");
+  return t("There is memory for {made} of the {wanted} extra rows of the rarer answers.", { made: m.made.toLocaleString(), wanted: m.wanted.toLocaleString() });
+}
+
+// Kinds offers the kinds that the memory here is enough for.
+function Kinds({ of, titleOf, onPick }: { of: string[]; titleOf: (name: string) => string; onPick?: (name: string) => void }) {
+  return (
+    <Group gap="xs">
+      {of.map((n) => onPick
+        ? <Button key={n} size="compact-sm" variant="light" onClick={() => onPick(n)}>{t("Use {name}", { name: titleOf(n) })}</Button>
+        : <Text key={n} size="sm" fw={600}>{titleOf(n)}</Text>)}
+    </Group>
+  );
+}
+
 // Memory says whether the run fits the memory a run here may use, and if
 // not, how many rows mimir learns from and which kinds would take them
 // all.
 function Memory({ m, rows, titleOf, onPick }: { m: MemoryPlan; rows: bigint; titleOf: (name: string) => string; onPick?: (name: string) => void }) {
+  if (m.tooLittle) {
+    return (
+      <Alert mt="lg" maw={560} color="yellow" icon={<IconAlertTriangle />} title={t("This server has too little memory for this kind of model")}>
+        <Stack gap="xs">
+          <Text size="sm">{t("It needs about {need} of memory to learn, and a run on this server may use {have}.", { need: bytes(m.need), have: bytes(m.have) })}{m.fitAll.length === 0 && <>{" "}{t("Train it on a worker with more memory.")}</>}</Text>
+          {m.fitAll.length > 0 && (
+            <>
+              <Text size="sm">{m.fitAll.length === 1 ? t("Train it on a worker with more memory, or pick the kind that can learn here:") : t("Train it on a worker with more memory, or pick a kind that can learn here:")}</Text>
+              <Kinds of={m.fitAll} titleOf={titleOf} onPick={onPick} />
+            </>
+          )}
+        </Stack>
+      </Alert>
+    );
+  }
+  const made = rowsMade(m);
   if (m.keep === 0n) {
     return (
       <Group gap="xs" mt="lg" wrap="nowrap" maw={560}>
         <IconCpu size={18} aria-hidden className="shrink-0" />
-        <Text size="sm">{t("Needs about {need} of memory while it learns. A run on this server may use {have}, so all {rows} rows fit.", { need: bytes(m.need), have: bytes(m.have), rows: rows.toLocaleString() })}</Text>
+        <Text size="sm">{t("Needs about {need} of memory while it learns. A run on this server may use {have}, so all {rows} rows fit.", { need: bytes(m.need), have: bytes(m.have), rows: rows.toLocaleString() })}{made && <>{" "}{made}</>}</Text>
       </Group>
     );
   }
   return (
     <Alert mt="lg" maw={560} color="yellow" icon={<IconAlertTriangle />} title={t("Too many rows for this server's memory")}>
       <Stack gap="xs">
-        <Text size="sm">{t("Learning from all {rows} rows would need about {need} of memory, and a run on this server may use {have}. mimir will learn from {keep} of them instead, picked so each answer keeps its share.", { rows: rows.toLocaleString(), need: bytes(m.need), have: bytes(m.have), keep: m.keep.toLocaleString() })}</Text>
+        <Text size="sm">{t("Learning from all {rows} rows would need about {need} of memory, and a run on this server may use {have}.", { rows: rows.toLocaleString(), need: bytes(m.need), have: bytes(m.have) })}{" "}{rowsKept(m)}{made && <>{" "}{made}</>}</Text>
         {m.splitWorkers > 0 && (
-          <Text size="sm">{t("Or split this run between {n} workers that each have {have} for a run. Each one holds its share of the rows, so together they learn from all of them. It is seldom quicker than one bigger machine, as the workers wait for each other.", { n: m.splitWorkers, have: bytes(m.have) })}</Text>
+          <Text size="sm">{t("Or split this run between {n} workers that each have {have} for a run. Each one learns from its share of the rows, so together they learn from all of them. It is seldom quicker than one bigger machine, as the workers wait for each other.", { n: m.splitWorkers, have: bytes(m.have) })}</Text>
         )}
         {m.fitAll.length > 0 ? (
           <>
             <Text size="sm">{m.fitAll.length === 1 ? t("This kind learns from every row here:") : t("These kinds learn from every row here:")}</Text>
-            <Group gap="xs">
-              {m.fitAll.map((n) => onPick
-                ? <Button key={n} size="compact-sm" variant="light" onClick={() => onPick(n)}>{t("Use {name}", { name: titleOf(n) })}</Button>
-                : <Text key={n} size="sm" fw={600}>{titleOf(n)}</Text>)}
-            </Group>
+            <Kinds of={m.fitAll} titleOf={titleOf} onPick={onPick} />
           </>
         ) : (
           <Text size="sm">{t("To learn from every row, train on a worker with more memory, or leave out columns the model doesn't need.")}</Text>

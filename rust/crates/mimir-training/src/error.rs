@@ -122,6 +122,7 @@ impl From<mimir_arch::Error> for Error {
     fn from(e: mimir_arch::Error) -> Error {
         match e {
             mimir_arch::Error::Stopped => Error::Stopped,
+            mimir_arch::Error::Memory => Error::Table(e.to_string()),
             e => Error::Other(e.to_string()),
         }
     }
@@ -129,10 +130,7 @@ impl From<mimir_arch::Error> for Error {
 
 impl From<ferrostat::StatError> for Error {
     fn from(e: ferrostat::StatError) -> Error {
-        match e {
-            ferrostat::StatError::Stopped => Error::Stopped,
-            e => Error::Other(e.to_string()),
-        }
+        mimir_arch::Error::from(e).into()
     }
 }
 

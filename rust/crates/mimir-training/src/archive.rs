@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use mimir_arch::media;
+use mimir_arch::media::{self, Shown};
 use mimir_data::schema::{ext, is_photo_name, Column};
 use mimir_data::{csv, tidy};
 
@@ -364,7 +364,14 @@ impl<'a> Archive<'a> {
 
     /// Reads one photo and shrinks it to `side` dots each way.
     pub fn photo(&self, name: &str, side: usize) -> Result<Vec<u8>> {
-        media::photo_of(&self.read(name, MAX_MEDIA)?, side).map_err(|e| Error::Other(e.0))
+        self.photo_as(Shown::Upright, name, side)
+    }
+
+    /// The same as a model is shown it that was taught before photos were turned
+    /// upright.
+    pub fn photo_as(&self, shown: Shown, name: &str, side: usize) -> Result<Vec<u8>> {
+        let photo = self.read(name, MAX_MEDIA)?;
+        shown.photo(&photo, side).map_err(|e| Error::Other(e.0))
     }
 
     /// A sound's samples.

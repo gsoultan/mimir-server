@@ -16,10 +16,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::cells::table_error;
-use super::rows::{answer, aside, cell, only, part, quantile, Described, Trees};
+use super::rows::{answer, answered, aside, cell, only, part, quantile, Described, Trees};
 use super::trees::{Settings, SHALLOW};
 use crate::error::{Error, Result};
-use crate::learner::{Cells, How, Learned, Learner, Stage, Task, Watch};
+use crate::learner::{ByCells, Cells, How, Keeps, Learned, Learner, Stage, Task, Watch};
 use crate::module::{questions, Module};
 use crate::tensors::Tensors;
 
@@ -252,7 +252,11 @@ fn open(shape: &str, t: &Tensors) -> Result<Arc<dyn Module>> {
 }
 
 pub static NUMBER_RANGE: Learner = Learner {
-    how: How::Cells(number_range),
+    how: How::Cells(ByCells {
+        learn: number_range,
+        makes: |c| answered(c, |v| parse_number(v).is_some()),
+        keeps: |_| Keeps::Any,
+    }),
     build: open,
     merge: None,
     holds_back: false,

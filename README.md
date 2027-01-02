@@ -144,8 +144,8 @@ any other, so nothing downstream sees the original format.
   continue, with the answer appearing word by word. Apps call
   `PredictService.Chat`, `Generate` or `GenerateStream`, or the
   OpenAI-compatible API under `/v1` (see Use it from your app). Language
-  models run on the console itself, one generation at a time per model,
-  not on workers; workers can fine-tune them (see below).
+  models run on the console itself, not on workers, with up to four answers
+  of a model at a time; workers can fine-tune them (see below).
 
   A chat is written out in the format the model was trained on: ChatML
   (Qwen, SmolLM), Qwen 3's with thinking off, Phi 4's, Llama 3, Zephyr
@@ -522,11 +522,15 @@ models first says what their data looks like, then trains in three steps:
    for the new answers; other types start from the earlier weights only
    when the answers are the same, and otherwise learn from scratch, which
    the run's note says. The earlier model is left as it is.
-3. **How long.** Quick look (3 passes), Normal (10) or Thorough (30), with
-   batch size, learning rate and the share kept aside for scoring under
-   *Expert settings*. For a table with several rows of one customer or
+3. **How long.** Quick look (3 passes), Normal (10) or Thorough (30), and up
+   to four times as many for fewer than 600 photos or sounds, with batch
+   size, learning rate and the share kept aside for scoring under *Expert
+   settings*. For a table with several rows of one customer or
    machine, *Keep rows of the same one together* has the model scored on
-   customers it never met.
+   customers it never met. This step says about how long the run takes and how
+   much memory. When the table is too large for the server, it also says how
+   many of its rows the run would learn from, and which model types or how many
+   workers together would learn from all of them.
 
 A number predictor can't be exactly right, so its score counts answers
 within a tenth of the real one, and the run page shows how far off it
@@ -661,9 +665,10 @@ rows of the rarer answers** on the last step. While it learns, the
 server makes rows of each rarer answer between a real row and one of its
 five nearest neighbours with the same answer, as SMOTE does: numbers are
 blended, categories, yes-or-no and text are copied from one of the two.
-Every answer then has as many rows as the most common one. The rows kept
-aside for scoring stay real, and the run's report says how many were
-made (`TrainingSettings.balance`).
+Every answer then has as many rows as the most common one. Where the
+server's memory can't hold them all, made-up rows get up to a quarter of
+it. The rows kept aside for scoring stay real, and the run's report says
+how many were made (`TrainingSettings.balance`).
 
 ### Connections
 

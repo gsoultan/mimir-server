@@ -61,8 +61,8 @@ pub struct Report {
     pub taught_rows: usize,
     /// Those of them held back to choose by, which the model didn't learn from:
     /// by boosting to know when to stop adding trees, by a network to know when
-    /// to stop and which pass to keep. 0 for a small table's network, which
-    /// learns once more from all once they have chosen.
+    /// to stop and which pass to keep. 0 for a network of few examples, which
+    /// learns from all once they have chosen.
     #[serde(skip_serializing_if = "empty")]
     pub held_back: usize,
     /// How many rows the dataset's query gave, when it kept only `query_kept`.

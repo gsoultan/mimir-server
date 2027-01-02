@@ -25,8 +25,10 @@ pub mod crew;
 pub mod datasets;
 pub mod done;
 pub mod estimate;
+pub mod foresight;
 pub mod host;
 pub mod jobs;
+pub mod memo;
 pub mod models;
 pub mod rows;
 pub mod setting;
@@ -84,6 +86,8 @@ struct Inner {
     setting: Kept,
     /// The quick tests of tables done lately.
     tests: advise::Tests,
+    /// What runs on tables would do in the places they could go.
+    foresight: foresight::Foresight,
     /// The queue, once it was started.
     runner: OnceLock<Weak<Runner>>,
 }
@@ -98,6 +102,7 @@ impl Teacher {
             }),
             options,
             tests: advise::Tests::default(),
+            foresight: foresight::Foresight::default(),
             runner: OnceLock::new(),
         }))
     }
@@ -109,6 +114,10 @@ impl Teacher {
 
     fn tests(&self) -> &advise::Tests {
         &self.0.tests
+    }
+
+    fn foresight(&self) -> &foresight::Foresight {
+        &self.0.foresight
     }
 
     /// The memory runs here keep within.

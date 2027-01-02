@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use mimir_arch::media::SCENE_SIZE;
 use mimir_arch::registry::output;
-use mimir_arch::{Cells, Spec, Watch};
+use mimir_arch::{Spec, Watch};
 use mimir_data::schema::is_sound_name;
 use mimir_runtime::LanguageModel;
 use mimir_teach::writing::{Message, Writing};
@@ -25,8 +25,8 @@ use mimir_teach::{boxes, language, lora, masks, media, search, writing, BoxRepor
 use crate::archive::{photo_labels, sound_labels, Archive};
 use crate::cells::read_cells;
 use crate::error::{Error, Result};
-use crate::memory::need_memory;
 use crate::report::{ClassScore, Report};
+use crate::room::beside;
 use crate::settings::{DatasetKind, Epoch};
 use crate::task::{millis, Base, Follow, Outcome, Task, Ticks};
 
@@ -202,7 +202,7 @@ pub(crate) fn file(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
         )));
     }
     let cells = read_cells(t.source)?;
-    whole(&Within::new(t, follow, cells_bytes(&cells)), |watch| {
+    whole(&Within::new(t, follow, cells.rows.bytes()), |watch| {
         search::teach(&cells, t.arch.name == RERANKER, watch).map_err(|e| match e {
             // The person who uploaded the table is told what went wrong,
             // whatever it was.
@@ -268,17 +268,13 @@ struct Within<'a> {
 
 impl<'a> Within<'a> {
     /// For a run of t that holds read bytes of what it made of the upload
-    /// beside it. What the run may use for what it learns from and for its
-    /// steps is its budget less what the server takes for any run, half of
-    /// the budget at most, and the upload itself.
+    /// beside it.
     fn new(t: &Task<'_>, follow: &'a dyn Follow, read: usize) -> Within<'a> {
-        let budget = usize::try_from(t.settings.budget).ok().filter(|&b| b > 0);
-        let base = usize::try_from(need_memory(t.arch, 0, 0)).unwrap_or(usize::MAX);
         let held = t.source.file.len().saturating_add(read);
         Within {
             follow,
             ticks: Ticks::new(follow),
-            budget: budget.map(|b| (b - base.min(b / 2)).saturating_sub(held)),
+            budget: beside(&t.settings, held),
         }
     }
 }
@@ -299,14 +295,6 @@ impl Watch for Within<'_> {
     fn room(&self) -> Option<usize> {
         self.follow.room()
     }
-}
-
-/// About the bytes the cells of a table hold.
-fn cells_bytes(cells: &Cells) -> usize {
-    let cell = |c: &String| c.capacity() + std::mem::size_of::<String>();
-    let row =
-        |r: &Vec<String>| r.iter().map(cell).sum::<usize>() + std::mem::size_of::<Vec<String>>();
-    cells.rows.iter().map(row).sum()
 }
 
 fn one_epoch(start: Instant, accuracy: f64) -> Vec<Epoch> {
@@ -343,6 +331,9 @@ pub(crate) fn boxes(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
     };
     let history = one_epoch(start, made.accuracy);
     follow.progress(1, 0, 1, &history);
+    // Outlines aren't scored one by one, but what was left out is always said.
+    let scored = made.report.map(found_report);
+    let report = scored.or_else(|| (made.left > 0).then(Report::default));
     Ok(Outcome {
         weights: made.file,
         history,
@@ -351,7 +342,10 @@ pub(crate) fn boxes(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
             labels: made.labels,
             ..Spec::default()
         },
-        report: made.report.map(found_report),
+        report: report.map(|r| Report {
+            left: made.left,
+            ..r
+        }),
         ..Outcome::default()
     })
 }
@@ -412,23 +406,12 @@ mod tests {
             ready: None,
             group: None,
         };
-        let base = need_memory(mimir_arch::lookup(RERANKER).unwrap(), 0, 0) as usize;
         let roomy = task(1 << 30);
         let watch = Within::new(&roomy, &Quiet, 500);
-        assert_eq!(watch.budget(), Some((1 << 30) - base - 1000 - 500));
+        let all = beside(&roomy.settings, 0).unwrap();
+        assert_eq!(watch.budget(), Some(all - 1000 - 500));
         assert_eq!(watch.room(), Some(42));
         assert_eq!(Within::new(&task(0), &Quiet, 500).budget(), None);
         assert_eq!(Within::new(&task(1000), &Quiet, 0).budget(), Some(0));
-        // A small server has room for small runs.
-        let small = task(base as i64 + 1000);
-        let left = Within::new(&small, &Quiet, 500).budget();
-        assert_eq!(left, Some((base + 1000) / 2 - 1000 - 500));
-
-        let cells = Cells {
-            rows: vec![vec!["ab".into(), String::new()]],
-            ..Cells::default()
-        };
-        let one = std::mem::size_of::<String>();
-        assert!(cells_bytes(&cells) >= 2 + 2 * one);
     }
 }

@@ -172,6 +172,7 @@ pub fn row_of(j: Job, forecast_id: &str) -> Row {
         learn_all: s.learn_all,
         look_closely: count(s.look_closely),
         keep_together: s.keep_together,
+        accuracy: None,
     }
 }
 
@@ -313,8 +314,11 @@ pub async fn set_note(db: &AsyncPgDb, id: &str, note: String) -> Result<()> {
     change(db, "set job note", id, vec![Row::NOTE.set(note)]).await
 }
 
-pub async fn set_report(db: &AsyncPgDb, id: &str, report: Value) -> Result<()> {
-    change(db, "set job report", id, vec![Row::REPORT.set(report)]).await
+/// Keeps what a run's report says, and the share its model got right where the
+/// passes don't say it.
+pub async fn set_report(db: &AsyncPgDb, id: &str, report: Value, right: Option<f64>) -> Result<()> {
+    let sets = vec![Row::REPORT.set(report), Row::ACCURACY.set(right)];
+    change(db, "set job report", id, sets).await
 }
 
 /// Notes how far a run is: its pass over the examples, the step in it, of how

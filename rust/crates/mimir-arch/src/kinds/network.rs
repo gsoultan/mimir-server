@@ -8,6 +8,7 @@
 //! photo beside a row, and a second of sound. A [`Net`] is built fresh to be
 //! taught, by ferrostat's trainer, and opened from its weights to answer.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -16,7 +17,9 @@ use ferrostat::random::Rng;
 use ferrostat::tensor::{Pool2d, Tape, Tensor, Var};
 use mimir_data::schema::{PHOTO_PIXELS, PHOTO_SIZE};
 
-use super::chain::{each, each_mut, named, plain, through, Chain, Layout, Step, Told, Window};
+use super::chain::{
+    answer, each, each_mut, named, plain, through, Chain, Layout, Step, Told, Window,
+};
 use crate::error::{Error, Result};
 use crate::layers::{self, Layer};
 use crate::media::SOUND_SAMPLES;
@@ -425,6 +428,34 @@ impl Net {
         self.answers
     }
 
+    /// Answers the questions laid end to end in rows with what it knows, on an
+    /// otherwise empty tape. Nothing is learned from them, so of all it works
+    /// out on the way it holds no more than the next step reads.
+    pub fn answer(&mut self, tape: &mut Tape<f32>, rows: &[f32]) -> Result<Var> {
+        let (n, width) = (questions(self.width, rows)?, self.width);
+        tape.reset();
+        let x = match &mut self.photo {
+            None => tape.input_slice(&[n, width], rows)?,
+            Some((photo, table)) => {
+                let of = |i, from| rows.get(i + from).copied().unwrap_or_default();
+                let dots = |i| of(i / PIXELS * width + i % PIXELS, 0);
+                let px = tape.input_fn(&[n, PIXELS], dots)?;
+                let seen = answer(photo, tape, px)?;
+                if table.is_empty() {
+                    seen
+                } else {
+                    let rest = width - PIXELS;
+                    let numbers = |i| of(i / rest * width + i % rest, PIXELS);
+                    let x = tape.input_fn(&[n, rest], numbers)?;
+                    let read = through(table, tape, x, false)?;
+                    let both = tape.cat(&[seen, read], 1)?;
+                    tape.keep(both)?
+                }
+            }
+        };
+        Ok(answer(&mut self.head, tape, x)?)
+    }
+
     fn chains(&self) -> impl Iterator<Item = &Chain> {
         let sides = self.photo.iter().flat_map(|(a, b)| [a, b]);
         sides.chain(std::iter::once(&self.head))
@@ -532,9 +563,11 @@ type Lay = dyn Fn(&mut Tape<f32>, &mut Rng) -> Result<Net> + Send + Sync;
 const AT_A_TIME: usize = 32 * PIXELS;
 
 /// The most memory the copies of one network's weights take together, in
-/// bytes, and what a copy may keep beside its own for the next question.
+/// bytes. Beside its own a copy takes so much for several questions at a time,
+/// one alone always being answered, and keeps so much for the next.
 const COPIES: usize = 256 << 20;
-const SPARE: usize = 64 << 20;
+const ROOM: usize = 32 << 20;
+const SPARE: usize = 16 << 20;
 
 /// How long a question waits for a copy to come free.
 const PATIENCE: Duration = Duration::from_secs(300);
@@ -550,6 +583,8 @@ pub(super) struct Network {
     copies: Mutex<Copies>,
     back: Condvar,
     most: usize,
+    /// How many questions it answers at a time.
+    some: AtomicUsize,
 }
 
 /// The copies waiting, and how many are answering.
@@ -573,9 +608,11 @@ impl Network {
             copies: Mutex::default(),
             back: Condvar::new(),
             most: (COPIES / t.bytes().max(1)).clamp(1, cores),
+            some: AtomicUsize::new(1),
         };
         let first = n.ready()?;
         (n.width, n.answers) = (first.1.width, first.1.answers);
+        n.some = (AT_A_TIME / n.width.max(1)).max(1).into();
         n.copies().idle.push(first);
         Ok(n)
     }
@@ -636,12 +673,25 @@ impl Network {
         let Some((tape, net)) = &mut lent.copy else {
             return Ok(());
         };
-        let some = (AT_A_TIME / self.width).max(1);
-        for part in rows.chunks(some * self.width) {
-            tape.reset();
-            let x = tape.input_slice(&[part.len() / self.width, self.width], part)?;
-            let y = net.forward(tape, x)?;
-            take(tape.value(y)?)?;
+        let mut rest = rows;
+        while !rest.is_empty() {
+            let most = self.some.load(Ordering::Relaxed).max(1);
+            let some = most.min(rest.len() / self.width);
+            let (part, after) = rest.split_at(some * self.width);
+            let room = (some > 1).then(|| self.weights.bytes() + ROOM);
+            tape.set_memory_budget(room);
+            match net.answer(tape, part) {
+                // So many at a time take too much, now and from here on.
+                Err(Error::Memory) if some > 1 => {
+                    self.some.fetch_min(some.div_ceil(2), Ordering::Relaxed);
+                    tape.reset();
+                    tape.trim();
+                }
+                y => {
+                    take(tape.value(y?)?)?;
+                    rest = after;
+                }
+            }
         }
         Ok(())
     }

@@ -10,21 +10,24 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use kakarot::{Code, Ctx, Error, Result};
+use kinetio::time::timeout;
 use mimir_api::mimir::v1 as pb;
 use mimir_arch::answer::{of_pieces, Found};
 use mimir_arch::ask::{encode, Files};
-use mimir_arch::media::{floats, pieces, PHOTO_PIXELS, SCENE_SIZE};
+use mimir_arch::media::{floats, pieces, SCENE_SIZE};
 use mimir_arch::registry::output;
 use mimir_data::gofmt::duration;
+use mimir_os::cpus;
 use mimir_runtime::{Answer, Cancel};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::media::unpacked;
+use super::places::Places;
 use super::Asks;
 use crate::asking::{reason, Fault, Ready, Shelved, Stopping, MAX_TOP_K};
 use crate::auth::{internal, rate_limited, Principal};
@@ -99,7 +102,7 @@ impl Question {
             Some(media) => {
                 let (media, fields) = (media.clone(), self.fields.clone());
                 let (kind, columns) = (m.kind.clone(), m.columns.clone());
-                let features = m.features.clone();
+                let (features, shown) = (m.features.clone(), m.shown);
                 unpacked(
                     media,
                     |m| &m.photo,
@@ -107,6 +110,7 @@ impl Question {
                         let sent = Files {
                             photo: &media.photo,
                             sound: &media.sound,
+                            shown,
                         };
                         encode(&kind, &columns, &features, &fields, sent)
                     },
@@ -180,6 +184,14 @@ fn tensor(values: Vec<f32>) -> pb::Tensor {
 /// How long ago that was, for `duration_micros`.
 pub(super) fn micros(start: Instant) -> i64 {
     i64::try_from(start.elapsed().as_micros()).unwrap_or(i64::MAX)
+}
+
+fn too_late(most: Duration) -> Error {
+    let msg = format!(
+        "The prediction took longer than {} and was stopped.",
+        duration(most)
+    );
+    Error::new(Code::TIMEOUT, msg)
 }
 
 fn unavailable(msg: String) -> Error {
@@ -321,26 +333,25 @@ impl Asks {
             return Err(invalid("This model looks at a photo. Send one."));
         };
         let piece = m.piece;
+        // Held until the last piece is answered, as the photo is.
+        let Ok(_place) = timeout(self.engine().timeout(), CLOSELY.take()).await else {
+            return Err(unavailable(LOOKING.to_owned()));
+        };
         let cut = unpacked(media, |s| &s.photo, move |s| pieces(&s.photo, piece)).await;
         let cut =
             cut.map_err(|e| invalid(&format!("That photo can't be looked at closely: {}.", e.0)))?;
-        let inputs = cut
-            .pixels
-            .as_chunks::<PHOTO_PIXELS>()
-            .0
-            .iter()
-            .map(|p| floats(p))
-            .collect();
+        // Each becomes numbers, four times its bytes, when its turn comes.
+        let inputs = (0..cut.len()).map(|i| floats(&cut.piece(i)));
         let most = self.engine().timeout()
             * u32::try_from(cut.len().div_ceil(CLOSELY_AT_ONCE)).unwrap_or(u32::MAX);
-        let stop = Stopping(Cancel::until(Instant::now() + most.min(CLOSELY_MOST)));
-        let mut chances = Vec::with_capacity(cut.len());
-        for a in self.engine().answer_all(m, inputs, &stop.0).await {
-            match a {
-                Ok(a) => chances.push(a.probability),
-                Err(f) => return Err(Box::pin(self.refusal(db, m, f)).await),
-            }
-        }
+        let most = most.min(CLOSELY_MOST);
+        let stop = Stopping(Cancel::until(Instant::now() + most));
+        let answers = match self.engine().answer_parts(m, inputs, &stop.0).await {
+            Ok(answers) => answers,
+            Err(f) if late(&f) => return Err(too_late(most)),
+            Err(f) => return Err(Box::pin(self.refusal(db, m, f)).await),
+        };
+        let chances: Vec<Vec<f32>> = answers.into_iter().map(|a| a.probability).collect();
         let labels = &m.spec.labels;
         let (photo, found) = of_pieces(&chances, &cut.places, (cut.width, cut.height), labels);
         let a = Answer {
@@ -390,13 +401,7 @@ impl Asks {
             .await
         {
             Ok(a) => Ok(a),
-            Err(f) if late(&f) => Err(Error::new(
-                Code::TIMEOUT,
-                format!(
-                    "The prediction took longer than {} and was stopped.",
-                    duration(timeout)
-                ),
-            )),
+            Err(f) if late(&f) => Err(too_late(timeout)),
             Err(f) => Err(Box::pin(self.refusal(db, m, f)).await),
         }
     }
@@ -560,6 +565,13 @@ fn named(values: &[f32], labels: &[String]) -> Vec<pb::NamedValue> {
 /// the time it may take is counted, and the most it may take.
 const CLOSELY_AT_ONCE: usize = 256;
 const CLOSELY_MOST: Duration = Duration::from_secs(10 * 60);
+
+/// How many photos are looked at closely at once: one for each CPU. Up to 35 MB
+/// of each stay in memory for as long as its pieces are asked about.
+static CLOSELY: LazyLock<Places> = LazyLock::new(|| Places::new(cpus::count()));
+
+/// For whoever waited for one of these places as long as an answer may take.
+const LOOKING: &str = "The server is busy looking at other photos closely. Try again in a minute.";
 
 /// A thing found, as the answer says it.
 fn boxed(f: Found) -> pb::Box {

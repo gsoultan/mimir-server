@@ -328,6 +328,7 @@ fn a_version_is_put_live_and_a_model_deleted() {
     // Another version, which it tries.
     let mut second = tables::ModelVersion {
         piece: 0,
+        shown: 0,
         id: id(),
         create_time: Utc::now(),
         model_id: m.id.clone(),
@@ -727,6 +728,7 @@ fn a_model_is_whole_though_whoever_changes_it_leaves() {
         let m = t.model(&made).unwrap();
         let mut second = tables::ModelVersion {
             piece: 0,
+            shown: 0,
             id: id(),
             create_time: Utc::now(),
             model_id: m.id.clone(),

@@ -456,9 +456,9 @@ pub fn history(v: &Value) -> Vec<pb::EpochResult> {
         .collect()
 }
 
-/// The last epoch's.
+/// That of the model the run made, or of its last pass while there is none.
 pub fn accuracy(j: &tables::TrainingJob) -> f64 {
-    last_accuracy(&j.history)
+    j.accuracy.unwrap_or_else(|| last_accuracy(&j.history))
 }
 
 pub fn last_accuracy(history: &Value) -> f64 {
@@ -521,6 +521,13 @@ pub fn job_proto(j: &tables::TrainingJob, dataset_name: &str) -> pb::Job {
         history: history(&j.history),
         ..pb::Job::default()
     }
+}
+
+/// Gives a run what its report says: how the model did and, also of a kind that
+/// isn't scored, how many rows it had no memory for.
+pub fn tell_report(j: &mut pb::Job, report: &Value) {
+    j.report = report_proto(report);
+    j.left_rows = i64_of(report, "left");
 }
 
 /// From the report a run keeps (Go's `reportOf`: none without a kind).

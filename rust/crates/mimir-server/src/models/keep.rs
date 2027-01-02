@@ -81,6 +81,8 @@ pub struct NewModel {
     pub chat: Chat,
     /// Above 0, the size of the pieces it cuts photos into.
     pub piece: i64,
+    /// How it is shown photos, as the number of a [`Shown`](mimir_arch::media::Shown).
+    pub shown: i32,
 }
 
 impl NewModel {
@@ -129,6 +131,7 @@ impl NewModel {
             review_below: 0,
             retrain_on_alert: false,
             piece: self.piece,
+            shown: self.shown,
         }
     }
 }
@@ -172,6 +175,7 @@ fn first_version(m: &tables::MlModel) -> tables::ModelVersion {
         accuracy: m.accuracy,
         note: String::new(),
         piece: m.piece,
+        shown: m.shown,
     }
 }
 
@@ -318,6 +322,7 @@ where
         M::ACCURACY.set(v.accuracy),
         M::COLUMNS.set(v.columns.clone()),
         M::PIECE.set(v.piece),
+        M::SHOWN.set(v.shown),
         M::VERSION_ID.set(v.id.clone()),
         // A trial compares a version with the one live; a new live one
         // ends it, whether it is the version tried or not.

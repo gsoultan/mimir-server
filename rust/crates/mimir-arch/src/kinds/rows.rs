@@ -18,10 +18,11 @@ use serde_json::Value;
 
 use super::cells::table_error;
 use super::fitted::table;
-use super::trees::{boosted_beside, boosted_on, Settings};
+use super::trees::{boosted_beside, boosted_on, Folded, Settings};
 use crate::error::{Error, Result};
-use crate::learner::{Cells, Data, Inputs, Made, Task, Watch};
+use crate::learner::{Cells, Data, Inputs, Keeps, Made, Makes, Task, Watch};
 use crate::module::Module;
+use crate::sheet::Row;
 use crate::tensors::Tensors;
 
 /// Yes or no, as trees learn them.
@@ -41,8 +42,8 @@ pub(super) fn no_column<T>(name: &str) -> Result<T> {
 }
 
 /// What row r says in column j, trimmed.
-pub(super) fn cell(r: &[String], j: usize) -> &str {
-    r.get(j).map_or("", |v| v.trim())
+pub(super) fn cell(r: Row<'_>, j: usize) -> &str {
+    r.cell(j)
 }
 
 /// Whether the name of column j holds one of words, without regard to case.
@@ -59,14 +60,38 @@ pub(super) fn only<'a>(c: &'a Cells, rows: &[usize]) -> Cow<'a, Cells> {
     }
     Cow::Owned(Cells {
         header: c.header.clone(),
-        rows: rows
-            .iter()
-            .filter_map(|&i| c.rows.get(i))
-            .cloned()
-            .collect(),
+        rows: c.rows.only(rows),
         kinds: c.kinds.clone(),
         ..Cells::default()
     })
+}
+
+/// What the rows that some picks become, read by the columns other than skip:
+/// what most kinds here learn from.
+pub(super) fn made_from(c: &Cells, skip: &[usize], some: impl Fn(Row<'_>) -> bool) -> Makes {
+    let rows = c.rows.iter().enumerate().filter(|(_, r)| some(*r));
+    let rows: Vec<usize> = rows.map(|(i, _)| i).collect();
+    let sub = only(c, &rows);
+    let read = sub.read(&sub.situation(skip));
+    Makes {
+        rows: rows.len(),
+        width: read.width(),
+        folded: Folded::of(&read.columns),
+        beside: 0,
+    }
+}
+
+/// The same for the rows whose answer fits, read by the other columns.
+pub(super) fn answered(c: &Cells, fits: impl Fn(&str) -> bool) -> Makes {
+    match c.find(&c.target) {
+        Some(ans) => made_from(c, &[ans], |r| fits(cell(r, ans))),
+        None => Makes::default(),
+    }
+}
+
+/// Any rows, but with every answer as common among them as it was.
+pub(super) fn shares(c: &Cells) -> Keeps {
+    c.find(&c.target).map_or(Keeps::Any, Keeps::Shares)
 }
 
 /// The numbers that describe each row of a table.
@@ -143,11 +168,11 @@ impl Trees {
         train: Data,
         held: Option<Data>,
         task: Task,
-        columns: &[Column],
+        of: &Inputs<'_>,
         w: &dyn Watch,
         s: Settings,
     ) -> Result<Trees> {
-        Trees::new(boosted_beside(train, held, task, &known(columns), w, s)?)
+        Trees::new(boosted_beside(train, held, task, of, w, s)?)
     }
 
     /// Their shape, to note in that of the model they are a part of.
@@ -171,6 +196,17 @@ fn known(columns: &[Column]) -> Inputs<'_> {
         columns,
         ..Inputs::default()
     }
+}
+
+/// These columns and one more, of a kind and values, that the numbers after
+/// theirs are: for trees to read those of a category as one.
+pub(super) fn with(columns: &[Column], kind: &str, values: Vec<String>) -> Vec<Column> {
+    let more = Column {
+        kind: kind.to_owned(),
+        values,
+        ..Column::default()
+    };
+    columns.iter().cloned().chain([more]).collect()
 }
 
 /// The chances of a yes that two-way answers say, each a score for no and
@@ -241,11 +277,9 @@ mod tests {
     fn cells() -> Cells {
         Cells {
             header: vec!["Discount %".into(), "won".into()],
-            rows: vec![
-                vec!["5".into(), " yes ".into()],
-                vec!["10".into(), String::new()],
-                vec!["0".into(), "no".into()],
-            ],
+            rows: [["5", " yes "], ["10", ""], ["0", "no"]]
+                .into_iter()
+                .collect(),
             target: "won".into(),
             ..Cells::default()
         }
@@ -257,8 +291,8 @@ mod tests {
         assert!(matches!(only(&c, &[0, 1, 2]), Cow::Borrowed(_)));
         let some = only(&c, &[0, 2]);
         assert_eq!(some.column(1), ["yes", "no"]);
-        assert_eq!(cell(c.rows.first().unwrap(), 1), "yes");
-        assert_eq!(cell(c.rows.first().unwrap(), 9), "");
+        assert_eq!(cell(c.rows.get(0).unwrap(), 1), "yes");
+        assert_eq!(cell(c.rows.get(0).unwrap(), 9), "");
         assert!(named(&c, 0, &["discount"]) && !named(&c, 1, &["discount"]));
         assert_eq!(answer(&c).unwrap(), 1);
         let gone = Cells {

@@ -7,10 +7,12 @@
 //! Straight lines, support vector machines, nearest neighbours and naive
 //! Bayes.
 
+use ferrostat::linalg::Matrix;
 use ferrostat::ml::{
     FittedLinearRegression, FittedLogisticRegression, Gamma, GaussianNb, Kernel, KnnClassifier,
-    KnnRegressor, LinearRegression, LogisticRegression, Svc, Svr, Weights,
+    KnnRegressor, LinearRegression, LogisticRegression, Solver, Svc, Svr, Weights,
 };
+use ferrostat::StatError;
 
 use super::auto::blended;
 use super::fitted::{keep, scaled, table, Scaler, Seen};
@@ -21,9 +23,16 @@ use crate::tensors::Tensors;
 
 /// How much a straight line's slopes are held down.
 const L2: f64 = 1e-4;
+/// The most numbers that ferrostat finds all at once. It walks to more of them.
+const AT_ONCE: usize = 1000;
+/// How near to the best lines it walks at first, and for how many steps.
+const NEAR: f64 = 1e-5;
+const STEPS: usize = 3000;
 /// The most rows a support vector machine learns from: a larger table is
 /// sampled down to it, as its fit grows with the square of the rows.
-const SVM_ROWS: usize = 10_000;
+pub const SVM_ROWS: usize = 10_000;
+/// The most megabytes that it keeps of how alike every two of its rows are.
+const ALIKE: usize = 200;
 /// The most rows nearest neighbours keep, sampled down from a larger
 /// table, since every answer compares a row with each.
 const KNN_ROWS: usize = 100_000;
@@ -69,14 +78,39 @@ pub(super) fn straight(d: &Data, task: Task, _: &Inputs<'_>, w: &dyn Watch) -> R
         Task::Regression => keep(&LinearRegression::new().l2(L2).fit(&x, &d.values())?),
         Task::Classification(k) => {
             let seen = Seen::of(d, k);
-            seen.note(keep(
-                &LogisticRegression::new().l2(L2).fit(&x, &seen.labels)?,
-            )?)
+            seen.note(keep(&lines(&x, &seen.labels, w)?)?)
         }
     }?;
     go_on(w)?;
     w.progress(1, 1);
     unscale(made, &s)
+}
+
+/// The lines that tell rows with these labels apart best.
+///
+/// There is one for each label, or for two labels one. Close to the best ones a
+/// step makes them better by less than their numbers show: ferrostat would walk
+/// on for ever there, and then give up. So it stops a little before, and where
+/// columns say nearly the same as each other, a little before that.
+fn lines(x: &Matrix, labels: &[usize], w: &dyn Watch) -> Result<FittedLogisticRegression> {
+    let of = LogisticRegression::new().l2(L2);
+    let different = labels.iter().max().map_or(0, |most| most + 1);
+    let lines = if different > 2 { different } else { 1 };
+    if lines.saturating_mul(x.cols() + 1) <= AT_ONCE {
+        match of.fit(x, labels) {
+            Err(StatError::NoConvergence { .. }) => {}
+            done => return Ok(done?),
+        }
+    }
+    let of = of.solver(Solver::ProximalGradient).max_iter(STEPS);
+    let mut near = NEAR;
+    loop {
+        go_on(w)?;
+        match of.tol(near).fit(x, labels) {
+            Err(StatError::NoConvergence { .. }) if near < 0.1 => near *= 10.0,
+            done => return Ok(done?),
+        }
+    }
 }
 
 /// The mean of straight lines learned from separate shares of the rows.
@@ -98,14 +132,36 @@ fn merge_straight(parts: &[Tensors], weights: &[f64]) -> Result<Made> {
     ))
 }
 
-fn kernel_machine(d: &Data, task: Task, _: &Inputs<'_>, w: &dyn Watch) -> Result<Made> {
-    vectors(d, task, w, 1.0, 0.0)
+fn kernel_machine(d: &Data, task: Task, of: &Inputs<'_>, w: &dyn Watch) -> Result<Made> {
+    vectors(d, task, of, w, (1.0, 0.0))
+}
+
+/// The most bytes that a support vector machine keeps of how alike every two of
+/// so many rows are, four for each.
+pub fn alike_take(rows: usize) -> usize {
+    rows.saturating_mul(rows).saturating_mul(4).min(ALIKE << 20)
+}
+
+/// How many megabytes of that it may keep in room bytes, 0 for no bound. It
+/// works out again what it doesn't, and comes to the same answers.
+fn alike_in(room: usize) -> usize {
+    match room {
+        0 => ALIKE,
+        room => (room >> 20).clamp(1, ALIKE),
+    }
 }
 
 /// A support vector machine with mistakes costing c, and gamma, 0 for one
 /// over how many columns there are, for how near a row must be to count.
-pub(super) fn vectors(d: &Data, task: Task, w: &dyn Watch, c: f64, gamma: f64) -> Result<Made> {
+pub(super) fn vectors(
+    d: &Data,
+    task: Task,
+    of: &Inputs<'_>,
+    w: &dyn Watch,
+    (c, gamma): (f64, f64),
+) -> Result<Made> {
     go_on(w)?;
+    let alike = alike_in(of.room);
     let kernel = Kernel::Rbf(if gamma > 0.0 {
         Gamma::Value(gamma)
     } else {
@@ -122,13 +178,15 @@ pub(super) fn vectors(d: &Data, task: Task, w: &dyn Watch, c: f64, gamma: f64) -
             let by = y.divisors().first().copied().unwrap_or(1.0);
             let mean = y.mean.first().copied().unwrap_or(0.0);
             let even: Vec<f64> = y.transform(&d.y).iter().map(|&v| f64::from(v)).collect();
-            let mut made = tended(w, || keep(&Svr::new().c(c).kernel(kernel).fit(&x, &even)?))?;
+            let m = Svr::new().c(c).kernel(kernel).cache_size(alike);
+            let mut made = tended(w, || keep(&m.fit(&x, &even)?))?;
             put_answers(&mut made, mean, by)?;
             made
         }
         Task::Classification(k) => {
             let seen = Seen::of(&d, k);
-            let m = Svc::new().c(c).kernel(kernel).probability(true);
+            let m = Svc::new().c(c).kernel(kernel).cache_size(alike);
+            let m = m.probability(true);
             seen.note(tended(w, || keep(&m.fit(&x, &seen.labels)?))?)?
         }
     };

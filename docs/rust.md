@@ -163,9 +163,36 @@ a backup before you update; going back to a Go version means restoring it.
   rounding in the last digits. For tree and linear models that pick a class,
   the raw `output` can be moved by the same amount for every class; the
   `probabilities` and `guesses` are the same.
+- A model taught from now on is shown phone photos the right way up, by the note
+  the phone saved with them, and shrunk with a filter that every dot counts in.
+  The Go server showed them as they were saved, often on their side, and looked
+  at 64 dots at most for each one it made. Its models learned them so, and are
+  still shown them so; taught again, they get the better photos. Searching by
+  photo turns photos upright for every model.
 - Trees are grown by ferrostat, so a model trained again on the same rows isn't
   the same model. On our test tables the new ones were as good, or at most 5%
   worse in average error for forecasts.
+- A run of any type learns from as many rows as fit the memory it may use: at
+  least 2,000 on even the smallest server, or fewer of a table that is very
+  wide. The Go server left rows out for some types only, and a large table for
+  one of the others could take it down. The page says beforehand how many rows a
+  run will learn from and how they are picked, and the run says how many it left
+  out.
+- The same goes for photos and sounds: each answer keeps its share of those that
+  fit. Networks take a batch of them in parts where the whole would need more
+  memory than there is. The ResNet and MobileNet kinds need a server of about 1 GB
+  for that; on a smaller one the page offers the kinds that can learn there.
+- Fewer than 600 photos or sounds are gone over up to four times as often, as a
+  small set makes few steps a pass. Taught with 200 photos of stripes, the
+  picture classifier tells 91% of new ones right, where the Go server's told
+  71%. With 150 sounds, the sound classifier tells 90%, and Go's told 66%.
+- Where memory is short, boosted trees that pick one of many answers grow one
+  tree a round for all answers together instead of one for each, and the trees of
+  a forest stay smaller.
+- "Pick the best action", "Several answers at once", "Chance of closing at each
+  discount" and "Time until it happens" read a column of a few words as one
+  thing, as boosted trees do, not each of its words as a column. They learn 3 to
+  16 times as fast from tables with such columns.
 - Checkpoints of runs the Go server left half done aren't read. Those runs
   start from the beginning.
 - Scores measured again may differ a little from the ones stored.

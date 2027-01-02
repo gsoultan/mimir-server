@@ -9,10 +9,10 @@
 
 use std::collections::HashMap;
 
-use mimir_arch::kinds::outline::OUTLINER;
+use mimir_arch::kinds::outline::{takes, OUTLINER};
 use mimir_arch::kinds::scenes::{Boxed, MASK_DOTS};
 use mimir_arch::learner::go_on;
-use mimir_arch::media::{self, scene, Picture, SCENE_SIZE};
+use mimir_arch::media::{self, scene, Picture, SCENE_PIXELS, SCENE_SIZE};
 use mimir_arch::Watch;
 use mimir_data::csv::Read;
 use mimir_data::gorand::{Pcg, Rand};
@@ -20,8 +20,8 @@ use mimir_data::schema::{ext, go_lower, is_photo_name};
 use mimir_data::text::go_quote;
 
 use crate::boxes::{
-    cell, column, epochs, finish, held, learn, rows, MAX_BOX_PHOTOS, MAX_PHOTO_BYTES, MIN_PHOTOS,
-    SEED,
+    cell, column, epochs, finish, fit, held, learn, rows, Loaded, MAX_BOX_PHOTOS, MAX_PHOTO_BYTES,
+    MIN_PHOTOS, SEED,
 };
 use crate::error::{bad_table, Error, Result};
 use crate::files::Files;
@@ -285,23 +285,21 @@ fn same_shape(files: &dyn Files, photo: &str, mask: &[u8]) -> Result<(), String>
 }
 
 /// Reads the photos of a ZIP and their masks, shuffled the same way for the
-/// same seed, with the hold_out share of them kept aside. It also says how
-/// many photos can't be used.
-pub fn load(
-    files: &dyn Files,
-    hold_out: f64,
-    seed: u64,
-    watch: &dyn Watch,
-) -> Result<(Boxed, usize)> {
+/// same seed, with the hold_out share of them kept aside. The last of them are
+/// left out where there isn't room for all.
+pub fn load(files: &dyn Files, hold_out: f64, seed: u64, watch: &dyn Watch) -> Result<Loaded> {
     let t = read_masks(files, watch)?;
+    let mut photos: Vec<(String, Vec<u8>)> = t.photos.into_iter().zip(t.masks).collect();
+    Rand::new(Pcg::new(seed, 0x6d61_736b)).shuffle(&mut photos);
+    let all = photos.len();
+    let bytes = SCENE_PIXELS + MASK_DOTS;
+    photos.truncate(fit(all, bytes, takes(t.labels.len()), watch));
+    let count = photos.len();
     // Each mask is let go once it is laid out for teaching, so that the
     // masks are held once, and what they and the photos take is reserved
     // as it is rather than grown into.
     let mut b = Boxed::default();
-    b.masks.reserve_exact(t.masks.iter().map(Vec::len).sum());
-    let mut photos: Vec<(String, Vec<u8>)> = t.photos.into_iter().zip(t.masks).collect();
-    Rand::new(Pcg::new(seed, 0x6d61_736b)).shuffle(&mut photos);
-    let count = photos.len();
+    b.masks.reserve_exact(MASK_DOTS * count);
     let mut skipped = t.missing.len();
     for (photo, mask) in photos {
         go_on(watch)?;
@@ -327,7 +325,11 @@ pub fn load(
     }
     b.held = held(b.photos(), hold_out);
     b.labels = t.labels;
-    Ok((b, skipped))
+    Ok(Loaded {
+        photos: b,
+        skipped,
+        left: all - count,
+    })
 }
 
 /// About how many photos a run looks at in all.
@@ -336,8 +338,8 @@ const SEEN: usize = 3000;
 /// Teaches a model that outlines things, keeping the hold_out share of the
 /// photos aside to score it on.
 pub fn outline(files: &dyn Files, hold_out: f64, watch: &dyn Watch) -> Result<Scenes> {
-    let (boxed, skipped) = load(files, hold_out, SEED, watch)?;
-    let epochs = epochs(boxed.photos() - boxed.held, SEEN, 8);
-    let scored = learn(&OUTLINER, &boxed, epochs, watch)?;
-    finish(scored, None, skipped)
+    let l = load(files, hold_out, SEED, watch)?;
+    let epochs = epochs(l.photos.photos() - l.photos.held, SEEN, 8);
+    let scored = learn(&OUTLINER, &l.photos, epochs, watch)?;
+    finish(scored, None, &l)
 }

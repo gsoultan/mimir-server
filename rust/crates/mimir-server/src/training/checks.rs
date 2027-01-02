@@ -359,7 +359,9 @@ fn with_defaults(
     mut s: Settings,
 ) -> Result<Settings> {
     let kind = DatasetKind::of(d.kind).unwrap_or_default();
-    let usual = Settings::for_kind(a, kind, d.rows);
+    // Looked at closely, every photo is many examples.
+    let rows = if st.look_closely > 0 { 0 } else { d.rows };
+    let usual = Settings::for_kind(a, kind, rows);
     // A number below 0 fails the checks below as 0 does.
     let or = |asked: i32, usual: usize| match asked {
         0 => usual,

@@ -49,15 +49,7 @@ impl Grid {
     /// Every record r has still to read, or what is wrong with the first
     /// broken one.
     pub fn read(mut r: csv::Reader<'_>) -> Result<Grid, String> {
-        // Just the room it needs: a line or a comma inside quotes is counted
-        // too, and only leaves a little of it unused.
-        let how_many = |c| r.rest().iter().filter(|&&b| b == c).count();
-        let lines = how_many(b'\n') + 1;
-        let mut grid = Grid {
-            text: String::with_capacity(r.remaining()),
-            cells: Vec::with_capacity(how_many(r.comma) + lines),
-            rows: Vec::with_capacity(lines),
-        };
+        let mut grid = Grid::with_room_for(&r);
         loop {
             let from = grid.cells.len();
             let mut fits = true;
@@ -72,6 +64,47 @@ impl Grid {
                 csv::Step::End => return Ok(grid),
             }
         }
+    }
+
+    /// One without rows yet, with just the room that all r has still to read
+    /// needs: a line or a comma inside quotes is counted too, and only leaves
+    /// a little of it unused.
+    pub fn with_room_for(r: &csv::Reader<'_>) -> Grid {
+        let how_many = |c| r.rest().iter().filter(|&&b| b == c).count();
+        let lines = how_many(b'\n') + 1;
+        Grid {
+            text: String::with_capacity(r.remaining()),
+            cells: Vec::with_capacity(how_many(r.comma) + lines),
+            rows: Vec::with_capacity(lines),
+        }
+    }
+
+    /// How much memory what it holds takes, in bytes. Room it has for more
+    /// takes none until it is used.
+    pub fn bytes(&self) -> usize {
+        self.text.len() + (self.cells.len() + self.rows.len()) * size_of::<Span>()
+    }
+
+    /// How many of those bytes are one row's.
+    pub fn bytes_of(&self, row: usize) -> usize {
+        let cells = self.row(row);
+        size_of::<Span>() + cells.map(|v| v.len() + size_of::<Span>()).sum::<usize>()
+    }
+
+    /// These rows alone, in no more memory than they need.
+    pub fn only(&self, rows: &[u32]) -> Grid {
+        let cells = || rows.iter().flat_map(|&i| self.row(i as usize));
+        let mut out = Grid {
+            text: String::with_capacity(cells().map(str::len).sum()),
+            cells: Vec::with_capacity(cells().count()),
+            rows: Vec::with_capacity(rows.len()),
+        };
+        for &i in rows {
+            if out.push(self.row(i as usize)).is_none() {
+                break; // the same rows over and over, past 4 GB
+            }
+        }
+        out
     }
 
     /// How many rows there are.
@@ -109,7 +142,7 @@ impl Grid {
         self.text(self.at(row, col))
     }
 
-    pub fn row(&self, row: usize) -> impl Iterator<Item = &str> {
+    pub fn row(&self, row: usize) -> impl ExactSizeIterator<Item = &str> + Clone {
         let cells = self.cells.get(self.range(row)).unwrap_or_default();
         cells.iter().map(|&at| self.text(at))
     }
@@ -232,6 +265,20 @@ mod tests {
             "parse error on line 2, column 2: bare \" in non-quoted-field"
         );
         assert!(grid("").is_empty());
+    }
+
+    #[test]
+    fn some_rows_stand_alone() {
+        let t = grid("a,b\n1,22\n3\n\n,é\n");
+        assert_eq!(t.bytes(), 1 + 1 + 1 + 2 + 1 + 2 + 8 * (7 + 4));
+        let some = t.only(&[3, 1, 9]);
+        assert_eq!(rows(&some), [vec!["", "é"], vec!["1", "22"], vec![]]);
+        assert_eq!(some.text.capacity(), 5);
+        assert_eq!(some.bytes(), 5 + 8 * (4 + 3));
+        assert_eq!(
+            [3, 1, 9].map(|i| t.bytes_of(i)).iter().sum::<usize>(),
+            some.bytes()
+        );
     }
 
     #[test]

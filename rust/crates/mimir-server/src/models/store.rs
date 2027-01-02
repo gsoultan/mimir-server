@@ -163,6 +163,7 @@ light! {
         review_below: i32,
         retrain_on_alert: bool,
         piece: i64,
+        shown: i32,
     } without {
         columns: Value::Null,
         features: Vec::new(),
@@ -243,6 +244,7 @@ light! {
         accuracy: f64,
         note: String,
         piece: i64,
+        shown: i32,
     } without {
         columns: Value::Null,
         features: Vec::new(),
@@ -366,6 +368,7 @@ where
         accuracy: r.accuracy,
         note: String::new(),
         piece: r.piece,
+        shown: r.shown,
     };
     v.insert_async(tx).await.map_err(db_err("insert version"))?;
     tables::MlModel::query()
@@ -857,6 +860,7 @@ light! {
         learn_all: bool,
         look_closely: i64,
         keep_together: String,
+        accuracy: Option<f64>,
     } without {
         history: Value::Null,
         report: Value::Null,

@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::fitted::{table, Seen};
+use super::straight::SVM_ROWS;
 use super::{straight, trees};
 use crate::error::{Error, Result};
 use crate::learner::{go_on, Data, How, Inputs, Learner, Made, Quiet, Task, Watch};
@@ -38,9 +39,8 @@ const HELD_OUT: f64 = 0.2;
 const STACK: usize = 3;
 const PICKS: usize = 20;
 const MARGIN: f64 = 0.005;
-/// The most rows a support vector machine and nearest neighbours are tried
-/// on: their work grows fastest with the rows.
-const SVM_ROWS: usize = 10_000;
+/// The most rows that nearest neighbours are tried on, and a support vector
+/// machine on [`SVM_ROWS`]: their work grows fastest with the rows.
 const KNN_ROWS: usize = 50_000;
 /// What parts the rows and draws the settings.
 const SEED: u64 = 1;
@@ -338,15 +338,21 @@ impl Candidate {
         self.settings.get(name).copied().unwrap_or(or)
     }
 
-    /// Fits it to d's rows.
-    fn fit(&self, d: &Data, task: Task, w: &dyn Watch) -> Result<Made> {
-        let of = Inputs::default();
+    /// Fits it to d's rows, in room bytes for the model it makes.
+    fn fit(&self, d: &Data, task: Task, room: usize, w: &dyn Watch) -> Result<Made> {
+        let of = Inputs {
+            room,
+            ..Inputs::default()
+        };
         // Only the search as a whole knows how far it is.
         let w = &Quiet(w);
         match self.family {
             FOREST => trees::forested(d, task, &of, w, self.get("MinLeaf", 2.0) as usize),
             LINEAR => straight::straight(d, task, &of, w),
-            SVM => straight::vectors(d, task, w, self.get("C", 1.0), self.get("Gamma", 0.0)),
+            SVM => {
+                let by = (self.get("C", 1.0), self.get("Gamma", 0.0));
+                straight::vectors(d, task, &of, w, by)
+            }
             KNN => {
                 let by = if self.get("Distance", 1.0) == 1.0 {
                     Weights::Distance
@@ -469,7 +475,7 @@ fn score(task: Task, p: &[f32], y: &[f32]) -> f64 {
 }
 
 /// The same in terms people read: the share right, or R².
-fn plain(task: Task, p: &[f32], y: &[f32]) -> f64 {
+pub(super) fn plain(task: Task, p: &[f32], y: &[f32]) -> f64 {
     let n = y.len().max(1) as f64;
     match task {
         Task::Regression => {
@@ -562,8 +568,8 @@ impl Exam {
         })
     }
 
-    /// Scores c: the mean over the folds.
-    fn score(&self, c: &Candidate, task: Task, w: &dyn Watch) -> Result<Scored> {
+    /// Scores c: the mean over the folds, of which one has its model at a time.
+    fn score(&self, c: &Candidate, task: Task, room: usize, w: &dyn Watch) -> Result<Scored> {
         let width = task.classes().max(1);
         let mut out = Scored {
             score: 0.0,
@@ -572,7 +578,7 @@ impl Exam {
         };
         let k = self.folds.len().max(1) as f64;
         for (train, held, places) in &self.folds {
-            let p = answers(&c.fit(train, task, w)?, task, &held.x)?;
+            let p = answers(&c.fit(train, task, room, w)?, task, &held.x)?;
             let s = score(task, &p, &held.y);
             if s.is_nan() {
                 return Err(Error::Other("it answered with no number".into()));
@@ -630,12 +636,13 @@ fn finite(v: f64) -> f64 {
     }
 }
 
-fn search(d: &Data, task: Task, _: &Inputs<'_>, w: &dyn Watch) -> Result<Made> {
+fn search(d: &Data, task: Task, of: &Inputs<'_>, w: &dyn Watch) -> Result<Made> {
+    let room = of.room;
     let exam = Exam::new(d)?;
     let all = candidates(d.rows(), task);
     let start = Instant::now();
     let mut tried: Vec<(Candidate, u64, Result<Scored>)> = Vec::with_capacity(all.len());
-    let of = all.len();
+    let trials = all.len();
     for (i, c) in all.into_iter().enumerate() {
         go_on(w)?;
         if i > 0 && start.elapsed() > BUDGET {
@@ -644,11 +651,11 @@ fn search(d: &Data, task: Task, _: &Inputs<'_>, w: &dyn Watch) -> Result<Made> {
         let began = Instant::now();
         // One that can't learn from this table fails alone; the others
         // still run.
-        let s = exam.score(&c, task, w);
+        let s = exam.score(&c, task, room, w);
         go_on(w)?;
         let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
         tried.push((c, ms, s));
-        w.progress(i + 1, of);
+        w.progress(i + 1, trials);
     }
     let by = |s: &Result<Scored>| s.as_ref().map_or(f64::INFINITY, |s| s.score);
     tried.sort_by(|a, b| by(&a.2).total_cmp(&by(&b.2)));
@@ -675,30 +682,26 @@ fn search(d: &Data, task: Task, _: &Inputs<'_>, w: &dyn Watch) -> Result<Made> {
         return Err(why.unwrap_or_else(|| Error::Other("nothing could be fit".into())));
     };
 
-    let best = winner.fit(d, task, w)?;
     let p: Vec<&[f32]> = good
         .iter()
         .take(STACK)
         .map(|(_, s)| s.answers.as_slice())
         .collect();
     let (weights, mix) = shares(&p, &exam.y, task);
+    drop(exam); // as large as the table, and more
     let used = weights.iter().filter(|w| **w > 0.0).count();
     let (mut shape, t) = if used > 1 && mix < won.score * (1.0 - MARGIN) {
         let mut fitted = Vec::with_capacity(used);
-        for (i, ((c, _), share)) in good.iter().zip(&weights).enumerate() {
-            if *share > 0.0 {
-                go_on(w)?;
-                let m = if i == 0 {
-                    best.clone()
-                } else {
-                    c.fit(d, task, w)?
-                };
-                fitted.push((Shape::around(c.family, &m)?, m, *share));
-            }
+        for ((c, _), share) in good.iter().zip(&weights).filter(|(_, share)| **share > 0.0) {
+            go_on(w)?;
+            // They are all held until they are one.
+            let m = c.fit(d, task, room / used, w)?;
+            fitted.push((Shape::around(c.family, &m)?, m, *share));
         }
         let parts = fitted.iter().map(|(s, t, w)| (s.clone(), t, *w)).collect();
         mixed(parts, task.classes())
     } else {
+        let best = winner.fit(d, task, room, w)?;
         (Shape::around(winner.family, &best)?, best)
     };
     shape.tried = notes;

@@ -17,10 +17,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::cells::{index, numbers, table_error};
-use super::rows::{answer, aside, cell, only, part, Described, Trees};
+use super::rows::{answer, answered, aside, cell, only, part, shares, Described, Trees};
 use super::trees::SHALLOW;
 use crate::error::{Error, Result};
-use crate::learner::{Cells, How, Learned, Learner, Stage, Task, Watch};
+use crate::learner::{ByCells, Cells, How, Learned, Learner, Stage, Task, Watch};
 use crate::module::{questions, Module};
 use crate::tensors::Tensors;
 
@@ -227,7 +227,7 @@ fn rating_scale(c: &Cells, w: &dyn Watch) -> Result<Learned> {
             "no column describes the rows; add some, like price, delivery days or category",
         );
     }
-    let place = |v: &String| steps.iter().position(|s| s == v).unwrap_or(0) as f32;
+    let place = |v: &&str| steps.iter().position(|s| s == v).unwrap_or(0) as f32;
     let y: Vec<f32> = said.iter().map(place).collect();
     let of = |i: usize| y.get(i).copied().unwrap_or_default();
     let fit = |rows: &[usize], at: usize| {
@@ -289,7 +289,11 @@ fn open(shape: &str, t: &Tensors) -> Result<Arc<dyn Module>> {
 }
 
 pub static RATING_SCALE: Learner = Learner {
-    how: How::Cells(rating_scale),
+    how: How::Cells(ByCells {
+        learn: rating_scale,
+        makes: |c| answered(c, |v| !v.is_empty()),
+        keeps: shares,
+    }),
     build: open,
     merge: None,
     holds_back: false,

@@ -441,6 +441,7 @@ pub fn run_on(team: &str, dataset: &str, status: i32) -> tables::TrainingJob {
         learn_all: false,
         look_closely: 0,
         keep_together: String::new(),
+        accuracy: None,
     }
 }
 
@@ -482,6 +483,7 @@ pub fn model(team: &str, name: &str, job: &str, version: &str) -> tables::MlMode
         review_below: 0,
         retrain_on_alert: false,
         piece: 0,
+        shown: 0,
     }
 }
 

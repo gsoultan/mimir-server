@@ -12,6 +12,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use mimir_arch::media::Shown;
 use mimir_runtime::{open_weights, Map};
 use mimir_store as tables;
 use mimir_training::exam::{Cutoff, Question};
@@ -67,6 +68,7 @@ pub fn model_of(m: tables::MlModel) -> Model {
         features: m.features,
         new_version_share: m.new_version_share,
         piece: usize::try_from(m.piece).unwrap_or(0),
+        shown: Shown::of(m.shown),
     }
 }
 
@@ -106,6 +108,7 @@ fn taught(m: &Model) -> NewModel {
         base_model_id: m.base_model_id.clone(),
         chat: chat(&m.language),
         piece: i64::try_from(m.piece).unwrap_or(0),
+        shown: m.shown.number(),
     }
 }
 

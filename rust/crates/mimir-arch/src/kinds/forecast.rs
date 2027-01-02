@@ -27,9 +27,9 @@ use self::sparse::{demand, sparse};
 use super::cells::{numbers, table_error};
 use super::daysoff::{self, INPUTS};
 use super::recommend::no_column;
-use super::steps::{row_of, Cadence, Columns, Histories};
+use super::steps::{latest, row_of, Cadence, Columns, Histories};
 use crate::error::{Error, Result};
-use crate::learner::{go_on, tended, Cells, How, Learned, Learner, Stage, Watch};
+use crate::learner::{go_on, tended, ByCells, Cells, How, Learned, Learner, Makes, Stage, Watch};
 use crate::module::{questions, Module};
 use crate::tensors::Tensors;
 
@@ -128,21 +128,27 @@ impl Off {
     }
 }
 
+/// What the trees read of each step of series as long as longest at most.
+fn reads(c: &Cells, longest: usize, cadence: Option<Cadence>) -> Reads {
+    let season = cadence.map_or(0, Cadence::season);
+    let season = if longest < 3 * season { 0 } else { season };
+    Reads {
+        lags: (2 * season).max(14).min(longest / 3).max(4),
+        season,
+        inputs: cadence.is_some() && !c.days_off.is_empty(),
+    }
+}
+
 impl Forecaster {
     fn new(c: &Cells, h: &Histories, cadence: Option<Cadence>) -> Forecaster {
         let longest = h.longest();
-        let season = cadence.map_or(0, Cadence::season);
-        let season = if longest < 3 * season { 0 } else { season };
+        let reads = reads(c, longest, cadence);
         let horizon = cadence.map_or(STEPS, Cadence::horizon);
         let inputs = cadence
-            .filter(|_| !c.days_off.is_empty())
+            .filter(|_| reads.inputs)
             .map(|cad| daysoff::inputs(&c.days_off, h.last, longest, horizon, cad));
         Forecaster {
-            reads: Reads {
-                lags: (2 * season).max(14).min(longest / 3).max(4),
-                season,
-                inputs: inputs.is_some(),
-            },
+            reads,
             horizon,
             inputs,
             longest,
@@ -273,8 +279,9 @@ fn before(s: &[f32], back: usize) -> &[f32] {
     s.get(..s.len().saturating_sub(back)).unwrap_or_default()
 }
 
-/// Learns the values to come.
-fn forecast(c: &Cells, w: &dyn Watch) -> Result<Learned> {
+/// What a table says over time: its columns, its series, and how far apart
+/// their steps are when it says when.
+fn past(c: &Cells) -> Result<(Columns, Histories, Option<Cadence>)> {
     let Some(value) = c.find(&c.target) else {
         return no_column(&c.target);
     };
@@ -291,6 +298,31 @@ fn forecast(c: &Cells, w: &dyn Watch) -> Result<Learned> {
         Some(cadence) => Histories::read(c, &at, &times, cadence)?,
         None => Histories::in_order(c, value),
     };
+    Ok((at, history, cadence))
+}
+
+/// What [`forecast`] makes of a table: a row of the latest values for every
+/// step that has one, beside the series, which have a place for every step
+/// from their first on, and what is known of the days off of each.
+fn makes(c: &Cells) -> Makes {
+    let Ok((_, history, cadence)) = past(c) else {
+        return Makes::default();
+    };
+    let longest = history.longest();
+    let reads = reads(c, longest, cadence);
+    let known = history.series.iter().flatten().filter(|v| !v.is_nan());
+    let days_off = if reads.inputs { INPUTS * longest } else { 0 };
+    Makes {
+        rows: known.count(),
+        width: reads.width(),
+        beside: history.steps() + days_off,
+        ..Makes::default()
+    }
+}
+
+/// Learns the values to come.
+fn forecast(c: &Cells, w: &dyn Watch) -> Result<Learned> {
+    let (at, history, cadence) = past(c)?;
     let longest = history.longest();
     let fewest = cadence.map_or(FEWEST, Cadence::fewest);
     if longest < fewest {
@@ -355,7 +387,11 @@ fn forecast(c: &Cells, w: &dyn Watch) -> Result<Learned> {
 }
 
 pub static FORECASTER: Learner = Learner {
-    how: How::Cells(forecast),
+    how: How::Cells(ByCells {
+        learn: forecast,
+        makes,
+        keeps: latest,
+    }),
     build: open,
     merge: None,
     holds_back: false,
@@ -371,7 +407,7 @@ mod tests {
     fn table(header: &[&str], rows: Vec<Vec<String>>, target: &str) -> Cells {
         Cells {
             header: header.iter().map(|h| (*h).to_owned()).collect(),
-            rows,
+            rows: rows.into_iter().collect(),
             target: target.to_owned(),
             ..Cells::default()
         }

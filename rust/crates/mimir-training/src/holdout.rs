@@ -396,7 +396,7 @@ mod tests {
     use mimir_arch::Unwatched;
 
     use crate::load::{load, Loaded};
-    use crate::memory::need_memory;
+    use crate::memory::Plan;
     use crate::report::Story;
 
     use super::*;
@@ -734,7 +734,7 @@ mod tests {
     #[test]
     fn a_runs_own_rows_are_found_in_the_file() {
         // One row in ten is a copy of the one before it.
-        let rows: String = (0..2000)
+        let rows: String = (0..6000)
             .map(|i| i - usize::from(i % 10 == 1))
             .map(|i| format!("{},{},{}\n", i % 89, i % 97, i % 3))
             .collect();
@@ -744,15 +744,15 @@ mod tests {
         };
         for (name, budget, by_count) in [
             ("table-boost", 0, false),
-            ("table-boost", 500, false),
-            ("number-boost", 700, false),
+            ("table-boost", 2500, false),
+            ("number-boost", 3000, false),
             ("table-boost", 0, true),
-            ("number-boost", 700, true),
+            ("number-boost", 3000, true),
         ] {
             let (a, later) = kind(name);
             let s = Settings {
                 budget: if budget > 0 {
-                    need_memory(a, budget, 2)
+                    Plan::of(a, budget, 2.into()).least()
                 } else {
                     0
                 },
@@ -766,7 +766,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
             let test = l.test.unwrap();
-            let most = (2000 - l.left) / 5;
+            let most = (6000 - l.left) / 5;
             assert!(
                 found.len() < most,
                 "{} of {most}: copies aren't scored",

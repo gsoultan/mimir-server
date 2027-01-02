@@ -50,6 +50,7 @@ fn version(
         accuracy: new.accuracy,
         note,
         piece: new.piece,
+        shown: new.shown,
     }
 }
 

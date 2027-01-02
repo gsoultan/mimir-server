@@ -74,8 +74,9 @@ pub struct Scenes {
     /// How it did on each kind of thing. None without photos kept aside,
     /// and for outlines.
     pub report: Option<BoxReport>,
-    /// How many photos couldn't be used.
+    /// How many photos couldn't be used, and how many there was no memory for.
     pub skipped: usize,
+    pub left: usize,
 }
 
 /// How well a model finds things, for a report of kind "boxes".

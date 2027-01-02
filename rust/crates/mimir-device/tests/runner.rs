@@ -11,8 +11,11 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
+use base64::prelude::{Engine, BASE64_STANDARD};
 use flate2::read::GzDecoder;
 use mimir_arch::answer::Cutoff;
+use mimir_arch::media::{floats, Shown, PHOTO_SIZE};
+use mimir_arch::tensors::{Tensors, SHOWN};
 use mimir_device::{Loaded, Model, Question, Runner, NOT_LOADED};
 use serde_json::{json, Value};
 
@@ -86,6 +89,36 @@ fn a_model_is_loaded_asked_and_forgotten() {
     }
     r.unload(id);
     assert_eq!(r.predict(id, &q).unwrap_err().0, NOT_LOADED);
+}
+
+/// A model is shown a question's photo as those were that it learned from, which
+/// its file notes when they weren't shown as the Go server did.
+#[test]
+fn a_photo_is_shown_as_the_model_learned_them() {
+    let (m, weights, asked) = model("photo-cnn");
+    let m = Model::from_json(&m).unwrap();
+    let mut noted = Tensors::read(&weights).unwrap();
+    noted.notes.insert(SHOWN.to_owned(), "1".to_owned());
+    let noted = noted.write().unwrap();
+    let photo = BASE64_STANDARD.decode(asked[0]["file"].as_str().unwrap());
+    let photo = photo.unwrap();
+
+    let mut said = Vec::new();
+    for (weights, shown) in [(weights, Shown::AsSaved), (noted, Shown::Upright)] {
+        let model = Loaded::open(m.clone(), &weights).unwrap();
+        let of_photo = model.ask(&Question {
+            photo: photo.clone(),
+            ..Question::default()
+        });
+        let of_numbers = model.ask(&Question {
+            input: floats(&shown.photo(&photo, PHOTO_SIZE).unwrap()),
+            ..Question::default()
+        });
+        let guesses = of_photo.unwrap().guesses;
+        assert_eq!(guesses, of_numbers.unwrap().guesses, "{shown:?}");
+        said.push(guesses);
+    }
+    assert_ne!(said[0], said[1]);
 }
 
 #[test]

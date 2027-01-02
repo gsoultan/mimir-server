@@ -432,6 +432,10 @@ pub struct ModelVersion {
     /// `mimir_arch::tensors::PIECE`).
     #[storm(default = "0")]
     pub piece: i64,
+    /// How its photos are shown to it: 1 upright, 0 as they were saved, as the
+    /// Go server did (see `mimir_arch::media::Shown`).
+    #[storm(default = "0")]
+    pub shown: i32,
 }
 
 /// The `sessions` table.
@@ -1298,6 +1302,10 @@ pub struct MlModel {
     /// `mimir_arch::tensors::PIECE`).
     #[storm(default = "0")]
     pub piece: i64,
+    /// How its photos are shown to it: 1 upright, 0 as they were saved, as the
+    /// Go server did (see `mimir_arch::media::Shown`).
+    #[storm(default = "0")]
+    pub shown: i32,
 }
 
 /// The `passages` table.
@@ -1734,6 +1742,9 @@ pub struct TrainingJob {
     pub look_closely: i64,
     #[storm(default = "''::text")]
     pub keep_together: String,
+    /// The share right of the model a run made, where its passes don't say: a
+    /// network keeps the one that did best, and may go on from there.
+    pub accuracy: Option<f64>,
 }
 
 /// The `usage` table.

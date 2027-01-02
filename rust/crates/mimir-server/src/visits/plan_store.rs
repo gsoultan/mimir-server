@@ -10,6 +10,7 @@
 use chrono::{DateTime, Duration, Utc};
 use kakarot::Error;
 use mimir_store as tables;
+use mimir_store::batch::insert_all;
 use mimir_visits::plan::{Made, Summary};
 use serde_json::{json, Value};
 use stormbreaker::aio::{AsyncCrud, AsyncDatabase, AsyncTransaction};
@@ -373,7 +374,7 @@ where
     for part in people.chunks(WRITE_AT_ONCE) {
         let row = |m: &Made| person_row(plan_id, m.clone(), at);
         let mut rows: Vec<Person> = part.iter().map(row).collect();
-        Person::insert_many_async(&mut rows, tx)
+        insert_all(&mut rows, tx)
             .await
             .map_err(db_err("finish visit plan"))?;
     }

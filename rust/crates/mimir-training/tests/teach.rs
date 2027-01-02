@@ -406,6 +406,36 @@ fn a_big_batch_is_taken_in_parts_when_memory_is_short() {
     assert!(off.abs() < 1e-3, "{off}");
 }
 
+/// Most of what the rows of a wide table take are their own numbers, and asking
+/// a small network about them takes as many of those as teaching it does.
+#[test]
+fn rows_of_a_wide_table_are_asked_about_in_smaller_parts_too() {
+    let width = 600;
+    let mut csv: String = (0..width).map(|i| format!("c{i},")).collect();
+    csv.push_str("y\n");
+    let mut r = Rand::new(Pcg::new(6, 6));
+    for _ in 0..520 {
+        let row: Vec<f64> = (0..width).map(|_| r.float64()).collect();
+        for v in &row {
+            write!(csv, "{v:.2},").unwrap();
+        }
+        writeln!(csv, "{:.2}", row[0] + row[1]).unwrap();
+    }
+    let s = Settings {
+        layers: "dense:2".into(),
+        budget: (256 + 64) << 20,
+        ..settings(2, 256, 0.01, 0.5)
+    };
+    // Half a batch takes 300,000 of these, learned from or asked about.
+    let short = Heard {
+        room: Some(400_000),
+        ..Heard::default()
+    };
+    let src = table(csv, "y");
+    let got = fit(&task("number-mlp", &src, s), &short).unwrap();
+    assert_eq!(got.history.len(), 2);
+}
+
 /// A table whose answer y is no less than 0: a sum of many columns when
 /// smooth, which a network learns well from few rows, and otherwise a step
 /// that changes with a category, which trees do.

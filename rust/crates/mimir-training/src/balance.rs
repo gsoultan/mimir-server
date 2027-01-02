@@ -37,8 +37,19 @@ const POOL: usize = 500;
 /// yes-or-no or text, and a number that may be empty, is copied whole from
 /// one of them. Rows kept aside for scoring are never used or added to.
 /// std is each number's spread, so near is judged fairly across columns.
+///
+/// There are no more than `room` made-up rows, and never so many that there are
+/// more than [`MAX_ROWS`] in all. Where that is too few, the rare answers get as
+/// many rows as each other, but not as many as the most common one.
+///
 /// None when there is nothing to add.
-pub fn balance(train: &Examples, columns: &[Column], std: &[f32], seed: u64) -> Option<Examples> {
+pub fn balance(
+    train: &Examples,
+    columns: &[Column],
+    std: &[f32],
+    room: usize,
+    seed: u64,
+) -> Option<Examples> {
     let x = train.table().filter(|_| train.labelled())?;
     let groups: Vec<Group> = columns
         .iter()
@@ -63,8 +74,32 @@ pub fn balance(train: &Examples, columns: &[Column], std: &[f32], seed: u64) -> 
         .filter_map(|&i| Some((i, train.label(i)?)))
         .collect();
     let limit = MAX_ROWS.saturating_sub(train.len());
-    let (x, labels) = from.balance(&answers, limit, seed);
+    let (x, labels) = from.balance(&answers, limit, room, seed);
     (!labels.is_empty()).then(|| train.with_made(x, labels))
+}
+
+/// How many rows are made up when every answer gets this many, of which there
+/// are so many real ones each.
+pub fn made_up(counts: &[usize], each: usize) -> usize {
+    let more = counts.iter().map(|n| each.saturating_sub(*n));
+    more.fold(0, usize::saturating_add)
+}
+
+/// The most rows that every answer can get with `room` made-up ones: as many
+/// as the most common has at most.
+pub fn level(counts: &[usize], room: usize) -> usize {
+    let most = counts.iter().copied().max().unwrap_or(0);
+    // There is room for low, and for no more than high at most.
+    let (mut low, mut high) = (0, most);
+    while low < high {
+        let each = high - (high - low) / 2;
+        if made_up(counts, each) <= room {
+            low = each;
+        } else {
+            high = each - 1;
+        }
+    }
+    low
 }
 
 /// A table's rows of numbers, and what each number is.
@@ -113,25 +148,29 @@ impl Rows<'_> {
     }
 
     /// Makes rows of each answer that has fewer than the most common one,
-    /// until it has as many; no more than limit in all. answers are the
-    /// rows to learn from, each with its label. Gives the made-up rows'
-    /// numbers and labels.
+    /// until it has as many, or as many as `room` rows give all of them; no
+    /// more than limit in all. answers are the rows to learn from, each with
+    /// its label. Gives the made-up rows' numbers and labels.
     fn balance(
         &self,
         answers: &[(usize, usize)],
         limit: usize,
+        room: usize,
         seed: u64,
     ) -> (Vec<f32>, Vec<usize>) {
         let mut by_label: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for &(i, c) in answers {
             by_label.entry(c).or_default().push(i);
         }
-        let most = by_label.values().map(Vec::len).max().unwrap_or(0);
+        let counts: Vec<usize> = by_label.values().map(Vec::len).collect();
+        let most = level(&counts, room);
         let (blend, copied) = (self.blends(), self.copied());
         let mut r = Rand::new(Pcg::new(seed, 0x5307e));
-        let (mut x, mut labels) = (Vec::new(), Vec::new());
+        let all = made_up(&counts, most).min(limit);
+        let (mut x, mut labels) = (Vec::new(), Vec::with_capacity(all));
+        x.reserve_exact(all * self.width);
         for (label, mut base) in by_label {
-            let need = (most - base.len()).min(limit - labels.len());
+            let need = most.saturating_sub(base.len()).min(limit - labels.len());
             if need == 0 {
                 continue;
             }
@@ -261,7 +300,7 @@ mod tests {
         };
         let (train, _) = split(pool, vec![3], &how).unwrap();
         let columns = [column("number", &[]), column("category", &["a", "b"])];
-        let all = balance(&train, &columns, &[1.0, 1.0, 1.0], 42).unwrap();
+        let all = balance(&train, &columns, &[1.0, 1.0, 1.0], MAX_ROWS, 42).unwrap();
         assert_eq!((all.made(), all.len()), (80, 180));
         assert_eq!(all.label_counts(2), [90, 10]);
         assert_eq!(all.real_only().len(), 100);
@@ -276,6 +315,44 @@ mod tests {
         }
     }
 
+    /// With less room than it takes to give every answer as many rows as the
+    /// most common one has, the rare ones get as many as each other.
+    #[test]
+    fn made_up_rows_stop_where_the_room_does() {
+        let counts = [50, 10, 0, 30];
+        let levels = [0, 5, 10, 11, 40, 110, 111, 999].map(|room| level(&counts, room));
+        assert_eq!(levels, [0, 5, 10, 10, 25, 50, 50, 50]);
+        assert_eq!(made_up(&counts, 25), 15 + 25);
+        assert_eq!((level(&[], 9), made_up(&[], 9)), (0, 0));
+
+        let labels: Vec<usize> = (0..90)
+            .map(|i| [0, 0, 0, 0, 0, 0, 1, 1, 2][i % 9])
+            .collect();
+        let pool = Pool {
+            inputs: Inputs::Rows {
+                x: (0..90).map(|i| i as f32).collect(),
+                width: 1,
+            },
+            answers: Answers::Labels(labels),
+        };
+        let (train, _) = split(pool, vec![1], &Parting::default()).unwrap();
+        assert_eq!(train.label_counts(3), [60, 20, 10]);
+        let counts = |room| {
+            let all = balance(&train, &[column("number", &[])], &[1.0], room, 1)?;
+            let mut made = [0; 3];
+            for &i in all.rows().iter().skip(90) {
+                made[all.label(i).unwrap()] += 1;
+            }
+            Some(made)
+        };
+        assert_eq!(counts(0), None);
+        assert_eq!(counts(8), Some([0, 0, 8]));
+        assert_eq!(counts(30), Some([0, 10, 20]));
+        assert_eq!(counts(31), Some([0, 10, 20]));
+        assert_eq!(counts(90), Some([0, 40, 50]));
+        assert_eq!(counts(MAX_ROWS), Some([0, 40, 50]));
+    }
+
     #[test]
     fn a_table_as_balanced_as_it_gets_is_left_alone() {
         let pool = Pool {
@@ -286,6 +363,6 @@ mod tests {
             answers: Answers::Labels((0..20).map(|i| i % 2).collect()),
         };
         let (train, _) = split(pool, vec![1], &Parting::default()).unwrap();
-        assert!(balance(&train, &[column("number", &[])], &[1.0], 1).is_none());
+        assert!(balance(&train, &[column("number", &[])], &[1.0], MAX_ROWS, 1).is_none());
     }
 }

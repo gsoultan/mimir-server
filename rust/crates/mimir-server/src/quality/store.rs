@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use chrono::{DateTime, Utc};
 use kakarot::Error;
 use mimir_store as tables;
+use mimir_store::batch::{filled_up, insert_all};
 use stormbreaker::aio::{AsyncCrud, AsyncDatabase, AsyncTransaction};
 use stormbreaker::driver::postgres::{AsyncPgDb, AsyncPgTx};
 use stormbreaker::prelude::*;
@@ -22,8 +23,8 @@ use crate::models::store::{day, now};
 
 type A = tables::Answer;
 
-/// How many rows one statement asks about or adds.
-const CHUNK: usize = 1000;
+/// How many answers are asked about and added at a time.
+const CHUNK: usize = 1024;
 
 fn failed(what: &'static str) -> impl Fn(stormbreaker::Error) -> Error {
     move |e| internal(what, e)
@@ -96,7 +97,7 @@ pub async fn add(db: &AsyncPgDb, answers: &[Answer]) -> stormbreaker::Result<()>
                 d.answers += 1;
             }
             if !rows.is_empty() {
-                A::insert_many_async(&mut rows, &tx).await?;
+                insert_all(&mut rows, &tx).await?;
             }
         }
         count(&tx, &days).await
@@ -167,9 +168,9 @@ async fn lock_models(tx: &AsyncPgTx, ids: Vec<String>) -> stormbreaker::Result<V
 
 /// Which of the answers a flush before this one stored.
 async fn stored(tx: &AsyncPgTx, answers: &[Answer]) -> stormbreaker::Result<HashSet<String>> {
-    let ids: Vec<String> = answers.iter().map(|a| a.id.clone()).collect();
+    let ids = answers.iter().map(|a| a.id.clone()).collect();
     Ok(A::query()
-        .filter(A::ID.is_in(ids))
+        .filter(A::ID.is_in(filled_up(ids)))
         .pluck_async(tx, A::ID)
         .await?
         .into_iter()
@@ -420,7 +421,7 @@ pub async fn count_checked(db: &AsyncPgDb, model: &str, limit: usize) -> Result<
     let mut counted = 0;
     for some in ids.chunks(IDS_AT_ONCE) {
         counted += A::query()
-            .filter(A::ID.is_in(some.iter().cloned()))
+            .filter(A::ID.is_in(filled_up(some.to_vec())))
             .filter(A::FIELDS.ne(serde_json::json!({})))
             .count_async(db)
             .await

@@ -154,7 +154,7 @@ fn backup_and_restore() {
     assert!(dir.starts_with(&format!("{out}/mimir-20")), "{dir}");
     let manifest = std::fs::read_to_string(format!("{dir}/manifest.json")).unwrap();
     assert!(
-        manifest.contains("\"schema_version\": 57") && manifest.contains("\"log_database\": true")
+        manifest.contains("\"schema_version\": 58") && manifest.contains("\"log_database\": true")
     );
 
     let to = Folder::new("to");
@@ -275,6 +275,7 @@ fn a_restored_model_answers_with_the_version_its_row_names() {
     let mut m = model(&team.id, "Switched", "", "first");
     let version = |number: i32, id: &str| tables::ModelVersion {
         piece: 0,
+        shown: 0,
         id: id.to_owned(),
         create_time: m.create_time,
         model_id: m.id.clone(),

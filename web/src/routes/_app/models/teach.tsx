@@ -38,7 +38,7 @@ import { handoffOf } from "../../../lib/handoff";
 import { bytes } from "../../../lib/format";
 import { categoryLabel, dataTypeOf, dataTypeOfKind, dataTypes, datasetKindOf, kindLabel, type DataType } from "../../../lib/templates";
 import { layersOf, type Size, type Step } from "../../../lib/shape";
-import { repeatChoices, repeatChoicesFor } from "../../../lib/training";
+import { repeatChoices, repeatChoicesFor, timesOver } from "../../../lib/training";
 import { pathOf, zip } from "../../../lib/zip";
 import { BoxMarker } from "../../../components/BoxMarker";
 import { t } from "../../../i18n";
@@ -210,7 +210,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const [also, setAlso] = useState<string[]>([]);
   // Days off a forecast over time learns around, such as holidays.
   const [daysOff, setDaysOff] = useState<CsvFile>();
-  const [epochs, setEpochs] = useState<number | string>(10);
+  // The passes typed in; until then as many as suit the examples.
+  const [typedEpochs, setEpochs] = useState<number | string>();
   const [batch, setBatch] = useState<number | string>(32);
   // The learning rate typed in; until then it is what suits the kind.
   const [typedRate, setRate] = useState<number | string>();
@@ -440,11 +441,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
     : allowed.length > 1 ? t("The usual choice for this kind of data.") : undefined;
   const chosenArch = archs.architectures.find((a) => a.name === arch);
   // A network that starts from a ready-made one forgets it in big steps.
-  const rate = typedRate ?? (chosenArch?.startsFrom ? 0.0003 : dataset?.kind === DatasetKind.MNIST ? 0.001 : 0.005);
-  // How many rows the run learns from: fewer than the table's when they
-  // don't all fit this server's memory.
-  const plan = useRPC(TrainingService.method.estimateJob, { architecture: arch, datasetId: dataset?.id ?? "", epochs: 0 }, { enabled: !!arch && !!dataset?.id, retry: false });
-  const keep = plan.data?.memory?.keep ?? 0n;
+  const rate = typedRate ?? (chosenArch?.startsFrom ? 0.0003 : dataset?.kind === DatasetKind.MNIST ? 0.001 : dataset?.kind === DatasetKind.TABLE ? 0.005 : 0.003);
   const earlier = models.models.filter((m) => m.architecture === arch);
   const picked = !!dataset && !!ownKind(dataset);
   const busy = createDataset.isPending || checkDataset.isPending;
@@ -475,7 +472,6 @@ function Wizard({ data: dataType }: { data: DataType }) {
     : [];
   const chosenAlso = alsoColumns.length > 0 ? also.filter((c) => alsoColumns.includes(c)) : [];
   const needsAlso = !pulls && alsoColumns.length > 0 && chosenAlso.length === 0;
-  const chosenEpochs = expert ? Number(epochs) : presets.find((p) => p.value === preset)!.epochs;
   // Rows of rarer answers can be made up for a table model that picks
   // one answer from a few.
   const balanceable = dataset?.kind === DatasetKind.TABLE && dataset.labels.length >= 2 && !dataset.numberTarget && chosenArch?.input === "table" && chosenArch.output === "class" && !chosenArch.target;
@@ -486,10 +482,28 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const boxed = dataset?.kind === DatasetKind.BOXES;
   const closeable = (dataset?.kind === DatasetKind.PHOTOS || boxed) && chosenArch?.input === "image" && chosenArch.output === "class" && !chosenArch.startsFrom;
   const lookClosely = !closeable || (!boxed && !closely) ? 0 : Number(piece) || (boxed ? 0 : 96);
+  // A network goes over a few photos or sounds more often. One that already
+  // knows how things look needs no more, and looked at closely every photo is
+  // many examples.
+  const few = dataset && [DatasetKind.PHOTOS, DatasetKind.PHOTO_TABLE, DatasetKind.SOUNDS].includes(dataset.kind) && !chosenArch?.startsFrom && !lookClosely ? Number(dataset.rows) : 0;
+  const epochs = typedEpochs ?? timesOver(10, few);
+  const chosenEpochs = expert ? Number(epochs) : timesOver(presets.find((p) => p.value === preset)!.epochs, few);
   // Rows of one customer or machine can all be kept on one side.
   const togetherColumns = chosenArch?.keepsTogether && dataset && (!expert || Number(holdOut) > 0)
     ? dataset.columns.filter((c) => c.name !== dataset.target && c.kind !== "photo").map((c) => c.name)
     : [];
+  // The run as it is set up so far, to ask beforehand how long it takes and
+  // how much memory.
+  const ahead = {
+    architecture: arch, datasetId: dataset?.id ?? "",
+    balance: balanceable && balance, learnAll: learnsAll && learnAll, also: chosenAlso,
+    holdOut: expert ? Number(holdOut) / 100 : 0.2,
+  };
+  const passes = chosenArch?.learned ? 0 : Math.max(0, Math.round(Number(chosenEpochs) || 0));
+  // How many rows it learns from: fewer than the table's when they don't
+  // all fit this server's memory, however many passes it makes.
+  const plan = useRPC(TrainingService.method.estimateJob, { ...ahead, epochs: 0 }, { enabled: !!arch && !!dataset?.id, retry: false });
+  const keep = plan.data?.memory?.keep ?? 0n;
   const start = () => dataset && createJob.mutate({
     name, description, architecture: arch, datasetId: dataset.id, repeatSeconds: fromQuery ? BigInt(repeat) : 0n, minNewRows: fromQuery && repeat !== "0" ? BigInt(waitRows) : 0n, workerId: runOn, startFromModelId: earlier.some((m) => m.id === startFrom) ? startFrom : "",
     // Outside the expert settings, zero lets the server pick what suits the examples.
@@ -821,7 +835,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
                   <Radio.Card key={p.value} value={p.value} radius="md" p="md" disabled={expert}>
                     <Group wrap="nowrap" align="flex-start">
                       <Radio.Indicator />
-                      <div><Text fw={600}>{p.label}</Text><Text size="sm" c="dimmed">{p.epochs}{" "}{t("passes over the examples.")}{" "}{tpl && p.value === "normal" ? t("The template's pick.") : p.hint}</Text></div>
+                      <div><Text fw={600}>{p.label}</Text><Text size="sm" c="dimmed">{timesOver(p.epochs, few)}{" "}{t("passes over the examples.")}{" "}{tpl && p.value === "normal" ? t("The template's pick.") : p.hint}</Text></div>
                     </Group>
                   </Radio.Card>
                 ))}
@@ -902,7 +916,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
               {chosenArch?.splits && workers.length > 0 && !runOn && (
                 <div className="mt-4 max-w-xl">
                   <RunWorkers arch={chosenArch} rows={Number(keep > 0n ? keep : dataset?.rows ?? 0n)} workers={workers} value={runWorkers} onChange={setRunWorkers}
-                    datasetId={dataset?.id} epochs={chosenArch?.learned ? 0 : Math.max(0, Math.round(Number(chosenEpochs) || 0))} />
+                    run={dataset && { ...ahead, epochs: passes }} />
                 </div>
               )}
             </Collapse>
@@ -942,7 +956,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
                 )}
               </Stack>
             )}
-            {dataset && arch && <RunEstimate architecture={arch} datasetId={dataset.id} epochs={chosenArch?.learned ? 0 : Math.max(0, Math.round(Number(chosenEpochs) || 0))}
+            {dataset && arch && <RunEstimate run={{ ...ahead, epochs: passes }}
               titleOf={(n) => archs.architectures.find((a) => a.name === n)?.title ?? n}
               onPick={(n) => { setArch(n); setTouched(true); }} />}
             <Text size="sm" c="dimmed" mt="md">

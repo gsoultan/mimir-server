@@ -9,6 +9,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::sync::LazyLock;
 
 use serde_json::{json, Map, Value};
@@ -416,12 +417,21 @@ fn is_code(v: &str) -> bool {
 }
 
 const COUNT_CAP: usize = 1024;
+/// How long the different values of a column may be together that are counted as
+/// they come: those of a category are short, and texts may be a book each.
+const COUNT_BYTES: usize = 1 << 20;
 /// How many cells are counted at a time in columns with more different
 /// values than that, as many as one column of the largest table has: a value
 /// that differs takes about a hundred bytes.
 const COUNT_CELLS: usize = 1_000_000;
 const ID_LOOK: usize = 2000;
 const MIN_ID_CELLS: usize = 20;
+
+/// A number that hardly any two values share, the same every time, to tell how
+/// many different ones there are without holding them: a text may be long.
+pub fn stands_for(v: &str) -> u64 {
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(v)
+}
 
 /// What a Detector knows of one column so far.
 #[derive(Default)]
@@ -432,7 +442,8 @@ struct Detected {
     numbers: bool,
     yesno: bool,
     photos: bool,
-    seen: HashSet<String>,
+    /// What stands for each of the first different values, all small letters.
+    seen: HashSet<u64>,
     sentences: usize,
     sentence_long: usize,
     looked: usize,
@@ -443,8 +454,10 @@ struct Detected {
     max: f64,
     nums: usize,
     count: Option<HashMap<String, usize>>,
+    counted: usize,
     id_name: bool,
-    firsts: Option<HashSet<String>>,
+    /// What stands for each of the different values of the first cells.
+    firsts: Option<HashSet<u64>>,
     id_cells: usize,
     uuids: usize,
     codes: usize,
@@ -560,7 +573,8 @@ impl Detector {
             if let Some(count) = &mut c.count {
                 if let Some(n) = count.get_mut(v) {
                     *n += 1;
-                } else if count.len() < COUNT_CAP {
+                } else if count.len() < COUNT_CAP && c.counted + v.len() <= COUNT_BYTES {
+                    c.counted += v.len();
                     count.insert(v.to_owned(), 1);
                 } else {
                     c.count = None;
@@ -581,9 +595,7 @@ impl Detector {
         if c.id_cells < ID_LOOK {
             c.id_cells += 1;
             if let Some(f) = &mut c.firsts {
-                if !f.contains(v) {
-                    f.insert(v.to_owned());
-                }
+                f.insert(stands_for(v));
             }
             if is_uuid(v) {
                 c.uuids += 1;
@@ -607,10 +619,7 @@ impl Detector {
         }
         c.photos = c.photos && is_photo_name(v);
         if c.seen.len() <= MAX_VALUES * 4 {
-            let k = go_lower(v);
-            if !c.seen.contains(&k) {
-                c.seen.insert(k);
-            }
+            c.seen.insert(stands_for(&go_lower(v)));
         }
         if c.sentences < 1000 {
             c.sentences += 1;
@@ -834,6 +843,22 @@ fn encode_text(dst: &mut Vec<f32>, s: &str, dims: usize) {
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    /// Long texts aren't held while their column is looked at, and one that is said
+    /// to be a category of them gets its values all the same.
+    #[test]
+    fn long_texts_are_not_held() {
+        let text = |i| format!("{i} {}", "a long story ".repeat(400));
+        let texts: Vec<String> = (0..300).map(text).collect();
+        for (hint, kind, values) in [("", TEXT, 0), (CATEGORY, CATEGORY, MAX_VALUES)] {
+            let hints = HashMap::from([("story".to_owned(), hint.to_owned())]);
+            let mut d = Detector::new(&["story".to_owned()], &hints);
+            texts.iter().for_each(|t| d.add(0, t));
+            assert!(d.cols[0].count.is_none());
+            let got = d.columns(|add| texts.iter().for_each(|t| add(0, t)));
+            assert_eq!((got[0].kind.as_str(), got[0].values.len()), (kind, values));
+        }
+    }
 
     #[test]
     fn names_ids() {

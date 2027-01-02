@@ -91,3 +91,69 @@ fn learns_as_well_as_the_go_server() {
     }
     assert!(worse.is_empty(), "{}", worse.join("\n"));
 }
+
+/// Draws whole numbers below n.
+struct Draw(u32);
+
+impl Draw {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (self.0 >> 16) as usize % n
+    }
+}
+
+/// How many of d's rows straight lines get right that learned from them.
+fn lines_get_right(d: &Data, answers: usize) -> usize {
+    let l = learner("table-linear").unwrap();
+    let How::Table(fit) = l.how else { panic!() };
+    let task = Task::Classification(answers);
+    let t = fit(d, task, &Inputs::default(), &Unwatched).unwrap();
+    let m = (l.build)(t.shape().unwrap(), &t).unwrap();
+    let y = m.ask(&d.x).unwrap();
+    let right = y.chunks(answers).zip(d.labels());
+    right.filter(|(p, l)| best(p) == *l).count()
+}
+
+/// More than a thousand numbers are walked to. Every step makes the lines better
+/// by less than the one before, in the end by less than their numbers show, and
+/// that must be enough.
+#[test]
+fn straight_lines_are_found_for_many_answers_and_columns() {
+    let mut draw = Draw(1);
+    // Ten columns of forty words each, whose first mostly says the answer.
+    let (words, answers) = (40, 6);
+    let mut d = Data {
+        features: 10 * words,
+        ..Data::default()
+    };
+    for _ in 0..2000 {
+        let row: Vec<usize> = (0..10).map(|_| draw.below(words)).collect();
+        for &word in &row {
+            d.x.extend((0..words).map(|w| f32::from(u8::from(w == word))));
+        }
+        let mostly = draw.below(10) >= 3;
+        let said = if mostly {
+            row[0] * answers / words
+        } else {
+            draw.below(answers)
+        };
+        d.y.push(said as f32);
+    }
+    let right = lines_get_right(&d, answers);
+    assert!(right > 1500, "{right} of 2000");
+
+    // Columns that all say nearly the same.
+    let answers = 10;
+    let mut d = Data {
+        features: 110,
+        ..Data::default()
+    };
+    for _ in 0..100 {
+        let first = draw.below(1000);
+        d.x.push(first as f32);
+        d.x.extend((1..110).map(|_| (first * 10 + draw.below(5)) as f32));
+        d.y.push((first * answers / 1000) as f32);
+    }
+    let right = lines_get_right(&d, answers);
+    assert!(right > 90, "{right} of 100");
+}

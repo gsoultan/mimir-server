@@ -22,8 +22,10 @@ use mimir_data::schema::{encode_row, Column, Detector, ID, PHOTO};
 use crate::error::{Error, Result};
 use crate::kinds;
 use crate::kinds::scenes::{Boxed, Scored};
+use crate::kinds::trees::Folded;
 use crate::module::Module;
 use crate::rules::Rules;
+use crate::sheet::Sheet;
 use crate::tensors::Tensors;
 
 /// Who watches a fit: it is told how far it is, and may stop it.
@@ -282,6 +284,12 @@ pub struct Inputs<'a> {
     pub parts: usize,
     /// The workers to grow one model with.
     pub group: Option<&'a dyn Group>,
+    /// How many bytes the model may take while it is made, kept and opened
+    /// again; 0 for no bound, and the same for every member of a group. Trees
+    /// keep to it, and so does what a support vector machine remembers of its
+    /// rows. The other kinds' models follow from their table, which is no larger
+    /// than its reader let it be.
+    pub room: usize,
 }
 
 /// A day, or days in a row, nobody works.
@@ -298,7 +306,7 @@ pub struct DayOff {
 pub struct Cells {
     pub header: Vec<String>,
     /// Each row's cells, in the header's order.
-    pub rows: Vec<Vec<String>>,
+    pub rows: Sheet,
     /// The column picked as the answer; its meaning is the kind's.
     pub target: String,
     /// More columns to answer beside it.
@@ -309,15 +317,14 @@ pub struct Cells {
     pub groups: usize,
     /// Days nobody works, past and coming.
     pub days_off: Vec<DayOff>,
+    /// How many bytes trees of many answers may take, as [`Inputs::room`].
+    pub room: usize,
 }
 
 impl Cells {
     /// The cells of column j, trimmed.
-    pub fn column(&self, j: usize) -> Vec<String> {
-        self.rows
-            .iter()
-            .map(|r| r.get(j).map_or("", |c| c.trim()).to_owned())
-            .collect()
+    pub fn column(&self, j: usize) -> Vec<&str> {
+        self.rows.iter().map(|r| r.cell(j)).collect()
     }
 
     /// Where the column called name is.
@@ -333,36 +340,61 @@ impl Cells {
     /// Finds the kinds of the columns at idx and turns every row into
     /// their numbers. A photo column, and an id, are left out.
     pub fn encode(&self, idx: &[usize]) -> (Vec<Column>, Vec<f32>) {
+        let read = self.read(idx);
+        let x = read.numbers(&self.rows);
+        (read.columns, x)
+    }
+
+    /// Finds the kinds of the columns at idx, a photo column and an id left
+    /// out.
+    pub(crate) fn read(&self, idx: &[usize]) -> Read {
         let names: Vec<String> = idx
             .iter()
             .map(|&j| self.header.get(j).cloned().unwrap_or_default())
             .collect();
         let mut d = Detector::new(&names, &self.kinds);
-        let cell = |r: &Vec<String>, j: usize| r.get(j).cloned().unwrap_or_default();
         for r in &self.rows {
             for (k, &j) in idx.iter().enumerate() {
-                d.add(k, r.get(j).map_or("", String::as_str));
+                d.add(k, r.cell(j));
             }
         }
         let cols = d.columns(|add| {
             for r in &self.rows {
                 for (k, &j) in idx.iter().enumerate() {
-                    add(k, r.get(j).map_or("", String::as_str));
+                    add(k, r.cell(j));
                 }
             }
         });
-        let (kept, at): (Vec<Column>, Vec<usize>) = cols
+        let (columns, at) = cols
             .into_iter()
             .zip(idx.iter().copied())
             .filter(|(c, _)| c.kind != PHOTO && c.kind != ID)
             .unzip();
-        let width: usize = kept.iter().map(Column::width).sum();
-        let mut x = Vec::with_capacity(self.rows.len() * width);
-        for r in &self.rows {
-            let cells: Vec<String> = at.iter().map(|&j| cell(r, j)).collect();
-            encode_row(&mut x, &kept, &cells, |_| {});
+        Read { columns, at }
+    }
+}
+
+/// Columns of a table and how their cells become numbers.
+pub(crate) struct Read {
+    pub columns: Vec<Column>,
+    /// Where each is in the table.
+    at: Vec<usize>,
+}
+
+impl Read {
+    /// How many numbers a row becomes.
+    pub fn width(&self) -> usize {
+        self.columns.iter().map(Column::width).sum()
+    }
+
+    /// The numbers of these rows, end to end.
+    pub fn numbers(&self, rows: &Sheet) -> Vec<f32> {
+        let mut x = Vec::with_capacity(rows.len() * self.width());
+        for r in rows {
+            let cells: Vec<String> = self.at.iter().map(|&j| r.cell(j).to_owned()).collect();
+            encode_row(&mut x, &self.columns, &cells, |_| {});
         }
-        (kept, x)
+        x
     }
 }
 
@@ -387,14 +419,61 @@ pub struct Learned {
     pub report: serde_json::Map<String, serde_json::Value>,
 }
 
+/// A photo to learn from, as [`crate::media::photo`] reads one, and the class
+/// it is of.
+pub type Shot<'a> = (&'a [u8], usize);
+
 /// How a kind learns.
 pub enum How {
     /// From a table's numbers and answers.
     Table(fn(&Data, Task, &Inputs<'_>, &dyn Watch) -> Result<Made>),
     /// From its cells.
-    Cells(fn(&Cells, &dyn Watch) -> Result<Learned>),
+    Cells(ByCells),
+    /// From photos alone.
+    Photos(fn(&[Shot<'_>], &dyn Watch) -> Result<Made>),
     /// From photos and what is where in them, gone over so many times.
     Boxes(fn(&Boxed, usize, &dyn Watch) -> Result<Scored>),
+}
+
+/// How a kind learns from a table's cells.
+#[derive(Clone, Copy)]
+pub struct ByCells {
+    pub learn: fn(&Cells, &dyn Watch) -> Result<Learned>,
+    /// What it would make of them, for whoever has to know what that takes
+    /// before it is made. Nothing for a table it can't learn from.
+    pub makes: fn(&Cells) -> Makes,
+    /// Which rows to learn from when there is no room for all of them.
+    pub keeps: fn(&Cells) -> Keeps,
+}
+
+/// What a kind makes of a table's cells, which is what its memory follows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Makes {
+    /// How many rows become numbers, and how many numbers each becomes.
+    pub rows: usize,
+    pub width: usize,
+    /// What trees read as one column each of these.
+    pub folded: Folded,
+    /// How much it holds beside them, in whatever its memory follows: a place
+    /// for each two of its items, say, or for each step of its series.
+    pub beside: usize,
+}
+
+/// Which rows of a table to keep when not all of them can be.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Keeps {
+    /// Some from all over the table.
+    Any,
+    /// The same, but each answer in this column keeps its share.
+    Shares(usize),
+    /// From all over the table too, but all rows that say the same in this
+    /// column or none of them, such as those of one order.
+    Whole(usize),
+    /// The latest ones: those with the highest of these, one for each row, such
+    /// as its day. Rows with the same stay together.
+    Latest(Vec<i64>),
+    /// Those at the top of the table.
+    First,
 }
 
 /// Makes one model of a few, each weighed.

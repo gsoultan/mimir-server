@@ -17,23 +17,42 @@ import { RowMap } from "./RowMap";
 // kind of answer; and, under Look closer, pictures of how it behaves,
 // where answering lets a yes/no model's cut-off be chosen. A grouping has
 // no answers to score, so it shows how its groups came out, where regroup
-// lets it be taught again with another number of groups.
-export function RunReport({ report: r, answering, regroup }: { report: Report; answering?: Answering; regroup?: Regroup }) {
+// lets it be taught again with another number of groups. input is what its
+// kind of model reads.
+export function RunReport({ report: r, input, answering, regroup }: { report: Report; input?: string; answering?: Answering; regroup?: Regroup }) {
   if (r.kind === "groups") return r.groups ? <Stack gap="md"><VerdictCard report={r} /><GroupPictures g={r.groups} regroup={regroup} /></Stack> : null;
-  if (!hasPictures(r)) return <Scores report={r} />;
+  if (!hasPictures(r)) return <Scores report={r} input={input} />;
   return (
     <Tabs defaultValue="scores" keepMounted={false}>
       <Tabs.List mb="md">
         <Tabs.Tab value="scores" leftSection={<IconListNumbers size={16} />}>{t("Scores")}</Tabs.Tab>
         <Tabs.Tab value="closer" leftSection={<IconChartDots3 size={16} />}>{t("Look closer")}</Tabs.Tab>
       </Tabs.List>
-      <Tabs.Panel value="scores"><Scores report={r} /></Tabs.Panel>
+      <Tabs.Panel value="scores"><Scores report={r} input={input} /></Tabs.Panel>
       <Tabs.Panel value="closer"><LookCloser report={r} answering={answering} /></Tabs.Panel>
     </Tabs>
   );
 }
 
-function Scores({ report: r }: { report: Report }) {
+// leftOut says how many of its examples a run left out as there was no memory
+// for them. input is what its kind of model reads.
+export function leftOut(n: bigint, input?: string) {
+  const of = { n: n.toLocaleString() };
+  if (input === "image" || input === "scene") return n === 1n ? t("It left out 1 photo to fit in memory.") : t("It left out {n} photos to fit in memory.", of);
+  if (input === "sound") return n === 1n ? t("It left out 1 sound to fit in memory.") : t("It left out {n} sounds to fit in memory.", of);
+  return n === 1n ? t("It left out 1 row to fit in memory.") : t("It left out {n} rows to fit in memory.", of);
+}
+
+// keepsShares says whether each answer keeps its share of the examples when a
+// run leaves some out: where there are answers to pick from.
+const keepsShares = (r: Report) => r.kind === "class" || r.kind === "ranked";
+
+// Left shows that line, with what it means for each answer.
+function Left({ r, input }: { r: Report; input?: string }) {
+  return <Text size="sm" c="dimmed">{leftOut(r.left, input)}{keepsShares(r) && <>{" "}{t("Each answer kept its share of the examples it learned from.")}</>}</Text>;
+}
+
+function Scores({ report: r, input }: { report: Report; input?: string }) {
   if (r.kind === "map") return <MapScores r={r} />;
   const on = r.onTraining
     ? t("the examples it learned from, since none were kept aside")
@@ -53,10 +72,10 @@ function Scores({ report: r }: { report: Report }) {
       {r.sureness > 0 && r.sureness < 0.95 && <Text size="sm" c="dimmed">{t("It was surer of its answers than it was right, so mimir made it say so less strongly. When it says 80% now, expect it to be right about 8 times in 10.")}</Text>}
       {r.sureness > 1.05 && <Text size="sm" c="dimmed">{t("It was right more often than it said, so mimir made it speak up. When it says 80% now, expect it to be right about 8 times in 10.")}</Text>}
       {r.parts > 1 && <Text size="sm" c="dimmed">{t("{n} workers shared this run. Each learned from its own share of the rows, and mimir combined what they learned into this one model.", { n: r.parts })}</Text>}
-      {r.left > 0n && r.taughtRows === 0n && <Text size="sm" c="dimmed">{t("It left out {n} rows so it fit this server's memory. Each answer kept its share of the rows it learned from.", { n: r.left.toLocaleString() })}</Text>}
+      {r.left > 0n && r.taughtRows === 0n && <Left r={r} input={input} />}
       {r.made > 0n && <Text size="sm" c="dimmed">{t("It also learned from {n1} made-up rows of the rarer answers. None of them were scored.", { n1: r.made.toLocaleString() })}</Text>}
       <ScoresCard report={r} />
-      {r.taughtRows > 0n && <RowsUsed r={r} />}
+      {r.taughtRows > 0n && <Used r={r} input={input} />}
       {r.kind === "number" && r.points.length > 1 && <Scatter r={r} />}
       {(r.kind === "class" || r.kind === "ranked") && <Labels r={r} />}
       {r.kind === "boxes" && <Boxes r={r} />}
@@ -295,24 +314,26 @@ function Confusion({ r }: { r: Report }) {
   );
 }
 
-// RowsUsed says which rows the model learned from and which it didn't,
-// and why: the ones a query's sample, an empty answer, a benchmark, the
-// server's memory, scoring or boosting left out.
-function RowsUsed({ r }: { r: Report }) {
+// Used says which examples the model learned from and which it didn't, and
+// why: the ones a query's sample, an empty answer, a benchmark, too little
+// memory, scoring or boosting left out. Those of a table are its rows, and
+// those of a model that looks at photos closely the pieces it cut them into.
+function Used({ r, input }: { r: Report; input?: string }) {
   const n = (v: bigint | number) => v.toLocaleString();
+  const table = input !== "image" && input !== "sound";
   const lines: [string, string][] = [];
   if (r.querySeen > 0n) lines.push([n(r.querySeen - r.queryKept), t("left out of what the query gave, as it gave more than a model learns from at once")]);
   if (r.skipped > 0n) lines.push([n(r.skipped), t("had no answer, so there was nothing to learn")]);
   if (r.benchmark > 0n) lines.push([n(r.benchmark), t("are what a benchmark tests on, so it didn't learn from them")]);
-  if (r.left > 0n) lines.push([n(r.left), t("were left out so it fit this server's memory, each answer keeping its share")]);
+  if (table && r.left > 0n) lines.push([n(r.left), keepsShares(r) ? t("were left out to fit in memory, each answer keeping its share") : t("were left out to fit in memory")]);
   const aside = r.examples + r.copies;
   if (!r.onTraining && aside > 0n && !r.learnedAll) lines.push([n(aside), r.keptTogether ? t("were kept aside to score it, all rows with the same {column} together", { column: r.keptTogether }) : t("were kept aside to score it")]);
   if (r.heldBack > 0n) lines.push([n(r.heldBack), t("were held back while it learned, to know when to stop and which try to keep")]);
-  const learned = r.taughtRows - r.heldBack;
+  const learned = { n: n(r.taughtRows - r.heldBack) };
   return (
     <Stack gap={6} p="md" style={{ background: "var(--mantine-color-default-hover)", borderRadius: 12 }}>
-      <Text size="sm" fw={600}>{t("It learned from {n} rows", { n: n(learned) })}</Text>
-      {lines.length > 0 && <Text size="sm" c="dimmed">{t("Of the rows it was given:")}</Text>}
+      <Text size="sm" fw={600}>{table ? t("It learned from {n} rows", learned) : t("It learned from {n} examples", learned)}</Text>
+      {lines.length > 0 && <Text size="sm" c="dimmed">{table ? t("Of the rows it was given:") : t("Of the examples it was given:")}</Text>}
       {lines.map(([k, v], i) => (
         <Group key={i} gap="sm" wrap="nowrap" align="baseline">
           <Text size="sm" fw={600} w={90} ta="right" className="shrink-0 tabular-nums">{k}</Text>
@@ -320,8 +341,9 @@ function RowsUsed({ r }: { r: Report }) {
         </Group>
       ))}
       {r.learnedAll && <Text size="sm" c="dimmed">{t("After it was scored, it learned once more from every row, the ones kept aside too. The scores are from before that.")}</Text>}
-      {!r.learnedAll && !r.onTraining && <Text size="sm" c="dimmed">{t("To learn from the rows kept aside too, turn on Learn from every row at the end when you teach it.")}</Text>}
-      {(r.querySeen > 0n || r.left > 0n) && <Text size="sm" c="dimmed">{t("To fit more rows, leave out columns the model doesn't need.")}</Text>}
+      {table && !r.learnedAll && !r.onTraining && <Text size="sm" c="dimmed">{t("To learn from the rows kept aside too, turn on Learn from every row at the end when you teach it.")}</Text>}
+      {!table && r.left > 0n && <Left r={r} input={input} />}
+      {table && (r.querySeen > 0n || r.left > 0n) && <Text size="sm" c="dimmed">{t("To fit more rows, leave out columns the model doesn't need.")}</Text>}
     </Stack>
   );
 }

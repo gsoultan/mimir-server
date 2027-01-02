@@ -52,6 +52,10 @@ const SAME: [&str; 17] = [
     "base_log_loss",
 ];
 
+/// What reports say now and Go's didn't. Nor did those of networks say how many
+/// rows were held back: they chose by the rows kept aside for scoring.
+const NEW: [&str; 3] = ["right", "sureness", "held_back"];
+
 /// Scores that may be this much worse, and no more, and those better low,
 /// by this share of Go's.
 const HIGH: [(&str, f64); 4] = [
@@ -175,8 +179,11 @@ fn apart(w: &Was, got: &Outcome) -> Vec<String> {
         false => r["story"]["family"].clone(),
     };
     let other = family(&report) != family(was);
-    for part in SAME.iter().filter(|p| !other || **p != "held_back") {
-        same(part, &report[part], &was[part]);
+    let newly = |part: &str| NEW.contains(&part) && was[part].is_null();
+    for part in SAME.iter().filter(|p| !newly(p)) {
+        if !other || *part != "held_back" {
+            same(part, &report[part], &was[part]);
+        }
     }
     let story = [
         "rows", "kept", "columns", "labels", "shares", "answer", "family",
@@ -200,13 +207,14 @@ fn apart(w: &Was, got: &Outcome) -> Vec<String> {
     // The report has the same parts, whatever is in them.
     let parts = |v: &Value| -> Vec<String> {
         let all = v.as_object().unwrap();
-        all.keys().cloned().collect()
+        all.keys().filter(|k| !newly(k)).cloned().collect()
     };
     if !other {
         same("parts", &json!(parts(&report)), &json!(parts(was)));
     }
-    // Chance moves a score more the fewer examples it is of.
-    let few = 0.4 / (report["examples"].as_f64().unwrap()).sqrt();
+    // Chance moves a score more the fewer examples it is of: two models that
+    // are right three times in four are about this far apart.
+    let few = 0.6 / (report["examples"].as_f64().unwrap()).sqrt();
     let score = |part: &str| Some((report[part].as_f64()?, was[part].as_f64()?));
     for (part, by) in HIGH {
         let far = score(part).filter(|(got, want)| *got < want - by - few);

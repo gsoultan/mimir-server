@@ -20,13 +20,14 @@ mod resnet;
 use std::collections::BTreeMap;
 
 use ferrostat::audio::{filterbank, Mel};
+use ferrostat::nn::Module as _;
 use ferrostat::random::Rng;
 use ferrostat::tensor::Tape;
 use ferrostat::vision::{BBox, Detection};
 use mimir_arch::kinds::learner;
 use mimir_arch::kinds::network::{Base, Net};
 use mimir_arch::kinds::scenes::{Boxed, MASK_DOTS};
-use mimir_arch::media::SCENE_PIXELS;
+use mimir_arch::media::{Shown, SCENE_PIXELS};
 use mimir_arch::{lookup, open, starting, How, Spec, Tensors, Unwatched};
 use serde::Deserialize;
 
@@ -183,6 +184,9 @@ fn a_taught_network_keeps_the_weights_the_go_servers_do() {
             }
         };
         assert_eq!(names(&t), told.names, "{kind}");
+        // It notes how it was shown the photos, which theirs don't.
+        let upright = t.shown() == Shown::Upright;
+        assert_eq!(upright, a.reads_photos(), "{kind}");
         // And it opens again from its file.
         open(a, &spec(&kind), &t.write().unwrap()).unwrap();
     }
@@ -266,6 +270,55 @@ fn a_photo_network_starts_from_a_ready_made_one() {
     assert_eq!(model.width(), 3 * side * side);
     let said = model.ask(&vec![0.5; model.width()]).unwrap();
     assert!(said.len() == 3 && said.iter().all(|v| v.is_finite()));
+}
+
+/// What a network answers is the same to the bit whether it is run as for
+/// learning or only asked, which holds much less at a time.
+#[test]
+fn a_network_that_only_answers_holds_little() {
+    for (kind, size, at_most) in [
+        ("table-mlp", 5, 1.0),
+        ("number-mlp", 5, 1.0),
+        ("mnist-mlp", 784, 1.0),
+        ("mnist-cnn", 784, 0.9),
+        ("photo-cnn", 6_912, 0.9),
+        ("photo-table", 6_917, 0.9),
+        ("sound", 16_000, 0.3),
+        ("photo-mobilenet", 6_912, 0.3),
+        ("photo-resnet", 6_912, 0.5),
+        ("photo-pretrained", 76_800, 0.5),
+    ] {
+        let (a, labels) = (lookup(kind).unwrap(), labels());
+        let s = Spec {
+            input_shape: vec![size],
+            labels: labels.into_iter().cycle().take(10).collect(),
+            mean: vec![0.5; 5],
+            std: vec![2.0; 5],
+            target_mean: 3.0,
+            target_std: 2.0,
+            ..Spec::default()
+        };
+        let fresh = || {
+            let (mut tape, mut rng) = (Tape::new(), Rng::seed_from_u64(7));
+            let mut net = Net::fresh(&mut tape, a, &s, &mut rng).unwrap();
+            net.set_training(false);
+            (tape, net)
+        };
+        let rows: Vec<f32> = (0..3 * size).map(|i| (i % 251) as f32 / 250.0).collect();
+        let ((mut tape, mut net), (mut lean, mut asked)) = (fresh(), fresh());
+        let own = tape.memory();
+        let x = tape.input_slice(&[3, size], &rows).unwrap();
+        let y = net.forward(&mut tape, x).unwrap();
+        let want = tape.value(y).unwrap().data();
+        for _ in 0..2 {
+            let y = asked.answer(&mut lean, &rows).unwrap();
+            assert_eq!(lean.value(y).unwrap().data(), want, "{kind}");
+        }
+        let (all, few) = (tape.memory() - own, lean.memory() - own);
+        let share = few as f64 / all as f64;
+        println!("{kind}: {all} and {few} bytes, {share:.2} of them");
+        assert!(share <= at_most, "{kind}: {few} of {all} bytes");
+    }
 }
 
 #[test]

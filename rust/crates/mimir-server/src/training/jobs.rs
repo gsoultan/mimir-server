@@ -94,10 +94,11 @@ impl Jobs for StoredJobs {
     }
 
     fn set_report(&self, id: &str, report: &Report) -> Result<()> {
+        let right = report.right;
         self.side.insist(|| {
             let (id, report) = (id.to_owned(), rows::doc(report));
             self.side.ask(SOON, async move |desk| {
-                rows::set_report(&desk.db().await?, &id, report).await
+                rows::set_report(&desk.db().await?, &id, report, right).await
             })
         })
     }

@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use ferrostat::data::{Batch, Dataset, Targets};
 use ferrostat::tensor::Shape;
+use mimir_arch::learner::Shot;
 use mimir_data::gorand::{Pcg, Rand};
 
 use crate::error::{Error, Result};
@@ -42,6 +43,15 @@ impl Inputs {
             Inputs::Rows { width, .. } => *width,
             Inputs::Photos { size, width, .. } => size + width,
             Inputs::Sounds { size, .. } => *size,
+        }
+    }
+
+    /// The bytes they all take.
+    fn bytes(&self) -> usize {
+        match self {
+            Inputs::Rows { x, .. } => size_of_val(x.as_slice()),
+            Inputs::Photos { pixels, x, .. } => pixels.len() + size_of_val(x.as_slice()),
+            Inputs::Sounds { samples, .. } => size_of_val(samples.as_slice()),
         }
     }
 
@@ -445,6 +455,27 @@ impl Examples {
             copies: 0,
             ..self.of(rows)
         }
+    }
+
+    /// The photos of these examples with the class each is of, in the order of
+    /// the next epoch; none where they are of something else.
+    pub(crate) fn photos(&self) -> Vec<Shot<'_>> {
+        let Inputs::Photos { pixels, size, .. } = &self.source.inputs else {
+            return Vec::new();
+        };
+        let order = self.next_order().into_iter();
+        let shot = |i| Some((part(pixels, i, *size), self.label(i)?));
+        order.filter_map(shot).collect()
+    }
+
+    /// The bytes their source takes, with all of its examples.
+    pub(crate) fn bytes(&self) -> usize {
+        let answers = match &self.source.answers {
+            Answers::Labels(y) => size_of_val(y.as_slice()),
+            Answers::Numbers(y) => size_of_val(y.as_slice()),
+        };
+        let extra = size_of_val(self.extra.x.as_slice());
+        self.source.inputs.bytes() + answers + extra
     }
 
     /// Whether these are rows of numbers alone.

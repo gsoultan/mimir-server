@@ -10,41 +10,44 @@
 use std::time::Instant;
 
 use mimir_arch::learner::DayOff as Days;
-use mimir_arch::{Cells, Learned, Spec, Watch};
+use mimir_arch::{ByCells, Cells, Learned, Spec};
 use mimir_data::csv;
 use mimir_data::gotime::{days_from_civil, days_in};
+use mimir_data::grid::Grid;
 use mimir_data::schema;
 use mimir_data::table::{MAX_ROWS, MIN_ROWS};
+use mimir_os::cpus;
 
 use crate::error::{Error, Result};
 use crate::load::Source;
+use crate::narrow::Narrow;
 use crate::report::Report;
-use crate::settings::{DatasetKind, DayOff, Epoch};
-use crate::task::{millis, Follow, Outcome, Task, Ticks};
-
-/// How such a kind learns.
-type Learns = fn(&Cells, &dyn Watch) -> mimir_arch::Result<Learned>;
+use crate::settings::{DatasetKind, DayOff, Epoch, Settings};
+use crate::task::{go_on, millis, Follow, Outcome, Task, Ticks};
 
 /// Fits a kind that reads a table's cells.
-pub(crate) fn learn(t: &Task<'_>, learns: Learns, follow: &dyn Follow) -> Result<Outcome> {
+pub(crate) fn learn(t: &Task<'_>, by: &ByCells, follow: &dyn Follow) -> Result<Outcome> {
     if t.source.kind != DatasetKind::Table {
         return Err(Error::Table(format!(
             "{} learns from a table; upload a CSV",
             t.arch.title
         )));
     }
-    let c = Cells {
-        also: t.settings.also_columns(),
-        groups: t.settings.groups,
-        days_off: days_off(&t.settings.days_off),
-        ..read_cells(t.source)?
-    };
+    let c = cells_of(t.source, &t.settings)?;
     let start = Instant::now();
     follow.progress(0, 0, 1, &[]);
-    let got = learns(&c, &Ticks::new(follow)).map_err(|e| match e {
+    let (c, left) = narrowed(t, by, c, follow)?;
+    let got = (by.learn)(&c, &Ticks::new(follow)).map_err(|e| match e {
         mimir_arch::Error::Stopped => Error::Stopped,
-        e => Error::Table(e.to_string()),
+        e if left == 0 => Error::Table(e.to_string()),
+        // It may be right of the rows that were kept, and not of the table.
+        e => Error::Table(format!(
+            "{e}. There was memory for only {} of its {} rows: leave out columns the model doesn't need, or teach it on a connected worker with more memory",
+            c.rows.len(),
+            c.rows.len() + left
+        )),
     })?;
+    drop(c);
     let history = vec![Epoch {
         epoch: 1,
         millis: millis(start),
@@ -57,7 +60,10 @@ pub(crate) fn learn(t: &Task<'_>, learns: Learns, follow: &dyn Follow) -> Result
         .model
         .write()
         .map_err(|e| Error::from(e).during("couldn't save the model"))?;
-    let report = report_of(&got, weights.len());
+    let mut report = report_of(&got, weights.len());
+    if left > 0 {
+        report.get_or_insert_default().left = left;
+    }
     let mut columns = got.columns;
     for c in &mut columns {
         if let Some(was) = t.source.columns.iter().find(|was| was.name == c.name) {
@@ -79,6 +85,39 @@ pub(crate) fn learn(t: &Task<'_>, learns: Learns, follow: &dyn Follow) -> Result
         report,
         devices: 0,
     })
+}
+
+/// The cells of a source for a run with these settings.
+pub(crate) fn cells_of(src: &Source, s: &Settings) -> Result<Cells> {
+    Ok(Cells {
+        also: s.also_columns(),
+        groups: s.groups,
+        days_off: days_off(&s.days_off),
+        ..read_cells(src)?
+    })
+}
+
+/// The cells a run learns from, and how many rows it leaves out because there
+/// is no memory for them.
+fn narrowed(
+    t: &Task<'_>,
+    by: &ByCells,
+    mut c: Cells,
+    follow: &dyn Follow,
+) -> Result<(Cells, usize)> {
+    let budget = t.settings.budget;
+    if budget <= 0 {
+        return Ok((c, 0));
+    }
+    let kept = Narrow::new(t.arch, by, &c).rows(budget, cpus::count(), || go_on(follow))?;
+    c.room = kept.plan.room(budget);
+    let all = c.rows.len();
+    if let Some(rows) = kept.rows {
+        // The others give their memory back.
+        c.rows = rows.alone();
+    }
+    let left = all - c.rows.len();
+    Ok((c, left))
 }
 
 /// The report of a kind that says itself how it came out, such as how the
@@ -113,15 +152,18 @@ pub(crate) fn read_cells(src: &Source) -> Result<Cells> {
         .iter()
         .map(|h| h.strip_prefix('\u{feff}').unwrap_or(h).trim().to_owned())
         .collect();
-    let mut rows = Vec::new();
+    let mut rows = Grid::with_room_for(&r);
+    let mut row = csv::Record::default();
     for line in 2.. {
-        match r.read() {
-            csv::Read::End => break,
-            csv::Read::Broken(e) => return Err(Error::Table(format!("line {line}: {e}"))),
-            csv::Read::Record(_) if rows.len() == MAX_ROWS => {
+        match r.read_into(&mut row) {
+            csv::Step::End => break,
+            csv::Step::Broken(e) => return Err(Error::Table(format!("line {line}: {e}"))),
+            csv::Step::Record if rows.len() == MAX_ROWS => {
                 return Err(Error::Table(format!("at most {MAX_ROWS} rows")));
             }
-            csv::Read::Record(row) => rows.push(row),
+            csv::Step::Record => rows
+                .push(row.fields().iter().map(String::as_str))
+                .ok_or_else(|| Error::table("it is over 4 GB"))?,
         }
     }
     if rows.len() < MIN_ROWS {
@@ -138,7 +180,7 @@ pub(crate) fn read_cells(src: &Source) -> Result<Cells> {
         },
         kinds: src.hints(),
         header,
-        rows,
+        rows: rows.into(),
         ..Cells::default()
     })
 }
@@ -204,7 +246,8 @@ mod tests {
         };
         let c = read_cells(&table(12)).unwrap();
         assert_eq!((c.header[0].as_str(), c.target.as_str()), ("who", "what"));
-        assert_eq!((c.rows.len(), c.rows[0][1].as_str()), (12, "b"));
+        let row = c.rows.get(0).unwrap();
+        assert_eq!((c.rows.len(), row.get(1)), (12, Some("b")));
         let why = |s: &Source| read_cells(s).unwrap_err().to_string();
         assert!(why(&table(3)).ends_with("at least 10 rows are needed to learn anything"));
         let mut broken = table(12);

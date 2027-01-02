@@ -43,7 +43,7 @@ impl Reads {
     /// How many numbers that is: the values, their mean, how many there
     /// are, the place in the season as a sine and a cosine, and the days
     /// off.
-    fn width(&self) -> usize {
+    pub fn width(&self) -> usize {
         let season = if self.season > 0 { 2 } else { 0 };
         self.lags + 2 + season + if self.inputs { INPUTS } else { 0 }
     }
@@ -94,13 +94,21 @@ pub fn scale(s: &[f32]) -> f32 {
 }
 
 /// Rows a booster learns from.
-#[derive(Default)]
 struct Rows {
     x: Vec<f64>,
     y: Vec<f64>,
 }
 
 impl Rows {
+    /// None yet, and room for so many of that many numbers: they are most of
+    /// what a forecast takes.
+    fn with_room_for(rows: usize, width: usize) -> Rows {
+        Rows {
+            x: Vec::with_capacity(rows * width),
+            y: Vec::with_capacity(rows),
+        }
+    }
+
     fn matrix(self, width: usize) -> Result<(Matrix, Vec<f64>)> {
         Ok((Matrix::from_vec(self.y.len(), width, self.x)?, self.y))
     }
@@ -119,11 +127,19 @@ impl Lags {
     pub fn fit(reads: Reads, series: &[(&[f32], Inputs<'_>)]) -> Result<Lags> {
         let longest = series.iter().map(|(s, _)| s.len()).max().unwrap_or(0);
         let hold = (longest / 10).min(reads.season.max(14)).max(1);
-        let (mut train, mut held) = (Rows::default(), Rows::default());
+        // From where on the steps of one are held back.
+        let cut = |s: &[f32]| s.len().saturating_sub(hold).max(1);
+        let rows = |of: fn(&[f32], usize) -> &[f32]| {
+            let known = |s: &[f32]| of(s, cut(s)).iter().filter(|v| !v.is_nan()).count();
+            let rows = series.iter().map(|(s, _)| known(s)).sum();
+            Rows::with_room_for(rows, reads.width())
+        };
+        let mut train = rows(|s, cut| s.get(1..cut).unwrap_or_default());
+        let mut held = rows(|s, cut| s.get(cut..).unwrap_or_default());
         for (s, inputs) in series {
             let k = scale(s);
             let z: Vec<f32> = s.iter().map(|v| v / k).collect();
-            let cut = z.len().saturating_sub(hold).max(1);
+            let cut = cut(&z);
             for (t, &v) in z.iter().enumerate().skip(1) {
                 if v.is_nan() {
                     continue; // no answer to learn

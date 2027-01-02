@@ -12,10 +12,12 @@
 //! [`Tensors::put`] puts one in.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 
 use mim::{DType, Metadata, Value};
 
 use crate::error::{Error, Result};
+use crate::media::Shown;
 
 /// The note that holds a learned model's shape, as JSON.
 pub const SHAPE: &str = "mimir.shape";
@@ -24,6 +26,9 @@ pub const LAYERS: &str = "mimir.layers";
 /// The note that holds how many of a photo's own dots a side the pieces are
 /// that a photo model looks at closely (see [`crate::media::pieces`]).
 pub const PIECE: &str = "mimir.piece";
+/// The note that holds how a photo model is shown photos, as the number of a
+/// [`Shown`]. The Go server's models have none.
+pub const SHOWN: &str = "mimir.shown";
 /// The note that names a model's outputs.
 pub const LABELS: &str = "mimir.labels";
 
@@ -97,10 +102,15 @@ impl Tensors {
 
     /// Reads a file's weights and its text notes.
     pub fn read(file: &[u8]) -> Result<Tensors> {
+        Tensors::read_those(file, |_| true)
+    }
+
+    /// The same, but only the weights of these names.
+    pub(crate) fn read_those(file: &[u8], these: impl Fn(&str) -> bool) -> Result<Tensors> {
         let f = mim::File::parse(file)
             .map_err(|e| Error::Weights(format!("not a Mimir Model file: {e}")))?;
         let mut out = Tensors::new();
-        for t in f.tensors() {
+        for t in f.tensors().filter(|t| these(t.name)) {
             out.tensors.insert(
                 t.name.to_owned(),
                 Tensor {
@@ -120,6 +130,13 @@ impl Tensors {
 
     /// Writes them as a Mimir Model file.
     pub fn write(&self) -> Result<Vec<u8>> {
+        let mut file = Vec::new();
+        self.write_to(&mut file)?;
+        Ok(file)
+    }
+
+    /// The same, a piece at a time.
+    pub fn write_to(&self, out: impl Write) -> Result<()> {
         let mut about = Metadata::new();
         for (k, v) in &self.notes {
             about.insert(k.as_str(), Value::String(v.clone()));
@@ -132,7 +149,8 @@ impl Tensors {
         if !self.notes.is_empty() {
             w.add_section(mim::SectionKind::METADATA, false, &about)?;
         }
-        Ok(w.to_vec()?)
+        w.write_to(out)?;
+        Ok(())
     }
 
     /// The shape noted (see [`SHAPE`]).
@@ -150,6 +168,12 @@ impl Tensors {
     /// (see [`PIECE`]).
     pub fn piece(&self) -> Option<usize> {
         self.notes.get(PIECE)?.parse().ok().filter(|&n| n > 0)
+    }
+
+    /// How a photo model is shown photos (see [`SHOWN`]).
+    pub fn shown(&self) -> Shown {
+        let noted = self.notes.get(SHOWN).and_then(|n| n.parse().ok());
+        noted.map_or(Shown::default(), Shown::of)
     }
 
     /// The part kept under name: its tensors, with `name.` taken off.

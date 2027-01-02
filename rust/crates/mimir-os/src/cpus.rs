@@ -85,8 +85,13 @@ pub fn aside<T: Send + 'static>(
 
 /// Starts the threads that models compute on. The first to need them would
 /// start them otherwise, and they would stay with a core that did.
+///
+/// One that waits for the others sleeps soon, and never just lets other
+/// threads go first. Linux takes a whole turn from a thread for that, 3
+/// milliseconds each time, so beside many predictions an epoch of a small
+/// table took 6 seconds where it now takes half a one.
 pub fn start_pool() -> io::Result<()> {
-    match ThreadPoolBuilder::new().build_global() {
+    match ThreadPoolBuilder::new().yield_iterations(0).build_global() {
         Err(BuildError::Spawn(e)) => Err(e),
         // Started already, as by loading a model.
         Ok(()) | Err(_) => Ok(()),

@@ -14,7 +14,8 @@ use mimir_data::schema::parse_number;
 use super::cells::{dates, distinct, index, numbers, pick, table_error, yes_no};
 use super::recommend::{cell, places};
 use crate::error::Result;
-use crate::learner::Cells;
+use crate::learner::{Cells, Keeps};
+use crate::sheet::Row;
 
 const SERIES_WORDS: &[&str] = &[
     "store", "shop", "branch", "series", "product", "item", "sku", "region", "location", "site",
@@ -236,6 +237,20 @@ impl Columns {
     }
 }
 
+/// The latest rows of a table, every series' of the same step together; the
+/// last ones when no column says when. Those whose date can't be read, which
+/// say nothing, go first.
+pub(super) fn latest(c: &Cells) -> Keeps {
+    let at = c.find(&c.target).map(|value| Columns::of(c, value));
+    let Some(at) = at.filter(|at| at.when.is_some()) else {
+        return Keeps::Latest((0..).take(c.rows.len()).collect());
+    };
+    let times = at.times(c);
+    let cadence = Cadence::of(&times);
+    let step = |t: &Option<GoTime>| t.as_ref().map_or(i64::MIN, |t| cadence.slot(t));
+    Keeps::Latest(times.iter().map(step).collect())
+}
+
 /// The values of a table's series at every step, from each one's first to
 /// the table's last.
 pub(super) struct Histories {
@@ -254,14 +269,14 @@ pub(super) struct Histories {
 const TOO_MUCH: f64 = 1e30;
 
 /// The number a row has in column j.
-fn amount(r: &[String], j: usize) -> Option<f64> {
+fn amount(r: Row<'_>, j: usize) -> Option<f64> {
     parse_number(r.get(j)?).filter(|v| v.abs() < TOO_MUCH)
 }
 
 impl Histories {
     /// The rows as they come, for a table without dates.
     pub fn in_order(c: &Cells, value: usize) -> Histories {
-        let of = |r: &Vec<String>| amount(r, value).map_or(f32::NAN, |v| v as f32);
+        let of = |r| amount(r, value).map_or(f32::NAN, |v| v as f32);
         let values = c.rows.iter().map(of);
         Histories {
             names: Vec::new(),
@@ -281,7 +296,7 @@ impl Histories {
         names.sort_unstable();
         let place = places(&names);
         // Which series each row is of, and at which slot.
-        let of = |r: &[String]| {
+        let of = |r| {
             at.series
                 .map_or(Some(0), |j| place.get(cell(r, j)).copied())
         };
@@ -330,6 +345,11 @@ impl Histories {
     /// How many steps the longest series has.
     pub fn longest(&self) -> usize {
         self.series.iter().map(Vec::len).max().unwrap_or(0)
+    }
+
+    /// How many steps all of them have.
+    pub fn steps(&self) -> usize {
+        self.series.iter().map(Vec::len).sum()
     }
 }
 
@@ -450,7 +470,7 @@ mod tests {
         ];
         let c = Cells {
             header: ["day", "shop", "sold"].map(String::from).to_vec(),
-            rows: rows.map(|r| r.map(String::from).to_vec()).to_vec(),
+            rows: rows.into_iter().collect(),
             ..Cells::default()
         };
         let at = Columns {
@@ -475,15 +495,15 @@ mod tests {
     #[test]
     fn refuses_more_steps_than_fit_in_memory() {
         // Hours from year 1 on, for a few series.
-        let mut rows: Vec<Vec<String>> = Vec::new();
+        let mut rows = Vec::new();
         for shop in ["a", "b", "c"] {
             for day in ["0001-01-01 00:00", "2026-01-01 00:00", "2026-01-01 01:00"] {
-                rows.push(vec![day.to_owned(), shop.to_owned(), "1".to_owned()]);
+                rows.push([day, shop, "1"]);
             }
         }
         let c = Cells {
             header: ["at", "shop", "sold"].map(String::from).to_vec(),
-            rows,
+            rows: rows.into_iter().collect(),
             ..Cells::default()
         };
         let at = Columns {

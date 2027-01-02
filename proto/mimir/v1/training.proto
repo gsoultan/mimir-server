@@ -1234,6 +1234,10 @@ message Job {
   // forecast_id is the order forecast or model from orders that started
   // the run, so its runs list under it; "" for any other run.
   string forecast_id = 34;
+  // left_rows is how many rows a finished run left out so it fit the memory
+  // it could use, also of a model type that has no report. Set by GetJob and
+  // CompareJobs, not ListJobs.
+  int64 left_rows = 35;
 }
 
 // RunReport scores a finished run's model for its kind of answer. Which
@@ -1718,6 +1722,12 @@ message EstimateJobRequest {
   // epochs is how many passes the run makes; 0 for a model type that
   // learns in one go, or as many as earlier runs made.
   int32 epochs = 3;
+  // balance, learn_all, also and hold_out are what the run's settings say
+  // (see TrainingSettings): the memory it takes follows them too.
+  bool balance = 4;
+  bool learn_all = 5;
+  repeated string also = 6;
+  double hold_out = 7;
 }
 
 message EstimateJobResponse {
@@ -1761,22 +1771,39 @@ message SplitEstimate {
 }
 
 // MemoryPlan is how much memory a run on this server would take.
+//
+// For a dataset of photos or sounds there is one only when this server has too
+// little memory to teach that type of model at all (too_little).
 message MemoryPlan {
   // need is about the bytes the run takes to learn from every row; have
   // is what a run here may use. 0 when this server's memory isn't known.
   int64 need = 1;
   int64 have = 2;
-  // keep is how many rows it would learn from when they don't all fit:
-  // each answer keeps its share. 0 when they all fit.
+  // keep is how many rows it would learn from when they don't all fit; 0
+  // when they all fit.
   int64 keep = 3;
   // fit_all names the model types for this table that would learn from
   // every row here, lightest first, when this one can't.
   repeated string fit_all = 4;
   // split_workers is the fewest workers, each with have of memory, that
   // would together learn from every row when the run is split between
-  // them, each holding its share of the rows. 0 when they all fit, the
-  // type can't be split, or even MaxGroupWorkers would not be enough.
+  // them, each learning from its share of the rows. 0 when they all fit,
+  // the type can't be split, or even MaxGroupWorkers would not be enough.
   int32 split_workers = 5;
+  // picked says how the rows of keep are picked: "any" of them by chance,
+  // "answers" the same but each answer keeps its share, "together" the
+  // same but rows that belong together stay together, "latest" the latest
+  // ones and "first" those at the top of the table.
+  string picked = 6;
+  // wanted is how many made-up rows of the rarer answers the run would
+  // learn from beside the real ones (TrainingSettings.balance), and made is
+  // how many of them there is memory for.
+  int64 wanted = 7;
+  int64 made = 8;
+  // too_little says that a run here can't teach this type however few
+  // examples it learns from: need is then the least it takes, and fit_all
+  // names the types for the dataset that a run here can teach.
+  bool too_little = 9;
 }
 
 // JobEstimate is a guess of how long a run takes in one place.

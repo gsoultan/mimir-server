@@ -28,7 +28,7 @@ use super::chain::{Chain, Layout, Step, Window};
 use super::network::{photo_of, Net, Network};
 use crate::answer::NORMAL;
 use crate::error::{Error, Result};
-use crate::learner::{go_on, Data, How, Inputs, Learner, Made, Task, Watch};
+use crate::learner::{go_on, How, Learner, Made, Shot, Watch};
 use crate::media::{PHOTO_PIXELS, PHOTO_SIZE};
 use crate::module::{questions, Module};
 use crate::tensors::Tensors;
@@ -52,6 +52,9 @@ const WINDOW_STEP: usize = 4;
 const STEPS: usize = 1500;
 const AT_A_TIME: usize = 16;
 const RATE: f64 = 2e-3;
+/// The bytes learning takes beside the photos, however many there are, as
+/// measured.
+pub const TAKES: usize = 52 << 20;
 const SEED: u64 = 23;
 
 /// Of every so many good photos, one is kept aside to learn what errors
@@ -64,7 +67,7 @@ const ASIDE_FROM: usize = 24;
 const SPREADS: f64 = 3.0;
 
 pub static ODD_PHOTO: Learner = Learner {
-    how: How::Table(fit),
+    how: How::Photos(fit),
     build: open,
     merge: None,
     holds_back: false,
@@ -149,14 +152,14 @@ fn lay(tape: &mut Tape<f32>, s: Shape, rng: &mut Rng) -> Result<Net> {
     Ok(Net::of(chain, PHOTO_PIXELS, PHOTO_PIXELS))
 }
 
-/// Learns from the good photos of d, those of class 0, and how badly it
-/// draws good photos and bad ones.
-fn fit(d: &Data, _: Task, _: &Inputs<'_>, w: &dyn Watch) -> Result<Made> {
-    if d.features != PHOTO_PIXELS {
+/// Learns from the good ones of these photos, those of class 0, and how badly
+/// it draws good photos and bad ones. They stay the bytes they are until their
+/// turn comes, a quarter of what they take as numbers.
+fn fit(photos: &[Shot<'_>], w: &dyn Watch) -> Result<Made> {
+    if photos.iter().any(|(dots, _)| dots.len() != PHOTO_PIXELS) {
         return Err(Error::Table("Spot the odd photo learns from photos".into()));
     }
-    let good: Vec<usize> = (0..d.rows()).filter(|&i| is_good(d, i)).collect();
-    let bad: Vec<usize> = (0..d.rows()).filter(|&i| !is_good(d, i)).collect();
+    let (good, bad): (Vec<Shot<'_>>, Vec<Shot<'_>>) = photos.iter().partition(|p| p.1 == 0);
     if good.len() < FEWEST {
         return Err(Error::Table(format!(
             "only {} good photos to learn from; at least {FEWEST} are needed",
@@ -172,61 +175,51 @@ fn fit(d: &Data, _: Task, _: &Inputs<'_>, w: &dyn Watch) -> Result<Made> {
     };
     let mut tape = Tape::new();
     let mut net = lay(&mut tape, shape, &mut Rng::seed_from_u64(SEED))?;
-    teach(&mut tape, &mut net, d, &learn, w)?;
-    let mut errors = |rows: &[usize]| -> Result<Vec<f64>> {
-        let mut out = Vec::with_capacity(rows.len());
-        for part in rows.chunks(AT_A_TIME) {
+    teach(&mut tape, &mut net, learn, w)?;
+    let mut errors = |photos: &[Shot<'_>]| -> Result<Vec<f64>> {
+        let mut out = Vec::with_capacity(photos.len());
+        for part in photos.chunks(AT_A_TIME) {
             go_on(w)?;
-            let x = gather(d, part);
+            let x = numbers(part);
             tape.reset();
             let y = drawn(&mut tape, &mut net, &x, part.len())?;
             out.extend(worst(&x, tape.value(y)?.data()));
         }
         Ok(out)
     };
-    let usual = errors(aside.unwrap_or(&learn))?;
+    let usual = errors(aside.unwrap_or(learn))?;
     let odd = errors(&bad)?;
     (shape.at, shape.spread) = line(&usual, &odd, aside.is_none());
     tape.reset();
     Ok(net.save(&tape)?.with_shape(serde_json::to_string(&shape)?))
 }
 
-fn is_good(d: &Data, i: usize) -> bool {
-    d.y.get(i).is_some_and(|&c| c == 0.0)
-}
-
 /// The good photos to learn from, and those kept aside to see what errors
 /// good photos have; None when there are too few to keep any aside.
-fn set_aside(good: &[usize]) -> (Vec<usize>, Option<&[usize]>) {
+fn set_aside<'a, 'b>(good: &'b [Shot<'a>]) -> (&'b [Shot<'a>], Option<&'b [Shot<'a>]>) {
     if good.len() < ASIDE_FROM {
-        return (good.to_vec(), None);
+        return (good, None);
     }
     let keep = good.len() / ASIDE_EVERY;
     let (learn, aside) = good.split_at(good.len() - keep);
-    (learn.to_vec(), Some(aside))
+    (learn, Some(aside))
 }
 
-/// Teaches net to draw the photos of d at rows again.
-fn teach(
-    tape: &mut Tape<f32>,
-    net: &mut Net,
-    d: &Data,
-    rows: &[usize],
-    w: &dyn Watch,
-) -> Result<()> {
-    let batches = rows.len().div_ceil(AT_A_TIME).max(1);
+/// Teaches net to draw these photos again.
+fn teach(tape: &mut Tape<f32>, net: &mut Net, photos: &[Shot<'_>], w: &dyn Watch) -> Result<()> {
+    let batches = photos.len().div_ceil(AT_A_TIME).max(1);
     let epochs = STEPS.div_ceil(batches).clamp(4, 200);
     let total = epochs * batches;
     let mut opt = Optimizer::adam(RATE).clip_grad_norm(10.0);
-    let mut r = Rand::new(Pcg::new(SEED, rows.len() as u64));
-    let mut order = rows.to_vec();
+    let mut r = Rand::new(Pcg::new(SEED, photos.len() as u64));
+    let mut order = photos.to_vec();
     let mut done = 0;
     net.set_training(true);
     for _ in 0..epochs {
         r.shuffle(&mut order);
         for part in order.chunks(AT_A_TIME) {
             go_on(w)?;
-            let mut x = gather(d, part);
+            let mut x = numbers(part);
             if r.int_n(2) == 1 {
                 flip(&mut x);
             }
@@ -244,13 +237,10 @@ fn teach(
     Ok(())
 }
 
-/// The photos of d at rows, end to end.
-fn gather(d: &Data, rows: &[usize]) -> Vec<f32> {
-    let mut x = Vec::with_capacity(rows.len() * PHOTO_PIXELS);
-    for &i in rows {
-        x.extend_from_slice(d.row(i));
-    }
-    x
+/// The dots of these photos, from 0 to 1, end to end.
+fn numbers(photos: &[Shot<'_>]) -> Vec<f32> {
+    let dots = photos.iter().flat_map(|(dots, _)| *dots);
+    dots.map(|&v| f32::from(v) / 255.0).collect()
 }
 
 /// Turns every photo of x left to right.
@@ -481,15 +471,10 @@ mod tests {
 
     #[test]
     fn a_flaw_the_good_photos_never_had_is_spotted() {
-        let mut d = Data {
-            features: PHOTO_PIXELS,
-            ..Data::default()
-        };
-        for k in 0..30 {
-            d.x.extend(photo(k, None));
-            d.y.push(0.0);
-        }
-        let made = fit(&d, Task::Classification(2), &Inputs::default(), &Quiet).unwrap();
+        let bytes = |k| photo(k, None).iter().map(|v| (v * 255.0) as u8).collect();
+        let good: Vec<Vec<u8>> = (0..30).map(bytes).collect();
+        let good: Vec<Shot<'_>> = good.iter().map(|p| (p.as_slice(), 0)).collect();
+        let made = fit(&good, &Quiet).unwrap();
         let m = open(made.shape().unwrap(), &made).unwrap();
         let mut rows = photo(3, None);
         rows.extend(photo(5, Some(20)));

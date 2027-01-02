@@ -92,6 +92,7 @@ fn model(team: &str, m: &Value) -> tables::MlModel {
         review_below: 0,
         retrain_on_alert: false,
         piece: 0,
+        shown: 0,
     }
 }
 

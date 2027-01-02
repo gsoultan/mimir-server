@@ -14,7 +14,7 @@ use mimir_arch::{rules, sureness, Data, How, Inputs, Learner, Task as Kind};
 use crate::either::Half;
 use crate::error::{Error, Result};
 use crate::examples::Examples;
-use crate::group::{merge_parts, Sums};
+use crate::group::{least_room, merge_parts, Group, Sums};
 use crate::load::Loaded;
 use crate::network::LEARNS_AGAIN;
 use crate::score::{judge, method_of, score, score_taught, sure};
@@ -71,6 +71,7 @@ pub(crate) fn evenly(
     };
     let first = learn(t, learner, &tried, None, &half(false), None)?;
     let even = sureness_of(t, &first, &tried, follow)?;
+    drop((first, tried));
     let made = learn(t, learner, l, even, &half(true), None)?;
     follow.progress(1, 0, 1, &made.history);
     Ok(made)
@@ -102,9 +103,6 @@ pub(crate) fn learn(
     follow: &dyn Follow,
     passed: Passed<'_>,
 ) -> Result<Outcome> {
-    let How::Table(fit) = learner.how else {
-        return Err(Error::other("training: this kind reads a table's cells"));
-    };
     let group = t.together();
     let how = match group {
         Some(_) if t.arch.shares => Together::Shared,
@@ -123,7 +121,10 @@ pub(crate) fn learn(
     } else {
         Kind::Classification(spec.labels.len().max(2))
     };
-    let d = collect(rows)?;
+    let d = match learner.how {
+        How::Table(_) => collect(rows)?,
+        _ => Data::default(),
+    };
     let sums = group.map(Sums::new);
     let inputs = Inputs {
         columns: &l.columns,
@@ -133,6 +134,7 @@ pub(crate) fn learn(
             Together::Shared => sums.as_ref().map(|s| s as &dyn ferrostat::ml::Group),
             _ => None,
         },
+        room: room_for_model(t, l, spec.labels.len(), group)?,
     };
     let start = Instant::now();
     let shown: &dyn Follow = if lead { follow } else { &Nobody };
@@ -141,7 +143,15 @@ pub(crate) fn learn(
         ticks: Ticks::new(shown),
         follow,
     };
-    let made = fit(&d, kind, &inputs, &ticks).map_err(|e| {
+    let made = match learner.how {
+        How::Table(fit) => fit(&d, kind, &inputs, &ticks),
+        // They stay the bytes they are until their turn comes.
+        How::Photos(fit) => fit(&rows.photos(), &ticks),
+        How::Cells(_) | How::Boxes(_) => {
+            return Err(Error::other("training: this kind reads a table's cells"))
+        }
+    };
+    let made = made.map_err(|e| {
         let of_group = sums.as_ref().and_then(Sums::failed);
         match (of_group, e) {
             (Some(e), _) => e, // the group failed, not the table
@@ -241,6 +251,20 @@ pub(crate) fn learn(
         report,
         ..part_done
     })
+}
+
+/// How many bytes a model of this many answers may take beside the rows. Each
+/// member of a group learns from its share of those, and has room for the same
+/// model as the others.
+fn room_for_model(
+    t: &Task<'_>,
+    l: &Loaded,
+    answers: usize,
+    group: Option<&dyn Group>,
+) -> Result<usize> {
+    let members = group.map_or(1, |g| g.size());
+    let room = l.plan(t.arch, answers, members).room(t.settings.budget);
+    group.map_or(Ok(room), |g| least_room(g, room))
 }
 
 /// Says how far a fit is to those who are shown it, and stops it for whom

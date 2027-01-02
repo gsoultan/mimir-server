@@ -20,12 +20,13 @@ use base64::Engine as _;
 use common::line::Line;
 use common::*;
 use mimir_data::gorand::{Pcg, Rand};
+use mimir_server::memguard::Guard;
 use mimir_server::templates::jpeg::{self, Rgba};
 use mimir_server::templates::zip::Writer;
 use mimir_server::training::calls::Training;
 use mimir_server::training::models::StoredModels;
 use mimir_server::training::side::Side;
-use mimir_server::training::{rows, Teaching, LEAVE};
+use mimir_server::training::{rows, Options, Teacher, Teaching, LEAVE};
 use mimir_training::jobs::{self, Job, JobStatus};
 use mimir_training::Models as _;
 use serde_json::{json, Value};
@@ -42,6 +43,8 @@ struct School {
     cookie: String,
     team: String,
     addr: SocketAddr,
+    /// The memory it teaches within; as much as it likes when none is said.
+    memory: Guard,
     /// What runs, in the order it stops: the calls, then the queue.
     open: Option<(Running, Teaching)>,
     /// What they share.
@@ -68,6 +71,7 @@ impl School {
             cookie,
             team,
             addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+            memory: Guard::off(),
             open: None,
             shared: None,
         };
@@ -76,7 +80,13 @@ impl School {
     }
 
     fn start(&mut self) {
-        let shared = alone(self.url.clone(), &self.data);
+        let mut shared = alone(self.url.clone(), &self.data);
+        shared.teacher = Teacher::new(Options {
+            standalone: true,
+            train_here: true,
+            at_once: 0,
+            memory: self.memory.clone(),
+        });
         let teaching = shared.teacher.start(&shared).unwrap();
         self.shared = Some(shared.clone());
         let calls = serve(shared);
@@ -107,6 +117,24 @@ impl School {
         let made = self.call(
             "DatasetService/CreateDataset",
             &json!({"name": name, "kind": "DATASET_KIND_TABLE", "csv": file, "target": target}),
+        );
+        made.unwrap()["dataset"]["id"].as_str().unwrap().to_owned()
+    }
+
+    /// Uploads so many photos of each of two colours and gives the dataset's
+    /// id.
+    fn colours(&self, each: usize) -> String {
+        let mut zip = Writer::new();
+        for (name, of) in [("red", RED), ("blue", BLUE)] {
+            for i in 0..each {
+                let b = photo(of, i);
+                zip.add(&format!("{name}/{i}.jpg"), 0, &b, &b);
+            }
+        }
+        let zip = base64::engine::general_purpose::STANDARD.encode(zip.finish());
+        let made = self.call(
+            "DatasetService/CreateDataset",
+            &json!({"name": "Colours", "kind": "DATASET_KIND_PHOTOS", "archive": zip}),
         );
         made.unwrap()["dataset"]["id"].as_str().unwrap().to_owned()
     }
@@ -151,10 +179,15 @@ impl School {
         }
     }
 
-    fn finished(&self, id: &str) -> Value {
-        let j = self.wait(id, |j| {
+    /// Waits until a run is over, and gives it.
+    fn over(&self, id: &str) -> Value {
+        self.wait(id, |j| {
             !["JOB_STATUS_QUEUED", "JOB_STATUS_RUNNING"].contains(&j["status"].as_str().unwrap())
-        });
+        })
+    }
+
+    fn finished(&self, id: &str) -> Value {
+        let j = self.over(id);
         assert_eq!(j["status"], "JOB_STATUS_SUCCEEDED", "{j}");
         j
     }
@@ -237,7 +270,8 @@ fn a_table_model_is_taught_and_kept() {
     assert_eq!(guess["estimates"][0]["where"], "here", "{guess}");
     assert_eq!(guess["estimates"][0]["runs"], 1, "{guess}");
     assert_eq!(guess["rows"], "300");
-    assert!(guess["memory"]["need"].is_string(), "{guess}");
+    // Nothing limits its memory here, so there is nothing to say of it.
+    assert!(guess["memory"].is_null(), "{guess}");
 }
 
 /// How long a run takes is guessed from the latest ten of its type. The
@@ -288,6 +322,122 @@ fn a_guess_reads_the_passes_of_the_latest_runs() {
     assert!(of_usual.is_err(), "it knows them all");
     assert_eq!(guess(4), took("18"));
     assert_eq!(guess(0), took("41"), "of nine passes");
+}
+
+/// People who got an offer or didn't, and the few of them who bought.
+fn visits(rows: usize) -> String {
+    let mut r = Rand::new(Pcg::new(11, 7));
+    let mut csv = String::from("city,page,age,got_offer,bought\n");
+    for _ in 0..rows {
+        let (city, page, age) = (r.int_n(40), r.int_n(40), 18 + r.int_n(60));
+        let offer = r.int_n(2) == 1;
+        let bought = r.int_n(100) < 5 + city / 4 + usize::from(offer) * 6;
+        let said = |yes: bool| if yes { "yes" } else { "no" };
+        let (offer, bought) = (said(offer), said(bought));
+        writeln!(csv, "c{city},p{page},{age},{offer},{bought}").unwrap();
+    }
+    csv
+}
+
+/// A number the API gives as text, and leaves out when it is 0.
+fn large(v: &Value) -> i64 {
+    v.as_str().map_or(0, |n| n.parse().unwrap())
+}
+
+/// On a server with little memory, what is said of a run before it is made is
+/// what it then does: how many rows it learns from, and how many it makes up.
+#[test]
+fn a_run_leaves_out_as_many_rows_as_was_said() {
+    let _one = serial();
+    let Some(mut school) = School::new("Small") else {
+        return;
+    };
+    school.stop();
+    school.memory = Guard::new(400 << 20, "tests");
+    school.start();
+    let rows = 20_000;
+    let visits = school.table("Visits", &visits(rows), "bought");
+    let said = |kind: &str, set: &Value| {
+        let mut ask = set.clone();
+        (ask["architecture"], ask["datasetId"]) = (json!(kind), json!(visits));
+        let mut told = school.call("TrainingService/EstimateJob", &ask).unwrap();
+        told["memory"].take()
+    };
+
+    let plain = json!({});
+    let boost = said("table-boost", &plain);
+    let more = said("table-boost", &json!({"balance": true}));
+    // Made-up rows take some of the room of the real ones.
+    assert!(
+        large(&more["keep"]) < large(&boost["keep"]),
+        "{boost} {more}"
+    );
+    assert!((large(&boost["wanted"]), large(&boost["made"])) == (0, 0));
+    assert!(large(&more["made"]) < large(&more["wanted"]), "{more}");
+    // Kinds that take less learn from them all.
+    let others = boost["fitAll"].as_array().unwrap();
+    assert!(!others.is_empty(), "{boost}");
+    for other in others {
+        let told = said(other.as_str().unwrap(), &plain);
+        assert_eq!(large(&told["keep"]), 0, "{told}");
+        assert!(large(&told["need"]) < large(&told["have"]), "{told}");
+    }
+
+    for (kind, set) in [
+        ("table-boost", json!({"balance": true, "holdOut": 0.25})),
+        ("who-to-target", plain),
+    ] {
+        let told = said(kind, &set);
+        assert_eq!(told["picked"], "answers", "{kind}: {told}");
+        let left = rows as i64 - large(&told["keep"]);
+        assert!((1000..rows as i64 - 1999).contains(&left), "{kind}: {told}");
+        let j = school.finished(&school.queue(&visits, kind, set).unwrap());
+        // Each answer's share of the rows is a whole number.
+        let did = large(&j["leftRows"]);
+        assert!((left - did).abs() <= 2, "{kind}: {told} {did}");
+        let made = large(&j["report"]["made"]);
+        let may = large(&told["made"]);
+        assert!(
+            made <= may && may - made <= may / 10,
+            "{kind}: {told} {made}"
+        );
+    }
+}
+
+/// A server with too little memory for a large network says so before a run of
+/// one and names types it can teach instead. The run then ends with the same
+/// words, and the server goes on.
+#[test]
+fn a_type_that_takes_too_much_memory_is_said_to() {
+    let _one = serial();
+    let Some(mut school) = School::new("Tiny") else {
+        return;
+    };
+    school.stop();
+    school.memory = Guard::new(400 << 20, "tests");
+    school.start();
+    let colours = school.colours(24);
+    let said = |kind: &str| {
+        let ask = json!({"architecture": kind, "datasetId": colours});
+        let mut told = school.call("TrainingService/EstimateJob", &ask).unwrap();
+        told["memory"].take()
+    };
+    let told = said("photo-resnet");
+    assert_eq!(told["tooLittle"], true, "{told}");
+    assert!(large(&told["need"]) > large(&told["have"]), "{told}");
+    let others = told["fitAll"].as_array().unwrap();
+    assert!(others.contains(&json!("photo-cnn")), "{told}");
+    for other in others {
+        assert!(said(other.as_str().unwrap()).is_null(), "{other}");
+    }
+
+    let run = school.queue(&colours, "photo-resnet", json!({})).unwrap();
+    let j = school.over(&run);
+    assert_eq!(j["status"], "JOB_STATUS_FAILED", "{j}");
+    let why = j["error"].as_str().unwrap();
+    assert!(why.contains("takes more memory to teach than"), "{why}");
+    let few = json!({"epochs": 2, "batchSize": 8});
+    school.finished(&school.queue(&colours, "photo-cnn", few).unwrap());
 }
 
 /// What homes of a size sell for.
@@ -415,28 +565,28 @@ fn numbers_words_and_photos_are_taught_and_asked() {
         assert_eq!(said["guesses"][0]["label"], liked, "{said}");
     }
 
-    let mut zip = Writer::new();
-    for (name, of) in [("red", RED), ("blue", BLUE)] {
-        for i in 0..24 {
-            let b = photo(of, i);
-            zip.add(&format!("{name}/{i}.jpg"), 0, &b, &b);
-        }
-    }
-    let zip = base64::engine::general_purpose::STANDARD.encode(zip.finish());
-    let made = school.call(
-        "DatasetService/CreateDataset",
-        &json!({"name": "Colours", "kind": "DATASET_KIND_PHOTOS", "archive": zip}),
-    );
-    let colours = made.unwrap()["dataset"]["id"].take();
+    // Where there are photos enough to hold some back, a network keeps the pass
+    // that did best on those, and its run's row says how good that one is. Else
+    // it keeps the last. Either way the run's score is the model's.
     let few = json!({"epochs": 2, "batchSize": 8});
-    let run = school
-        .queue(colours.as_str().unwrap(), "photo-cnn", few)
-        .unwrap();
-    let j = school.finished(&run);
-    let model = j["modelId"].as_str().unwrap();
+    let [model, _] = [30, 12].map(|each| {
+        let photos = school.colours(each);
+        let run = school.queue(&photos, "photo-cnn", few.clone()).unwrap();
+        let j = school.finished(&run);
+        let model = j["modelId"].as_str().unwrap().to_owned();
+        let row = tables::MlModel::find(&school.db, model.clone());
+        let row = row.unwrap().unwrap();
+        // It is shown photos as it was shown these.
+        assert_eq!(row.shown, 1);
+        let made = row.accuracy;
+        assert_eq!(j["accuracy"], made, "{j}");
+        let row = tables::TrainingJob::find(&school.db, run).unwrap().unwrap();
+        assert_eq!(row.accuracy, (each == 30).then_some(made), "{j}");
+        model
+    });
     for (name, of) in [("red", RED), ("blue", BLUE)] {
         let photo = base64::engine::general_purpose::STANDARD.encode(photo(of, 99));
-        let said = asked(&school, model, json!({ "photo": photo }));
+        let said = asked(&school, &model, json!({ "photo": photo }));
         assert_eq!(said["guesses"][0]["label"], name, "{said}");
     }
 }

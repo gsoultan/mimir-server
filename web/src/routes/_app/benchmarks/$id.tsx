@@ -16,6 +16,7 @@ import { StatTile } from "../../../components/ui";
 import { RunReport } from "../../../components/RunReport";
 import { behind, headlineText, howItDid, medal, metricHint, metricTitle, sameRows } from "../../../lib/benchmark";
 import { ago } from "../../../lib/format";
+import { whyFailed } from "../../../lib/training";
 import { t } from "../../../i18n";
 
 export const Route = createFileRoute("/_app/benchmarks/$id")({
@@ -106,7 +107,7 @@ function Leaderboard() {
                     </Table.Td>
                     <Table.Td>
                       {waiting(s) ? <Group gap={6}><Loader size={14} /><Text size="sm" c="dimmed">{s.status === JobStatus.QUEUED ? t("Waiting") : t("Scoring")}</Text></Group>
-                        : s.status === JobStatus.FAILED ? <Text size="sm" c="red">{s.error}</Text>
+                        : s.status === JobStatus.FAILED ? <Text size="sm" c="red">{whyFailed(s.error)}</Text>
                           : <Group gap="xs"><Text fw={600}>{headlineText(b, s.headline)}</Text>
                             {s.report && <Button size="compact-xs" variant="subtle" onClick={() => setOpen(s.modelId)}>{t("How it did")}</Button>}</Group>}
                     </Table.Td>

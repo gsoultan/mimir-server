@@ -10,15 +10,15 @@
 //! part of.
 
 use ferrostat::audio::{filterbank, Mel, MelSpectrogram};
-use ferrostat::nn::{BatchNorm, Dropout, LayerState, Module as Layered};
+use ferrostat::nn::{Activation, BatchNorm, Dropout, LayerState, Module as Layered};
 use ferrostat::random::Rng;
 use ferrostat::tensor::{Conv2d, Pool2d, Tape, Tensor, Var};
 use ferrostat::StatError;
 
 use crate::error::{Error, Result};
-use crate::media::{SOUND_RATE, SOUND_SAMPLES};
+use crate::media::{Shown, SOUND_RATE, SOUND_SAMPLES};
 use crate::starting;
-use crate::tensors::Tensors;
+use crate::tensors::{Tensors, SHOWN};
 
 /// One step of a network. Weights are parameters on a tape.
 pub(super) enum Step {
@@ -388,7 +388,8 @@ impl Step {
         Ok(())
     }
 
-    /// Puts its weights in t, by the names and in the shapes Go keeps them.
+    /// Puts its weights in t, by the names and in the shapes Go keeps them, and how
+    /// the photos are shown that it learned from.
     pub fn save(&self, name: &str, tape: &Tape<f32>, t: &mut Tensors) -> Result<()> {
         let of = |what: &str| format!("{name}.{what}");
         let flat = |t: &mut Tensors, p: Var, what: &str| -> Result<()> {
@@ -433,6 +434,10 @@ impl Step {
                 let filters: Vec<f32> = filterbank(how)?.iter().map(|&v| v as f32).collect();
                 t.put_floats(name, &[how.bins(), how.mels], &filters);
             }
+            Step::Photo(_) | Step::Picture(_) => {
+                let shown = Shown::Upright.number().to_string();
+                t.notes.insert(SHOWN.to_owned(), shown);
+            }
             _ => {}
         }
         Ok(())
@@ -464,11 +469,31 @@ pub(super) type Told<T> = std::result::Result<T, StatError>;
 pub(super) fn through(
     chain: &mut Chain,
     tape: &mut Tape<f32>,
-    mut x: Var,
+    x: Var,
     training: bool,
 ) -> Told<Var> {
+    Ok(run(chain, tape, x, training)?.0)
+}
+
+/// Runs x through the steps and says whether they made something of it that
+/// nobody else has read, whose place the next step may then take.
+fn run(chain: &mut Chain, tape: &mut Tape<f32>, x: Var, training: bool) -> Told<(Var, bool)> {
+    let (mut x, mut own) = (x, false);
     for (_, step) in chain {
-        x = step.run(tape, x, training)?;
+        let y = step.run(tape, x, own, training)?;
+        // Some steps hand on what they were given.
+        own |= y != x;
+        x = y;
+    }
+    Ok((x, own))
+}
+
+/// The same for questions that are only answered: of what the steps make on the
+/// way, nothing is kept but what the next one reads.
+pub(super) fn answer(chain: &mut Chain, tape: &mut Tape<f32>, mut x: Var) -> Told<Var> {
+    for (_, step) in chain {
+        let y = step.run(tape, x, false, false)?;
+        x = tape.keep(y)?;
     }
     Ok(x)
 }
@@ -480,7 +505,9 @@ fn rows(tape: &Tape<f32>, x: Var) -> Told<usize> {
 }
 
 impl Step {
-    fn run(&mut self, tape: &mut Tape<f32>, x: Var, training: bool) -> Told<Var> {
+    /// What it makes of x. Where x is its own it may take the place of that in
+    /// memory.
+    fn run(&mut self, tape: &mut Tape<f32>, x: Var, own: bool, training: bool) -> Told<Var> {
         match self {
             Step::Even { mean, std } => {
                 let m = tape.input_slice(&[1, mean.len()], mean)?;
@@ -507,12 +534,10 @@ impl Step {
                 }
             }
             Step::Norm(n) => n.forward(tape, x),
+            Step::Relu if own => Activation::Relu.forward_own(tape, x),
             Step::Relu => tape.relu(x),
-            Step::Relu6 => {
-                let x = tape.relu(x)?;
-                let six = tape.input_slice(&[1], &[6.0])?;
-                tape.minimum(x, six)
-            }
+            Step::Relu6 if own => Activation::Relu6.forward_own(tape, x),
+            Step::Relu6 => tape.relu6(x),
             Step::Largest(window) => tape.max_pool2d(x, *window),
             Step::Halve => match *tape.value(x)?.dims() {
                 [_, _, h, w] if h >= 2 && w >= 2 => tape.avg_pool2d(x, Pool2d::new(2)),
@@ -559,13 +584,14 @@ impl Step {
             Step::Sum(parts) => {
                 let mut sum = None;
                 for part in parts {
-                    let y = through(part, tape, x, training)?;
+                    let (y, own) = run(part, tape, x, training)?;
                     sum = Some(match sum {
-                        Some(s) => tape.add(s, y)?,
-                        None => y,
+                        Some((s, true)) => (tape.add_own(s, y)?, true),
+                        Some((s, false)) => (tape.add(s, y)?, true),
+                        None => (y, own),
                     });
                 }
-                Ok(sum.unwrap_or(x))
+                Ok(sum.map_or(x, |(s, _)| s))
             }
             Step::Beside(parts) => {
                 let all = parts

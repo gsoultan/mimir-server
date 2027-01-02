@@ -47,9 +47,77 @@ impl std::error::Error for Unreadable {}
 const NOT_PHOTO: &str = "schema: not a JPG, PNG or GIF photo";
 const NOT_SOUND: &str = "schema: not a WAV sound";
 
+/// How a photo is made into what a model reads: a question's as those were that
+/// the model learned from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shown {
+    /// As the camera saved it, often on its side, each dot the average of a few of
+    /// those it stands for. So the Go server showed them, up to version 0.7.1.
+    #[default]
+    AsSaved,
+    /// Upright, and every dot of it counts.
+    Upright,
+}
+
+impl Shown {
+    /// The number that stands for it where models are kept.
+    pub fn number(self) -> i32 {
+        match self {
+            Shown::AsSaved => 0,
+            Shown::Upright => 1,
+        }
+    }
+
+    /// What a number stands for; one that stands for nothing was never given to a
+    /// model.
+    pub fn of(number: i32) -> Shown {
+        match number {
+            1 => Shown::Upright,
+            _ => Shown::AsSaved,
+        }
+    }
+
+    /// The middle square of a photo, `side` dots each way (see [`photo_of`]).
+    pub fn photo(self, b: &[u8], side: usize) -> Result<Vec<u8>, Unreadable> {
+        match self {
+            Shown::AsSaved => {
+                let (img, _) = opened(b)?;
+                let (w, h) = (img.width() as usize, img.height() as usize);
+                let own = w.min(h);
+                Ok(averaged(
+                    &img,
+                    ((w - own) / 2, (h - own) / 2),
+                    (own, own),
+                    side,
+                ))
+            }
+            Shown::Upright => photo_of(b, side),
+        }
+    }
+
+    /// The whole of a photo to find things in, stretched to [`SCENE_PIXELS`] bytes.
+    pub fn scene(self, b: &[u8]) -> Result<Vec<u8>, Unreadable> {
+        match self {
+            Shown::AsSaved => {
+                let (img, _) = opened(b)?;
+                let whole = (img.width() as usize, img.height() as usize);
+                Ok(averaged(&img, (0, 0), whole, SCENE_SIZE))
+            }
+            Shown::Upright => Ok(scene(b)?.pixels),
+        }
+    }
+}
+
 /// Reads a JPG, PNG or GIF whole, once its size is known to be sound, and
 /// turns it the way up the camera said it was held.
 pub fn decode(b: &[u8]) -> Result<DynamicImage, Unreadable> {
+    let (mut img, turn) = opened(b)?;
+    img.apply_orientation(turn);
+    Ok(img)
+}
+
+/// Reads a JPG, PNG or GIF as it was saved, and how it is to be turned.
+fn opened(b: &[u8]) -> Result<(DynamicImage, Orientation), Unreadable> {
     let not = || Unreadable(NOT_PHOTO.into());
     if b.len() > MAX_BYTES {
         return Err(Unreadable(format!(
@@ -67,9 +135,8 @@ pub fn decode(b: &[u8]) -> Result<DynamicImage, Unreadable> {
         return Err(Unreadable(format!("{NOT_PHOTO}: more than 50 megapixels")));
     }
     let turn = turn_of(&mut decoder);
-    let mut img = DynamicImage::from_decoder(decoder).map_err(|_| not())?;
-    img.apply_orientation(turn);
-    Ok(img)
+    let img = DynamicImage::from_decoder(decoder).map_err(|_| not())?;
+    Ok((img, turn))
 }
 
 /// A photo's size, the right way up, and whether the camera's note turned
@@ -155,13 +222,17 @@ pub const PIECE_STEP: usize = PHOTO_SIZE / 2;
 pub const MIN_PIECE: usize = 16;
 pub const MAX_PIECE: usize = 4096;
 
-/// A photo cut into overlapping pieces, each [`PHOTO_PIXELS`] bytes as
-/// [`photo`] gives them, so a small thing in a big photo stays big enough
-/// to see.
+/// A photo cut into overlapping pieces, so a small thing in a big photo stays
+/// big enough to see.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pieces {
-    /// The pieces end to end, red, green and blue planes each.
-    pub pixels: Vec<u8>,
+    /// The photo, shrunk until a piece of it is [`PHOTO_SIZE`] dots a side: the
+    /// red, green and blue of each dot, row by row. Cut up, it would take four
+    /// times as much.
+    small: Vec<u8>,
+    /// How many dots wide it is, and where in it the corner of each piece is.
+    wide: usize,
+    corners: Vec<[usize; 2]>,
     /// Where each piece is, in the photo's own dots: left, top, width and
     /// height.
     pub places: Vec<[u32; 4]>,
@@ -179,6 +250,20 @@ impl Pieces {
     /// Whether there are none.
     pub fn is_empty(&self) -> bool {
         self.places.is_empty()
+    }
+
+    /// The i-th piece, [`PHOTO_PIXELS`] bytes as [`photo`] gives them; empty
+    /// when there is none.
+    pub fn piece(&self, i: usize) -> Vec<u8> {
+        let Some(&[x, y]) = self.corners.get(i) else {
+            return Vec::new();
+        };
+        let mut one = Vec::with_capacity(PHOTO_PIXELS);
+        for row in y..y + PHOTO_SIZE {
+            let from = 3 * (row * self.wide + x);
+            one.extend_from_slice(&self.small[from..from + 3 * PHOTO_SIZE]);
+        }
+        planes(&one)
     }
 }
 
@@ -250,20 +335,16 @@ pub fn pieces(b: &[u8], piece: usize) -> Result<Pieces, Unreadable> {
         .map_err(not)?;
     let (sx, sy) = (width as f64 / nw as f64, height as f64 / nh as f64);
     let mut out = Pieces {
-        pixels: Vec::with_capacity(count * PHOTO_PIXELS),
+        small,
+        wide: nw,
+        corners: Vec::with_capacity(count),
         places: Vec::with_capacity(count),
         width,
         height,
     };
-    let mut one = Vec::with_capacity(3 * PHOTO_SIZE * PHOTO_SIZE);
     for &y in &starts(nh) {
         for &x in &starts(nw) {
-            one.clear();
-            for r in y..y + PHOTO_SIZE {
-                let from = 3 * (r * nw + x);
-                one.extend_from_slice(&small[from..from + 3 * PHOTO_SIZE]);
-            }
-            out.pixels.extend(planes(&one));
+            out.corners.push([x, y]);
             let at = |v: usize, s: f64| (v as f64 * s).round() as u32;
             out.places.push([
                 at(x, sx),
@@ -296,6 +377,38 @@ pub fn scene(b: &[u8]) -> Result<Scene, Unreadable> {
         width,
         height,
     })
+}
+
+/// The part of img at `from`, of the given size, averaged down to `side` dots each
+/// way, as red, green and blue planes of bytes: how photos were shrunk before
+/// [`Resizer`] did it. At most 8 by 8 of the dots that one stands for are looked at.
+fn averaged(
+    img: &DynamicImage,
+    (left, top): (usize, usize),
+    (wide, high): (usize, usize),
+    side: usize,
+) -> Vec<u8> {
+    // Where those dots lie along one side of the photo.
+    let along = |i: usize, first: usize, all: usize| {
+        let (from, to) = (i * all / side, (i + 1) * all / side);
+        let to = to.max(from + 1);
+        (first + from..first + to).step_by(((to - from) / 8).max(1))
+    };
+    let mut dots = Vec::with_capacity(3 * side * side);
+    for row in 0..side {
+        for column in 0..side {
+            let (mut sum, mut n) = ([0u64; 3], 0u64);
+            for y in along(row, top, high) {
+                for x in along(column, left, wide) {
+                    let own = dot(img, x as u32, y as u32);
+                    sum.iter_mut().zip(own).for_each(|(sum, v)| *sum += v);
+                    n += 1;
+                }
+            }
+            dots.extend(sum.map(|sum| ((sum / n.max(1)) >> 8) as u8));
+        }
+    }
+    planes(&dots)
 }
 
 /// A dot as Go's image package gives it: 16 bits a colour, dimmed by how
@@ -537,6 +650,43 @@ mod tests {
         }
     }
 
+    /// A model the Go server taught learned from phone photos on their side.
+    #[test]
+    fn a_model_from_before_is_shown_photos_as_they_were_saved() {
+        let b = sideways(false, &TURN_RIGHT);
+        // What the first and the last dot of the middle row are, and of the middle
+        // column: red or not.
+        let edges = |photo: &[u8], side: usize| {
+            let red = |x: usize, y: usize| photo[y * side + x] > 200;
+            let (mid, last) = (side / 2, side - 1);
+            [red(0, mid), red(last, mid), red(mid, 0), red(mid, last)]
+        };
+        let scene = |shown: Shown| edges(&shown.scene(&b).unwrap(), SCENE_SIZE);
+        assert_eq!(scene(Shown::AsSaved), [true, false, false, false]);
+        assert_eq!(scene(Shown::Upright), [false, false, true, false]);
+        assert_eq!(Shown::of(Shown::Upright.number()), Shown::Upright);
+        assert_eq!([0, -1, 2].map(Shown::of), [Shown::AsSaved; 3]);
+
+        // The middle square of 100 by 96 dots, two a side for each of those shown:
+        // each is the average of its own, and has nothing of its neighbours.
+        let img = RgbaImage::from_fn(100, 96, |x, y| {
+            let v = if (x / 2 + y / 2) % 2 == 0 { 0 } else { 255 };
+            Rgba([v, v / 5, 9, 255])
+        });
+        let seen = Shown::AsSaved.photo(&png(&img), PHOTO_SIZE).unwrap();
+        let (lines, _) = seen.as_chunks::<PHOTO_SIZE>();
+        for (i, v) in lines.iter().take(PHOTO_SIZE).enumerate() {
+            let want = |x: usize| if (x + 1 + i) % 2 == 0 { 0 } else { 255 };
+            assert!(v.iter().enumerate().all(|(x, v)| *v == want(x)), "{i}");
+        }
+        assert!(seen[2 * PHOTO_SIZE * PHOTO_SIZE..].iter().all(|v| *v == 9));
+        // A photo smaller than that is made larger dot for dot.
+        let img = RgbaImage::from_fn(2, 2, |x, _| Rgba([(x * 200) as u8, 0, 0, 255]));
+        let seen = Shown::AsSaved.photo(&png(&img), PHOTO_SIZE).unwrap();
+        let want = |x: usize| if x < PHOTO_SIZE / 2 { 0 } else { 200 };
+        assert!((0..PHOTO_SIZE).all(|x| seen[x] == want(x)));
+    }
+
     #[test]
     fn photos_without_a_note_or_with_a_broken_one_stay_as_they_are() {
         for exif in [&[][..], &TURN_RIGHT[..9], b"not exif at all"] {
@@ -641,17 +791,13 @@ mod tests {
         // the edge.
         assert_eq!((p.width, p.height), (1000, 600));
         assert_eq!(p.len(), 20 * 12);
-        assert_eq!(p.pixels.len(), p.len() * PHOTO_PIXELS);
+        assert_eq!((p.piece(0).len(), p.piece(240).len()), (PHOTO_PIXELS, 0));
         assert_eq!(p.places[0], [0, 0, 96, 96]);
         assert_eq!(*p.places.last().unwrap(), [904, 504, 96, 96]);
         // The dot is still there, 3 dots wide, in the pieces over it and in
         // no other.
         let bright: Vec<[u32; 4]> = (0..p.len())
-            .filter(|&i| {
-                p.pixels[i * PHOTO_PIXELS..][..PHOTO_PIXELS]
-                    .iter()
-                    .any(|&v| v > 100)
-            })
+            .filter(|&i| p.piece(i).iter().any(|&v| v > 100))
             .map(|i| p.places[i])
             .collect();
         assert!(!bright.is_empty());

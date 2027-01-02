@@ -344,15 +344,11 @@ impl Engine {
     pub async fn answer_all(
         &self,
         m: &Ready,
-        inputs: Vec<Vec<f32>>,
+        inputs: impl IntoIterator<Item = Vec<f32>>,
         stop: &Cancel,
     ) -> Vec<Result<Answer, Fault>> {
-        let mut out = Vec::with_capacity(inputs.len());
-        let at_once = if self.away(m).is_some() {
-            AWAY_AT_ONCE
-        } else {
-            HERE_AT_ONCE
-        };
+        let mut out = Vec::new();
+        let at_once = self.at_once(m);
         let mut left = inputs.into_iter().peekable();
         while left.peek().is_some() {
             let some: Vec<Vec<f32>> = left.by_ref().take(at_once).collect();
@@ -369,6 +365,35 @@ impl Engine {
             }
         }
         out
+    }
+
+    /// How many questions of one list wait for this model at once.
+    fn at_once(&self, m: &Ready) -> usize {
+        if self.away(m).is_some() {
+            AWAY_AT_ONCE
+        } else {
+            HERE_AT_ONCE
+        }
+    }
+
+    /// The model's answers to the parts of one question, in their order. They
+    /// are worth nothing without each other, so nothing more is asked once one
+    /// of them has no answer: that fault is then the whole question's.
+    pub async fn answer_parts(
+        &self,
+        m: &Ready,
+        parts: impl IntoIterator<Item = Vec<f32>>,
+        stop: &Cancel,
+    ) -> Result<Vec<Answer>, Fault> {
+        let mut out = Vec::new();
+        let mut left = parts.into_iter().peekable();
+        while left.peek().is_some() {
+            let some = left.by_ref().take(self.at_once(m));
+            for a in self.answer_all(m, some, stop).await {
+                out.push(a?);
+            }
+        }
+        Ok(out)
     }
 
     /// [`Engine::answer_all`] of a model of this process: all of them are

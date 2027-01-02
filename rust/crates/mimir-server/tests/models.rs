@@ -24,6 +24,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 fn trained(team: &str, name: &str, job: &str) -> tables::MlModel {
     tables::MlModel {
         piece: 0,
+        shown: 0,
         id: id(),
         name: name.into(),
         description: String::new(),
@@ -188,6 +189,7 @@ fn models_answer() {
     let second = id();
     tables::ModelVersion {
         piece: 0,
+        shown: 0,
         id: second.clone(),
         create_time: at("2026-03-03T00:00:00Z"),
         model_id: m.id.clone(),
@@ -619,7 +621,8 @@ fn runs_are_listed_without_their_reports() {
         fresh: true,
         forecast_id: "f1".into(),
         learn_all: true,
-        keep_together: String::new(),
+        keep_together: "customer".into(),
+        accuracy: Some(0.9),
         ..run_on(&team.id, &churn.id, 3)
     };
     run.insert(&db).unwrap();
@@ -641,13 +644,16 @@ fn runs_are_listed_without_their_reports() {
     });
     let rust = server(url);
     let who = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
-    let (status, body) = call(rust.addr, "TrainingService/ListJobs", "{}", &who);
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let v = json(&body);
-    assert_eq!(v["jobs"].as_array().map(Vec::len), Some(1));
-    assert_eq!(v["jobs"][0]["datasetName"], "churn");
-    assert_eq!(v["jobs"][0]["accuracy"], 0.8);
-    assert_eq!(v["jobs"][0]["history"].as_array().map(Vec::len), Some(1));
+    for (asked, passes) in [("{}", Some(1)), (r#"{"brief": true}"#, None)] {
+        let (status, body) = call(rust.addr, "TrainingService/ListJobs", asked, &who);
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let v = json(&body);
+        assert_eq!(v["jobs"].as_array().map(Vec::len), Some(1));
+        assert_eq!(v["jobs"][0]["datasetName"], "churn");
+        // That of the model it made, not of its last pass.
+        assert_eq!(v["jobs"][0]["accuracy"], 0.9);
+        assert_eq!(v["jobs"][0]["history"].as_array().map(Vec::len), passes);
+    }
 }
 
 /// What a list answers, and its entries: those of `what`.
@@ -817,6 +823,7 @@ fn versions_are_listed_without_their_columns() {
     let mut m = trained(&team.id, "churn", "");
     let version = |number: i32| tables::ModelVersion {
         piece: 0,
+        shown: 0,
         id: id(),
         create_time: at("2026-03-03T00:00:00Z") + chrono::Duration::days(number.into()),
         model_id: m.id.clone(),

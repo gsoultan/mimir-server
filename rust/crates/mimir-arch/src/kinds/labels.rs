@@ -21,12 +21,14 @@ use serde_json::Value;
 
 use super::cells::{auc, numbers, table_error};
 use super::rows::{
-    answer, aside, cell, chances, no_column, only, part, Described, Trees, YES_OR_NO,
+    answer, answered, aside, cell, chances, made_from, no_column, only, part, shares, Described,
+    Trees, YES_OR_NO,
 };
 use super::trees::{Settings, SHALLOW};
 use crate::error::{Error, Result};
-use crate::learner::{Cells, How, Learned, Learner, Stage, Task, Watch};
+use crate::learner::{ByCells, Cells, How, Keeps, Learned, Learner, Makes, Stage, Task, Watch};
 use crate::module::{questions, Module};
+use crate::sheet::Row;
 use crate::tensors::Tensors;
 
 /// The most answers a multi-label model learns.
@@ -102,10 +104,13 @@ fn side_by_side(trees: &[Trees], features: Option<usize>) -> Result<Tensors> {
     Ok(t.with_shape(serde_json::to_string(&shape)?))
 }
 
+/// What parts the answers a cell lists.
+const BETWEEN: [char; 3] = [';', ',', '|'];
+
 /// The answers a cell lists, such as "snacks; drinks", each once.
 fn listed(cell: &str) -> Vec<&str> {
     let mut out: Vec<&str> = Vec::new();
-    for v in cell.split([';', ',', '|']) {
+    for v in cell.split(BETWEEN) {
         let v = v.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
         if !v.is_empty() && !out.contains(&v) {
             out.push(v);
@@ -160,8 +165,9 @@ fn multi_label(c: &Cells, w: &dyn Watch) -> Result<Learned> {
                 at: 2 * li + half,
                 whole: w,
             };
-            let d = d.data(rows, |i| f32::from(u8::from(has(i))));
-            Trees::grow(&d, YES_OR_NO, &[], &stage, settings, Loss::SquaredError)
+            let data = d.data(rows, |i| f32::from(u8::from(has(i))));
+            let loss = Loss::SquaredError;
+            Trees::grow(&data, YES_OR_NO, &d.columns, &stage, settings, loss)
         };
         if held.len() >= FEWEST_SCORED {
             let p = fit(train, 0)?.chances(&asked)?;
@@ -180,6 +186,19 @@ fn multi_label(c: &Cells, w: &dyn Watch) -> Result<Learned> {
         accuracy: scores.iter().sum::<f64>() / scores.len().max(1) as f64,
         ..Learned::default()
     })
+}
+
+/// What [`multi_label`] makes of a table, and how many answers it lists.
+fn makes_labels(c: &Cells) -> Makes {
+    let made = answered(c, |_| true);
+    let many = |ans| {
+        let cells = c.rows.iter().map(|r| cell(r, ans));
+        cells.map(|v| v.split(BETWEEN).count()).sum()
+    };
+    Makes {
+        beside: c.find(&c.target).map_or(0, many),
+        ..made
+    }
 }
 
 fn open_labels(shape: &str, t: &Tensors) -> Result<Arc<dyn Module>> {
@@ -283,6 +302,23 @@ fn picked(c: &Cells) -> Result<Vec<usize>> {
     Ok(out)
 }
 
+/// Whether a row has a value in some of the columns at idx.
+fn says_some(r: Row<'_>, idx: &[usize]) -> bool {
+    idx.iter().any(|&j| !cell(r, j).is_empty())
+}
+
+/// What [`several`] makes of a table, and how many values it has to answer.
+fn makes_numbers(c: &Cells) -> Makes {
+    let Ok(idx) = picked(c) else {
+        return Makes::default();
+    };
+    let made = made_from(c, &idx, |r| says_some(r, &idx));
+    Makes {
+        beside: made.rows * idx.len(),
+        ..made
+    }
+}
+
 /// Learns several numbers about each row at once, like a parcel's cost,
 /// weight and days on the road, or a house's price and rent. Each column
 /// gets boosted trees of its own, all reading the same columns, and none
@@ -291,10 +327,7 @@ fn several(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     let idx = picked(c)?;
     // A row with a value in some answered columns teaches those.
     let rows: Vec<usize> = (0..c.rows.len())
-        .filter(|&i| {
-            let r = c.rows.get(i).map(Vec::as_slice).unwrap_or_default();
-            idx.iter().any(|&j| !cell(r, j).is_empty())
-        })
+        .filter(|&i| c.rows.get(i).is_some_and(|r| says_some(r, &idx)))
         .collect();
     let sub = only(c, &rows);
     let d = Described::by(&sub, &sub.situation(&idx));
@@ -392,14 +425,22 @@ fn score<'a>(
 }
 
 pub static MULTI_LABEL: Learner = Learner {
-    how: How::Cells(multi_label),
+    how: How::Cells(ByCells {
+        learn: multi_label,
+        makes: makes_labels,
+        keeps: shares,
+    }),
     build: open_labels,
     merge: None,
     holds_back: false,
 };
 
 pub static SEVERAL_NUMBERS: Learner = Learner {
-    how: How::Cells(several),
+    how: How::Cells(ByCells {
+        learn: several,
+        makes: makes_numbers,
+        keeps: |_| Keeps::Any,
+    }),
     build: open_numbers,
     merge: None,
     holds_back: false,

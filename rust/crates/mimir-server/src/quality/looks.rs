@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 
 use mimir_arch::looks;
-use mimir_arch::media::{floats, sound_floats};
+use mimir_arch::media::{floats, sound_floats, Shown};
 use mimir_arch::registry::input;
 use mimir_arch::Architecture;
 use mimir_data::schema::{is_photo_name, is_sound_name};
@@ -316,10 +316,12 @@ pub struct Beside {
 }
 
 /// How the photos or sounds a model learned from look or sound, from its
-/// dataset's ZIP. None when there are too few. `labels` are the answers the
-/// model gives.
+/// dataset's ZIP. None when there are too few. Its photos are looked at as the
+/// model is `shown` those it is asked about, as another way of shrinking them
+/// alone makes them sharper. `labels` are the answers the model gives.
 pub fn examples(
     a: &Architecture,
+    shown: Shown,
     zip: &[u8],
     labels: &[String],
     beside: Option<&Beside>,
@@ -344,7 +346,10 @@ pub fn examples(
     for (name, answer) in all {
         let given = match sounds {
             true => zip.sound(name).map(|s| sound_floats(&s)),
-            false => zip.photo(name, a.photo_size()).map(|p| floats(&p)),
+            false => {
+                let photo = zip.photo_as(shown, name, a.photo_size());
+                photo.map(|p| floats(&p))
+            }
         };
         // One that can't be read wasn't learned from.
         let Ok(given) = given else { continue };
@@ -537,7 +542,7 @@ mod tests {
             answer: "kind".into(),
             photo: "photo".into(),
         };
-        let told = examples(kind, &zip, &labels, Some(&beside))
+        let told = examples(kind, Shown::Upright, &zip, &labels, Some(&beside))
             .unwrap()
             .unwrap();
         assert_eq!((told.of.as_str(), told.each.len()), (PHOTO, 40));
@@ -545,15 +550,57 @@ mod tests {
             assert_eq!(numbers[0], if answer == "black" { 0.0 } else { 100.0 });
         }
         // Without it their folder would be the answer, which is none here.
-        let told = examples(kind, &zip, &labels, None).unwrap().unwrap();
+        let told = examples(kind, Shown::Upright, &zip, &labels, None)
+            .unwrap()
+            .unwrap();
         assert!(told.each.iter().all(|(answer, _)| answer.is_empty()));
 
         let mut bad = crate::templates::zip::Writer::new();
         bad.add("black/1.jpg", 0, b"no photo", b"no photo");
-        assert_eq!(examples(kind, &bad.finish(), &labels, None), Ok(None));
-        assert!(examples(kind, b"no zip", &labels, None).is_err());
+        assert_eq!(
+            examples(kind, Shown::Upright, &bad.finish(), &labels, None),
+            Ok(None)
+        );
+        assert!(examples(kind, Shown::Upright, b"no zip", &labels, None).is_err());
         let table = mimir_arch::lookup("table-forest").unwrap();
-        assert_eq!(examples(table, b"no zip", &labels, None), Ok(None));
+        assert_eq!(
+            examples(table, Shown::Upright, b"no zip", &labels, None),
+            Ok(None)
+        );
         assert_eq!(kept(table, &[1.0]), []);
+    }
+
+    /// Else every model from before photos were shrunk another way would warn
+    /// that the photos it is asked about had changed.
+    #[test]
+    fn examples_are_looked_at_as_the_model_is_shown_photos() {
+        let kind = mimir_arch::lookup("photo-cnn").unwrap();
+        let fine = image::RgbImage::from_fn(400, 400, |x, y| {
+            image::Rgb(
+                [if (x * x + y * y) / 900 % 2 == 0 {
+                    0
+                } else {
+                    255
+                }; 3],
+            )
+        });
+        let mut photo = std::io::Cursor::new(Vec::new());
+        fine.write_to(&mut photo, image::ImageFormat::Png).unwrap();
+        let photo = photo.into_inner();
+        let mut zip = crate::templates::zip::Writer::new();
+        for i in 0..FEW {
+            zip.add(&format!("rings/{i}.png"), 0, &photo, &photo);
+        }
+        let zip = zip.finish();
+        let mut seen = Vec::new();
+        for shown in [Shown::AsSaved, Shown::Upright] {
+            let asked = floats(&shown.photo(&photo, kind.photo_size()).unwrap());
+            let asked: Vec<f64> = kept(kind, &asked).into_iter().map(|(_, n)| n).collect();
+            let told = examples(kind, shown, &zip, &["rings".to_owned()], None);
+            let told = told.unwrap().unwrap();
+            assert!(told.each.iter().all(|(_, numbers)| *numbers == asked));
+            seen.push(asked);
+        }
+        assert_ne!(seen[0], seen[1]);
     }
 }

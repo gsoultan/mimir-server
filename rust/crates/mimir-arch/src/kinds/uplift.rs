@@ -18,12 +18,14 @@ use serde_json::Value;
 
 use super::cells::{index, is_yes, numbers, table_error, yes_no};
 use super::rows::{
-    answer, cell, chances, named, only, part, quantile, Described, Trees, YES_OR_NO,
+    answer, cell, chances, made_from, named, only, part, quantile, shares, Described, Trees,
+    YES_OR_NO,
 };
 use super::trees::{Settings, SHALLOW};
 use crate::error::{Error, Result};
-use crate::learner::{Cells, How, Learned, Learner, Stage, Task, Watch};
+use crate::learner::{ByCells, Cells, How, Learned, Learner, Makes, Stage, Task, Watch};
 use crate::module::{questions, Module};
+use crate::sheet::Row;
 use crate::tensors::Tensors;
 
 /// What the column of who got the action may be called: the offer, the
@@ -158,7 +160,7 @@ impl Action {
     }
 
     /// Whether a row got it; None when it doesn't say.
-    fn took(&self, r: &[String]) -> Option<bool> {
+    fn took(&self, r: Row<'_>) -> Option<bool> {
         let v = cell(r, self.column);
         (!v.is_empty()).then(|| match &self.got {
             Some(got) => v == got,
@@ -292,6 +294,17 @@ impl Log {
     }
 }
 
+/// What [`who_to_target`] makes of a table.
+fn makes(c: &Cells) -> Makes {
+    let found = answer(c).and_then(|out| Ok((out, Action::find(c, out)?)));
+    let Ok((out, action)) = found else {
+        return Makes::default();
+    };
+    made_from(c, &[out, action.column], |r| {
+        !cell(r, out).is_empty() && action.took(r).is_some()
+    })
+}
+
 /// Learns, from rows of who got an action and how each turned out, how
 /// much the action changes the outcome for each row. One set of boosted
 /// trees learns the outcome with the action and another without (a
@@ -383,7 +396,11 @@ fn open(shape: &str, t: &Tensors) -> Result<Arc<dyn Module>> {
 }
 
 pub static WHO_TO_TARGET: Learner = Learner {
-    how: How::Cells(who_to_target),
+    how: How::Cells(ByCells {
+        learn: who_to_target,
+        makes,
+        keeps: shares,
+    }),
     build: open,
     merge: None,
     holds_back: false,
@@ -409,10 +426,7 @@ mod tests {
     fn finds_who_got_the_action() {
         let table = |values: [&str; 2]| Cells {
             header: vec!["bought".into(), "Group".into()],
-            rows: values
-                .iter()
-                .map(|v| vec!["yes".into(), (*v).into()])
-                .collect(),
+            rows: values.iter().map(|v| ["yes", *v]).collect(),
             ..Cells::default()
         };
         let took = |values: [&str; 2]| {

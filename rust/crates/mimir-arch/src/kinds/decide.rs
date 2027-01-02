@@ -9,16 +9,18 @@
 
 use std::sync::Arc;
 
-use mimir_data::schema::parse_number;
+use mimir_data::schema::{parse_number, CATEGORY};
 use mimir_data::text::go_quote;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::cells::{index, is_yes, numbers, table_error, yes_no};
-use super::rows::{answer, ask_even_nothing, cell, named, only, part, Described, Trees};
-use super::trees::OURS;
+use super::cells::{distinct, index, is_yes, numbers, table_error, yes_no};
+use super::rows::{
+    answer, ask_even_nothing, cell, named, only, part, shares, with, Described, Trees,
+};
+use super::trees::{Folded, OURS};
 use crate::error::{Error, Result};
-use crate::learner::{Cells, Data, How, Learned, Learner, Task, Watch};
+use crate::learner::{ByCells, Cells, Data, How, Inputs, Learned, Learner, Makes, Task, Watch};
 use crate::module::Module;
 use crate::tensors::Tensors;
 
@@ -109,8 +111,53 @@ impl Module for Decide {
 
 /// How well an action turned out: a number, or yes for 1 and no for 0.
 fn reward(v: &str) -> Option<f64> {
-    let known = yes_no(&[v.to_owned()]) && !v.is_empty();
+    let known = yes_no(&[v]) && !v.is_empty();
     parse_number(v).or_else(|| known.then(|| f64::from(u8::from(is_yes(v)))))
+}
+
+/// The column that says how each action turned out.
+fn outcome(c: &Cells, act: usize) -> Option<usize> {
+    let scored = |j: usize| {
+        let cells = c.column(j);
+        numbers(&cells) || yes_no(&cells)
+    };
+    (0..c.header.len()).find(|&j| j != act && named(c, j, REWARD) && scored(j))
+}
+
+/// The rows with an action and a reward, and those rewards.
+fn log(c: &Cells, act: usize, rewarded: usize) -> (Vec<usize>, Vec<f32>) {
+    let rows = c.rows.iter().enumerate();
+    rows.filter(|(_, r)| !cell(*r, act).is_empty())
+        .filter_map(|(i, r)| Some((i, reward(cell(r, rewarded))? as f32)))
+        .unzip()
+}
+
+/// The columns that describe a situation.
+fn situation(c: &Cells, act: usize, rewarded: usize) -> Vec<usize> {
+    let all = 0..c.header.len();
+    all.filter(|j| *j != act && *j != rewarded).collect()
+}
+
+/// What [`best_action`] makes of a table: each row with a number for every
+/// action.
+fn makes(c: &Cells) -> Makes {
+    let at = answer(c).ok();
+    let Some((act, rewarded)) = at.and_then(|act| Some((act, outcome(c, act)?))) else {
+        return Makes::default();
+    };
+    let (rows, _) = log(c, act, rewarded);
+    let sub = only(c, &rows);
+    let actions = distinct(&sub.column(act));
+    if actions > MOST_ACTIONS {
+        return Makes::default();
+    }
+    let read = sub.read(&situation(c, act, rewarded));
+    Makes {
+        rows: rows.len(),
+        width: read.width() + actions,
+        folded: Folded::of(&read.columns).and(actions),
+        beside: 0,
+    }
 }
 
 /// Learns, from a log of what was done in each situation and how it
@@ -120,23 +167,10 @@ fn reward(v: &str) -> Option<f64> {
 /// for a question.
 fn best_action(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     let act = answer(c)?;
-    let scored = |j: usize| {
-        let cells = c.column(j);
-        numbers(&cells) || yes_no(&cells)
-    };
-    let Some(rewarded) =
-        (0..c.header.len()).find(|&j| j != act && named(c, j, REWARD) && scored(j))
-    else {
+    let Some(rewarded) = outcome(c, act) else {
         return table_error("no column says how each action turned out; name one reward, revenue, converted or outcome, holding numbers or yes and no");
     };
-    // The rows with an action and a reward.
-    let (rows, rewards): (Vec<usize>, Vec<f32>) = c
-        .rows
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| !cell(r, act).is_empty())
-        .filter_map(|(i, r)| Some((i, reward(cell(r, rewarded))? as f32)))
-        .unzip();
+    let (rows, rewards) = log(c, act, rewarded);
     let sub = only(c, &rows);
     let done = sub.column(act);
     let actions = index(&done);
@@ -158,10 +192,7 @@ fn best_action(c: &Cells, w: &dyn Watch) -> Result<Learned> {
             rows.len()
         ));
     }
-    let situation: Vec<usize> = (0..c.header.len())
-        .filter(|j| *j != act && *j != rewarded)
-        .collect();
-    let d = Described::by(&sub, &situation);
+    let d = Described::by(&sub, &situation(c, act, rewarded));
     let wide = d.width + actions.len();
     let mut data = Data {
         x: Vec::with_capacity(rows.len() * wide),
@@ -174,7 +205,11 @@ fn best_action(c: &Cells, w: &dyn Watch) -> Result<Learned> {
             .extend(actions.iter().map(|b| f32::from(u8::from(a == b))));
     }
     let (train, held) = data.split(0.2, 17);
-    let trees = Trees::beside(train, Some(held.clone()), Task::Regression, &[], w, OURS)?;
+    let of = Inputs {
+        columns: &with(&d.columns, CATEGORY, actions.clone()),
+        ..Inputs::default()
+    };
+    let trees = Trees::beside(train, Some(held.clone()), Task::Regression, &of, w, OURS)?;
     let said = trees.ask(&held.x)?;
     let off: f64 = said
         .iter()
@@ -212,7 +247,11 @@ fn open(shape: &str, t: &Tensors) -> Result<Arc<dyn Module>> {
 }
 
 pub static BEST_ACTION: Learner = Learner {
-    how: How::Cells(best_action),
+    how: How::Cells(ByCells {
+        learn: best_action,
+        makes,
+        keeps: shares,
+    }),
     build: open,
     merge: None,
     holds_back: false,
