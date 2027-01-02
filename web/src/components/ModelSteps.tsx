@@ -57,12 +57,12 @@ export function StepTiles({ m, look }: { m: Model; look: boolean }) {
   };
   return (
     <nav aria-label={t("Steps")} className="m-card k-pane">
-      <ol className="grid list-none gap-2 p-0 m-0" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(104px, 1fr))" }}>
+      <ol className="grid list-none gap-2 p-0 m-0" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(84px, 1fr))" }}>
         {steps.map((s) => {
           const bad = s.id === "monitor" && look;
           const go = to(s.id);
           const inside = (
-            <span className="flex flex-col items-center gap-2 rounded-xl px-2 py-3 text-center" style={{ background: bad ? "var(--mantine-color-orange-light)" : "var(--k-track)" }}>
+            <span className="flex flex-col items-center gap-2 rounded-xl px-1 py-2 text-center text-sm" style={{ background: bad ? "var(--mantine-color-orange-light)" : "var(--k-track)" }}>
               <span aria-hidden className="flex h-7 w-7 items-center justify-center rounded-full text-white" style={{ background: bad ? "var(--mantine-color-orange-filled)" : "var(--mantine-primary-color-filled)" }}>
                 {bad ? <IconExclamationMark size={16} stroke={3} /> : <IconCheck size={16} stroke={3} />}
               </span>

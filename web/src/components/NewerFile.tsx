@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Checkbox, Group, Loader, Modal, Radio, SegmentedControl, Stack, Text } from "@mantine/core";
+import { Alert, Badge, Button, Card, Checkbox, Group, Loader, Modal, Radio, Stack, Text } from "@mantine/core";
 import { Dropzone, type FileWithPath } from "@mantine/dropzone";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
@@ -15,6 +15,7 @@ import { allDatasetQueries, allModelQueries, allTrainingQueries, exampleFiles } 
 import { ago } from "../lib/format";
 import { count } from "../lib/templates";
 import { score } from "../lib/training";
+import { Switcher } from "./kit";
 import { t } from "../i18n";
 import { CodeBlock } from "./CodeBlock";
 import { DataCheck } from "./DataCheck";
@@ -381,22 +382,19 @@ export function RenewalSettings({ model: m, canWrite }: { model: Model; canWrite
       <Stack gap="md">
         <div>
           <Text size="sm" fw={600} mb={6}>{t("A new file comes")}</Text>
-          <div className="max-w-full overflow-x-auto">
-            <SegmentedControl value={renewChoices.some((c) => c.value === every) ? every : "0"} data={renewChoices} disabled={!canWrite || set.isPending} onChange={(v) => set.mutate({ modelId: m.id, everySeconds: BigInt(v), use })} />
-          </div>
+          {canWrite && !set.isPending
+            ? <Switcher label={t("A new file comes")} value={renewChoices.some((c) => c.value === every) ? every : "0"} data={renewChoices} onChange={(v) => set.mutate({ modelId: m.id, everySeconds: BigInt(v), use })} />
+            : <Text size="sm">{renewChoices.find((c) => c.value === every)?.label ?? renewChoices[0]?.label}</Text>}
           <Text size="xs" c="dimmed" mt={6}>{t("If no file comes within 2 days after it's due, the model's page says so, and webhooks get model.file_due once.")}</Text>
         </div>
         {!zip && (
           <div>
             <Text size="sm" fw={600} mb={6}>{t("How a file sent from your systems is used")}</Text>
-            <div className="max-w-full overflow-x-auto">
-              <SegmentedControl
-                value={String(use === FileUse.UNSPECIFIED ? FileUse.REPLACE : use)}
-                data={[{ value: String(FileUse.REPLACE), label: t("Replace the examples") }, { value: String(FileUse.ADD), label: t("Add to the examples") }]}
-                disabled={!canWrite || set.isPending}
-                onChange={(v) => set.mutate({ modelId: m.id, everySeconds: BigInt(every), use: Number(v) as FileUse })}
-              />
-            </div>
+            <Switcher label={t("How a file sent from your systems is used")}
+              value={String(use === FileUse.UNSPECIFIED ? FileUse.REPLACE : use)}
+              data={[{ value: String(FileUse.REPLACE), label: t("Replace the examples") }, { value: String(FileUse.ADD), label: t("Add to the examples") }]}
+              onChange={(v) => canWrite && !set.isPending && set.mutate({ modelId: m.id, everySeconds: BigInt(every), use: Number(v) as FileUse })}
+            />
             <Text size="xs" c="dimmed" mt={6}>{t("On this page you choose each time. A file sent with use=replace or use=add says for itself.")}</Text>
           </div>
         )}
