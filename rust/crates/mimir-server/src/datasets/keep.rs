@@ -11,14 +11,16 @@
 //! ([`turn`]), and to the end even when the caller leaves
 //! ([`files::to_its_end`]).
 
-use std::io;
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use kakarot::{Code, Error};
-use mimir_runtime::Map;
+use mimir_runtime::{open_weights, Map};
 use mimir_store as tables;
+use mimir_training::archive::NewZip;
+use mimir_training::memory_of;
 use serde_json::json;
 use stormbreaker::aio::{AsyncCrud, AsyncDatabase, AsyncTransaction};
 use stormbreaker::driver::postgres::AsyncPgDb;
@@ -28,7 +30,7 @@ use tables::Dataset;
 
 use super::archives::is_archive;
 use super::cleanup::{fixes_of, Fix};
-use super::fixes::{write_beside, write_file_atomic};
+use super::fixes::{new_beside, write_beside, write_file_atomic};
 use super::store::{self, Delete};
 use crate::accounts::store::new_id;
 use crate::again::{Turn, Turns};
@@ -43,6 +45,9 @@ static CHANGING: LazyLock<Turns> = LazyLock::new(Turns::default);
 /// How long a change waits for another of the same dataset. The largest table
 /// takes seconds to be put right and written.
 const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How much of a new ZIP is put together before it is written.
+const PIECE: usize = 1 << 20;
 
 /// This dataset to itself, for a change to its rows: its file, the rows from
 /// before its fixes and what its row says are then always of the same change.
@@ -61,11 +66,11 @@ pub struct Rows {
     /// With its fixes made.
     pub file: Map,
     /// The file on the disk that holds just those, to be moved into place in
-    /// place of writing another: one that was sent ahead.
-    pub sent: Option<Spare>,
+    /// place of writing another: one that was sent ahead, or was made here.
+    pub there: Option<Spare>,
     /// As they came. None without fixes, or when they are kept already
     /// ([`super::service::Datasets::keep_raw`]).
-    pub raw: Option<Vec<u8>>,
+    pub raw: Option<Map>,
 }
 
 impl Rows {
@@ -73,18 +78,36 @@ impl Rows {
     /// where there are any.
     pub fn fixed(file: Vec<u8>, raw: Vec<u8>, fixes: &[Fix]) -> Rows {
         Rows {
-            raw: (!fixes.is_empty()).then_some(raw),
+            raw: (!fixes.is_empty()).then(|| Map::keep(raw)),
             ..Rows::from(file)
         }
     }
 
-    /// What they take in memory. What is on the disk already takes none.
+    /// A ZIP made of others, written beside the datasets in the data folder
+    /// `data`, as it may be too large to have in memory.
+    pub fn of_zip(data: &str, zip: &NewZip) -> io::Result<Rows> {
+        let dir = Path::new(data).join("datasets");
+        mimir_os::files::group_folder(&dir)?;
+        let (there, file) = new_beside(&dir.join("new"))?;
+        let mut to = BufWriter::with_capacity(PIECE, file);
+        zip.write_to(&mut to)?;
+        to.flush()?;
+        drop(to);
+        let file = open_weights(there.path()).map_err(io::Error::other)?;
+        Ok(Rows {
+            there: Some(there),
+            ..Rows::from(file)
+        })
+    }
+
+    /// What they take in memory: a file that is only mapped takes none.
     fn bytes(&self) -> usize {
-        let file = match self.sent {
-            Some(_) => 0,
-            None => self.file.len(),
+        let len = self.file.len();
+        let file = match self.there {
+            Some(_) => memory_of(u64::try_from(len).unwrap_or(u64::MAX)),
+            None => len,
         };
-        file + self.raw.as_ref().map_or(0, Vec::len)
+        file + self.raw.as_ref().map_or(0, Map::len)
     }
 }
 
@@ -92,7 +115,7 @@ impl From<Map> for Rows {
     fn from(file: Map) -> Rows {
         Rows {
             file,
-            sent: None,
+            there: None,
             raw: None,
         }
     }
@@ -227,12 +250,12 @@ async fn write_new([raw, file]: [PathBuf; 2], rows: Rows) -> Result<(), Error> {
     let written = files::aside(move || {
         folder_of(&file)?;
         if let Some(b) = &rows.raw {
-            write_file_atomic(&raw, b)?;
+            write_file_atomic(&raw, b.bytes())?;
         }
-        match &rows.sent {
-            Some(sent) => {
-                mimir_os::files::sync(sent.path())?;
-                std::fs::rename(sent.path(), &file)
+        match &rows.there {
+            Some(there) => {
+                mimir_os::files::sync(there.path())?;
+                std::fs::rename(there.path(), &file)
             }
             None => write_file_atomic(&file, rows.file.bytes()),
         }
@@ -331,7 +354,7 @@ impl Fresh {
     fn write(rows: Rows, fixed: bool, raw: PathBuf, file: PathBuf) -> io::Result<Fresh> {
         folder_of(&file)?;
         let before = match (&rows.raw, raw.try_exists()?) {
-            (Some(b), _) if fixed => Some(b.as_slice()),
+            (Some(b), _) if fixed => Some(b.bytes()),
             // Someone took the fixes back since the rows as they came were
             // kept, and these alone would be left.
             (None, false) if fixed => {
@@ -346,7 +369,14 @@ impl Fresh {
         if let Some(b) = before {
             all.push((write_beside(&raw, b)?, raw));
         }
-        all.push((write_beside(&file, rows.file.bytes())?, file));
+        let new = match rows.there {
+            Some(there) => {
+                mimir_os::files::sync(there.path())?;
+                there
+            }
+            None => write_beside(&file, rows.file.bytes())?,
+        };
+        all.push((new, file));
         Ok(Fresh(all))
     }
 

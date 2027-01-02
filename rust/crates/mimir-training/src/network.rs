@@ -121,7 +121,7 @@ pub(crate) fn teach(
         Some((train, held)) => (train, Some(held)),
         None => (&l.train, None),
     };
-    let limit = match beside(&t.settings, t.source.file.len()) {
+    let limit = match beside(&t.settings, t.source.file.memory()) {
         Some(room) => {
             let (batch, held) = (l.train.batch(), l.train.bytes());
             Some(Limit::of(t.arch, &spec, batch, room, held)?)
@@ -803,7 +803,11 @@ fn only_of(dir: &Path, t: &Task<'_>, examples: usize) -> Result<()> {
     let what = [src.kind as i32, i32::from(goes_on)].map(i32::to_le_bytes);
     let what = what.iter().flatten().chain(src.target.as_bytes());
     let examples = (examples as u64).to_le_bytes();
-    let what = what.chain(&[0]).chain(&src.file).chain(&examples).copied();
+    let what = what
+        .chain(&[0])
+        .chain(src.file.iter())
+        .chain(&examples)
+        .copied();
     let lesson = format!("{:016x}", fnv1a(what));
     let note = dir.join(LESSON_FILE);
     if fs::read(&note).is_ok_and(|was| was == lesson.as_bytes()) {
@@ -977,7 +981,7 @@ mod tests {
         let named: Vec<(&str, &[u8])> = files.iter().map(|(n, b)| (&**n, &**b)).collect();
         Source {
             kind: DatasetKind::Photos,
-            file: crate::zip::tests::zip(&named),
+            file: crate::zip::tests::zip(&named).into(),
             ..Source::default()
         }
     }

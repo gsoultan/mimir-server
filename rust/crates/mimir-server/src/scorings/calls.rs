@@ -177,7 +177,7 @@ impl Queued {
                 d.name
             )));
         }
-        let csv = files::dataset(&self.scorings.data, &d.id).await;
+        let csv = files::table(&self.scorings.data, &d.id).await;
         Ok(Found {
             csv: csv.map_err(|e| internal("read dataset", e))?,
             source: d.name,

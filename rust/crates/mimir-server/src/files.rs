@@ -72,13 +72,18 @@ pub async fn examples(path: impl AsRef<Path>) -> io::Result<Map> {
     .await
 }
 
-/// A table's CSV, else a photo ZIP.
-pub async fn dataset(data: &str, id: &str) -> io::Result<Vec<u8>> {
-    let dir = Path::new(data).join("datasets");
-    match read(dir.join(format!("{id}.csv"))).await {
-        Ok(b) => Ok(b),
-        Err(_) => read(dir.join(format!("{id}.zip"))).await,
-    }
+/// The CSV of a table, read.
+pub async fn table(data: &str, id: &str) -> io::Result<Vec<u8>> {
+    read(of_dataset(data, id, "csv")).await
+}
+
+/// The ZIP of photos or sounds, as [`examples`] gives it.
+pub async fn archive(data: &str, id: &str) -> io::Result<Map> {
+    examples(of_dataset(data, id, "zip")).await
+}
+
+fn of_dataset(data: &str, id: &str, ext: &str) -> PathBuf {
+    Path::new(data).join("datasets").join(format!("{id}.{ext}"))
 }
 
 /// Does `work` on `size` bytes, aside when that would hold up the core.
@@ -289,17 +294,20 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_table_or_a_zip() {
+    fn reads_a_table_and_a_zip() {
         let dir = std::env::temp_dir().join(format!("mimir-files-{}", std::process::id()));
         let data = dir.to_str().unwrap().to_owned();
         std::fs::create_dir_all(dir.join("datasets")).unwrap();
         std::fs::write(dir.join("datasets/a.csv"), "table").unwrap();
         std::fs::write(dir.join("datasets/b.zip"), "photos").unwrap();
         kinetio::block_on(async {
-            assert_eq!(dataset(&data, "a").await.unwrap(), b"table");
-            assert_eq!(dataset(&data, "b").await.unwrap(), b"photos");
-            let gone = dataset(&data, "c").await.unwrap_err();
-            assert_eq!(gone.kind(), io::ErrorKind::NotFound);
+            assert_eq!(table(&data, "a").await.unwrap(), b"table");
+            assert_eq!(archive(&data, "b").await.unwrap().bytes(), b"photos");
+            let gone = [
+                table(&data, "b").await.unwrap_err(),
+                archive(&data, "a").await.unwrap_err(),
+            ];
+            assert!(gone.iter().all(|e| e.kind() == io::ErrorKind::NotFound));
             // A file, one that isn't there and a folder with a file in it.
             let all = ["datasets/a.csv", "datasets/a.zip", "datasets", "gone/a"];
             remove(all.map(|p| dir.join(p))).await.unwrap();

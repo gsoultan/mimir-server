@@ -32,7 +32,7 @@ import { RunEstimate } from "../../../components/RunEstimate";
 import { RunWorkers } from "../../../components/RunWorkers";
 import { ScoredOn } from "../../../components/ScoredOn";
 import { Sending, useSending } from "../../../components/Sending";
-import { Shrinking, useSmaller } from "../../../components/Shrinking";
+import { canKeep, type Packed, Shrinking, usePacking } from "../../../components/Shrinking";
 import { StartsFrom } from "../../../components/StartsFrom";
 import { fewPhotos, usual } from "../../../lib/algorithms";
 import { answer, guess, parse, profile, roleOf, type Role, type Shape } from "../../../lib/csv";
@@ -46,7 +46,7 @@ import { steps, type StepId } from "../../../lib/steps";
 import { keepPlace } from "../../../lib/unfinished";
 import { repeatChoices, repeatChoicesFor, timesOver } from "../../../lib/training";
 import { discard } from "../../../lib/upload";
-import { MaxZip, pathOf, zip } from "../../../lib/zip";
+import { isZip, MaxZipWords, pathOf } from "../../../lib/zip";
 import { BoxMarker } from "../../../components/BoxMarker";
 import { t } from "../../../i18n";
 
@@ -90,7 +90,7 @@ type Source = "existing" | "upload" | "database" | "storage" | "digits" | "examp
 
 // rows are the first rows of a table, enough to say what each column
 // holds; total is how many the file has when all of it was read.
-type Upload = { name: string; size: number; file: Blob; columns: string[]; rows: string[][]; total?: number; summary: string; zip: boolean; side?: number };
+type Upload = { name: string; size: number; file: Blob; columns: string[]; rows: string[][]; total?: number; summary: string; zip: boolean; side?: number; whole?: File[] };
 
 // How much of a table is read in the browser to look at its columns.
 const PeekBytes = 512 * 1024;
@@ -193,7 +193,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const [upload, setUpload] = useState<Upload>();
   const [target, setTarget] = useState("");
   const [fileError, setFileError] = useState<string>();
-  const small = useSmaller();
+  const pack = usePacking();
   const send = useSending();
   const [dataset, setDataset] = useState<Dataset>();
   const [check, setCheck] = useState<Check>();
@@ -390,32 +390,23 @@ function Wizard({ data: dataType }: { data: DataType }) {
       setTarget(guessTarget(p.columns, p.rows, role, want));
       return;
     }
-    small.stop();
-    const total = files.reduce((n, f) => n + f.size, 0);
-    const one = files.length === 1 && /\.zip$/i.test(files[0]!.name);
-    const top = pathOf(files[0]!).split("/")[0] || "photos";
-    if (total > MaxZip && (dataType === "photos" || dataType === "photo_table")) return makeSmaller(files, one ? files[0]!.name : `${top}.zip`, total);
-    // A ZIP as it is, or a dropped folder packed into one.
-    if (one) {
-      const f = files[0]!;
-      if (f.size > MaxZip) return setFileError(t("That file is {size}. The limit is {MaxZip}.", { size: bytes(f.size), MaxZip: bytes(MaxZip) }));
-      setUpload({ name: f.name, size: f.size, file: f, columns: [], rows: [], summary: bytes(f.size), zip: true });
-      return;
-    }
-    if (total > MaxZip) return setFileError(t("Those files come to {total}. The limit is {MaxZip}.", { total: bytes(total), MaxZip: bytes(MaxZip) }));
-    const entries = await Promise.all(files.map(async (f) => ({ path: pathOf(f), data: new Uint8Array(await f.arrayBuffer()) })));
-    const folders = new Set(entries.map((e) => e.path.split("/").slice(0, -1).join("/")).filter(Boolean));
-    setUpload({ name: `${top}.zip`, size: total, file: new Blob([zip(entries) as BlobPart]), columns: [], rows: [], summary: t("{n1} files in {n2} folders", { n1: files.length.toLocaleString(), n2: folders.size.toLocaleString() }), zip: true });
+    await packUp(files, () => pack.run(files, dataType === "photos" || dataType === "photo_table"));
   }
 
-  // makeSmaller makes photos that are too large together small enough to send.
-  async function makeSmaller(files: File[], name: string, before: number) {
+  // packUp makes the ZIP to send of a ZIP, of a dropped folder or of some files.
+  async function packUp(files: File[], packing: () => Promise<Packed | undefined>) {
     setUpload(undefined);
+    const total = files.reduce((n, f) => n + f.size, 0);
+    const folders = new Set(files.map((f) => pathOf(f).split("/").slice(0, -1).join("/")).filter(Boolean));
     try {
-      const made = await small.run(files);
+      const made = await packing();
       if (!made) return;
-      const now = made.bytes.length;
-      setUpload({ name, size: now, file: new Blob([made.bytes as BlobPart]), columns: [], rows: [], summary: t("{count} photos, made smaller from {before} to {now}", { count: made.count.toLocaleString(), before: bytes(before), now: bytes(now) }), zip: true, side: made.side });
+      const now = made.file.size;
+      const summary = made.smaller ? t("{count} photos, made smaller from {before} to {now}", { count: made.smaller.count.toLocaleString(), before: bytes(total), now: bytes(now) })
+        : isZip(files) ? bytes(total)
+        : t("{n1} files in {n2} folders", { n1: files.length.toLocaleString(), n2: folders.size.toLocaleString() });
+      const name = isZip(files) ? files[0]!.name : `${pathOf(files[0]!).split("/")[0] || "photos"}.zip`;
+      setUpload({ name, size: now, file: made.file, columns: [], rows: [], summary, zip: true, side: made.smaller?.side, whole: made.smaller && canKeep(files) ? files : undefined });
     } catch (err) {
       setFileError(message(err));
     }
@@ -763,12 +754,19 @@ function Wizard({ data: dataType }: { data: DataType }) {
                     <>
                       <Says>{t("No boxes.csv? Pick your photos and drag a box over each defect, right here.")}</Says>
                       <Modal opened={marking} onClose={closeMarker} title={t("Draw a box over each defect")} size="xl" keepMounted>
-                        <BoxMarker onDone={(bytesOf, summary) => { reset(); setFileError(undefined); setUpload({ name: "boxes.zip", size: bytesOf.length, file: new Blob([bytesOf as BlobPart]), columns: [], rows: [], summary, zip: true }); closeMarker(); }} />
+                        <BoxMarker onDone={(zipped, summary) => { reset(); setFileError(undefined); setUpload({ name: "boxes.zip", size: zipped.size, file: zipped, columns: [], rows: [], summary, zip: true }); closeMarker(); }} />
                       </Modal>
                     </>
                   )}
-                  {small.making && <Shrinking making={small.making} onStop={small.stop} />}
-                  {upload?.side && <Says>{t("The longer side of each photo is now at most {side} dots, which is plenty for most models. If you look for tiny defects, pick photos that come to at most {MaxZip}, and mimir sends them as they are.", { side: upload.side.toLocaleString(), MaxZip: bytes(MaxZip) })}</Says>}
+                  {pack.packing && <Shrinking packing={pack.packing} onStop={pack.stop} onKeep={pack.keep} />}
+                  {upload?.side && (
+                    <>
+                      <Says>{upload.whole
+                        ? t("The longer side of each photo is now at most {side} dots, which is plenty for most models. If you look for tiny defects, send the photos as they are.", { side: upload.side.toLocaleString() })
+                        : t("The longer side of each photo is now at most {side} dots, which is plenty for most models. If you look for tiny defects, pick photos that come to at most {MaxZip}, and mimir can send them as they are.", { side: upload.side.toLocaleString(), MaxZip: MaxZipWords })}</Says>
+                      {upload.whole && <Acts><Button variant="default" onClick={() => { const files = upload.whole!; reset(); void packUp(files, () => pack.asTheyAre(files)); }}>{t("Send them as they are")}</Button></Acts>}
+                    </>
+                  )}
                   {fileError && <Alert color="red" icon={<IconAlertCircle />}>{fileError}</Alert>}
                 </>
               )}

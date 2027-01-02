@@ -1,5 +1,10 @@
-// A small ZIP writer for packing a dropped folder of photos before upload.
-// Photos are already compressed, so files are stored as they are.
+// Packs picked files into one ZIP before they are sent. Photos are compressed
+// already, so they are stored as they are. The files stay on the disk: what is
+// made here only says where each of them goes, so a gigabyte of photos takes no
+// memory.
+import { t } from "../i18n";
+import { bytes } from "./format";
+import { refused } from "./unzip";
 
 const table = (() => {
   const t = new Uint32Array(256);
@@ -11,32 +16,47 @@ const table = (() => {
   return t;
 })();
 
-export function crc32(data: Uint8Array): number {
-  let c = 0xffffffff;
+// crc32 is the checksum of data, which goes on from what came before it.
+export function crc32(data: Uint8Array, before = 0): number {
+  let c = ~before;
   for (let i = 0; i < data.length; i++) c = table[(c ^ data[i]!) & 0xff]! ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
+  return ~c >>> 0;
 }
 
-export type ZipEntry = { path: string; data: Uint8Array };
+// ZipEntry is a file to pack, and where it goes.
+export type ZipEntry = { path: string; data: Blob };
 
-// zip packs entries into one ZIP file, without compression.
-export function zip(entries: ZipEntry[]): Uint8Array {
+// Progress hears how many files are done, of all.
+export type Progress = (done: number, all: number) => void;
+
+// MaxFiles is how many files a ZIP of this kind can hold.
+const MaxFiles = 0xffff;
+
+// PieceSize is how much of a file is read at once.
+const PieceSize = 8 * 1024 * 1024;
+
+// zip packs entries into one ZIP file, without compression. It reads each of
+// them once, for its checksum, and stops when signal says so.
+export async function zip(entries: ZipEntry[], progress?: Progress, signal?: AbortSignal): Promise<Blob> {
+  if (entries.length > MaxFiles) throw refused(t("Those are {count} files. A .zip file holds up to {most} here.", { count: entries.length.toLocaleString(), most: MaxFiles.toLocaleString() }));
   const enc = new TextEncoder();
-  const parts: Uint8Array[] = [];
-  const central: Uint8Array[] = [];
-  let offset = 0;
-  for (const e of entries) {
+  const parts: BlobPart[] = [];
+  const central: BlobPart[] = [];
+  let [offset, size] = [0, 0];
+  for (const [i, e] of entries.entries()) {
+    signal?.throwIfAborted();
+    progress?.(i, entries.length);
     const name = enc.encode(e.path);
-    const crc = crc32(e.data);
+    const crc = await checksum(e.data);
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
     local.setUint16(4, 20, true);
     local.setUint16(6, 0x0800, true); // names are UTF-8
     local.setUint32(14, crc, true);
-    local.setUint32(18, e.data.length, true);
-    local.setUint32(22, e.data.length, true);
+    local.setUint32(18, e.data.size, true);
+    local.setUint32(22, e.data.size, true);
     local.setUint16(26, name.length, true);
-    parts.push(new Uint8Array(local.buffer), name, e.data);
+    parts.push(local, name, e.data);
 
     const dir = new DataView(new ArrayBuffer(46));
     dir.setUint32(0, 0x02014b50, true);
@@ -44,28 +64,29 @@ export function zip(entries: ZipEntry[]): Uint8Array {
     dir.setUint16(6, 20, true);
     dir.setUint16(8, 0x0800, true);
     dir.setUint32(16, crc, true);
-    dir.setUint32(20, e.data.length, true);
-    dir.setUint32(24, e.data.length, true);
+    dir.setUint32(20, e.data.size, true);
+    dir.setUint32(24, e.data.size, true);
     dir.setUint16(28, name.length, true);
     dir.setUint32(42, offset, true);
-    central.push(new Uint8Array(dir.buffer), name);
-    offset += 30 + name.length + e.data.length;
+    central.push(dir, name);
+    offset += 30 + name.length + e.data.size;
+    size += 46 + name.length;
   }
-  const size = central.reduce((n, p) => n + p.length, 0);
   const end = new DataView(new ArrayBuffer(22));
   end.setUint32(0, 0x06054b50, true);
   end.setUint16(8, entries.length, true);
   end.setUint16(10, entries.length, true);
   end.setUint32(12, size, true);
   end.setUint32(16, offset, true);
-  const all = [...parts, ...central, new Uint8Array(end.buffer)];
-  const out = new Uint8Array(all.reduce((n, p) => n + p.length, 0));
-  let at = 0;
-  for (const p of all) {
-    out.set(p, at);
-    at += p.length;
+  return new Blob([...parts, ...central, end]);
+}
+
+async function checksum(data: Blob): Promise<number> {
+  let crc = 0;
+  for (let at = 0; at < data.size; at += PieceSize) {
+    crc = crc32(new Uint8Array(await data.slice(at, at + PieceSize).arrayBuffer()), crc);
   }
-  return out;
+  return crc;
 }
 
 // pathOf is where a picked or dropped file sits in its folder: the
@@ -75,14 +96,19 @@ export function pathOf(f: File): string {
   return p.replace(/^\.?\//, "");
 }
 
-// MaxZip is how large a ZIP can be, as the server checks too.
-export const MaxZip = 200 * 1024 * 1024;
+// MaxZip is how large a ZIP can be, as the server checks too, and MaxZipWords
+// is that for people: a file that any system shows as 1 GB fits.
+export const MaxZip = 1024 * 1024 * 1024;
+export const MaxZipWords = "1 GB";
+
+// isZip says whether what was picked is one ZIP already.
+export const isZip = (files: File[]) => files.length === 1 && /\.zip$/i.test(files[0]!.name);
 
 // packed is the one ZIP that files and folders make, or the one that was
 // picked as it is.
-export async function packed(files: File[]): Promise<Uint8Array> {
-  const read = async (f: File) => new Uint8Array(await f.arrayBuffer());
-  const one = files[0];
-  if (one && files.length === 1 && /\.zip$/i.test(one.name)) return read(one);
-  return zip(await Promise.all(files.map(async (f) => ({ path: pathOf(f), data: await read(f) }))));
+export async function packed(files: File[], progress?: Progress, signal?: AbortSignal): Promise<Blob> {
+  const size = files.reduce((n, f) => n + f.size, 0);
+  const of = { MaxZip: MaxZipWords };
+  if (size > MaxZip) throw refused(isZip(files) ? t("That file is {size}. The limit is {MaxZip}.", { size: bytes(size), ...of }) : t("Those files come to {total}. The limit is {MaxZip}.", { total: bytes(size), ...of }));
+  return isZip(files) ? files[0]! : zip(files.map((f) => ({ path: pathOf(f), data: f })), progress, signal);
 }

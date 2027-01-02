@@ -10,7 +10,6 @@
 //! server does, or on a thread that may block.
 
 use std::path::Path;
-use std::time::{Duration, SystemTime};
 
 use chrono::Utc;
 use dbio_postgres::{Config, Manager, Pool};
@@ -21,15 +20,13 @@ use stormbreaker::prelude::*;
 use crate::config::plain;
 use crate::db::{driver, refused, LONG};
 use crate::dburl::{redact, Target};
+use crate::downloads::upload::{remove_stale, STALE};
 use crate::log;
 use crate::secret::{SecretBox, SecretError, PREFIX};
 use crate::update::launch;
 use crate::webhooks::store::DEFAULT_TEAM;
 
 use super::adopt;
-
-/// How long an unfinished upload stays before a start removes it.
-const STALE: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// Why the store didn't open.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,30 +108,8 @@ fn folders(data: &str) -> Result<(), Error> {
     let versions = models.join("versions");
     mimir_os::files::group_folder(&versions)
         .map_err(|e| Error::Other(format!("store: create {}: {}", models.display(), plain(&e))))?;
-    remove_stale(&models);
-    remove_stale(&versions);
+    remove_stale(Path::new(data), STALE);
     Ok(())
-}
-
-/// Removes uploads a stopped server left half written, once old enough
-/// that no other server can still be writing them.
-fn remove_stale(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if !entry.file_name().to_string_lossy().starts_with(".upload-") {
-            continue;
-        }
-        let old = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|t| SystemTime::now().duration_since(t).is_ok_and(|d| d > STALE));
-        if old {
-            // One that won't go is tried again at the next start.
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
 }
 
 /// A few connections to `url`, checked by opening one. A statement may be

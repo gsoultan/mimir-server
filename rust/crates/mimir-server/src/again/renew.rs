@@ -86,7 +86,13 @@ impl Again {
         plain: bool,
     ) -> Result<pb::RenewExamplesResponse> {
         let how = how_of(&req, m);
-        let checked = self.compare(db, m, &src, req.file, how, plain).await?;
+        let rows = match (req.upload.as_str(), req.check_only) {
+            ("", _) => Rows::from(req.file),
+            // It is used by the call that comes once this was looked at.
+            (id, true) => self.datasets.sent_to_look(p, id).await?,
+            (id, false) => self.datasets.sent(p, id).await?,
+        };
+        let checked = self.compare(db, m, &src, rows, how, plain).await?;
         if req.check_only {
             return Ok(pb::RenewExamplesResponse {
                 check: Some(checked.check),
@@ -143,19 +149,19 @@ impl Again {
         })
     }
 
-    /// Checks `file` against what model `m` learned from, on another
+    /// Checks `rows`, a newer file, against what model `m` learned from, on another
     /// thread.
     async fn compare(
         &self,
         db: &AsyncPgDb,
         m: &tables::MlModel,
         src: &Source,
-        file: Vec<u8>,
+        rows: Rows,
         how: pb::FileUse,
         plain: bool,
     ) -> Result<Checked> {
         let d = &src.data;
-        let old = match self.datasets.read_raw(d).await {
+        let old = match self.datasets.examples_of(d).await {
             Ok(old) => Some(old),
             Err(e) => {
                 let of = [
@@ -173,7 +179,8 @@ impl Again {
         let newer = Newer {
             data: d.clone(),
             old,
-            file,
+            rows,
+            home: self.data.clone(),
             plain,
             how,
             last: last.map(|f| (f.sha256, f.file_name)),
@@ -194,10 +201,7 @@ impl Again {
         checked: Checked,
     ) -> Result<(tables::Dataset, bool)> {
         let mut d = checked.data;
-        let rows = Rows {
-            raw: checked.raw,
-            ..Rows::from(checked.file)
-        };
+        let rows = checked.rows;
         let shared = !d.made_from.is_empty()
             || store::others_use(db, &d.id, m, &src.root.id)
                 .await

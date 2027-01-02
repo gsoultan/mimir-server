@@ -2,19 +2,19 @@ import { expect, test } from "bun:test";
 import { listZip } from "./unzip";
 import { zip } from "./zip";
 
-const text = (s: string) => new TextEncoder().encode(s);
+const text = (s: string) => new Blob([s]);
 
 test("listZip reads back what zip packed", async () => {
-  const packed = zip([{ path: "fruit/apple/1.jpg", data: text("one") }, { path: "fruit/jeruk bali/é.png", data: text("three") }]);
-  const files = await listZip(new Blob([packed as BlobPart]));
+  const packed = await zip([{ path: "fruit/apple/1.jpg", data: text("one") }, { path: "fruit/jeruk bali/é.png", data: text("three") }]);
+  const files = await listZip(packed);
   expect(files.map((f) => [f.path, f.size])).toEqual([["fruit/apple/1.jpg", 3], ["fruit/jeruk bali/é.png", 5]]);
   expect(await Promise.all(files.map(async (f) => (await f.open()).text()))).toEqual(["one", "three"]);
 });
 
 test("listZip finds the end of a ZIP with a comment", async () => {
-  const packed = zip([{ path: "a.jpg", data: text("one") }]);
-  const noted = new Uint8Array([...packed, ...text("made by hand")]);
-  new DataView(noted.buffer).setUint16(packed.length - 2, 12, true);
+  const packed = await zip([{ path: "a.jpg", data: text("one") }]);
+  const noted = new Uint8Array(await new Blob([packed, "made by hand"]).arrayBuffer());
+  new DataView(noted.buffer).setUint16(packed.size - 2, 12, true);
   expect((await listZip(new Blob([noted]))).map((f) => f.path)).toEqual(["a.jpg"]);
 });
 
@@ -52,6 +52,6 @@ with zipfile.ZipFile("${dir}/big.zip", "w") as z:
 
 test("listZip says so when it is no ZIP, or cut short", async () => {
   await expect(listZip(new Blob(["a photo, not a ZIP"]))).rejects.toThrow("can't be read");
-  const packed = zip([{ path: "a.jpg", data: text("one") }]);
-  await expect(listZip(new Blob([packed.slice(0, -4) as BlobPart]))).rejects.toThrow("can't be read");
+  const packed = await zip([{ path: "a.jpg", data: text("one") }]);
+  await expect(listZip(packed.slice(0, -4))).rejects.toThrow("can't be read");
 });

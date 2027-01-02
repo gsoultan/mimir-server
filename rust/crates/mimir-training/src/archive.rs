@@ -18,12 +18,15 @@ use crate::paths;
 use crate::refresh::keep_picks;
 use crate::zip::{self, Bad, Change, Entry};
 
+pub use crate::zip::NewZip;
+
 /// The most files a ZIP may hold, the most photos and sounds one dataset
-/// may, and the largest ZIP.
+/// may, and the largest ZIP. One is read from the disk, so a large one takes
+/// no more memory than the list of its files.
 pub const MAX_ARCHIVE_FILES: usize = 100_000;
 pub const MAX_PHOTOS: usize = 30_000;
 pub const MAX_SOUNDS: usize = 20_000;
-pub const MAX_ARCHIVE_BYTES: usize = 200 << 20;
+pub const MAX_ARCHIVE_BYTES: usize = 1 << 30;
 
 /// The most a table in a ZIP may hold, and a photo or a sound.
 const MAX_TABLE: usize = 64 << 20;
@@ -60,10 +63,9 @@ pub enum Place<'a> {
     Loose,
 }
 
-/// A ZIP that photos or sounds were added to.
+/// What came of adding photos or sounds to a ZIP.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Added {
-    pub zip: Vec<u8>,
     /// The paths of the new ones there.
     pub names: Vec<String>,
     /// How many were there already, which weren't added again.
@@ -89,19 +91,32 @@ fn not_zip() -> Error {
     Error::table("that isn't a ZIP file")
 }
 
+fn check_size(bytes: usize) -> Result<()> {
+    if bytes > MAX_ARCHIVE_BYTES {
+        return Err(Error::table("ZIP files up to 1 GB work here"));
+    }
+    Ok(())
+}
+
 impl<'a> Archive<'a> {
     /// Reads a ZIP's list of files.
     pub fn open(b: &'a [u8]) -> Result<Archive<'a>> {
-        if b.len() > MAX_ARCHIVE_BYTES {
-            return Err(Error::Table(format!(
-                "ZIP files up to {} MB work here",
-                MAX_ARCHIVE_BYTES >> 20
-            )));
-        }
+        check_size(b.len())?;
         let list = zip::entries(b, MAX_ARCHIVE_FILES).map_err(|e| match e {
             Bad::TooMany => Error::Table(format!("at most {MAX_ARCHIVE_FILES} files in one ZIP")),
             _ => not_zip(),
         })?;
+        Ok(Archive::of(b, list))
+    }
+
+    /// The list of files of a ZIP that isn't written yet, so none of them can
+    /// be read.
+    pub fn to_be(new: &NewZip) -> Result<Archive<'static>> {
+        check_size(new.len())?;
+        Ok(Archive::of(&[], new.entries().map_err(|_| not_zip())?))
+    }
+
+    fn of(zip: &'a [u8], list: Vec<Entry>) -> Archive<'a> {
         let (mut files, mut aside) = (BTreeMap::new(), Vec::new());
         for e in list.into_iter().filter(|e| !e.folder) {
             let name = paths::clean(&e.name.replace('\\', "/"));
@@ -134,14 +149,14 @@ impl<'a> Archive<'a> {
             })
             .collect();
         let mut a = Archive {
-            zip: b,
+            zip,
             files,
             left_out,
             top,
             came: BTreeMap::new(),
         };
         a.came = a.moves();
-        Ok(a)
+        a
     }
 
     /// Where moved files came from, as their comments say, of those that can
@@ -195,8 +210,12 @@ impl<'a> Archive<'a> {
 
     /// The ZIP with files `names` put at `to`, and the paths they have there,
     /// in the same order. They keep a note of where they came from, so they
-    /// can go back. It is the same ZIP when they are all there already.
-    pub fn with_moved(&self, names: &[String], to: Place<'_>) -> Result<(Vec<u8>, Vec<String>)> {
+    /// can go back. None for the ZIP when they are all there already.
+    pub fn with_moved(
+        &self,
+        names: &[String],
+        to: Place<'_>,
+    ) -> Result<(Option<NewZip<'a>>, Vec<String>)> {
         let all: Vec<(&str, Place)> = names.iter().map(|name| (name.as_str(), to)).collect();
         self.with_places(&all)
     }
@@ -205,7 +224,7 @@ impl<'a> Archive<'a> {
     /// older one, moved as they were there, and how many those are. Those they
     /// said stay do so here too. Only a file that is the same in both is moved,
     /// and that came by the same path.
-    pub fn moved_as_in(&self, old: &Archive) -> Result<Option<(Vec<u8>, usize)>> {
+    pub fn moved_as_in(&self, old: &Archive) -> Result<Option<(NewZip<'a>, usize)>> {
         let same = |name: &str, was: &str| {
             let (now, was) = (self.files.get(name)?, old.entry(was).ok()?);
             (now.is_like(was) && self.came_as(name).is_none()).then_some(())
@@ -230,10 +249,14 @@ impl<'a> Archive<'a> {
         if all.is_empty() {
             return Ok(None);
         }
-        Ok(Some((self.with_places(&all)?.0, all.len() - settled)))
+        let (new, _) = self.with_places(&all)?;
+        Ok(new.map(|new| (new, all.len() - settled)))
     }
 
-    fn with_places(&self, moves: &[(&str, Place<'_>)]) -> Result<(Vec<u8>, Vec<String>)> {
+    fn with_places(
+        &self,
+        moves: &[(&str, Place<'_>)],
+    ) -> Result<(Option<NewZip<'a>>, Vec<String>)> {
         // Nobody takes the path a file may want to go back to.
         let mut taken: HashSet<String> = self.names().map(str::to_owned).collect();
         taken.extend(self.left_out().map(str::to_owned));
@@ -274,11 +297,13 @@ impl<'a> Archive<'a> {
             taken.insert(path.clone());
             new.insert(&e.name, (format!("{}{path}", self.top), note));
         }
+        if new.is_empty() {
+            return Ok((None, now));
+        }
         let zip = zip::rewrite(self.zip, |e| match new.get(e.name.as_str()) {
             Some((name, note)) => Change {
                 name: Some(name),
                 comment: Some(note),
-                body: None,
             },
             None => Change::default(),
         });
@@ -287,24 +312,25 @@ impl<'a> Archive<'a> {
             _ => not_zip(),
         })?;
         // What is in the last folder left may look like a folder of folders.
-        let a = Archive::open(&zip)?;
+        let a = Archive::to_be(&zip)?;
         if a.top != self.top || now.iter().any(|name| a.entry(name).is_err()) {
             return Err(Error::table(
                 "that would leave everything in one folder, with nothing to tell apart",
             ));
         }
-        Ok((zip, now))
+        Ok((Some(zip), now))
     }
 
     /// The ZIP with the files `is` picks of `more` added, each in the folder it
     /// is in there when there is one of that name here. Those of other folders
-    /// are in none here, or in a new one where `new_folders` says so.
+    /// are in none here, or in a new one where `new_folders` says so. None for
+    /// the ZIP when all of them are there already.
     pub fn with_added(
         &self,
-        more: &Archive,
+        more: &Archive<'a>,
         is: impl Fn(&str) -> bool,
         new_folders: bool,
-    ) -> Result<Added> {
+    ) -> Result<(Option<NewZip<'a>>, Added)> {
         let small = |name: &str| name.to_lowercase();
         let ours = self.names().filter_map(folder);
         let ours: HashMap<String, &str> = ours.map(|dir| (small(dir), dir)).collect();
@@ -345,29 +371,31 @@ impl<'a> Archive<'a> {
             entries.push((e, format!("{}{path}", self.top)));
             names.push(path);
         }
+        let added = Added {
+            names,
+            same,
+            strange: strange.into_values().map(str::to_owned).collect(),
+        };
+        if entries.is_empty() {
+            return Ok((None, added));
+        }
         let room = entries.iter().map(|(e, _)| e.packed_len());
         let size = room.fold(self.zip.len(), usize::saturating_add);
         if size > MAX_ARCHIVE_BYTES {
             return Err(Error::Table(format!(
-                "with these there would be {} MB, and up to {} MB work here. Add fewer, or make them smaller first",
-                size.div_ceil(1 << 20),
-                MAX_ARCHIVE_BYTES >> 20
+                "with these there would be {} MB, and up to 1,024 MB work here. Add fewer, or make them smaller first",
+                size.div_ceil(1 << 20)
             )));
         }
         let zip = zip::join(self.zip, more.zip, &entries).map_err(|e| match e {
             Bad::TooBig => Error::table("that is too many files for one dataset"),
             _ => not_zip(),
         })?;
-        let a = Archive::open(&zip)?;
-        if a.top != self.top || names.iter().any(|name| a.entry(name).is_err()) {
+        let a = Archive::to_be(&zip)?;
+        if a.top != self.top || added.names.iter().any(|name| a.entry(name).is_err()) {
             return Err(not_zip());
         }
-        Ok(Added {
-            zip,
-            names,
-            same,
-            strange: strange.into_values().map(str::to_owned).collect(),
-        })
+        Ok((Some(zip), added))
     }
 
     /// A file, one that was left out too.
@@ -556,7 +584,10 @@ fn hidden(name: &str) -> bool {
 /// Puts the table of a ZIP in plain form (see `mimir_data::tidy`): the
 /// new ZIP, and its columns with how they are written. None for the ZIP
 /// when its table is plain already.
-pub fn tidy_archive(b: &[u8], known: &[Column]) -> Result<(Option<Vec<u8>>, Vec<Column>)> {
+pub fn tidy_archive<'a>(
+    b: &'a [u8],
+    known: &[Column],
+) -> Result<(Option<NewZip<'a>>, Vec<Column>)> {
     let a = Archive::open(b)?;
     let (name, table) = a.table()?;
     let t = tidy::read(&table, false, known);
@@ -568,7 +599,7 @@ pub fn tidy_archive(b: &[u8], known: &[Column]) -> Result<(Option<Vec<u8>>, Vec<
         return Ok((None, columns));
     }
     let entry = a.files.get(&name).ok_or_else(not_zip)?;
-    let zip = zip::replace(b, &entry.name, plain).map_err(|_| not_zip())?;
+    let zip = zip::replace(b, entry, plain.to_vec()).map_err(|_| not_zip())?;
     Ok((Some(zip), columns))
 }
 
@@ -624,7 +655,25 @@ fn labels(folders: &Folders, what: &str, most: usize) -> Result<Vec<String>> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::zip::tests::zip;
+    use crate::zip::tests::{written, zip};
+
+    /// The ZIP with these at `to` once it is written, and their paths there.
+    fn put(a: &Archive, names: &[String], to: Place) -> (Vec<u8>, Vec<String>) {
+        let (new, now) = a.with_moved(names, to).unwrap();
+        (written(&new.unwrap()), now)
+    }
+
+    /// Whether these are at `to` already.
+    fn there(a: &Archive, names: &[String], to: Place) -> bool {
+        let (new, now) = a.with_moved(names, to).unwrap();
+        new.is_none() && now == names
+    }
+
+    /// The same for a newer ZIP, moved as an older one was.
+    fn moved_as(a: &Archive, old: &Archive) -> (Vec<u8>, usize) {
+        let (new, n) = a.moved_as_in(old).unwrap().unwrap();
+        (written(&new), n)
+    }
 
     #[test]
     fn a_zipped_folder_reads_like_its_content() {
@@ -721,7 +770,7 @@ mod tests {
         let before = paths(&a);
         let both = list(&["cat/1.png", "cat/old/2.png"]);
         // A name that is there already gets a number.
-        let (moved, now) = a.with_moved(&both, Place::Folder("dog")).unwrap();
+        let (moved, now) = put(&a, &both, Place::Folder("dog"));
         assert_eq!(now, ["dog/1 (2).png", "dog/2.png"]);
         let b = Archive::open(&moved).unwrap();
         assert_eq!(paths(&b), ["dog/1 (2).png", "dog/1.png", "dog/2.png"]);
@@ -732,16 +781,16 @@ mod tests {
 
         // Moved on, it still knows where it came from, and takes the name it
         // had there again.
-        let (third, now) = b.with_moved(&now[..1], Place::Folder("bird")).unwrap();
+        let (third, now) = put(&b, &now[..1], Place::Folder("bird"));
         assert_eq!(now, ["bird/1.png"]);
         let c = Archive::open(&third).unwrap();
-        let (fourth, now) = c.with_moved(&now, Place::Folder("cat")).unwrap();
+        let (fourth, now) = put(&c, &now, Place::Folder("cat"));
         assert_eq!(now, ["cat/1.png"]);
         let d = Archive::open(&fourth).unwrap();
         assert_eq!(d.moved().collect::<Vec<_>>(), ["dog/2.png"]);
 
         let all: Vec<String> = d.moved().map(str::to_owned).collect();
-        let (last, _) = d.with_moved(&all, Place::Back).unwrap();
+        let (last, _) = put(&d, &all, Place::Back);
         let e = Archive::open(&last).unwrap();
         assert_eq!((paths(&e), e.moved().count()), (before, 0));
         assert_eq!(e.read("cat/old/2.png", 10).unwrap(), b"cat 2");
@@ -762,23 +811,22 @@ mod tests {
         ]);
         let a = Archive::open(&z).unwrap();
         let two = list(&["cat/1.png", "loose.png"]);
-        let (out, now) = a.with_moved(&two, Place::LeftOut).unwrap();
+        let (out, now) = put(&a, &two, Place::LeftOut);
         assert_eq!(now, [".left-out/cat/1.png", ".left-out/loose.png"]);
         let b = Archive::open(&out).unwrap();
         assert_eq!(paths(&b), ["dog/1.png"]);
         assert_eq!(b.left_out().collect::<Vec<_>>(), now);
         assert_eq!(b.read(&now[0], 10).unwrap(), b"cat");
         // Left out again, it stays as it is.
-        let (again, same) = b.with_moved(&now, Place::LeftOut).unwrap();
-        assert_eq!((again == out, same == now), (true, true));
+        assert!(there(&b, &now, Place::LeftOut));
         // One in no folder can be given one.
-        let (given, now) = b.with_moved(&now[1..], Place::Folder("cat")).unwrap();
+        let (given, now) = put(&b, &now[1..], Place::Folder("cat"));
         assert_eq!(now, ["cat/loose.png"]);
         let c = Archive::open(&given).unwrap();
         assert_eq!(c.came_as("cat/loose.png"), Some("loose.png"));
         assert_eq!(c.moved().collect::<Vec<_>>(), now);
         let all: Vec<String> = c.moved().chain(c.left_out()).map(str::to_owned).collect();
-        let (back, _) = c.with_moved(&all, Place::Back).unwrap();
+        let (back, _) = put(&c, &all, Place::Back);
         let d = Archive::open(&back).unwrap();
         assert_eq!(paths(&d), ["cat/1.png", "dog/1.png", "loose.png"]);
     }
@@ -793,7 +841,7 @@ mod tests {
         };
         assert!(settled(&a).is_empty());
         let one = list(&["cat/1.png"]);
-        let (stays, now) = a.with_moved(&one, Place::Stay).unwrap();
+        let (stays, now) = put(&a, &one, Place::Stay);
         let b = Archive::open(&stays).unwrap();
         assert_eq!((&now, settled(&b)), (&one, one.clone()));
         assert_eq!(
@@ -801,25 +849,25 @@ mod tests {
             (0, b"cat".to_vec())
         );
         // Said twice it is the same, and it can be taken back.
-        assert_eq!(b.with_moved(&one, Place::Stay).unwrap().0, stays);
-        assert_eq!(b.with_moved(&one, Place::Folder("cat")).unwrap().0, stays);
-        let (back, now) = b.with_moved(&one, Place::Back).unwrap();
+        assert!(there(&b, &one, Place::Stay));
+        assert!(there(&b, &one, Place::Folder("cat")));
+        let (back, now) = put(&b, &one, Place::Back);
         let back = Archive::open(&back).unwrap();
         assert_eq!((now, settled(&back)), (one.clone(), Vec::new()));
         // A newer ZIP knows it, and so does one it is moved in.
-        let (newer, moved) = a.moved_as_in(&b).unwrap().unwrap();
+        let (newer, moved) = moved_as(&a, &b);
         assert_eq!((newer == stays, moved), (true, 0));
-        let (away, now) = b.with_moved(&one, Place::Folder("dog")).unwrap();
+        let (away, now) = put(&b, &one, Place::Folder("dog"));
         let c = Archive::open(&away).unwrap();
         assert_eq!(
             (c.came_as(&now[0]), settled(&c)),
             (Some("cat/1.png"), now.clone())
         );
         // Where it was moved to is where it stays already.
-        assert_eq!(c.with_moved(&now, Place::Stay).unwrap().0, away);
-        let (out, now) = b.with_moved(&one, Place::LeftOut).unwrap();
+        assert!(there(&c, &now, Place::Stay));
+        let (out, now) = put(&b, &one, Place::LeftOut);
         let d = Archive::open(&out).unwrap();
-        assert_eq!(d.with_moved(&now, Place::Stay).unwrap().0, out);
+        assert!(there(&d, &now, Place::Stay));
     }
 
     #[test]
@@ -832,11 +880,9 @@ mod tests {
         ];
         let z = zip(&old);
         let a = Archive::open(&z).unwrap();
-        let (z, _) = a
-            .with_moved(&list(&["cat/2.png"]), Place::Folder("dog"))
-            .unwrap();
+        let (z, _) = put(&a, &list(&["cat/2.png"]), Place::Folder("dog"));
         let a = Archive::open(&z).unwrap();
-        let (z, _) = a.with_moved(&list(&["cat/3.png"]), Place::LeftOut).unwrap();
+        let (z, _) = put(&a, &list(&["cat/3.png"]), Place::LeftOut);
         let old = Archive::open(&z).unwrap();
 
         // A new photo, and another photo under a name there was.
@@ -848,7 +894,7 @@ mod tests {
             ("all/dog/1.png", b"dogs"),
         ]);
         let new = Archive::open(&z).unwrap();
-        let (moved, n) = new.moved_as_in(&old).unwrap().unwrap();
+        let (moved, n) = moved_as(&new, &old);
         let b = Archive::open(&moved).unwrap();
         assert_eq!(n, 1);
         assert_eq!(
@@ -861,7 +907,7 @@ mod tests {
                 "dog/2.png"
             ]
         );
-        assert_eq!(new.moved_as_in(&new).unwrap(), None);
+        assert!(new.moved_as_in(&new).unwrap().is_none());
     }
 
     /// The comments of a ZIP are whoever made it's to write, so one that
@@ -882,11 +928,14 @@ mod tests {
                 comment: (e.name == "b/1.png").then_some(&note),
                 ..Change::default()
             });
-            let noted = noted.unwrap();
+            let noted = written(&noted.unwrap());
             let a = Archive::open(&noted).unwrap();
             assert_eq!(a.came_as("b/1.png"), want, "{note}");
-            let (back, _) = a.with_moved(&list(&["b/1.png"]), Place::Back).unwrap();
-            assert_eq!(Archive::open(&back).unwrap().names().count(), 3, "{note}");
+            // Without a note that can be, there is nowhere to go back to.
+            let (back, now) = a.with_moved(&list(&["b/1.png"]), Place::Back).unwrap();
+            assert_eq!(now, [want.unwrap_or("b/1.png")], "{note}");
+            let back = back.map(|new| Archive::to_be(&new).unwrap().names().count());
+            assert_eq!(back, want.map(|_| 3), "{note}");
         }
     }
 
@@ -902,31 +951,27 @@ mod tests {
     fn a_photo_goes_to_no_folder_and_back() {
         let z = zip(&[("heap/a.jpg", b"1"), ("heap/b.jpg", b"2"), ("b.jpg", b"3")]);
         let a = Archive::open(&z).unwrap();
-        let (z, now) = a
-            .with_moved(&list(&["heap/a.jpg", "heap/b.jpg"]), Place::Loose)
-            .unwrap();
+        let (z, now) = put(&a, &list(&["heap/a.jpg", "heap/b.jpg"]), Place::Loose);
         assert_eq!(now, ["a.jpg", "b (2).jpg"]);
         let a = Archive::open(&z).unwrap();
         assert_eq!(a.folders(), (Folders::new(), 3));
         assert_eq!(a.came_as("b (2).jpg"), Some("heap/b.jpg"));
         // Sorted from there, and taken back to there.
-        let (z, now) = a
-            .with_moved(&list(&["a.jpg"]), Place::Folder("cat"))
-            .unwrap();
+        let (z, now) = put(&a, &list(&["a.jpg"]), Place::Folder("cat"));
         assert_eq!(now, ["cat/a.jpg"]);
         let a = Archive::open(&z).unwrap();
-        let (z, now) = a.with_moved(&now, Place::Loose).unwrap();
+        let (z, now) = put(&a, &now, Place::Loose);
         assert_eq!(now, ["a.jpg"]);
         let a = Archive::open(&z).unwrap();
         // A newer ZIP of the same has them in none too.
         let newer = zip(&[("heap/a.jpg", b"1"), ("heap/c.jpg", b"4"), ("b.jpg", b"3")]);
         let newer = Archive::open(&newer).unwrap();
-        let (z, n) = newer.moved_as_in(&a).unwrap().unwrap();
+        let (z, n) = moved_as(&newer, &a);
         assert_eq!(
             (paths(&Archive::open(&z).unwrap()), n),
             (list(&["a.jpg", "b.jpg", "heap/c.jpg"]), 1)
         );
-        let (z, now) = a.with_moved(&now, Place::Back).unwrap();
+        let (z, now) = put(&a, &now, Place::Back);
         assert_eq!(now, ["heap/a.jpg"]);
         assert_eq!(Archive::open(&z).unwrap().came_as("heap/a.jpg"), None);
     }
@@ -945,29 +990,31 @@ mod tests {
             ("new/notes.txt", b"8"),
         ]);
         let more = Archive::open(&more).unwrap();
-        let added = a.with_added(&more, is_photo_name, false).unwrap();
+        let (new, added) = a.with_added(&more, is_photo_name, false).unwrap();
         assert_eq!(added.names, ["7.jpg", "4.jpg", "3.jpg", "Cat/1 (2).jpg"]);
         assert_eq!(
             (added.same, added.strange.as_slice()),
             (2, &["Bird".to_owned()][..])
         );
-        let now = Archive::open(&added.zip).unwrap();
+        let zip = written(&new.unwrap());
+        let now = Archive::open(&zip).unwrap();
         assert_eq!(now.folders().1, 3);
         assert_eq!(now.read("Cat/1 (2).jpg", 10).unwrap(), b"5");
         assert_eq!(now.read("Cat/1.jpg", 10).unwrap(), b"1");
         // They came this way, and were not moved.
         assert_eq!(now.moved().count(), 0);
 
-        let added = a.with_added(&more, is_photo_name, true).unwrap();
+        let (new, added) = a.with_added(&more, is_photo_name, true).unwrap();
         assert_eq!(
             added.names,
             ["7.jpg", "Bird/4.jpg", "Bird/3.jpg", "Cat/1 (2).jpg"]
         );
         // What is there already comes to nothing.
-        let now = Archive::open(&added.zip).unwrap();
-        let again = now.with_added(&more, is_photo_name, true).unwrap();
+        let zip = written(&new.unwrap());
+        let now = Archive::open(&zip).unwrap();
+        let (new, again) = now.with_added(&more, is_photo_name, true).unwrap();
         assert_eq!((again.names.len(), again.same), (0, 6));
-        assert_eq!(again.zip, added.zip);
+        assert!(new.is_none());
     }
 
     #[test]
@@ -986,21 +1033,21 @@ mod tests {
         let csv = format!("photo;price\n{rows}");
         let z = zip(&[("photos/p1.png", b"x"), ("data.csv", csv.as_bytes())]);
         let (new, columns) = tidy_archive(&z, &[]).unwrap();
-        let new = new.unwrap();
+        let new = written(&new.unwrap());
         let a = Archive::open(&new).unwrap();
         let table = String::from_utf8(a.table().unwrap().1).unwrap();
         assert!(table.starts_with("photo,price\np0.png,0.5\n"), "{table}");
         assert_eq!(a.read("photos/p1.png", 10).unwrap(), b"x");
         assert_eq!(columns.len(), 2);
-        assert_eq!(tidy_archive(&new, &[]).unwrap().0, None);
+        assert!(tidy_archive(&new, &[]).unwrap().0.is_none());
 
         // The mark a spreadsheet begins it with goes too, and nothing else.
         let csv = "\"photo\",price\np1.png,5\n";
         let marked = format!("\u{feff}{csv}");
         let z = zip(&[("photos/p1.png", b"x"), ("data.csv", marked.as_bytes())]);
-        let new = tidy_archive(&z, &[]).unwrap().0.unwrap();
+        let new = written(&tidy_archive(&z, &[]).unwrap().0.unwrap());
         let a = Archive::open(&new).unwrap();
         assert_eq!(a.table().unwrap().1, csv.as_bytes());
-        assert_eq!(tidy_archive(&new, &[]).unwrap().0, None);
+        assert!(tidy_archive(&new, &[]).unwrap().0.is_none());
     }
 }

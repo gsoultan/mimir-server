@@ -33,7 +33,8 @@ pub struct LeftOut {
 
 /// A table without the rows that are also in one of `tests`, CSVs with a
 /// header, and how many that is, so that a model never learns from what it
-/// will be tested on. `fixes` are those that were made on the table.
+/// will be tested on. None when none of them can have its rows, so that it
+/// stays as it is. `fixes` are those that were made on the table.
 ///
 /// Rows are compared by the names of the table's columns. A test with the
 /// same columns takes out every copy of its rows. One with more of them takes
@@ -43,18 +44,22 @@ pub struct LeftOut {
 ///
 /// Beside the table and the tests, it holds a [`Key`] of each row of the
 /// tests, and more of them only as [`Refixed`] says.
-pub fn without_tests(table: Vec<u8>, tests: &[Vec<u8>], fixes: &[Fix]) -> Result<(Vec<u8>, usize)> {
+pub fn without_tests(
+    table: &[u8],
+    tests: &[Vec<u8>],
+    fixes: &[Fix],
+) -> Result<Option<(Vec<u8>, usize)>> {
     if tests.is_empty() {
-        return Ok((table, 0));
+        return Ok(None);
     }
-    let cols = Rows::of(&table)?.header;
-    let Some(mut tests) = Tests::of(&table, tests, &cols, fixes)? else {
-        return Ok((table, 0));
+    let cols = Rows::of(table)?.header;
+    let Some(mut tests) = Tests::of(table, tests, &cols, fixes)? else {
+        return Ok(None);
     };
     let mut out = String::new();
     csv::write_record(&mut out, &cols);
     let mut left = 0;
-    let mut rows = Rows::of(&table)?;
+    let mut rows = Rows::of(table)?;
     while let Some(row) = rows.read()? {
         if tests.take(row)? {
             left += 1;
@@ -62,7 +67,7 @@ pub fn without_tests(table: Vec<u8>, tests: &[Vec<u8>], fixes: &[Fix]) -> Result
             csv::write_record(&mut out, row);
         }
     }
-    Ok((out.into_bytes(), left))
+    Ok(Some((out.into_bytes(), left)))
 }
 
 /// How many rows of a table are also in one of `tests`: as many as
@@ -409,7 +414,8 @@ mod tests {
     /// went.
     fn left(table: &str, tests: &[&str], fixes: &[Fix]) -> (String, usize) {
         let tests: Vec<Vec<u8>> = tests.iter().map(|t| t.as_bytes().to_vec()).collect();
-        let (rows, out) = without_tests(table.into(), &tests, fixes).unwrap();
+        let left = without_tests(table.as_bytes(), &tests, fixes).unwrap();
+        let (rows, out) = left.unwrap_or_else(|| (table.into(), 0));
         assert_eq!(in_common(table.as_bytes(), &tests, fixes).unwrap(), out);
         (String::from_utf8(rows).unwrap(), out)
     }

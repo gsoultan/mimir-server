@@ -293,7 +293,7 @@ Windows, with these differences.
 
 ## Photo and table uploads of 1 GB and more
 
-A photo ZIP may have 200 MB, 30,000 photos and 100,000 files, and a table
+A photo ZIP may have 1 GB, 30,000 photos and 100,000 files, and a table
 1,000,000 rows. One piece of a gigabyte in one request isn't how large files
 are sent anywhere: a dropped connection starts it over, and S3, Google Cloud
 Storage and Hugging Face all ask for parts that can be sent again. It is also
@@ -312,12 +312,28 @@ order:
    holds how large it is going to be and whose it is, and its length is how
    much came, so nothing else has to be kept. A dataset takes that file as
    its own, without copying it.
-3. **The server reads large files from the disk**: a ZIP is mapped in place of
-   read, so that it takes no memory of its own, and the limit of 200 MB goes
-   up. What a model learns from is decoded once and stays on the disk as dots.
-   PyTorch and TensorFlow do the same with sharded datasets.
+3. **Done: the server reads large files from the disk**. A ZIP of 8 MB or more is
+   mapped in place of read (`files::examples`), so that it takes no memory of
+   its own, and the limit went from 200 MB to 1 GB. Moving, adding and sorting
+   photos write the new ZIP straight to the disk, with what stays the same
+   copied from the old one (`NewZip`), and a run reads its photos from there
+   too. A ZIP read from storage, or sent by an app in one request to
+   `/api/models/{id}/examples`, is still held in memory and may have 200 MB.
+   The dots a model learns from are decoded once. Where they don't fit in
+   memory they go to a file in the data folder (`held.rs`, `room.rs`) in place of
+   being left out, unless that takes more than half of what the disk has free.
+   The file has no name while it is used, so the system takes it back however
+   the run ends. PyTorch and TensorFlow do the same with sharded datasets.
+   30,000 photos of 640 MB, on 2 cores with 2 GB for the server: the ready-made
+   photo model learned from all 24,000 that weren't kept aside for its score,
+   where it used to fit about 10,400. It took at most 794 MB of memory in place
+   of 1,827 MB, and 2.2 GB of the disk, also in a container that may use 2 GB in
+   all. One round over them took 20 minutes, and the whole run 43. The
+   kinds that find and outline things keep their photos in memory as before. On
+   a server with 2 GB about 10,000 photos with boxes fit, or 7,000 with masks,
+   and a run says so when there are more.
 4. **Many gigabytes are read from cloud storage**, such as S3, rather than sent
    through a browser.
 
 Newer photos are added to a dataset without sending the old ones again, which
-works today for up to 200 MB in all.
+works today for up to 1 GB in all.

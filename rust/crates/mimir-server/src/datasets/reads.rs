@@ -260,22 +260,22 @@ pub fn profile_decide(answer: &str) -> Decide {
 
 /// `training.Tidy`: newer rows of dataset `d` in plain form, as `d`'s own
 /// are, and its columns with how they are written. A dataset read before
-/// that was kept stays as its models were taught: its rows come back as
-/// they are.
-pub fn tidied(b: Vec<u8>, was: &[Column], query: bool) -> (Vec<u8>, Vec<Column>) {
+/// that was kept stays as its models were taught: None, for its rows as they
+/// are.
+pub fn tidied(b: &[u8], was: &[Column], query: bool) -> (Option<Vec<u8>>, Vec<Column>) {
     if was.iter().all(|c| c.reads.is_empty()) {
         // Nothing to put in plain form; only what a person picked, such as
         // the date column, is passed on.
-        return (b, keep_picks(Vec::new(), was));
+        return (None, keep_picks(Vec::new(), was));
     }
-    let t = tidy::read(&b, query, was);
+    let t = tidy::read(b, query, was);
     let mut known = t.known();
     for c in &mut known {
         for w in was.iter().filter(|w| w.name == c.name) {
             c.blank = w.blank;
         }
     }
-    (t.csv, keep_picks(known, was))
+    (Some(t.csv), keep_picks(known, was))
 }
 
 /// `known` with what a person picked on the columns `was`, which a fresh
@@ -482,7 +482,8 @@ impl Datasets {
         let fixes = fixes_of(&d.fixes);
         let target = d.target.clone();
         let read = files::work(b.len(), move || {
-            let (raw, known) = tidied(b, &was, !from_storage);
+            let (plain, known) = tidied(&b, &was, !from_storage);
+            let raw = plain.unwrap_or(b);
             let (file, fixes) = cleanup::apply(&raw, &fixes)?;
             let t = read_table(&file, &target, &hints(&was), &known)?;
             Ok(Read {

@@ -62,7 +62,8 @@ impl Again {
         Again {
             training: Training::new(core),
             models: Models::new(db(), shared.data.clone(), record()),
-            datasets: Datasets::new(db(), shared.secrets.clone(), shared.data.clone(), record()),
+            datasets: Datasets::new(db(), shared.secrets.clone(), shared.data.clone(), record())
+                .taking(shared.uploads.clone()),
             turns: shared.turns.clone(),
             data: shared.data.clone(),
         }

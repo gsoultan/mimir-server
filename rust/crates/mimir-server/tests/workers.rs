@@ -587,7 +587,7 @@ fn a_run_that_cant_be_sent_for_lack_of_memory_says_so() {
         .into();
     let mut queue = Queue::of(&console, &url);
     let mut large = examples("bought");
-    large.file.resize(2 << 20, b'\n');
+    large.file = vec![b'\n'; 2 << 20].into();
     let kind = mimir_arch::lookup("table-mlp").unwrap();
     let nobody = Listener::default();
 

@@ -269,7 +269,7 @@ mod tests {
                 }
             }
             let src = Source {
-                file: table.into(),
+                file: table.to_owned().into(),
                 target: case["target"].as_str().unwrap().into(),
                 ..Source::default()
             };

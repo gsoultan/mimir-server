@@ -66,7 +66,8 @@ pub fn freeze(table: &[u8], share: f64, seed: u64, most: usize) -> Result<(Vec<u
 /// header) left out, and how many that is, as runs up to version 0.7.1 did
 /// it: cell by cell, in the order of the columns. Later ones look closer (see
 /// [`crate::frozen::without_tests`]); this finds out what an earlier one read.
-pub fn without(table: Vec<u8>, frozen: &[Vec<u8>]) -> Result<(Vec<u8>, usize)> {
+/// None when there are no such rows to look for.
+pub fn without(table: &[u8], frozen: &[Vec<u8>]) -> Result<Option<(Vec<u8>, usize)>> {
     let mut keys = Keys::default();
     let mut held: HashSet<Key> = HashSet::new();
     for f in frozen {
@@ -76,9 +77,9 @@ pub fn without(table: Vec<u8>, frozen: &[Vec<u8>]) -> Result<(Vec<u8>, usize)> {
         }
     }
     if held.is_empty() {
-        return Ok((table, 0));
+        return Ok(None);
     }
-    kept(&table, |row| !held.contains(&keys.of(trimmed(row))))
+    kept(table, |row| !held.contains(&keys.of(trimmed(row)))).map(Some)
 }
 
 /// A row's cells, trimmed as reading the table trims them.
@@ -419,12 +420,14 @@ mod tests {
         assert_eq!(again, frozen);
         assert_ne!(other, frozen);
 
-        let (left, out) = without(table(100), std::slice::from_ref(&frozen)).unwrap();
+        let (left, out) = without(&table(100), std::slice::from_ref(&frozen))
+            .unwrap()
+            .unwrap();
         assert_eq!((out, lines(&left)), (20, 80));
-        assert_eq!(without(left, &[frozen]).unwrap().1, 0);
+        assert_eq!(without(&left, &[frozen]).unwrap().unwrap().1, 0);
 
         assert_eq!(freeze(&table(100), 0.5, 7, 10).unwrap().1, 10);
-        assert_eq!(without(table(10), &[]).unwrap(), (table(10), 0));
+        assert_eq!(without(&table(10), &[]).unwrap(), None);
         let few = |n, share| freeze(&table(n), share, 7, 100).unwrap_err().to_string();
         assert_eq!(
             few(4, 0.2),
@@ -438,11 +441,8 @@ mod tests {
 
     #[test]
     fn spaces_dont_hide_a_row_and_order_stays() {
-        let (left, out) = without(
-            b"x,y\n1,2\n3,4\n5,6\n".to_vec(),
-            &[b"x,y\n 3 , 4 \n".to_vec()],
-        )
-        .unwrap();
+        let left = without(b"x,y\n1,2\n3,4\n5,6\n", &[b"x,y\n 3 , 4 \n".to_vec()]);
+        let (left, out) = left.unwrap().unwrap();
         assert_eq!((left.as_slice(), out), (&b"x,y\n1,2\n5,6\n"[..], 1));
     }
 
@@ -465,7 +465,7 @@ mod tests {
     #[test]
     fn the_rows_a_run_scores_on_can_be_found_again() {
         let src = Source {
-            file: table(50),
+            file: table(50).into(),
             ..Source::default()
         };
         let (a, s) = kind("number-boost");
@@ -522,7 +522,7 @@ mod tests {
         let row = |i: usize| format!("{i}.5,{}\n", ["no", "yes"][i % 3 % 2]);
         let rows: String = rows.into_iter().map(row).collect();
         Source {
-            file: format!("x,y\n{rows}").into_bytes(),
+            file: format!("x,y\n{rows}").into(),
             ..Source::default()
         }
     }
@@ -600,7 +600,7 @@ mod tests {
 
     /// A table with one more column before the others.
     fn with(src: &Source, name: &str, cell: impl Fn(usize) -> String) -> Source {
-        let text = String::from_utf8(src.file.clone()).unwrap();
+        let text = String::from_utf8(src.file.to_vec()).unwrap();
         let cell = |(i, line): (usize, &str)| match i {
             0 => format!("{name},{line}\n"),
             i => format!("{},{line}\n", cell(i - 1)),
@@ -644,7 +644,7 @@ mod tests {
             assert_eq!(rows == was, name == "No", "{name}");
         }
 
-        let text = String::from_utf8(src.file).unwrap();
+        let text = String::from_utf8(src.file.to_vec()).unwrap();
         let gone = Source {
             file: text.replacen("x,", "z,", 1).into(),
             ..Source::default()
@@ -660,7 +660,7 @@ mod tests {
         };
         let rows: String = (0..n).map(row).collect();
         Source {
-            file: format!("{name},x,y\n{rows}").into_bytes(),
+            file: format!("{name},x,y\n{rows}").into(),
             ..Source::default()
         }
     }
@@ -739,7 +739,7 @@ mod tests {
             .map(|i| format!("{},{},{}\n", i % 89, i % 97, i % 3))
             .collect();
         let src = Source {
-            file: format!("a,b,y\n{rows}").into_bytes(),
+            file: format!("a,b,y\n{rows}").into(),
             ..Source::default()
         };
         for (name, budget, by_count) in [

@@ -39,7 +39,7 @@ use sha2::{Digest, Sha256};
 
 use super::reply::{refuse, Body, Reply, Shape, HTTP_DATE};
 use super::upload::{megabytes, passed_over, Upload, MAX_WAITING, PIECE, PREFIX, STALE};
-use crate::auth::{internal, rate_limited};
+use crate::auth::{failed_precondition, internal, rate_limited};
 use crate::files;
 use crate::uploads::patience;
 
@@ -165,12 +165,20 @@ impl Parts {
         let id = format!("{}-{size}", name()?);
         let (dir, path, mark) = (self.dir.clone(), self.path(&id, owner), mark(owner));
         let made = files::aside(move || {
-            if !has_room(&dir, &mark)? {
-                return Ok(false);
+            if !fits(&dir, size) {
+                return Err(Error::new(
+                    failed_precondition(),
+                    "The server's disk has too little room for this file.",
+                ));
             }
-            mimir_os::files::new_private(&path).map(|_| true)
+            let may = has_room(&dir, &mark);
+            may.and_then(|may| match may {
+                true => mimir_os::files::new_private(&path).map(|_| true),
+                false => Ok(false),
+            })
+            .map_err(|e| internal("upload", e))
         });
-        if !made.await.map_err(|e: io::Error| internal("upload", e))? {
+        if !made.await? {
             return Err(Error::new(
                 rate_limited(),
                 format!("You have {MAX_WAITING} uploads on their way. Finish or stop one of them, or wait an hour."),
@@ -244,15 +252,25 @@ impl Parts {
     /// # Errors
     /// Why it can't be used.
     pub async fn take(&self, id: &str, owner: &str) -> Result<Upload> {
-        let used = || {
-            Error::new(Code::INVALID, "That upload isn't here any more: an upload can be used once, within an hour of sending it. Send the file again.")
-        };
+        let to = self.dir.join(format!("{PREFIX}{}", name()?));
         let size = size_in(id).ok_or_else(used)?;
-        let (path, to) = (
-            self.path(id, owner),
-            self.dir.join(format!("{PREFIX}{}", name()?)),
-        );
-        let taken = files::aside(move || {
+        let path = self.whole(id, owner, Some(to)).await?;
+        Ok(Upload { path, size })
+    }
+
+    /// Where the file `id` of `owner` is, once all of it is here.
+    ///
+    /// # Errors
+    /// Why it can't be used.
+    pub async fn find(&self, id: &str, owner: &str) -> Result<PathBuf> {
+        self.whole(id, owner, None).await
+    }
+
+    /// Where the file is once all of it is here, moved `to` where it says so.
+    async fn whole(&self, id: &str, owner: &str, to: Option<PathBuf>) -> Result<PathBuf> {
+        let size = size_in(id).ok_or_else(used)?;
+        let path = self.path(id, owner);
+        let found = files::aside(move || {
             let file = OpenOptions::new().read(true).write(true).open(&path)?;
             // Nobody writes to it from here on: a part starts where the file
             // ends, and this one has its end.
@@ -262,11 +280,14 @@ impl Parts {
             // It is as new as one that came whole, so that it isn't cleared
             // away while it is read.
             file.set_modified(SystemTime::now())?;
+            let Some(to) = to else {
+                return Ok(Some(path));
+            };
             std::fs::rename(&path, &to)?;
-            Ok(Some(Upload { path: to, size }))
+            Ok(Some(to))
         });
-        match taken.await {
-            Ok(Some(upload)) => Ok(upload),
+        match found.await {
+            Ok(Some(path)) => Ok(path),
             Ok(None) => Err(Error::new(
                 Code::INVALID,
                 "Not all of that file has arrived yet. Send the rest of it first.",
@@ -454,6 +475,12 @@ async fn open(path: PathBuf) -> Result<Option<File>> {
     opened.await.map_err(missing)
 }
 
+/// Whether the disk `dir` is on has room for a file of `size` bytes. One that
+/// can't be asked may have it.
+fn fits(dir: &Path, size: u64) -> bool {
+    mimir_os::machine::disk(dir).is_none_or(|disk| disk.free >= size)
+}
+
 /// Whether someone whose files are marked `mark` may start another one. When
 /// they have as many as they may, the one that waits longest goes, if it got
 /// nothing for a while.
@@ -486,6 +513,10 @@ fn gone() -> Error {
         Code::NOT_FOUND,
         "That upload isn't here any more. Send the file again.",
     )
+}
+
+fn used() -> Error {
+    Error::new(Code::INVALID, "That upload isn't here any more: an upload can be used once, within an hour of sending it. Send the file again.")
 }
 
 fn gone_already(e: &io::Error) -> bool {
@@ -525,4 +556,17 @@ fn expires(reply: &mut Reply, since: SystemTime) {
     let until: DateTime<Utc> = (since + STALE).into();
     let until = until.format(HTTP_DATE).to_string();
     reply.headers.push(("upload-expires", until));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_the_disk_has_no_room_for_is_known() {
+        let dir = std::env::temp_dir();
+        assert!(fits(&dir, 1));
+        assert_eq!(fits(&dir, u64::MAX), !cfg!(target_os = "linux"));
+        assert!(fits(Path::new("/no such folder"), u64::MAX));
+    }
 }

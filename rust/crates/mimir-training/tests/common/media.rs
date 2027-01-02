@@ -84,7 +84,7 @@ pub fn example(name: &str, of: Many) -> (Source, Settings) {
     }
     let src = Source {
         kind,
-        file: zip(&files),
+        file: zip(&files).into(),
         target: match kind {
             DatasetKind::PhotoTable => "answer".into(),
             _ => String::new(),

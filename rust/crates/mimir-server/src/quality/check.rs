@@ -32,6 +32,7 @@ use super::store as answers;
 use crate::alerts::Notifier;
 use crate::background::{Every, Stop};
 use crate::datasets::archs::{PHOTOS, PHOTO_TABLE, SOUNDS, TABLE};
+use crate::datasets::keep::file_path;
 use crate::datasets::{fixes, store as datasets};
 use crate::db::Database;
 use crate::files;
@@ -354,7 +355,7 @@ impl Checks {
             PHOTOS | SOUNDS => (false, seen_by(m)),
             _ => return Examples::default(),
         };
-        let Ok(b) = files::dataset(&self.data, &ds.id).await else {
+        let Ok(b) = files::examples(file_path(&self.data, &ds)).await else {
             return Examples::default();
         };
         let (columns, labels) = (fixes::columns(&m.columns), m.labels.clone());
@@ -370,13 +371,15 @@ impl Checks {
                     answer: ds.target.clone(),
                     photo: c.name.clone(),
                 });
-                let told = looks::examples(a, shown, &b, &labels, beside.as_ref())?;
+                let told = looks::examples(a, shown, b.bytes(), &labels, beside.as_ref())?;
                 base.told.extend(told);
             }
             if table {
-                let table = if photos { photo_table(&b) } else { Some(b) };
-                let table = table.ok_or("its photos' table can't be read")?;
-                base.columns = drift::baseline(&table, &ds.target, &columns)?;
+                let inside =
+                    photos.then(|| photo_table(b.bytes()).ok_or("its photos' table can't be read"));
+                let inside = inside.transpose()?;
+                let table = inside.as_deref().unwrap_or(b.bytes());
+                base.columns = drift::baseline(table, &ds.target, &columns)?;
             }
             Ok(base)
         })

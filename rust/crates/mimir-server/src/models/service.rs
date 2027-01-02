@@ -30,7 +30,7 @@ use super::store::{self, CaseWrite, VersionDelete};
 use crate::accounts::service::{actor, clean_name, timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal};
 use crate::csv;
-use crate::datasets::archives::rows_in;
+use crate::datasets::archives::rows_of;
 use crate::datasets::archs::{PHOTO_TABLE, TABLE};
 use crate::db::Database;
 use crate::files;
@@ -471,10 +471,9 @@ impl Models {
         let Some(d) = self.examples_of(&db, &m).await? else {
             return Ok(res);
         };
-        let Ok(b) = files::dataset(&self.data, &d.id).await else {
+        let Some(b) = rows_of(&self.data, &d).await? else {
             return Ok(res);
         };
-        let b = rows_in(d.kind, b).await?;
         let target = d.target.clone();
         let (header, row) =
             files::work(b.len(), move || random_row(&b, &target, &mut Pick::new())).await;

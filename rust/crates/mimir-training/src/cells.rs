@@ -241,7 +241,7 @@ mod tests {
     fn cells_are_read_as_written() {
         let table = |rows: usize| Source {
             kind: DatasetKind::Table,
-            file: format!("\u{feff}who, what\n{}", "a, b\n".repeat(rows)).into_bytes(),
+            file: format!("\u{feff}who, what\n{}", "a, b\n".repeat(rows)).into(),
             ..Source::default()
         };
         let c = read_cells(&table(12)).unwrap();
@@ -251,7 +251,7 @@ mod tests {
         let why = |s: &Source| read_cells(s).unwrap_err().to_string();
         assert!(why(&table(3)).ends_with("at least 10 rows are needed to learn anything"));
         let mut broken = table(12);
-        broken.file.extend(b"a\n");
+        broken.file = [&*broken.file, b"a\n"].concat().into();
         assert!(why(&broken).contains("line 14:"), "{}", why(&broken));
     }
 }

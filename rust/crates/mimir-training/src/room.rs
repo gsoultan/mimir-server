@@ -22,6 +22,7 @@ use mimir_os::cpus;
 
 use crate::error::Result;
 use crate::group::{agreed, Group};
+use crate::held::{fits_on, Filling};
 use crate::load::{Source, ODD_PHOTO};
 use crate::memory::{Fit, Shares, BASE};
 use crate::network::loss_of;
@@ -153,9 +154,17 @@ impl Limit {
     }
 }
 
+/// How many photos or sounds a run learns from, and where they go.
+#[derive(Debug)]
+pub(crate) struct Room {
+    pub files: usize,
+    pub into: Filling,
+}
+
 /// How many of so many photos or sounds, of so many bytes each, a run of kind a
-/// learns from: as many as fit beside what teaching its model takes. The members
-/// of a group all learn from as many as the one with the least memory can.
+/// learns from: all of them when they fit beside what teaching its model takes,
+/// or on the disk, or else as many as do fit. The members of a group all learn
+/// from as many as the one with the least room can.
 pub(crate) fn most(
     src: &Source,
     a: &Architecture,
@@ -163,20 +172,28 @@ pub(crate) fn most(
     s: &Settings,
     (files, bytes): (usize, usize),
     group: Option<&dyn Group>,
-) -> Result<usize> {
-    let mut rows = files;
+) -> Result<Room> {
+    let mut held = files;
     let all = files.saturating_mul(bytes);
-    if let Some(room) = beside(s, src.file.len()).filter(|_| all > FEW) {
+    if let Some(room) = beside(s, src.file.memory()).filter(|_| all > FEW) {
         let batch = s.batch_size.min(files);
         let takes = match a.name == ODD_PHOTO {
             true => oddphoto::TAKES,
             false => Limit::of(a, spec, batch, room, 0)?.modest(batch),
         };
-        rows = files.min(room.saturating_sub(takes).max(FEW) / bytes.max(1));
+        held = files.min(room.saturating_sub(takes).max(FEW) / bytes.max(1));
     }
-    Ok(match group {
+    let folder = (src.spare.as_deref()).filter(|folder| held < files && fits_on(folder, all));
+    // Where a file can't be made, it learns from fewer.
+    let disk = folder.and_then(|folder| Filling::on(folder).ok());
+    let rows = if disk.is_some() { files } else { held };
+    let files = match group {
         Some(group) => agreed(group, Fit { rows, made: 0 })?.rows,
         None => rows,
+    };
+    Ok(Room {
+        files,
+        into: disk.filter(|_| held < files).unwrap_or_default(),
     })
 }
 
@@ -300,7 +317,9 @@ mod tests {
         let (src, a) = (Source::default(), lookup("photo-cnn").unwrap());
         let most = |budget, files, group: Option<&dyn Group>| {
             let size = (files, PHOTO_PIXELS);
-            most(&src, a, &photos(3), &with(budget), size, group).unwrap()
+            most(&src, a, &photos(3), &with(budget), size, group)
+                .unwrap()
+                .files
         };
         let (few, many) = (FEW / PHOTO_PIXELS, 1_000_000);
         assert_eq!(most(0, many, None), many);

@@ -93,7 +93,7 @@ fn read(dir: &Path, name: &str) -> Option<Was> {
     let known = about["known"].as_array().map(Vec::as_slice);
     let source = Source {
         kind: DatasetKind::of(about["kind"].as_i64().unwrap() as i32).unwrap(),
-        file: unzip(&dir.join(about["data"].as_str().unwrap())),
+        file: unzip(&dir.join(about["data"].as_str().unwrap())).into(),
         target: about["target"].as_str().unwrap_or_default().to_owned(),
         columns: known
             .unwrap_or_default()

@@ -270,7 +270,7 @@ impl<'a> Within<'a> {
     /// For a run of t that holds read bytes of what it made of the upload
     /// beside it.
     fn new(t: &Task<'_>, follow: &'a dyn Follow, read: usize) -> Within<'a> {
-        let held = t.source.file.len().saturating_add(read);
+        let held = t.source.file.memory().saturating_add(read);
         Within {
             follow,
             ticks: Ticks::new(follow),
@@ -419,7 +419,7 @@ mod tests {
     fn a_run_here_may_use_its_budget_less_the_server_and_the_upload() {
         let source = Source {
             kind: DatasetKind::Table,
-            file: vec![b'x'; 1000],
+            file: vec![b'x'; 1000].into(),
             ..Source::default()
         };
         let task = |budget: i64| Task {
@@ -470,7 +470,7 @@ mod tests {
         let named: Vec<(&str, &[u8])> = files.iter().map(|(n, b)| (&**n, &**b)).collect();
         Source {
             kind: DatasetKind::Boxes,
-            file: crate::zip::tests::zip(&named),
+            file: crate::zip::tests::zip(&named).into(),
             ..Source::default()
         }
     }

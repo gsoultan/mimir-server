@@ -7,16 +7,19 @@
 //! `FixDataset` and the rows a finding picks.
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_runtime::Map;
 use mimir_store as tables;
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
+use super::archives::is_archive;
 use super::archs;
 use super::cleanup::{self, Fix, Match, Picker};
 use super::gotime;
@@ -112,10 +115,18 @@ pub fn write_file_atomic(path: &Path, b: &[u8]) -> std::io::Result<()> {
 
 /// B written to a new file beside path and synced, to be put in its place.
 pub fn write_beside(path: &Path, b: &[u8]) -> std::io::Result<Spare> {
+    let (new, mut f) = new_beside(path)?;
+    f.write_all(b)?;
+    f.sync_all()?;
+    Ok(new)
+}
+
+/// A new file beside path, to be written and put in its place.
+pub fn new_beside(path: &Path) -> std::io::Result<(Spare, File)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let mut tries = 0;
-    let (tmp, mut f) = loop {
+    let (tmp, f) = loop {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -130,10 +141,7 @@ pub fn write_beside(path: &Path, b: &[u8]) -> std::io::Result<Spare> {
         }
     };
     // Removed again unless it is moved.
-    let new = Spare::at(tmp);
-    f.write_all(b)?;
-    f.sync_all()?;
-    Ok(new)
+    Ok((Spare::at(tmp), f))
 }
 
 impl Datasets {
@@ -163,6 +171,15 @@ impl Datasets {
             Ok(raw) if fixed || i64::try_from(raw.len()) == Ok(d.size_bytes) => Ok(raw),
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => files::read(self.file_path(d)).await,
+        }
+    }
+
+    /// What newer examples of `d` are compared with: its ZIP, or its rows as
+    /// they came.
+    pub(crate) async fn examples_of(&self, d: &tables::Dataset) -> std::io::Result<Map> {
+        match is_archive(d.kind) {
+            true => files::examples(self.file_path(d)).await,
+            false => self.read_raw(d).await.map(Map::keep),
         }
     }
 

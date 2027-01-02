@@ -384,7 +384,7 @@ mod tests {
             csv += &format!("{},{},{y}\n", i * 3, i % 7);
         }
         let src = Source {
-            file: csv.into_bytes(),
+            file: csv.into(),
             ..Source::default()
         };
         for (name, number) in [("table-auto", false), ("number-auto", true)] {

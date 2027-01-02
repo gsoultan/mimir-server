@@ -25,10 +25,11 @@ use crate::archive::Archive;
 use crate::error::{Error, Result};
 use crate::examples::{fnv1a, split, Answers, Inputs, Parting, Pool};
 use crate::group::Group;
+use crate::held::Filling;
 use crate::load::{
-    files_of, go_on, good_or_odd, labels_of, parting, some_of, Loaded, Source, ODD_PHOTO,
+    each, files_of, good_or_odd, labels_of, parting, some_of, Loaded, Source, ODD_PHOTO,
 };
-use crate::room::{most, picked};
+use crate::room::{most, picked, Room};
 use crate::settings::Settings;
 use crate::tickets;
 
@@ -74,18 +75,18 @@ pub(crate) fn from_folders(
     let mut files = files_of(&folders, &labels);
     let mut cut = Cut::new(seed, files.len(), a.name == ODD_PHOTO);
     let all = files.len();
-    some_of(
-        &mut files,
-        cut.keep_to(fit(src, a, s, &labels, cut.most(), group)?),
-    );
+    let room = fit(src, a, s, &labels, cut.most(), group)?;
+    some_of(&mut files, cut.keep_to(room.files));
+    cut.pixels = room.into;
     cut.left = all - files.len();
-    for (name, c) in files {
-        go_on(watch)?;
-        match read(&zip, name, piece) {
-            Some((file, p)) => cut.add(&file, &p, &vec![Some(c); p.len()], None),
-            None => cut.skipped += 1,
+    let pieces = |&(name, _): &(&str, usize)| read(&zip, name, piece);
+    each(&files, watch, pieces, |&(_, c), pieces| match pieces {
+        Some((file, p)) => cut.add(&file, &p, &vec![Some(c); p.len()], None),
+        None => {
+            cut.skipped += 1;
+            Ok(())
         }
-    }
+    })?;
     cut.into_loaded(labels, piece, s, seed)
 }
 
@@ -97,7 +98,7 @@ fn fit(
     labels: &[String],
     pieces: usize,
     group: Option<&dyn Group>,
-) -> Result<usize> {
+) -> Result<Room> {
     let like = Spec {
         input_shape: vec![3, PHOTO_SIZE, PHOTO_SIZE],
         labels: labels.to_vec(),
@@ -143,24 +144,22 @@ pub(crate) fn from_boxes(
         .map(|c| c.unwrap_or(normal))
         .collect();
     let room = fit(src, a, s, &labels, cut.most(), group)?;
-    let photos = picked(&shown, cut.keep_to(room));
+    let photos = picked(&shown, cut.keep_to(room.files));
+    cut.pixels = room.into;
     cut.left = t.photos.len() - photos.len();
-    for i in photos {
-        go_on(watch)?;
-        let (Some(name), Some(boxes)) = (t.photos.get(i), t.boxes.get(i)) else {
-            continue;
-        };
-        let Some((file, p)) = read(&zip, name, piece) else {
+    let pieces = |&i: &usize| read(&zip, t.photos.get(i)?, piece);
+    each(&photos, watch, pieces, |&i, pieces| {
+        let (Some((file, p)), Some(boxes)) = (pieces, t.boxes.get(i)) else {
             cut.skipped += 1;
-            continue;
+            return Ok(());
         };
         let marks: Vec<Option<usize>> = p
             .places
             .iter()
             .map(|&at| shows(at, boxes, &t.labels).map(|c| c.unwrap_or(normal)))
             .collect();
-        cut.add(&file, &p, &marks, Some(normal));
-    }
+        cut.add(&file, &p, &marks, Some(normal))
+    })?;
     cut.into_loaded(labels, piece, s, seed)
 }
 
@@ -274,7 +273,7 @@ fn whole_photos(s: &Settings, tickets: &[u64], counts: &[usize]) -> Settings {
 
 /// The pieces taken so far.
 struct Cut {
-    pixels: Vec<u8>,
+    pixels: Filling,
     classes: Vec<usize>,
     /// A number for each photo's file, and how many of its pieces were
     /// taken.
@@ -295,7 +294,7 @@ impl Cut {
     fn new(seed: u64, photos: usize, good: bool) -> Cut {
         let most = if good { MOST_GOOD_PIECES } else { MOST_PIECES };
         Cut {
-            pixels: Vec::new(),
+            pixels: Filling::default(),
             classes: Vec::new(),
             photos: Vec::new(),
             counts: Vec::new(),
@@ -325,7 +324,13 @@ impl Cut {
     /// Takes some of a photo's pieces, with the class each answers or None
     /// to leave it. When normal is given, pieces of the other classes are
     /// taken first, up to half of them, as they are usually few.
-    fn add(&mut self, file: &[u8], p: &Pieces, marks: &[Option<usize>], normal: Option<usize>) {
+    fn add(
+        &mut self,
+        file: &[u8],
+        p: &Pieces,
+        marks: &[Option<usize>],
+        normal: Option<usize>,
+    ) -> Result<()> {
         let (mut things, mut plain) = (Vec::new(), Vec::new());
         for (i, m) in marks.iter().enumerate() {
             match *m {
@@ -340,16 +345,17 @@ impl Cut {
         plain.truncate(self.per - things.len());
         let mut taken = 0;
         for (i, c) in things.into_iter().chain(plain) {
-            self.pixels.extend(p.piece(i));
+            self.pixels.add(&p.piece(i))?;
             self.classes.push(c);
             taken += 1;
         }
         if taken == 0 {
             self.skipped += 1;
-            return;
+            return Ok(());
         }
         self.photos.push(fnv1a(file.iter().copied()));
         self.counts.push(taken);
+        Ok(())
     }
 
     fn into_loaded(
@@ -373,7 +379,7 @@ impl Cut {
         let s = &whole_photos(s, &tickets, &self.counts);
         let pool = Pool {
             inputs: Inputs::Photos {
-                pixels: self.pixels,
+                pixels: self.pixels.done()?,
                 size: PHOTO_PIXELS,
                 x: Vec::new(),
                 width: 0,
@@ -498,7 +504,7 @@ pub(crate) mod tests {
             .collect();
         Source {
             kind: DatasetKind::Boxes,
-            file: zip(&named),
+            file: zip(&named).into(),
             ..Source::default()
         }
     }
@@ -580,7 +586,7 @@ pub(crate) mod tests {
         assert_eq!(l.piece, 160);
         let mut named = with_boxes();
         let csv = b"photo,what,left,top,width,height\np0.png,normal,1,1,5,5\n";
-        named.file = zip(&[("p0.png", &photo(0, 0)), ("boxes.csv", csv)]);
+        named.file = zip(&[("p0.png", &photo(0, 0)), ("boxes.csv", csv)]).into();
         let e = boxes(&named, &settings(0)).unwrap_err();
         assert!(e.to_string().contains("no box can say normal"), "{e}");
     }
@@ -598,7 +604,7 @@ pub(crate) mod tests {
             .collect();
         let src = Source {
             kind: DatasetKind::Photos,
-            file: zip(&named),
+            file: zip(&named).into(),
             ..Source::default()
         };
         let l = folders(&src, &settings(240)).unwrap();

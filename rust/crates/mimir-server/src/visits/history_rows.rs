@@ -180,7 +180,7 @@ impl Visits {
         let Some(mut lead) = newest else {
             return Ok(()); // it never learned; its dataset comes when it does
         };
-        let csv = files::dataset(&self.data, &lead.id)
+        let csv = files::table(&self.data, &lead.id)
             .await
             .map_err(|e| internal("read dataset", e))?;
         lead.name = trim_name(fc.name.clone());

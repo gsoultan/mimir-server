@@ -466,7 +466,7 @@ async fn shares_none(
         return Ok((false, turn));
     }
     let rows = files::read(store::path(data, &b.id)).await;
-    let (table, rows) = match (files::dataset(data, &d.id).await, rows) {
+    let (table, rows) = match (files::table(data, &d.id).await, rows) {
         (Ok(table), Ok(rows)) => (table, rows),
         (Err(e), _) | (_, Err(e)) if e.kind() == ErrorKind::NotFound => return Ok((false, turn)),
         (Err(e), _) | (_, Err(e)) => return Err(internal("read a benchmark's table", e)),

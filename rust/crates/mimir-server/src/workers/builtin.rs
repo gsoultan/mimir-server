@@ -20,11 +20,13 @@ use mimir_cluster::worker::{
     Answers, Group, Model, Prediction, Progress, Run, Teaches, Unanswered,
 };
 use mimir_cluster::{Guard, Level};
+use mimir_os::files;
 use mimir_runtime::{compute_budget_at, in_memory, set_compute_budget, Answer, Cache, Cancel};
 use mimir_training::memory::budget_of;
 use mimir_training::{DatasetKind, Epoch, Error, Follow, Task};
 
 use super::{digits, starting, tasks};
+use crate::downloads::upload::{remove_stale, STALE};
 use crate::training::wire;
 
 /// How long the checkpoints of a run that was left half done are kept, for
@@ -99,10 +101,12 @@ impl Builtin {
         Teaching { builtin: self, job }
     }
 
-    /// Removes the checkpoints of runs that didn't come again for [`KEPT`].
+    /// Removes the checkpoints of runs that didn't come again for [`KEPT`],
+    /// and what a run that was cut off left of its photos or sounds.
     /// The server tells of a run whose result it has stored; nobody does of
     /// one that was deleted, or went on elsewhere.
     fn tidy(&self) {
+        remove_stale(&self.data, STALE);
         let now = SystemTime::now();
         let Ok(folders) = std::fs::read_dir(self.data.join("training")) else {
             return; // nothing was ever taught here
@@ -241,8 +245,11 @@ impl Teaches for Builtin {
         let _taught = self.teaching(&job);
         self.tidy();
         let arch = kind(&task.architecture)?;
-        let digits = self.data.join("datasets").join("mnist");
-        let source = tasks::source(&mut task, &digits);
+        let datasets = self.data.join("datasets");
+        // Without it, a run learns from no more than fits in memory.
+        let _ = files::group_folder(&datasets);
+        let digits = datasets.join("mnist");
+        let source = tasks::source(&mut task, &digits, &datasets);
         if source.kind == DatasetKind::Mnist {
             digits::fetch(&digits, run.stop())?;
         }

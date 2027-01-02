@@ -29,7 +29,7 @@ use mimir_training::foresee;
 use mimir_training::group::{share_from, speedup_at, split_share, splittable};
 use mimir_training::memory::budget_of;
 use mimir_training::narrow::Picked;
-use mimir_training::{DatasetKind, Settings};
+use mimir_training::{memory_of, DatasetKind, Settings};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::calls::Training;
@@ -508,7 +508,10 @@ async fn too_little(
     a: &Architecture,
     here: &foresee::Place,
 ) -> Result<Option<pb::MemoryPlan>> {
-    let least = |a: &Architecture| foresee::least(a, d.labels.len(), d.size_bytes);
+    // What is on the disk isn't held in memory.
+    let file = memory_of(u64::try_from(d.size_bytes).unwrap_or(0));
+    let file = i64::try_from(file).unwrap_or(i64::MAX);
+    let least = |a: &Architecture| foresee::least(a, d.labels.len(), file);
     let need = least(a).filter(|&need| here.budget > 0 && need > here.budget);
     let Some(need) = need else { return Ok(None) };
     let like = |a: &Architecture| (a.input.clone(), a.answers.clone(), a.learned);

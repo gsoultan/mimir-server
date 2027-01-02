@@ -285,8 +285,9 @@ file.start();
 ```
 
 What came of a file stays for six hours after its last part. Tables, photo ZIPs
-and sound ZIPs can be sent ahead in both ways too: `CreateDataset` and
-`AddMedia` take an `upload` in place of the file's bytes.
+and sound ZIPs can be sent ahead in both ways too: `CreateDataset`, `AddMedia`
+and `RenewExamples` take an `upload` in place of the file's bytes. In parts a ZIP
+may have 1 GB, whatever the limit on models.
 
 ### On a server
 
@@ -543,11 +544,12 @@ models first says what their data looks like, then trains in three steps:
    folder). Columns can hold numbers, categories (a word from a short
    list), yes/no, free text, or a photo's file name; the server tells
    them apart and turns each into numbers. CSVs go up to 64 MB, a million
-   rows and a thousand columns; ZIPs up to 200 MB and 30,000 photos or
+   rows and a thousand columns; ZIPs up to 1 GB and 30,000 photos or
    20,000 sounds. Photos in folders that come to more than 200 MB are made
-   smaller in the browser before they are sent, so a folder or ZIP of a
-   gigabyte works too: their longer side becomes 1,024 dots, or 640 or 448
-   when they wouldn't fit otherwise. Photos with boxes are sent as they
+   smaller in the browser before they are sent, so many gigabytes of them
+   work too: their longer side becomes 1,024 dots, or 640 or 448
+   when there are many. Press *Send them as they are* to keep every dot, for
+   tiny defects. Photos with boxes are always sent as they
    are, since the boxes are in dots of the photo.
 2. **What kind.** The model types that fit the examples, plus a name:
    a table or text classifier, a **number predictor** when the answer is

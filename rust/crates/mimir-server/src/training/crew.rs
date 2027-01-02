@@ -222,7 +222,7 @@ mod tests {
             teacher: Teacher::new(Options::default()),
         };
         let source = Source {
-            file: vec![0; MAX_TASK_BYTES + 1],
+            file: vec![0; MAX_TASK_BYTES + 1].into(),
             ..Source::default()
         };
         let task = Task {
