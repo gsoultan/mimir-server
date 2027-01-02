@@ -133,7 +133,24 @@ Install the new version over the old one, or let the console update itself. The
 flags, environment variables, configuration file, data folder, secret key, API,
 webhooks and workers' tokens are the same. On its first start it brings the
 database of any earlier version up to date and keeps every row. As always, make
-a backup before you update; going back to a Go version means restoring it.
+a backup before you update; going back to a Go version means
+[restoring it](deploy.md#rolling-back).
+
+Version 0.7.1, the last one in Go, was filled with 61 models of every kind,
+datasets, documents, people, keys, solutions, forecasts and schedules, and then
+updated to 0.8.0 in each of these ways. Everybody stayed signed in, and what the
+server says about all of it was the same, but for what is listed below.
+
+| How | How long it doesn't answer |
+| :--- | ---: |
+| **Update now** on the About page | 0.2 s |
+| `.deb` on Debian 13, then `systemctl restart` | 0.3 s |
+| `.rpm` on AlmaLinux 9, then `systemctl restart` | 0.4 s |
+| `.apk` on Alpine, then `rc-service restart` | 0.3 s |
+| A new image on the same volume | 1.1 s |
+
+Take the workers after the server or before it, whichever suits you: a worker of
+0.7.1 works with the new server, and a new worker with a server of 0.7.1.
 
 **Not in the Rust server**
 

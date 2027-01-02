@@ -37,7 +37,7 @@ li[data-state="now"] .k-step { color: var(--mantine-color-text); font-weight: 70
 a.k-step:hover, button.k-step:hover { color: var(--mantine-color-text); }
 .k-step-line { position: absolute; left: 38px; right: 8px; top: 14px; height: 2px; background: var(--k-edge); }
 li[data-state="done"] .k-step-line { background: var(--mantine-primary-color-filled); }
-@media (max-width: 48em) { .k-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 47.99em) { .k-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 24em) { .k-step { font-size: 14px; } .k-step-name { padding-right: 2px; } }
 
 .k-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding-top: 8px; }

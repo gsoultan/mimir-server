@@ -48,7 +48,7 @@ export function TeachAgain({ model: m }: { model: Model }) {
 // bucket, first, and have it start from scratch when the rows it learned
 // from were wrong. change opens with the query ready to change.
 export function TeachAgainDialog({ model: m, data, opened, onClose, change = false }: { model: Model; data: ListExampleFilesResponse; opened: boolean; onClose: () => void; change?: boolean }) {
-  const phone = useMediaQuery("(max-width: 48em)", false, { getInitialValueInEffect: false });
+  const phone = useMediaQuery("(max-width: 47.99em)", false, { getInitialValueInEffect: false });
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const storage = data.source === "storage";

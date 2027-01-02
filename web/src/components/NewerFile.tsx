@@ -95,7 +95,7 @@ function Changes({ check: c, kind }: { check: RenewCheck; kind: DatasetKind }) {
 // RenewDialog takes a newer file of a model's examples, shows what
 // changed, and starts a pass that carries on from the model.
 export function RenewDialog({ model: m, kind, opened, onClose }: { model: Model; kind: DatasetKind; opened: boolean; onClose: () => void }) {
-  const phone = useMediaQuery("(max-width: 48em)", false, { getInitialValueInEffect: false });
+  const phone = useMediaQuery("(max-width: 47.99em)", false, { getInitialValueInEffect: false });
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [file, setFile] = useState<{ name: string; bytes: Uint8Array; size: number }>();

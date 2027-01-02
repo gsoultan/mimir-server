@@ -406,8 +406,21 @@ fn migrate_checks_and_brings_up() {
     let (ok, _, said) = run(&args, &[]);
     assert!(!ok && said.contains("no secret key: put it in "), "{said}");
     let key = "ab".repeat(32);
+    // An update brought this version, which has yet to serve for a minute.
+    let updates = format!("{}/updates", data.0);
+    std::fs::create_dir_all(&updates).unwrap();
+    let kept = format!("{updates}/current.json");
+    let brought = serde_json::json!({
+        "version": mimir_server::VERSION, "file": "mimir-server-new", "sha256": "",
+        "from": "0.7.1", "tries": 1, "ok": false,
+    });
+    std::fs::write(&kept, brought.to_string()).unwrap();
+    std::fs::write(format!("{updates}/mimir-server-new"), "").unwrap();
     let (ok, _, said) = run(&args, &[("MIMIR_SECRET_KEY", &key)]);
     assert!(ok && said.contains("migrate: done"), "{said}");
+    // The version before can't start with what is in the database now.
+    let now: serde_json::Value = serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
+    assert_eq!((&now["ok"], &now["tries"]), (&true.into(), &1.into()));
     let (ok, plan, _) = run(&check, &[]);
     assert!(ok && plan.trim_end().ends_with(": up to date"), "{plan}");
 }
