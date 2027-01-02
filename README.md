@@ -448,7 +448,10 @@ mimir: the machine that teaches downloads them the first time (47 MB, from
 huggingface.co), checks their SHA-256 and keeps them in `starting/` in its
 data folder, and they come under their own license, BSD 3-Clause, which the
 teach page shows together with ImageNet's terms. A machine without internet
-finds them there if you put the file in that folder yourself. Sounds are read
+finds them there if you put the file in that folder yourself. A network whose
+file comes to a megabyte or more is kept with 8 bits for each weight in place
+of 32 when it answers as well so, which the run tries on the examples it held
+back: 11 MB for that ResNet in place of 45. Sounds are read
 by `sound`, a small convolutional network over each second's log mel
 spectrogram; a sound is asked about as a WAV
 file in Predict's `sound` field. `find-things` finds things in photos, as
@@ -525,7 +528,9 @@ models first says what their data looks like, then trains in three steps:
 3. **How long.** Quick look (3 passes), Normal (10) or Thorough (30), and up
    to four times as many for fewer than 600 photos or sounds, with batch
    size, learning rate and the share kept aside for scoring under *Expert
-   settings*. For a table with several rows of one customer or
+   settings*. When one folder has five times as many photos or sounds as
+   another, *Learn the small folders as well as the big ones* is on: each of a
+   small folder then counts for more. For a table with several rows of one customer or
    machine, *Keep rows of the same one together* has the model scored on
    customers it never met. This step says about how long the run takes and how
    much memory. When the table is too large for the server, it also says how

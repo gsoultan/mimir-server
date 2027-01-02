@@ -13,7 +13,8 @@
 //! Both ZIPs hold one folder of photos per answer, of the same names. Each
 //! kind learns from the first as a run with the usual settings does, and is
 //! then asked each photo of the second. A kind that starts from a ready-made
-//! network takes it from the third file.
+//! network takes it from the third file. One with `+balance` behind its name
+//! learns the folders with few photos as well as those with many.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -64,13 +65,20 @@ fn main() {
     let unseen = std::fs::read(unseen).unwrap();
     let unseen = Archive::open(&unseen).unwrap();
     for kind in kinds {
-        let arch = mimir_arch::lookup(&kind).unwrap();
+        let (name, balance) = match kind.strip_suffix("+balance") {
+            Some(name) => (name, true),
+            None => (kind.as_str(), false),
+        };
+        let arch = mimir_arch::lookup(name).unwrap();
         println!("{kind}");
         let began = Instant::now();
         let task = Task {
             arch,
             source: &source,
-            settings: Settings::for_kind(arch, source.kind, 0),
+            settings: Settings {
+                balance,
+                ..Settings::for_kind(arch, source.kind, 0)
+            },
             history: Vec::new(),
             checkpoints: None,
             base: None,
@@ -81,7 +89,16 @@ fn main() {
         let seconds = began.elapsed().as_secs_f64();
         let model = mimir_arch::open(arch, &made.spec, &made.weights).unwrap();
         let (mut right, mut all) = (0, 0);
+        // Of the folders with fewer photos than the middle one to learn from.
+        let (mut few_right, mut few) = (0, 0);
+        let learned: HashMap<String, usize> = {
+            let learned = Archive::open(&source.file).unwrap();
+            let folders = learned.folders().0.into_iter();
+            folders.map(|(label, files)| (label, files.len())).collect()
+        };
+        let middle = learned.values().sum::<usize>() / learned.len().max(1);
         for (label, files) in unseen.folders().0 {
+            let rare = learned.get(&label).is_some_and(|&n| n < middle);
             for name in files {
                 let photo = unseen.read(&name, 20 << 20).unwrap();
                 let files = Files {
@@ -91,12 +108,25 @@ fn main() {
                 let x = encode(arch, &[], &[], &HashMap::new(), files).unwrap();
                 let said = model.ask(&x).unwrap();
                 let best = (0..said.len()).max_by(|&a, &b| said[a].total_cmp(&said[b]));
-                right += usize::from(made.spec.labels[best.unwrap()] == label);
-                all += 1;
+                let found = usize::from(made.spec.labels[best.unwrap()] == label);
+                (right, all) = (right + found, all + 1);
+                if rare {
+                    (few_right, few) = (few_right + found, few + 1);
+                }
             }
         }
         let says = made.right().unwrap_or_default() * 100.0;
-        let share = f64::from(u32::try_from(right).unwrap()) * 100.0 / f64::from(all);
-        println!("  the run says {says:.1}%; of {all} photos it never saw, {share:.1}% right; taught in {seconds:.0} s");
+        let share = |right: usize, of: usize| right as f64 * 100.0 / of.max(1) as f64;
+        println!(
+            "  the run says {says:.1}%; of {all} photos it never saw, {:.1}% right; taught in {seconds:.0} s",
+            share(right, all)
+        );
+        if few > 0 {
+            println!(
+                "  {:.1}% of the folders with fewer than {middle} photos, {:.1}% of the others",
+                share(few_right, few),
+                share(right - few_right, all - few)
+            );
+        }
     }
 }

@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+### The ResNet that starts from nothing learns much better
+
+- **More photos come out right.** `photo-resnet` now takes steps a tenth the
+  size. Taught as before it knew 60% of 500 satellite photos it never saw, and
+  now 71%; of 400 flowers it knew 52%, and now 66%. Teaching takes as long as
+  it did.
+- It was the only one to gain. Other steps and batch sizes were tried on the
+  other photo networks and on those for tables, and none did better on examples
+  they never saw than the usual ones, which stay.
+- A rate typed in under *Expert settings* counts as before.
+- The API: `learning_rate` in `Architecture`.
+
+### Photo models take a quarter of the room
+
+- **A photo model of 45 MB is now 11 MB.** A network whose file comes to a
+  megabyte or more is kept with 8 bits for each weight in place of 32. It
+  downloads sooner onto someone's device and into the pack that runs on its
+  own, and each version takes less room on the server.
+- **It answers as well.** Six models were asked 500 satellite photos or up to
+  1,020 photos of flowers they never saw. In 8 bits at most 0.4 points fewer
+  came out right (81.1% for 81.5%), and once 0.2 points more. Every run checks
+  this on the examples it held back, and keeps a network as it is when more
+  than half a point of them would come out wrong. The score in the report is
+  that of the model as it is kept.
+- Models made before stay as they are. An app with a copy of the browser
+  runtime of its own needs the new one to read these models.
+
+### Small folders of photos are learned too, and copies don't flatter the score
+
+- **Learn the small folders as well as the big ones.** A model taught with 290
+  photos of rivers and 15 of highways said "river" to nearly everything. Each
+  photo or sound of a small folder can now count for more. The ready-made
+  network then found 53 of 100 new highways, where it had found 1, and 90 of
+  100 rivers in place of all of them.
+- It is on by itself when one folder has five times as many as another, and the
+  teach page says so. For a table, rows of the rarer answers are made up
+  instead, as before.
+- **A photo that looks almost the same as one the model learned from isn't
+  scored any more.** Saved twice, or taken a moment later, it only tests the
+  model's memory. With 154 of 1,020 photos of flowers saved twice the score came
+  out 6 points too high, and is now the same as without them. The run's report
+  says how many there were. When most photos look alike, as from a camera that
+  never moves, they all count.
+- The API: `balance` in `TrainingSettings` for photos and sounds, and
+  `counts_rarer` in `Architecture`.
+
 ### Add photos, and sort them with mimir's help
 
 Photos straight from a phone or a camera aren't in folders, and a model learns

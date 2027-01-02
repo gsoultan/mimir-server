@@ -43,6 +43,18 @@ export function leftOut(n: bigint, input?: string) {
   return n === 1n ? t("It left out 1 row to fit in memory.") : t("It left out {n} rows to fit in memory.", of);
 }
 
+// notScored says how many of the examples picked for scoring were copies of
+// ones the run learned from. Photos count when they look almost the same.
+function notScored(n: bigint, input?: string) {
+  const of = { n1: n.toLocaleString() };
+  if (input === "image") return n === 1n
+    ? t("1 photo picked for scoring looks almost the same as one it learned from, so it wasn't scored.")
+    : t("{n1} photos picked for scoring look almost the same as ones it learned from, so they weren't scored.", of);
+  return n === 1n
+    ? t("1 row picked for scoring was an exact copy of a row it learned from, so it wasn't scored.")
+    : t("{n1} rows picked for scoring were exact copies of rows it learned from, so they weren't scored.", of);
+}
+
 // keepsShares says whether each answer keeps its share of the examples when a
 // run leaves some out: where there are answers to pick from.
 const keepsShares = (r: Report) => r.kind === "class" || r.kind === "ranked";
@@ -65,9 +77,7 @@ function Scores({ report: r, input }: { report: Report; input?: string }) {
     <Stack gap="md">
       <VerdictCard report={r} />
       <Text size="sm" c="dimmed">{t("Scored on")}{" "}{on}.</Text>
-      {r.copies > 0n && <Text size="sm" c="dimmed">{r.copies === 1n
-        ? t("1 row picked for scoring was an exact copy of a row it learned from, so it wasn't scored.")
-        : t("{n1} rows picked for scoring were exact copies of rows it learned from, so they weren't scored.", { n1: r.copies.toLocaleString() })}</Text>}
+      {r.copies > 0n && <Text size="sm" c="dimmed">{notScored(r.copies, input)}</Text>}
       {unsure(r) && <Text size="sm" c="dimmed">{t("Only {n1} examples were scored, so on new ones the score could be quite different. More rows, or keeping more of them aside, makes it surer.", { n1: r.examples.toLocaleString() })}</Text>}
       {r.sureness > 0 && r.sureness < 0.95 && <Text size="sm" c="dimmed">{t("It was surer of its answers than it was right, so mimir made it say so less strongly. When it says 80% now, expect it to be right about 8 times in 10.")}</Text>}
       {r.sureness > 1.05 && <Text size="sm" c="dimmed">{t("It was right more often than it said, so mimir made it speak up. When it says 80% now, expect it to be right about 8 times in 10.")}</Text>}

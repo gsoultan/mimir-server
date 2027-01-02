@@ -86,7 +86,7 @@ pub fn judge(
     spread: f32,
     follow: &dyn Follow,
 ) -> Result<Judged> {
-    let mut sums = Sums::new(spread);
+    let mut sums = Sums::new(spread, &[]);
     ask(model, set, follow, |out, y| {
         sums.add(out, y);
         Ok(())
@@ -119,8 +119,10 @@ pub(crate) fn sure(
 
 /// Adds up what [`Judged`] holds, batch by batch.
 #[derive(Clone, Debug)]
-pub(crate) struct Sums {
+pub(crate) struct Sums<'a> {
     close: Closeness,
+    /// How much each label counts in the loss; empty when alike.
+    weights: &'a [f32],
     loss: f64,
     batches: f64,
     right: f64,
@@ -128,10 +130,11 @@ pub(crate) struct Sums {
     n: f64,
 }
 
-impl Sums {
-    pub(crate) fn new(spread: f32) -> Sums {
+impl<'a> Sums<'a> {
+    pub(crate) fn new(spread: f32, weights: &'a [f32]) -> Sums<'a> {
         Sums {
             close: Closeness::of(spread),
+            weights,
             loss: 0.0,
             batches: 0.0,
             right: 0.0,
@@ -147,7 +150,8 @@ impl Sums {
             Targets::Classes(y) => {
                 let width = out.len() / y.len().max(1);
                 for (row, &real) in out.chunks_exact(width.max(1)).zip(y) {
-                    loss -= log_softmax(row, real);
+                    let weight = self.weights.get(real).copied().map_or(1.0, f64::from);
+                    loss -= weight * log_softmax(row, real);
                     self.right += f64::from(u8::from(argmax(row) == real));
                 }
                 y.len()

@@ -20,8 +20,6 @@
 //! hundred. Moved by three in a hundred, two in three of the flowers are found
 //! and nearly all of the land; cut by five in a hundred, few are.
 
-use mimir_arch::media::{PHOTO_PIXELS, PHOTO_SIZE};
-
 /// How many dots wide and high the details of a photo are.
 const SIDE: usize = 16;
 const DOTS: usize = SIDE * SIDE;
@@ -58,15 +56,17 @@ pub struct Look {
 
 impl Look {
     /// The look of a photo as [`media::photo`](mimir_arch::media::photo) gives
-    /// it. None when it isn't one of those.
+    /// it, or a larger one of the same make. None when it isn't one of those.
     pub fn of(photo: &[u8]) -> Option<Look> {
-        if photo.len() != PHOTO_PIXELS {
+        let plane = photo.len() / 3;
+        let side = plane.isqrt();
+        if side == 0 || side * side * 3 != photo.len() || !side.is_multiple_of(SIDE) {
             return None;
         }
-        let (r, photo) = photo.split_at(PHOTO_SIZE * PHOTO_SIZE);
-        let (g, b) = photo.split_at(PHOTO_SIZE * PHOTO_SIZE);
+        let (r, photo) = photo.split_at(plane);
+        let (g, b) = photo.split_at(plane);
         let [r, g, b]: [[u32; DOTS]; 3] =
-            [r, g, b].map(|plane| sums(plane.iter().copied().map(u32::from), PHOTO_SIZE));
+            [r, g, b].map(|plane| sums(plane.iter().copied().map(u32::from), side));
         // How bright each looks to people, near enough.
         let mut grey = [0; DOTS];
         for (((to, r), g), b) in grey.iter_mut().zip(&r).zip(&g).zip(&b) {
@@ -93,7 +93,7 @@ impl Look {
         }
         let [r, g, b]: [[u32; PARTS]; 3] = [r, g, b].map(|plane| sums(plane.into_iter(), SIDE));
         // How many dots of the photo each part is from.
-        let dots = (PHOTO_SIZE * PHOTO_SIZE / PARTS) as i32;
+        let dots = (plane / PARTS) as i32;
         let over = |one: u32, other: u32| ((one as i32 - other as i32) / dots) as i16;
         for (((to, r), g), b) in look.colours.iter_mut().zip(r).zip(g).zip(b) {
             *to = [over(r, g), over(b, g)];
@@ -184,12 +184,14 @@ pub fn groups(looks: &[&Look]) -> Vec<Vec<usize>> {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
+    use mimir_arch::media::{PHOTO_PIXELS, PHOTO_SIZE};
+
     use super::*;
 
     /// A photo of a few soft spots on a slope of light, drawn by numbers from
     /// `seed`, `moved` dots to the side and `light` as bright.
-    fn photo(seed: u32, moved: f32, light: f32, tint: [f32; 3]) -> Vec<u8> {
+    pub(crate) fn photo(seed: u32, moved: f32, light: f32, tint: [f32; 3]) -> Vec<u8> {
         let mut n = seed.wrapping_mul(2_654_435_761).max(1);
         let mut next = || {
             n ^= n << 13;
@@ -221,10 +223,27 @@ mod tests {
         out
     }
 
-    const GREY: [f32; 3] = [1.0; 3];
+    pub(crate) const GREY: [f32; 3] = [1.0; 3];
 
     fn look(seed: u32, moved: f32, light: f32) -> Look {
         Look::of(&photo(seed, moved, light, GREY)).unwrap()
+    }
+
+    /// The network that starts from a ready-made one is shown larger photos.
+    #[test]
+    fn a_larger_photo_looks_the_same() {
+        let small = photo(3, 0.0, 1.0, GREY);
+        let wide = 2 * PHOTO_SIZE;
+        let large: Vec<u8> = (0..3 * wide * wide)
+            .map(|i| {
+                let (plane, y, x) = (i / (wide * wide), i / wide % wide, i % wide);
+                small[(plane * PHOTO_SIZE + y / 2) * PHOTO_SIZE + x / 2]
+            })
+            .collect();
+        assert_eq!(Look::of(&large), Look::of(&small));
+        // Digits are in one colour and have another shape.
+        assert_eq!(Look::of(&[0; 28 * 28]), None);
+        assert_eq!(Look::of(&[]), None);
     }
 
     #[test]

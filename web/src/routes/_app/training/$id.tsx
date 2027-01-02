@@ -250,6 +250,7 @@ function Run() {
             <Fact label={t("Learning rate")} value={String(j.settings?.learningRate)} />
             <Fact label={t("Kept aside for scoring")} value={`${Math.round((j.settings?.holdOut ?? 0) * 100)}%`} />
             {j.settings?.keepTogether && <Fact label={t("Rows kept together by")} value={j.settings.keepTogether} />}
+            {j.settings?.balance && arch?.countsRarer && <Fact label={t("Rarer answers")} value={t("Each example counts for more")} />}
             {j.settings?.learnAll && <Fact label={t("At the end")} value={t("Learns from every row")} />}
             {(j.settings?.lookClosely ?? 0) > 0 && <Fact label={t("Looks closely")} value={t("In pieces of {n} pixels", { n: j.settings!.lookClosely })} />}
             {(j.settings?.workers ?? 0) > 0 && <Fact label={t("Workers for this run")} value={j.settings!.workers === 1 ? t("One worker") : t("{k} workers", { k: j.settings!.workers })} />}

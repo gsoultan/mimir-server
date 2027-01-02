@@ -7,7 +7,7 @@
 //! The examples a model learns from or is scored on, in batches, and what is
 //! kept aside for scoring.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -16,6 +16,7 @@ use ferrostat::tensor::Shape;
 use mimir_arch::learner::Shot;
 use mimir_data::gorand::{Pcg, Rand};
 
+use crate::alike::Look;
 use crate::error::{Error, Result};
 use crate::load::stats;
 
@@ -612,6 +613,9 @@ pub struct Parting<'a> {
     /// Examples with the same ticket belong together, all on one side. About
     /// the share asked for is then kept aside.
     pub together: bool,
+    /// They are pieces of photos, of which many look the same: where there is
+    /// nothing to see.
+    pub pieces: bool,
     /// The share kept aside.
     pub aside: f64,
     pub seed: u64,
@@ -667,9 +671,14 @@ pub fn split(source: Pool, shape: Vec<usize>, how: &Parting<'_>) -> Result<Parte
     if !dated && !together && aside > 0 {
         // Rows picked at random: an exact copy of a row it learns from
         // would only test its memory, so it isn't scored. What it learns
-        // from stays the same. Rows held out by date are what came later,
+        // from stays the same. Nor is a whole photo that looks almost the same
+        // as one it learns from. Rows held out by date are what came later,
         // copies or not, and those kept together stay so.
-        copies = keep_copies_together(&mut perm, taught, &build(&[]));
+        let e = build(&[]);
+        copies = keep_copies_together(&mut perm, taught, &e);
+        if !how.pieces {
+            copies += keep_like_photos_together(&mut perm, taught, copies, &e);
+        }
     }
     let (first, rest) = perm.split_at(taught);
     let mut train = build(first);
@@ -731,6 +740,20 @@ fn lowest_last(perm: &mut [usize], tickets: &[u64], aside: usize) -> u64 {
 /// of rows learned from for them to be left out of scoring.
 const MAX_COPY_SHARE: usize = 3;
 
+/// Moves those of the examples picked for scoring that are copies before the
+/// others, keeping the order of both, and returns how many these are. It moves
+/// none when they are more than [`MAX_COPY_SHARE`] tenths.
+fn copies_first(picked: &mut [usize], is_copy: impl Fn(usize) -> bool) -> usize {
+    let (copies, others): (Vec<usize>, Vec<usize>) = picked.iter().partition(|&&i| is_copy(i));
+    if copies.len() * 10 > picked.len() * MAX_COPY_SHARE {
+        return 0;
+    }
+    for (to, from) in picked.iter_mut().zip(copies.iter().chain(&others)) {
+        *to = *from;
+    }
+    copies.len()
+}
+
 /// Moves the examples after the first `taught` that are exact copies of one
 /// before it, the same input and answer, to just after those, keeping the
 /// order of the rest, and returns how many it moved.
@@ -741,9 +764,8 @@ const MAX_COPY_SHARE: usize = 3;
 /// will be used, and moving them all would leave only the unusual rows to
 /// score on.
 fn keep_copies_together(perm: &mut [usize], taught: usize, e: &Examples) -> usize {
-    let mut row = Vec::with_capacity(e.width());
-    let mut key = |i: usize| {
-        row.clear();
+    let key = |i: usize| {
+        let mut row = Vec::with_capacity(e.width());
         e.write(i, &mut row);
         let answer = match e.label(i) {
             Some(c) => (c as u32).to_le_bytes(),
@@ -754,15 +776,39 @@ fn keep_copies_together(perm: &mut [usize], taught: usize, e: &Examples) -> usiz
     };
     let (first, rest) = perm.split_at_mut(taught);
     let learned: HashSet<u64> = first.iter().map(|&i| key(i)).collect();
-    let (copies, others): (Vec<usize>, Vec<usize>) =
-        rest.iter().partition(|&&i| learned.contains(&key(i)));
-    if copies.len() * 10 > rest.len() * MAX_COPY_SHARE {
+    copies_first(rest, |i| learned.contains(&key(i)))
+}
+
+/// The same for photos that look almost the same as one of the first `taught`
+/// with the same answer (see [`crate::alike`]), such as one saved twice or taken
+/// a moment later, behind the `moved` copies found already. None have numbers
+/// beside them, which could tell two photos that look the same apart.
+fn keep_like_photos_together(
+    perm: &mut [usize],
+    taught: usize,
+    moved: usize,
+    e: &Examples,
+) -> usize {
+    let Inputs::Photos {
+        pixels,
+        size,
+        width: 0,
+        ..
+    } = &e.source.inputs
+    else {
         return 0;
+    };
+    let look = |i: usize| Look::of(part(pixels, i, *size));
+    let (first, rest) = perm.split_at_mut(taught);
+    let mut learned: HashMap<Option<usize>, Vec<Look>> = HashMap::new();
+    for &i in &*first {
+        learned.entry(e.label(i)).or_default().extend(look(i));
     }
-    for (to, from) in rest.iter_mut().zip(copies.iter().chain(&others)) {
-        *to = *from;
-    }
-    copies.len()
+    copies_first(rest.get_mut(moved..).unwrap_or_default(), |i| {
+        let (look, learned) = (look(i), learned.get(&e.label(i)));
+        let any = |look: Look| learned.is_some_and(|of| of.iter().any(|one| one.is_like(&look)));
+        look.is_some_and(any)
+    })
 }
 
 pub(crate) fn fnv1a(bytes: impl Iterator<Item = u8>) -> u64 {
@@ -775,6 +821,8 @@ pub(crate) fn fnv1a(bytes: impl Iterator<Item = u8>) -> u64 {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::alike::tests::{photo, GREY};
+    use mimir_arch::media::PHOTO_PIXELS;
 
     fn rows(n: usize, same: usize) -> Pool {
         Pool {
@@ -879,6 +927,45 @@ mod tests {
         let (_, test) = split(rows(100, 100), vec![1], &few).unwrap();
         let test = test.unwrap();
         assert_eq!((test.rows(), test.last_ticket()), (&shuffled[80..], 0));
+    }
+
+    /// Of 100 photos 20 were saved again, a little darker: no model is scored
+    /// on a photo whose twin it learned from.
+    #[test]
+    fn photos_that_look_learned_from_are_not_scored() {
+        let drawn = |seed: u32, light: f32| photo(seed, 0.0, light, GREY);
+        let pool = |twins: u32, other: usize| {
+            let seeds = (1..=100).map(|s| (s, 1.0));
+            let all: Vec<(u32, f32)> = seeds.chain((1..=twins).map(|s| (s, 0.85))).collect();
+            let label = |i: usize| (i % 100 + other * usize::from(i >= 100)) % 2;
+            Pool {
+                answers: Answers::Labels((0..all.len()).map(label).collect()),
+                inputs: Inputs::Photos {
+                    pixels: all.iter().flat_map(|&(s, l)| drawn(s, l)).collect(),
+                    size: PHOTO_PIXELS,
+                    x: Vec::new(),
+                    width: 0,
+                },
+            }
+        };
+        let parted = |twins, other| {
+            let (train, test) =
+                split(pool(twins, other), vec![PHOTO_PIXELS], &aside(0.25)).unwrap();
+            let test = test.unwrap();
+            assert_eq!(
+                train.len() + test.len() + train.copies(),
+                100 + twins as usize
+            );
+            (train, test)
+        };
+        let (train, test) = parted(20, 0);
+        assert!(train.copies() > 0);
+        let learned: HashSet<usize> = train.rows().iter().map(|i| i % 100).collect();
+        assert!(test.rows().iter().all(|i| !learned.contains(&(i % 100))));
+        // The same photo under another answer is a mistake, and scored as one.
+        assert_eq!(parted(20, 1).0.copies(), 0);
+        // When most of them have a twin, that is how they will come.
+        assert_eq!(parted(100, 0).0.copies(), 0);
     }
 
     #[test]

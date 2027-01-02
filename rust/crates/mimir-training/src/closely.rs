@@ -23,7 +23,7 @@ use mimir_teach::boxes::{read_boxes, BoxTable, RawBox};
 
 use crate::archive::Archive;
 use crate::error::{Error, Result};
-use crate::examples::{fnv1a, split, Answers, Inputs, Pool};
+use crate::examples::{fnv1a, split, Answers, Inputs, Parting, Pool};
 use crate::group::Group;
 use crate::load::{
     files_of, go_on, good_or_odd, labels_of, parting, some_of, Loaded, Source, ODD_PHOTO,
@@ -381,7 +381,11 @@ impl Cut {
             answers: Answers::Labels(classes),
         };
         let shape = vec![3, PHOTO_SIZE, PHOTO_SIZE];
-        let (train, test) = split(pool, shape.clone(), &parting(s, seed, &tickets))?;
+        let how = Parting {
+            pieces: true,
+            ..parting(s, seed, &tickets)
+        };
+        let (train, test) = split(pool, shape.clone(), &how)?;
         Ok(Loaded {
             skipped: self.skipped,
             left: self.left,

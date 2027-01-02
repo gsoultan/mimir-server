@@ -17,7 +17,7 @@ use mimir_training::settings::DayOff;
 use mimir_training::{DatasetKind, Settings};
 
 use super::setting::MAX_GROUP_WORKERS;
-use crate::datasets::archs::{PHOTO_TABLE, TABLE};
+use crate::datasets::archs::{PHOTOS, PHOTO_TABLE, SOUNDS, TABLE};
 use crate::datasets::fixes::{capital, columns};
 use crate::datasets::schema::NUMBER;
 use crate::datasets::table::MAX_TABLE_BYTES;
@@ -66,9 +66,13 @@ fn refuse<T>(why: String) -> Result<T> {
     Err(invalid(&why))
 }
 
-/// Whether a run of `a` on `d` can make up rows of its rarer answers: a
-/// table whose model picks one of a few answers, from the rows as numbers.
+/// Whether a run of `a` on `d` can learn its rarer answers as well as the
+/// common ones: a table whose model picks one of a few answers, from the rows as
+/// numbers, by making up rows of them, and photos or sounds by what each counts.
 fn can_balance(a: &Architecture, d: &tables::Dataset) -> bool {
+    if [PHOTOS, SOUNDS, PHOTO_TABLE].contains(&d.kind) {
+        return d.labels.len() >= 2 && mimir_training::counts_rarer(a);
+    }
     let number = mimir_arch::lookup(&a.name).is_some_and(|a| a.number_target);
     d.kind == TABLE
         && a.target == mimir_arch::registry::target::ANSWER
@@ -80,7 +84,7 @@ fn can_balance(a: &Architecture, d: &tables::Dataset) -> bool {
 
 fn balance(a: &Architecture, d: &tables::Dataset, asked: bool) -> Result<bool> {
     if asked && !can_balance(a, d) {
-        return refuse("Making up rows of rarer answers works for a table whose model picks one answer from a few.".into());
+        return refuse("Learning the rarer answers as well works for a model that picks one answer from a few.".into());
     }
     Ok(asked)
 }
@@ -399,7 +403,6 @@ fn with_defaults(
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
-    use crate::datasets::archs::PHOTOS;
     use crate::datasets::blank;
     use serde_json::json;
 
@@ -435,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn a_network_that_starts_from_a_ready_made_one_takes_small_steps() {
+    fn a_ready_made_network_and_a_deep_one_take_small_steps() {
         let photos = blank(PHOTOS);
         let of = |kind, closely| {
             let asked = pb::TrainingSettings {
@@ -444,9 +447,13 @@ mod tests {
             };
             settings(&arch(kind), &photos, &asked)
         };
-        let (ready, resnet) = (of("photo-pretrained", 0), of("photo-resnet", 0));
-        assert_eq!(ready.unwrap().learning_rate, 3e-4);
-        assert_eq!(resnet.unwrap().learning_rate, 3e-3);
+        for (kind, rate) in [
+            ("photo-pretrained", 3e-4),
+            ("photo-resnet", 3e-4),
+            ("photo-cnn", 3e-3),
+        ] {
+            assert_eq!(of(kind, 0).unwrap().learning_rate, rate, "{kind}");
+        }
         // It reads photos larger than the pieces others look closely at.
         assert!(of("photo-resnet", 64).is_ok());
         let why = of("photo-pretrained", 64).unwrap_err().message;
@@ -647,12 +654,20 @@ mod tests {
     }
 
     #[test]
-    fn rows_are_made_up_only_for_a_few_answers() {
+    fn rarer_answers_are_learned_as_well_only_of_a_few() {
         let mut d = table();
         assert!(can_balance(&arch("table-boost"), &d));
         assert!(!can_balance(&arch("few-answers"), &d));
         assert!(!can_balance(&arch("number-boost"), &d));
+        d.kind = PHOTOS;
+        assert!(can_balance(&arch("photo-cnn"), &d));
+        assert!(can_balance(&arch("photo-pretrained"), &d));
+        assert!(!can_balance(&arch("odd-photo"), &d));
+        d.kind = SOUNDS;
+        assert!(can_balance(&arch("sound"), &d));
         d.labels.truncate(1);
+        assert!(!can_balance(&arch("sound"), &d));
+        d.kind = TABLE;
         assert!(!can_balance(&arch("table-boost"), &d));
     }
 }

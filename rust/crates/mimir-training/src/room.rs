@@ -119,7 +119,7 @@ impl Limit {
             true => Targets::Values(Shape::new(&[n, 1])?, &values),
             false => Targets::Classes(&classes),
         };
-        let loss = loss_of(a.answers == output::NUMBER, 1.0);
+        let loss = loss_of(a.answers == output::NUMBER, 1.0, &[]);
         let most = free(0).max(2 * own + LITTLE);
         let steps = Steps::measure(&mut tape, n, Some(most), |tape| {
             let x = tape.input_fn(&[n, width], |_| 0.0)?;
