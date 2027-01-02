@@ -24,27 +24,48 @@ if [ -f /etc/mimir-server/worker.env ]; then
 	chmod 0600 /etc/mimir-server/worker.env
 fi
 
+# deb passes the version it replaces after "configure", rpm how many
+# versions there are (2 on an upgrade), Arch and Alpine the new version and,
+# on an upgrade, the one before.
+upgrade=
+if [ -n "$2" ] || [ "$1" = 2 ]; then
+	upgrade=yes
+fi
+
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
 	systemctl daemon-reload >/dev/null 2>&1 || true
-	cat <<'MSG'
-mimir-server is installed but not running. Put your settings in
-/etc/mimir-server/mimir-server.env, then:
-
-  systemctl enable --now mimir-server
-
-Open the console through your reverse proxy to finish first-run setup.
-After an upgrade, `systemctl restart mimir-server` runs the new version.
-See https://github.com/gsoultan/mimir-server/blob/main/docs/deploy.md
-MSG
+	running() { systemctl is-active --quiet "$1" 2>/dev/null; }
+	restart() { echo "systemctl restart $1"; }
+	start="systemctl enable --now mimir-server"
 elif command -v rc-update >/dev/null 2>&1; then
-	cat <<'MSG'
+	running() { rc-service "$1" status >/dev/null 2>&1; }
+	restart() { echo "rc-service $1 restart"; }
+	start="rc-update add mimir-server && rc-service mimir-server start"
+else
+	exit 0
+fi
+
+if [ -n "$upgrade" ]; then
+	# Nothing to say about a service that isn't running: its next start is
+	# on the new version.
+	for unit in mimir-server mimir-server-worker; do
+		running "$unit" || continue
+		cat <<MSG
+$unit is updated, and still runs the version before. When it suits you:
+
+  $(restart "$unit")
+
+MSG
+	done
+	exit 0
+fi
+
+cat <<MSG
 mimir-server is installed but not running. Put your settings in
 /etc/mimir-server/mimir-server.env, then:
 
-  rc-update add mimir-server && rc-service mimir-server start
+  $start
 
 Open the console through your reverse proxy to finish first-run setup.
-After an upgrade, `rc-service mimir-server restart` runs the new version.
 See https://github.com/gsoultan/mimir-server/blob/main/docs/deploy.md
 MSG
-fi

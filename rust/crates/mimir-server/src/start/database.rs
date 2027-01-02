@@ -21,7 +21,9 @@ use stormbreaker::prelude::*;
 use crate::config::plain;
 use crate::db::{driver, refused, LONG};
 use crate::dburl::{redact, Target};
+use crate::log;
 use crate::secret::{SecretBox, SecretError, PREFIX};
+use crate::update::launch;
 use crate::webhooks::store::DEFAULT_TEAM;
 
 use super::adopt;
@@ -82,7 +84,8 @@ pub fn open(plan: &Plan<'_>) -> Result<Opened, Error> {
     if separate_log(plan) {
         let log = connect(plan.log_database_url)
             .map_err(|e| Error::Other(format!("log database: {e}")))?;
-        let result = bring_up(&log, true, &mut opened).map_err(failed("migrate log database"));
+        let result =
+            bring_up(&log, true, plan, &mut opened).map_err(failed("migrate log database"));
         log.close();
         result?;
     }
@@ -94,7 +97,7 @@ fn separate_log(plan: &Plan<'_>) -> bool {
 }
 
 fn prepare(db: &PgDb, plan: &Plan<'_>, opened: &mut Opened) -> Result<(), Error> {
-    bring_up(db, false, opened).map_err(failed("migrate"))?;
+    bring_up(db, false, plan, opened).map_err(failed("migrate"))?;
     first_team(db).map_err(failed("first team"))?;
     opened.sealed = seal_plain(db, plan.secrets)?;
     opened.adopted = adopt::typed_sources(db, plan.secrets)?;
@@ -148,9 +151,30 @@ pub fn connect(url: &str) -> Result<PgDb, String> {
 }
 
 /// Brings the schema up to this server's.
-fn bring_up(db: &PgDb, log: bool, opened: &mut Opened) -> stormbreaker::Result<()> {
-    opened.steps += schema::bring_up(db, log)?.changes.len();
+fn bring_up(
+    db: &PgDb,
+    log: bool,
+    plan: &Plan<'_>,
+    opened: &mut Opened,
+) -> stormbreaker::Result<()> {
+    let steps = schema::bring_up(db, log)?.changes.len();
+    if steps > 0 {
+        keep(plan.data);
+    }
+    opened.steps += steps;
     Ok(())
+}
+
+/// Keeps the version an update brought, now that the one before can't start
+/// with the database. This comes right after the change, before the rest of
+/// the start: whatever stops the server then, it starts again as itself.
+fn keep(data: &str) {
+    if let Err(e) = launch::settle(data, crate::VERSION) {
+        log::warn(
+            "update: couldn't record that this version changed the database",
+            &[("error", e.into())],
+        );
+    }
 }
 
 /// Gives an empty database the team everything belongs to by default:

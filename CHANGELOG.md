@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### A smooth update from 0.7.1, the last version in Go
+
+- **Tried in every way you can take**: the **Update now** button, the Linux
+  packages on Debian, AlmaLinux, Alpine and Arch, and a new image. A 0.7.1 with
+  61 models of every kind was updated each time. Everybody stayed signed in,
+  nothing was lost, a model that was learning went on, and mimir was away for
+  0.2 to 0.4 seconds, or about a second in a container. [What to do and what to
+  expect](docs/rust.md#moving-from-the-go-server).
+- **It stays on the new version.** Stopping it three times within its first
+  minute brought 0.7.1 back, which can't start with a database that the new
+  version changed. Now the new one stays.
+- **The packages ask nothing.** The `.deb` asked which settings file to keep if
+  you had changed yours, and stopped halfway when nobody was there to answer.
+  Your file stays as it is, and the package says which command starts the new
+  version.
+- **The server isn't taken for started too soon.** It used to listen for a
+  moment to see whether its address is free, and a proxy that came by just then
+  was cut off.
+- The Helm chart is for this version (it still named 0.4.1) and says how to
+  update.
+
 ### A lost connection no longer starts an upload over
 
 - **Models, photos, sounds and tables are sent in parts of 8 MB.** When the
