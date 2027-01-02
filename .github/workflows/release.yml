@@ -156,6 +156,11 @@ jobs:
         run: ./scripts/package.sh "$VERSION" out dist
       - name: Install and run the packages
         run: |
+          # As they were in version 0.7.1; packaging/nfpm.yaml says why.
+          sha256sum -c - <<'SUMS'
+          4ba8960899fc57447281ccc1639ec1c73a64443499fabae124afef4941abd749  packaging/mimir-server.env
+          6e7f16ff9fc9d5d6159f397f160a60c46a6357670f4726f6b0a198d8c77d71a5  packaging/worker.env
+          SUMS
           sudo dpkg -i dist/mimir-server_*_amd64.deb
           mimir-server -version | grep -qF "$VERSION"
           docker run --rm -v "$PWD/dist:/dist:ro" alpine:3 sh -c \
@@ -180,11 +185,16 @@ jobs:
         with:
           name: dist
           path: dist
-      - name: Create the release
+      # A release made by hand on GitHub's page, which makes the tag too, keeps
+      # its text and gets the files.
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          if gh release view "$VERSION" > /dev/null; then
+            exec gh release upload "$VERSION" dist/* --clobber
+          fi
           pre=
           case $VERSION in *-*) pre=--prerelease ;; esac
           gh release create "$VERSION" dist/* --verify-tag --title "$VERSION" $pre --generate-notes \

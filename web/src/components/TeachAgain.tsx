@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Anchor, Button, Card, Checkbox, Group, Modal, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import { Alert, Anchor, Button, Card, Checkbox, Group, Modal, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconPencil, IconRefresh } from "@tabler/icons-react";
@@ -48,7 +48,7 @@ export function TeachAgain({ model: m }: { model: Model }) {
 // bucket, first, and have it start from scratch when the rows it learned
 // from were wrong. change opens with the query ready to change.
 export function TeachAgainDialog({ model: m, data, opened, onClose, change = false }: { model: Model; data: ListExampleFilesResponse; opened: boolean; onClose: () => void; change?: boolean }) {
-  const phone = useMediaQuery("(max-width: 48em)", false, { getInitialValueInEffect: false });
+  const phone = useMediaQuery("(max-width: 47.99em)", false, { getInitialValueInEffect: false });
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const storage = data.source === "storage";
@@ -205,7 +205,7 @@ export function WhereItReads({ model: m, canWrite }: { model: Model; canWrite: b
   );
   if (data.source !== "database" && data.source !== "storage") return data.reason ? (
     <Card withBorder padding="lg">
-      <Text fw={700} mb={4}>{t("Where it learns from")}</Text>
+      <Title order={2} mb={4}>{t("Where it learns from")}</Title>
       <Text size="sm" c="dimmed">{data.reason}</Text>
     </Card>
   ) : null;

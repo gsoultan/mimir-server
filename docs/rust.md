@@ -133,7 +133,24 @@ Install the new version over the old one, or let the console update itself. The
 flags, environment variables, configuration file, data folder, secret key, API,
 webhooks and workers' tokens are the same. On its first start it brings the
 database of any earlier version up to date and keeps every row. As always, make
-a backup before you update; going back to a Go version means restoring it.
+a backup before you update; going back to a Go version means
+[restoring it](deploy.md#rolling-back).
+
+Version 0.7.1, the last one in Go, was filled with 61 models of every kind,
+datasets, documents, people, keys, solutions, forecasts and schedules, and then
+updated to 0.8.0 in each of these ways. Everybody stayed signed in, and what the
+server says about all of it was the same, but for what is listed below.
+
+| How | How long it doesn't answer |
+| :--- | ---: |
+| **Update now** on the About page | 0.2 s |
+| `.deb` on Debian 13, then `systemctl restart` | 0.3 s |
+| `.rpm` on AlmaLinux 9, then `systemctl restart` | 0.4 s |
+| `.apk` on Alpine, then `rc-service restart` | 0.3 s |
+| A new image on the same volume | 1.1 s |
+
+Take the workers after the server or before it, whichever suits you: a worker of
+0.7.1 works with the new server, and a new worker with a server of 0.7.1.
 
 **Not in the Rust server**
 
@@ -288,9 +305,13 @@ order:
    1,024 dots, or 640 or 448 when they don't fit otherwise. A model looks at
    48×48 to 224×224 dots. 550 phone photos of 1,047 MB became 72 MB in 48
    seconds on 4 cores, with Chromium.
-2. **Uploads in parts of 8 MB** that go on after a dropped connection, saved to
-   the data folder as they arrive. They follow [tus](https://tus.io), an open
-   protocol for this, so other programs can send files too.
+2. **Done: uploads in parts of 8 MB** that go on after a dropped connection, and
+   after a restart of the server. They follow [tus](https://tus.io), an open
+   protocol for this, so other programs can send files too. The parts go to
+   one file in the data folder as they arrive (`downloads/parts.rs`). Its name
+   holds how large it is going to be and whose it is, and its length is how
+   much came, so nothing else has to be kept. A dataset takes that file as
+   its own, without copying it.
 3. **The server reads large files from the disk**: a ZIP is mapped in place of
    read, so that it takes no memory of its own, and the limit of 200 MB goes
    up. What a model learns from is decoded once and stays on the disk as dots.

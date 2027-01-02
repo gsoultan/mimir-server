@@ -4,8 +4,8 @@ A Helm chart for mimir-server: one **console** (the web app and the API)
 and pools of **workers** that run and teach the models, scaled on CPU.
 
 ```sh
-docker build --build-arg VERSION=v0.4.1 -t registry.example.com/mimir-server:0.4.1 .
-docker push registry.example.com/mimir-server:0.4.1
+docker build --build-arg VERSION=v0.8.0 -t registry.example.com/mimir-server:0.8.0 .
+docker push registry.example.com/mimir-server:0.8.0
 
 helm install mimir deploy/helm/mimir \
   --set image.repository=registry.example.com/mimir-server \
@@ -51,6 +51,23 @@ run on a worker that stops goes back to the queue.
   datasets and training checkpoints, so there is one console pod and it
   is replaced, not rolled.
 - Updates come with a new image tag; the About page's updater is off.
+
+## Updating
+
+Make a backup first (**Settings → Database**), build and push the image of the
+new version, and then:
+
+```sh
+helm upgrade mimir deploy/helm/mimir --reset-then-reuse-values
+```
+
+It keeps the values you gave and the keys the chart made, and takes the rest
+from the new chart, the version of the image too (if you gave `image.tag`
+yourself, add `--set image.tag=0.8.0`). The console's pod is replaced on the
+same volume: everybody stays signed in and every model stays. Until the new pod
+is ready nobody is answered, and how long that takes is up to how soon your
+cluster starts it. The workers are replaced bit by bit, and work with a console
+of the version before or after.
 
 ## Tracing and metrics
 

@@ -25,6 +25,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 use super::example;
 use super::history::{self, Spec};
 use super::partners::Partners;
+use super::places;
 use super::reasons::{self, Part};
 use super::runs::{Job, Report, Runs};
 use super::store::{self, PeopleQuery};
@@ -889,12 +890,17 @@ async fn connections_of(
     db: &AsyncPgDb,
     forecasts: &[tables::VisitForecast],
 ) -> HashMap<String, String> {
-    let ids: BTreeSet<&String> = forecasts
+    let mut ids: BTreeSet<String> = forecasts
         .iter()
         .filter(|fc| !fc.driver.is_empty() && !fc.connection_id.is_empty())
-        .map(|fc| &fc.connection_id)
+        .map(|fc| fc.connection_id.clone())
         .collect();
-    let ids: Vec<String> = ids.into_iter().cloned().collect();
+    // The connections lists of a history come from, each its own.
+    for fc in forecasts.iter().filter(|fc| from_history(fc)) {
+        let spec = Spec::of(&fc.spec);
+        ids.extend(own_connections(&spec));
+    }
+    let ids: Vec<String> = ids.into_iter().collect();
     store::connection_names(db, &ids).await.unwrap_or_default()
 }
 
@@ -945,8 +951,22 @@ fn forecast_told(
     }
     let from_history = from_history(fc);
     let spec = from_history.then(|| Spec::of(&fc.spec));
+    if let Some(spec) = spec
+        .as_ref()
+        .filter(|s| fc.driver.is_empty() && places::reads_again(s))
+    {
+        // Lists from places of their own: the first one's place says it.
+        let own = own_connections(spec);
+        if let Some(name) = own.first().and_then(|id| names.get(id)) {
+            out.source = "database".into();
+            out.source_detail.clone_from(name);
+        } else {
+            out.source = "saved data".into();
+            out.source_detail = "saved data".into();
+        }
+    }
     if p.can(DATABASE_QUERY) {
-        out.queries = forecast_queries(fc, spec.as_ref());
+        out.queries = forecast_queries(fc, spec.as_ref(), names);
         out.connection_id = fc.connection_id.clone();
     }
     if let Some(spec) = &spec {
@@ -978,8 +998,30 @@ fn forecast_told(
     out
 }
 
-/// The queries the forecast reads its tables by.
-fn forecast_queries(fc: &tables::VisitForecast, spec: Option<&Spec>) -> Vec<pb::ForecastQuery> {
+/// The saved connections of a history's lists that come from places of
+/// their own, in order, each once.
+fn own_connections(spec: &Spec) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for i in places::tables(spec) {
+        if let places::Read::Own { connection_id, .. } = places::read_of(spec, i) {
+            if !out.iter().any(|c| c == connection_id) {
+                out.push(connection_id.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// The queries the forecast reads its tables by, each with the saved
+/// connection it runs on.
+fn forecast_queries(
+    fc: &tables::VisitForecast,
+    spec: Option<&Spec>,
+    names: &HashMap<String, String>,
+) -> Vec<pb::ForecastQuery> {
+    if let Some(spec) = spec {
+        return history_queries(fc, spec, names);
+    }
     if fc.driver.is_empty() {
         return Vec::new();
     }
@@ -989,31 +1031,6 @@ fn forecast_queries(fc: &tables::VisitForecast, spec: Option<&Spec>) -> Vec<pb::
         columns: columns.iter().map(|c| (*c).to_owned()).collect(),
         ..pb::ForecastQuery::default()
     };
-    if let Some(spec) = spec {
-        let mut out = Vec::new();
-        for (i, l) in spec.logs.iter().enumerate() {
-            if !l.query.is_empty() {
-                out.push(pb::ForecastQuery {
-                    table: "log".into(),
-                    log: i32::try_from(i).unwrap_or(0),
-                    name: l.name.clone(),
-                    query: l.query.clone(),
-                    columns: spec.read_columns(i as i64),
-                });
-            }
-        }
-        if let Some(d) = &spec.details {
-            if !d.query.is_empty() {
-                out.push(pb::ForecastQuery {
-                    table: "details".into(),
-                    query: d.query.clone(),
-                    columns: spec.read_columns(-1),
-                    ..pb::ForecastQuery::default()
-                });
-            }
-        }
-        return out;
-    }
     [
         q(
             "orders",
@@ -1031,6 +1048,44 @@ fn forecast_queries(fc: &tables::VisitForecast, spec: Option<&Spec>) -> Vec<pb::
     .into_iter()
     .filter(|x| !x.query.is_empty())
     .collect()
+}
+
+/// The queries of a model from a history: those on its own connection, and
+/// those on a connection of their own.
+fn history_queries(
+    fc: &tables::VisitForecast,
+    spec: &Spec,
+    names: &HashMap<String, String>,
+) -> Vec<pb::ForecastQuery> {
+    let mut out = Vec::new();
+    for i in places::tables(spec) {
+        let (query, connection_id) = match places::read_of(spec, i) {
+            places::Read::Shared(q) if !fc.driver.is_empty() => (q, fc.connection_id.as_str()),
+            places::Read::Own {
+                connection_id,
+                query,
+            } => (query, connection_id),
+            _ => continue,
+        };
+        let connection_name = names.get(connection_id).cloned().unwrap_or_default();
+        let mut q = pb::ForecastQuery {
+            table: "log".into(),
+            query: query.to_owned(),
+            columns: spec.read_columns(i),
+            connection_id: connection_id.to_owned(),
+            connection_name,
+            ..pb::ForecastQuery::default()
+        };
+        match usize::try_from(i).ok().and_then(|i| spec.logs.get(i)) {
+            Some(l) => {
+                q.log = i32::try_from(i).unwrap_or(0);
+                q.name.clone_from(&l.name);
+            }
+            None => q.table = "details".into(),
+        }
+        out.push(q);
+    }
+    out
 }
 
 /// The findings of an order forecast as kept.

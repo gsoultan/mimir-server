@@ -1,5 +1,6 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Button, Card, SegmentedControl, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Button, Group, Radio, Stack, Table, Text } from "@mantine/core";
+import { Pane } from "./kit";
 import { Dropzone } from "@mantine/dropzone";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle } from "@tabler/icons-react";
@@ -34,17 +35,17 @@ export function CompanyDaysOff() {
   });
   const ready = source === "" || (source === "upload" && !!file) || (source === "query" && !!conn && !!query.trim());
   return (
-    <Stack>
-      <Text c="dimmed">{t("Public holidays and leave, kept once for the whole company. Every plan and sales forecast leaves these days out, unless it has days off of its own or is set to ignore them.")}</Text>
-      <Card withBorder radius="lg" padding="lg" className="max-w-3xl">
+    <>
+      <Pane title={t("Where the days off come from")} intro={t("Public holidays and leave, kept once for the whole company. Every plan and sales forecast leaves these days out, unless it has days off of its own or is set to ignore them.")}>
         <form onSubmit={(e) => { e.preventDefault(); save.mutate({ daysOff: { source, csv: source === "upload" ? file?.csv : undefined, connectionId: source === "query" ? conn : "", query: source === "query" ? query.trim() : "" } }); }}>
           <Stack>
-            <Title order={2} fz="lg">{t("Where the days off come from")}</Title>
-            <SegmentedControl className="self-start" value={source} onChange={(v) => setSource(v as Source)} data={[
-              { value: "", label: t("None") },
-              { value: "upload", label: t("A file") },
-              { value: "query", label: t("A database") },
-            ]} />
+            <Radio.Group value={source} onChange={(v) => setSource(v as Source)} aria-label={t("Where the days off come from")}>
+              <Group gap="lg">
+                <Radio value="" label={t("None")} />
+                <Radio value="upload" label={t("A file")} />
+                <Radio value="query" label={t("A database")} />
+              </Group>
+            </Radio.Group>
             {source === "upload" && <>
               <Dropzone accept={["text/csv", ".csv"]} multiple={false} maxSize={512 << 10}
                 onDrop={async ([f]) => f && setFile({ name: f.name, csv: new Uint8Array(await f.arrayBuffer()) })}
@@ -67,21 +68,20 @@ export function CompanyDaysOff() {
             <Button type="submit" loading={save.isPending} disabled={!ready} className="self-start">{t("Save days off")}</Button>
           </Stack>
         </form>
-      </Card>
+      </Pane>
       <Coming days={data.days} problem={data.problem} source={kept?.source ?? ""} />
-    </Stack>
+    </>
   );
 }
 
 // Coming lists the saved days off from today on.
 function Coming({ days, problem, source }: { days: DayOff[]; problem: string; source: string }) {
-  if (problem) return <Alert color="orange" icon={<IconAlertCircle />} className="max-w-3xl">{t("The saved days off can't be read: {problem}", { problem })}</Alert>;
+  if (problem) return <Alert color="orange" icon={<IconAlertCircle />} >{t("The saved days off can't be read: {problem}", { problem })}</Alert>;
   if (!source) return null;
   const today = localToday();
   const coming = days.filter((d) => (d.endDate || d.date) >= today);
   return (
-    <Card withBorder radius="lg" padding="lg" className="max-w-3xl">
-      <Title order={2} fz="lg" mb="xs">{t("Coming days off")}</Title>
+    <Pane title={t("Coming days off")}>
       {coming.length === 0 ? <Text size="sm" c="dimmed">{t("None from today on.")}</Text> : (
         <Table.ScrollContainer minWidth={420}>
           <Table fz="sm">
@@ -99,6 +99,6 @@ function Coming({ days, problem, source }: { days: DayOff[]; problem: string; so
         </Table.ScrollContainer>
       )}
       {coming.length > 30 && <Text size="xs" c="dimmed" mt="xs">{t("The first 30 of {n}.", { n: coming.length.toLocaleString() })}</Text>}
-    </Card>
+    </Pane>
   );
 }

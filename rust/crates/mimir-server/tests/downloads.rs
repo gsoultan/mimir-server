@@ -566,8 +566,12 @@ fn a_model_file_is_uploaded_and_waits_for_its_owner() {
     let said = json(got.text());
     assert_eq!(said["size"], weights.len());
     let name = said["upload"].as_str().unwrap();
-    assert!(UPLOADS.take(name, "user someone else").is_none());
-    let kept = UPLOADS.take(name, &owner).unwrap();
+    let take = |owner: &str| {
+        let taken = UPLOADS.take(name, owner);
+        kinetio::Runtime::new().unwrap().block_on(taken)
+    };
+    assert!(take("user someone else").is_err());
+    let kept = take(&owner).unwrap();
     assert!(std::fs::read(&kept.path).unwrap() == weights);
     let path = kept.path.clone();
     drop(kept);
@@ -597,4 +601,186 @@ fn a_model_file_is_uploaded_and_waits_for_its_owner() {
     assert_eq!(left(), 4);
     UPLOADS.sweep(Duration::ZERO);
     assert_eq!(left(), 0);
+}
+
+/// A file in parts: one that breaks off goes on from what came of it, also on
+/// another server of the same data folder, and only for who sends it.
+#[test]
+fn a_file_comes_in_parts_and_goes_on_after_a_break() {
+    let _one = serial();
+    let Some(h) = home("Parts") else { return };
+    let u = user(&h.db, &h.team.id, &format!("{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&h.db, &u);
+    let owner = format!("user {}", u.id);
+    const TUS: (&str, &str) = ("tus-resumable", "1.0.0");
+    const PART: (&str, &str) = ("content-type", "application/offset+octet-stream");
+    let ask = |cookie: &str, method: Method, path: &str, body: &[u8], more: &[(&str, &str)]| {
+        let mut headers = vec![("cookie", cookie), ("user-agent", CHROME), TUS];
+        headers.extend_from_slice(more);
+        let got = http(h.server.addr, method, path, body, &headers);
+        assert_eq!(got.header("tus-resumable"), "1.0.0", "{}", got.text());
+        got
+    };
+    let start = |size: &str| {
+        ask(
+            &cookie,
+            Method::Post,
+            "/api/uploads",
+            b"",
+            &[("upload-length", size)],
+        )
+    };
+    let part = |path: &str, at: usize, body: &[u8]| {
+        let at = at.to_string();
+        ask(
+            &cookie,
+            Method::Patch,
+            path,
+            body,
+            &[PART, ("upload-offset", &at)],
+        )
+    };
+    let here = |path: &str| {
+        let got = ask(&cookie, Method::Head, path, b"", &[]);
+        assert_eq!(got.status, 200);
+        got.header("upload-offset").parse::<usize>().unwrap()
+    };
+
+    let all: Vec<u8> = (0..(5u32 << 19)).map(|i| (i % 251) as u8).collect();
+    let size = all.len().to_string();
+    let viewer = [
+        ("cookie", h.viewer.as_str()),
+        ("user-agent", CHROME),
+        TUS,
+        ("upload-length", &size),
+    ];
+    let refused = http(h.server.addr, Method::Post, "/api/uploads", b"", &viewer);
+    assert_eq!(refused.status, 403);
+    let got = start(&size);
+    assert_eq!(got.status, 201, "{}", got.text());
+    let path = got.header("location").to_owned();
+    assert!(got.header("upload-expires").ends_with(" GMT"));
+    assert_eq!(here(&path), 0);
+    let got = part(&path, 0, &all[..1_500_000]);
+    assert_eq!((got.status, got.header("upload-offset")), (204, "1500000"));
+
+    // Somebody else can't go on with it, throw it away or use it.
+    for method in [Method::Head, Method::Delete] {
+        assert_eq!(ask(&h.admin, method, &path, b"", &[]).status, 404);
+    }
+    let name = path.rsplit('/').next().unwrap();
+    let take = |from: &mimir_server::downloads::upload::Uploads, owner: &str| {
+        kinetio::Runtime::new()
+            .unwrap()
+            .block_on(from.take(name, owner))
+    };
+    let why = take(&UPLOADS, &owner).unwrap_err().message;
+    assert_eq!(
+        why,
+        "Not all of that file has arrived yet. Send the rest of it first."
+    );
+
+    // A part that isn't the next one says which is.
+    let got = part(&path, 0, &all[..10]);
+    assert_eq!((got.status, got.header("upload-offset")), (409, "1500000"));
+    assert_eq!(
+        json(got.text())["message"],
+        "The next part of this file starts at byte 1500000."
+    );
+
+    // A connection that is lost leaves what came, also when nobody says so:
+    // the next part takes over from it.
+    let lost = |at: usize, len: usize| {
+        use std::io::Write;
+        let mut to = std::net::TcpStream::connect(h.server.addr).unwrap();
+        let head = format!(
+            "PATCH {path} HTTP/1.1\r\nhost: {}\r\ncookie: {cookie}\r\nuser-agent: {CHROME}\r\ntus-resumable: 1.0.0\r\ncontent-type: {}\r\nupload-offset: {at}\r\ncontent-length: {}\r\n\r\n",
+            h.server.addr, PART.1, all.len() - at
+        );
+        to.write_all(head.as_bytes()).unwrap();
+        to.write_all(&all[at..at + len]).unwrap();
+        to
+    };
+    drop(lost(1_500_000, 1000));
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while here(&path) != 1_501_000 {
+        assert!(std::time::Instant::now() < until, "{}", here(&path));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let silent = lost(1_501_000, 2000);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(here(&path), 1_501_000);
+    let got = part(&path, 1_501_000, &all[1_501_000..1_502_000]);
+    assert_eq!((got.status, got.header("upload-offset")), (409, "1503000"));
+    drop(silent);
+
+    // No more than the file was to have.
+    let mut more = all[1_503_000..].to_vec();
+    more.push(1);
+    let got = part(&path, 1_503_000, &more);
+    assert_eq!(got.status, 413, "{}", got.text());
+    let at = here(&path);
+    let got = part(&path, at, &all[at..]);
+    assert_eq!(
+        (got.status, got.header("upload-offset")),
+        (204, size.as_str())
+    );
+
+    // Another server takes it, once.
+    let other =
+        mimir_server::downloads::upload::Uploads::new(&test_data().display().to_string(), 1);
+    assert!(take(&other, "user someone else").is_err());
+    let kept = take(&other, &owner).unwrap();
+    assert!(std::fs::read(&kept.path).unwrap() == all);
+    assert!(take(&UPLOADS, &owner).is_err());
+    drop(kept);
+    assert_eq!(ask(&cookie, Method::Head, &path, b"", &[]).status, 404);
+
+    // What can't be started.
+    assert_eq!(json(start("0").text())["message"], "The file is empty.");
+    assert_eq!(
+        json(start("x").text())["message"],
+        "Say how large the file is in Upload-Length."
+    );
+    assert_eq!(start("999999999999").status, 413);
+    let old = [
+        ("cookie", cookie.as_str()),
+        ("user-agent", CHROME),
+        ("upload-length", "5"),
+    ];
+    let got = http(h.server.addr, Method::Post, "/api/uploads", b"", &old);
+    assert_eq!((got.status, got.header("tus-version")), (412, "1.0.0"));
+
+    // Four at once, and one that is stopped makes room.
+    let four: Vec<Got> = (0..4).map(|_| start("5")).collect();
+    assert!(four.iter().all(|got| got.status == 201));
+    assert_eq!(
+        json(start("5").text())["message"],
+        "You have 4 uploads on their way. Finish or stop one of them, or wait an hour."
+    );
+    let end = |got: &Got| ask(&cookie, Method::Delete, got.header("location"), b"", &[]).status;
+    assert_eq!(end(&four[0]), 204);
+    assert_eq!(end(&four[0]), 404);
+    let fifth = start("5");
+    assert_eq!(fifth.status, 201);
+    let path = fifth.header("location");
+    assert_eq!(
+        ask(
+            &cookie,
+            Method::Patch,
+            path,
+            b"12345",
+            &[("upload-offset", "0")]
+        )
+        .status,
+        415
+    );
+    assert_eq!(
+        ask(&cookie, Method::Patch, path, b"12345", &[PART]).status,
+        400
+    );
+    assert_eq!(part("/api/uploads/..-5", 0, b"1").status, 404);
+    for got in four[1..].iter().chain([&fifth]) {
+        assert_eq!(end(got), 204);
+    }
 }

@@ -8,6 +8,9 @@
 //! arrives and answers with an id, and `CreateModel` then names that id in
 //! place of the file's bytes. Neither step holds the file in memory. Every
 //! core shares the list of uploads waiting to be used.
+//!
+//! One that says so comes in parts instead ([`super::parts`]), and is taken by
+//! its id the same way.
 
 use std::collections::HashMap;
 use std::io;
@@ -18,7 +21,9 @@ use std::time::{Duration, Instant, SystemTime};
 use kakarot::{Code, Error, Result};
 use kinetio_http::stream::BodyReader;
 use kinetio_http::{Request, StatusCode};
+use mimir_training::archive::MAX_ARCHIVE_BYTES;
 
+use super::parts::{self, Parts};
 use super::reply::Reply;
 use crate::auth::{internal, rate_limited, Principal};
 use crate::background::Stop;
@@ -34,15 +39,16 @@ const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
 /// How many unused uploads one caller may have at once, so uploads nobody uses
 /// can't fill the disk.
-const MAX_WAITING: usize = 4;
+pub(super) const MAX_WAITING: usize = 4;
 
 /// How much of an upload is held before it is written.
-const PIECE: usize = 1 << 20;
+pub(super) const PIECE: usize = 1 << 20;
 
 /// How the names of files being written start.
-const PREFIX: &str = ".upload-";
+pub(super) const PREFIX: &str = ".upload-";
 
-/// How old a file being written must be to be one a stopped server left.
+/// How old a file being written must be to be one a stopped server left, or
+/// whoever sent it in parts.
 pub const STALE: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// A file waiting to be used, or taken to be. It is removed when dropped,
@@ -74,6 +80,8 @@ pub struct Uploads {
     /// The largest file taken.
     most: u64,
     waiting: Mutex<HashMap<String, Waiting>>,
+    /// Those that come in parts.
+    parts: Parts,
 }
 
 /// Who sent an upload: an API key, or a person signed in.
@@ -96,8 +104,10 @@ impl Uploads {
     /// The uploads of up to `most` bytes for the server whose data folder
     /// is `data`.
     pub fn new(data: &str, most: u64) -> Arc<Uploads> {
+        let dir = Path::new(data).join("models");
         Arc::new(Uploads {
-            dir: Path::new(data).join("models"),
+            parts: Parts::new(&dir, most.max(MAX_ARCHIVE_BYTES as u64)),
+            dir,
             most,
             waiting: Mutex::default(),
         })
@@ -133,7 +143,18 @@ impl Uploads {
     }
 
     /// Hands the upload `id` to its owner, once; nobody else can take it.
-    pub fn take(&self, id: &str, owner: &str) -> Option<Upload> {
+    ///
+    /// # Errors
+    /// Why there is none to take.
+    pub async fn take(&self, id: &str, owner: &str) -> Result<Upload> {
+        match self.whole(id, owner) {
+            Some(upload) => Ok(upload),
+            None => self.parts.take(id, owner).await,
+        }
+    }
+
+    /// The same for one that came in one piece.
+    fn whole(&self, id: &str, owner: &str) -> Option<Upload> {
         let mut waiting = self.waiting();
         waiting
             .get(id)
@@ -141,9 +162,31 @@ impl Uploads {
         waiting.remove(id).map(|w| w.upload)
     }
 
+    /// The answer to a call about the upload `id`, which comes in parts.
+    pub async fn part(
+        &self,
+        req: &Request<'_>,
+        body: BodyReader,
+        p: &Principal,
+        id: &str,
+    ) -> Reply {
+        self.parts.answer(req, body, &uploader(p), id).await
+    }
+
     /// The largest file taken.
     pub fn most(&self) -> u64 {
         self.most
+    }
+
+    /// What someone with a larger one is told.
+    pub fn too_large(&self) -> Error {
+        Error::new(
+            rate_limited(),
+            format!(
+                "This file is larger than the {} this server takes. An owner can raise the limit with -max-model-mb.",
+                megabytes(self.most)
+            ),
+        )
     }
 
     /// Removes the uploads that have waited for `age`.
@@ -169,6 +212,8 @@ impl Uploads {
         let mut every = crate::background::Every::new(SWEEP_EVERY);
         while every.beat(&stop).await {
             self.sweep(KEPT_FOR);
+            let dir = self.dir.clone();
+            files::aside(move || remove_stale(&dir, STALE)).await;
         }
     }
 
@@ -179,21 +224,15 @@ impl Uploads {
         mut body: BodyReader,
         p: &Principal,
     ) -> Result<Reply> {
-        let over = || {
-            Error::new(
-                rate_limited(),
-                format!(
-                    "This file is larger than the {} this server takes. An owner can raise the limit with -max-model-mb.",
-                    megabytes(self.most)
-                ),
-            )
-        };
+        if parts::starts(req) {
+            return Ok(self.part(req, body, p, "").await);
+        }
         let said = req
             .header("content-length")
             .and_then(|v| v.trim().parse::<u64>().ok());
         if said.is_some_and(|n| n > self.most) {
             passed_over(&mut body).await;
-            return Err(over());
+            return Err(self.too_large());
         }
         let limit = patience(said.unwrap_or(self.most));
         let stopped = || {
@@ -207,7 +246,7 @@ impl Uploads {
             Ok(Ok(Some(n))) => n,
             Ok(Ok(None)) => {
                 passed_over(&mut body).await;
-                return Err(over());
+                return Err(self.too_large());
             }
             Ok(Err(Broken::Disk(e))) => return Err(internal("write upload", e)),
             Ok(Err(Broken::Caller)) | Err(_) => return Err(stopped()),
@@ -288,9 +327,9 @@ enum Broken {
     Disk(io::Error),
 }
 
-/// Removes the files a server that stopped left half written in `dir`. Only
-/// old ones go, so that a file another server sharing the folder is writing
-/// stays.
+/// Removes the files a server that stopped left half written in `dir`, and
+/// those whose next part didn't come. Only old ones go, so that a file another
+/// server sharing the folder is writing stays.
 pub fn remove_stale(dir: &Path, age: Duration) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -333,10 +372,10 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(id.len(), 32);
-        assert!(all.take(&id, "user 2").is_none());
-        let taken = all.take(&id, "user 1").unwrap();
+        assert!(all.whole(&id, "user 2").is_none());
+        let taken = all.whole(&id, "user 1").unwrap();
         assert!(taken.path.exists());
-        assert!(all.take(&id, "user 1").is_none());
+        assert!(all.whole(&id, "user 1").is_none());
         let path = taken.path.clone();
         drop(taken);
         assert!(!path.exists());

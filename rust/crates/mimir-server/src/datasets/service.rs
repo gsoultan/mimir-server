@@ -10,11 +10,13 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_arch::Architecture;
+use mimir_runtime::Map;
 use mimir_store as tables;
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
@@ -31,6 +33,8 @@ use crate::auth::{self, internal, Guard, Principal, MODELS_WRITE};
 use crate::connections::service::Connections;
 use crate::csv;
 use crate::db::Database;
+use crate::downloads::upload::{uploader, Uploads};
+use crate::models::weights::Spare;
 use crate::secret::SecretBox;
 use crate::{files, memguard};
 
@@ -50,6 +54,8 @@ pub struct Datasets {
     /// The memory the server keeps itself within, which a sample of a big
     /// query has to fit.
     memory: memguard::Guard,
+    /// The files sent ahead of the calls that name them.
+    uploads: Option<Arc<Uploads>>,
 }
 
 /// How many datasets one DeleteDatasets call takes.
@@ -73,7 +79,29 @@ impl Datasets {
             record,
             conns,
             memory: memguard::Guard::off(),
+            uploads: None,
         }
+    }
+
+    /// The same, taking the files of `uploads`.
+    #[must_use]
+    pub fn taking(self, uploads: Arc<Uploads>) -> Datasets {
+        Datasets {
+            uploads: Some(uploads),
+            ..self
+        }
+    }
+
+    /// The file that the caller sent ahead as `id`, and what it holds.
+    pub(super) async fn sent(&self, p: &Principal, id: &str) -> Result<(Map, Spare)> {
+        let uploads = self
+            .uploads
+            .as_ref()
+            .ok_or_else(|| Error::new(Code::INVALID, "Send the file with the call itself here."))?;
+        let mut upload = uploads.take(id, &uploader(p)).await?;
+        let file = Spare::at(std::mem::take(&mut upload.path));
+        let map = files::examples(file.path()).await;
+        Ok((map.map_err(|e| internal("read upload", e))?, file))
     }
 
     /// The same, within the memory `guard` watches.

@@ -742,6 +742,11 @@ message ForecastQuery {
   string name = 4;
   // columns are the columns its rows must have.
   repeated string columns = 5;
+  // connection_id is the saved connection it runs on, and
+  // connection_name what that is called; the forecast's own when it
+  // has no place of its own.
+  string connection_id = 6;
+  string connection_name = 7;
 }
 
 // VisitForecastFindings are what the orders and visits show.
@@ -875,8 +880,11 @@ message CreateVisitForecastRequest {
   int32 ahead_days = 18;
   // history, when set, teaches one model from any raw records instead
   // of orders: log_csvs (one per history, in order) or each log's query
-  // on connection, and details_csv or the details' query. A solution
-  // asks it by the main history's id column.
+  // on connection, and details_csv or the details' query. A log or the
+  // details may say where it comes from instead (HistoryLog.from): its
+  // own saved connection or saved data, so each list can come from a
+  // different place. Up to 20 lists. A solution asks it by the main
+  // history's id column.
   HistorySpec history = 19;
   repeated bytes log_csvs = 20;
   bytes details_csv = 21;
@@ -1215,6 +1223,23 @@ message HistoryLog {
   // first they are in the first log's order, "" (who too) for a column
   // the log doesn't have.
   repeated string also = 5;
+  // from says where this list comes from when it isn't the request's
+  // own connection or upload, so each list can come from a place of its
+  // own. Unset reads it as before: query on the request's connection,
+  // or else its file in log_csvs.
+  HistorySource from = 6;
+}
+
+// HistorySource is where one table of a history comes from.
+message HistorySource {
+  // connection_id is a saved connection its query runs on: a database,
+  // an app (a web API), or storage, where the query is the path of a
+  // file in it. Reading by a query needs people who may query
+  // databases.
+  string connection_id = 1;
+  // dataset_id is saved data (a table), read as it is each time the
+  // model is taught. The query is left empty then.
+  string dataset_id = 2;
 }
 
 // HistoryCond keeps the rows whose column is value, or isn't when not.
@@ -1249,6 +1274,8 @@ message HistoryDetails {
   string query = 3;
   // also is as in a log after the first.
   repeated string also = 4;
+  // from is as in a log.
+  HistorySource from = 5;
 }
 
 message HistoryQuestion {
@@ -1303,6 +1330,19 @@ message HistoryFindings {
   // columns are the columns the model reads, and answer its answer.
   repeated string columns = 17;
   string answer = 18;
+  // column_lists say which list each of columns comes from, in the same
+  // order: its place among the logs, -1 the details, -2 none (the
+  // calendar). Adding up ModelService.ExplainModel's share by it says
+  // how much each list helps the model.
+  repeated int32 column_lists = 19;
+  // newest is the date of each list's newest row, "" for a list that
+  // gave none (set when there is more than one list); stale_lists are
+  // the lists whose newest row is more than recent_days behind the
+  // newest of all, which may have stopped being filled. The lists were
+  // read when the model was last taught (VisitForecast.taught_time); a
+  // list that didn't answer then is named in VisitForecast.error.
+  repeated string newest = 20;
+  repeated int32 stale_lists = 21;
 }
 
 // HistoryFix is a way to make do with a short history: kind "longer"
@@ -1324,10 +1364,14 @@ message HistoryRow {
 }
 
 message PeekHistoryRequest {
-  // Each table: a file, or a query on connection.
+  // Each table: a file, or a query on connection, or (by sources) a
+  // query on a saved connection of its own, or saved data.
   repeated bytes csvs = 1;
   repeated string queries = 2;
   Connection connection = 3;
+  // sources are where each table comes from, in order, as in a log;
+  // shorter than the tables, or unset, for ones read as before.
+  repeated HistorySource sources = 4;
 }
 
 message PeekHistoryResponse {

@@ -22,6 +22,7 @@ use super::forecast::{self, History, Sampled, MAX_PROMOS, MAX_WINDOW};
 use super::forecast_store::{self, blank, Upload};
 use super::history::Spec;
 use super::partners::Partners;
+use super::places;
 use super::reading::{
     check_history_months, look_of, only_admins, spec_of, too_big, write_csv, Given, MAX_CSV_BYTES,
 };
@@ -400,15 +401,17 @@ impl Visits {
         let (logs, details) = self
             .history_tables(p, &spec, logs, details, conn.as_ref())
             .await?;
-        let by_query = spec.logs.iter().any(|l| !l.query.is_empty());
-        let details_by_query = spec.details.as_ref().is_some_and(|d| !d.query.is_empty());
-        if let Some(c) = conn.filter(|_| by_query || details_by_query) {
+        // The model keeps the request's connection when a list's query runs
+        // on it; lists with places of their own keep them in the spec.
+        if let Some(c) = conn.filter(|_| places::any_shared(&spec)) {
             fc.dsn = c.dsn.trim().to_owned();
             fc.driver = c.driver;
             fc.connection_id = c.connection_id;
-            fc.orders_query = first.query;
+            if places::read_of(&spec, 0) == places::Read::Shared(&first.query) {
+                fc.orders_query = first.query;
+            }
         }
-        check_repeat(fc.repeat_seconds, !by_query, "history")?;
+        check_repeat(fc.repeat_seconds, !places::reads_again(&spec), "history")?;
         fc.spec = spec.to_json();
         let (h, found, uploads) = read_history(spec, logs, details, fc.history_months).await?;
         fc.findings = found.to_json(None);
@@ -622,12 +625,13 @@ async fn read_history(
             .map_err(|e| invalid(format!("{}.", capital(&e))))?;
         let found = h.find(today);
         let mut uploads = Vec::new();
-        for (i, (l, b)) in spec.logs.iter().zip(logs).enumerate() {
-            if l.query.is_empty() {
+        // Only uploads are kept: the rest is read again from its place.
+        for (i, b) in logs.into_iter().enumerate() {
+            if places::read_of(&spec, i as i64) == places::Read::Upload {
                 uploads.push((format!("log-{i}"), b));
             }
         }
-        if spec.details.is_some_and(|d| d.query.is_empty()) {
+        if spec.details.is_some() && places::read_of(&spec, -1) == places::Read::Upload {
             uploads.push(("details".to_owned(), details));
         }
         Ok::<_, Error>((h, found, uploads))

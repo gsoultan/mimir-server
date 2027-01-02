@@ -749,6 +749,9 @@ message AddMediaRequest {
   // new_folders makes an answer of each folder the dataset has none of yet.
   // Otherwise what is in those is in no folder here.
   bool new_folders = 3;
+  // upload names a file sent beforehand to /api/uploads, in place of archive
+  // (CreateDatasetRequest.upload).
+  string upload = 4;
 }
 
 message AddMediaResponse {
@@ -910,6 +913,12 @@ message CreateDatasetRequest {
   // the assistant's answers, {"prompt": "...", "completion": "..."},
   // where it learns the completions, or {"text": "..."}.
   bytes text = 12;
+  // upload names a file sent beforehand to /api/uploads, in place of csv,
+  // archive or text: for large files, which the server then keeps as it is,
+  // without holding it in memory. One sent in parts goes on where it was when
+  // the connection drops (tus 1.0.0, https://tus.io). An upload can be used
+  // once, by who sent it.
+  string upload = 13;
 }
 
 // Bucket is how to reach S3-compatible storage.

@@ -87,7 +87,7 @@ impl Upkeep {
     }
 
     /// The file a request brings, inside it or sent ahead.
-    fn source(&self, owner: &str, req: &mut pb::CreateModelRequest) -> Result<Source> {
+    async fn source(&self, owner: &str, req: &mut pb::CreateModelRequest) -> Result<Source> {
         let weights = std::mem::take(&mut req.weights);
         if req.upload.is_empty() {
             if weights.is_empty() {
@@ -98,10 +98,12 @@ impl Upkeep {
         if !weights.is_empty() {
             return Err(invalid("Send the model file or an upload, not both."));
         }
-        match self.uploads.take(&req.upload, owner) {
-            Some(mut u) => Ok(Source::Ahead(Spare::at(std::mem::take(&mut u.path)))),
-            None => Err(invalid("That upload isn't here any more: an upload can be used once, within an hour of sending it. Send the file again.")),
+        let mut u = self.uploads.take(&req.upload, owner).await?;
+        // One that came in parts may be as large as a dataset.
+        if u.size > self.uploads.most() {
+            return Err(self.uploads.too_large());
         }
+        Ok(Source::Ahead(Spare::at(std::mem::take(&mut u.path))))
     }
 
     /// A model from a file, once it is known to run.
@@ -126,7 +128,7 @@ impl Upkeep {
                 kind.title
             )));
         }
-        let source = self.source(&uploader(p), &mut req)?;
+        let source = self.source(&uploader(p), &mut req).await?;
         let taken = {
             let turn = self.intake.turn.take().await;
             let (data, intake) = (self.models.data.clone(), self.intake.clone());

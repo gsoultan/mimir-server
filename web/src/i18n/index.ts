@@ -5,7 +5,7 @@
 //
 // To add text: write it in English inside t("..."), with {name} for values
 // that change: t("Try {name}", { name: model.name }). Then add its
-// translation to id.ts; `bun run i18n:check` lists text still missing one.
+// translation to the file of its part in id/; `bun run i18n:check` lists text still missing one.
 //
 // To add a language: copy id.ts, translate it, list it below and load it
 // in loadLanguage.
@@ -65,7 +65,7 @@ export function setLang(next: Lang) {
 // before loading the rest of the app, so text translated when a module
 // loads, such as a list outside a component, is already in that language.
 export async function loadLanguage() {
-  if (lang === "id") catalog = (await import("./id")).id;
+  if (lang === "id") catalog = (await import("./id/index")).id;
 }
 
 // t translates English text into the chosen language and fills in {name}

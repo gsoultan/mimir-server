@@ -234,7 +234,7 @@ impl Datasets {
         let folder = fetched::folder(Path::new(&self.data));
         files::aside(move || {
             let _turn = turn;
-            let zip = Archive::open(&file).map_err(bad_table)?;
+            let zip = Archive::open(file.bytes()).map_err(bad_table)?;
             found(&zip, &req, &|| sights::open(&folder))
         })
         .await

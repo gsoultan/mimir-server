@@ -17,6 +17,7 @@ use std::path::Path;
 
 use kakarot::{Code, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_runtime::Map;
 use mimir_store as tables;
 use mimir_training::archive::{
     good_photo_labels, sound_labels, tidy_archive, Archive, Folders, MAX_PHOTOS,
@@ -47,10 +48,10 @@ pub fn is_archive(kind: i32) -> bool {
 }
 
 /// A ZIP of examples and how to read it.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Upload {
     pub kind: i32,
-    pub file: Vec<u8>,
+    pub file: Map,
     /// For a table beside photos, its answer column; "" for the last one
     /// or the template's.
     pub target: String,
@@ -63,17 +64,25 @@ pub struct Upload {
 }
 
 impl Upload {
+    /// A ZIP of `kind`.
+    pub fn of(kind: i32, file: Map) -> Upload {
+        Upload {
+            kind,
+            file,
+            target: String::new(),
+            template: None,
+            given: HashMap::new(),
+            known: Vec::new(),
+        }
+    }
+
     /// A ZIP of `kind` that was read before, from its file.
     pub async fn stored(kind: i32, path: &Path) -> std::io::Result<Upload> {
-        Ok(Upload {
-            kind,
-            file: files::read(path).await?,
-            ..Upload::default()
-        })
+        Ok(Upload::of(kind, files::examples(path).await?))
     }
 
     /// [`Upload::describe`] on another thread, with the ZIP back.
-    pub async fn read(self) -> Result<(Vec<u8>, Described, pb::DataCheck)> {
+    pub async fn read(self) -> Result<(Map, Described, pb::DataCheck)> {
         files::aside(move || {
             let (d, check) = self.describe()?;
             Ok((self.file, d, check))
@@ -84,33 +93,35 @@ impl Upload {
     /// What the ZIP holds and what to fix in it.
     pub fn describe(&self) -> Result<(Described, pb::DataCheck)> {
         match self.kind {
-            archs::PHOTOS => photos(&self.file, self.template.as_ref()),
+            archs::PHOTOS => photos(self.file.bytes(), self.template.as_ref()),
             archs::PHOTO_TABLE => self.photo_table(),
-            archs::SOUNDS => sounds(&self.file),
-            _ => scenes::boxes(&self.file),
+            archs::SOUNDS => sounds(self.file.bytes()),
+            _ => scenes::boxes(self.file.bytes()),
         }
     }
 
     /// Puts the table beside the photos in plain form, before it is first
-    /// read.
-    pub fn tidy(&mut self) -> Result<()> {
+    /// read. Says whether it wasn't.
+    pub fn tidy(&mut self) -> Result<bool> {
         if self.kind != archs::PHOTO_TABLE || self.file.is_empty() {
-            return Ok(()); // describing it says what is wrong
+            return Ok(false); // describing it says what is wrong
         }
-        let (plain, known) = tidy_archive(&self.file, &self.known).map_err(bad_table)?;
-        if let Some(plain) = plain {
-            self.file = plain;
-        }
+        let (plain, known) = tidy_archive(self.file.bytes(), &self.known).map_err(bad_table)?;
         self.known = known;
-        Ok(())
+        let Some(plain) = plain else {
+            return Ok(false);
+        };
+        self.file = Map::keep(plain);
+        Ok(true)
     }
 
-    /// [`Upload::tidy`] and [`Upload::read`]: a ZIP that has just come.
-    pub async fn taken(mut self) -> Result<(Vec<u8>, Described, pb::DataCheck)> {
+    /// [`Upload::tidy`] and [`Upload::read`]: a ZIP that has just come. Says
+    /// too whether it is as it came.
+    pub async fn taken(mut self) -> Result<(Map, bool, Described, pb::DataCheck)> {
         files::aside(move || {
-            self.tidy()?;
+            let as_it_came = !self.tidy()?;
             let (d, check) = self.describe()?;
-            Ok((self.file, d, check))
+            Ok((self.file, as_it_came, d, check))
         })
         .await
     }
@@ -123,7 +134,7 @@ impl Upload {
             ));
         }
         let tpl = self.template.as_ref();
-        let zip = Archive::open(&self.file).map_err(bad_table)?;
+        let zip = Archive::open(self.file.bytes()).map_err(bad_table)?;
         let (name, csv) = zip.table().map_err(bad_table)?;
         let (table, matched) =
             parse_matched(&csv, &self.target, tpl, &self.given, &self.known).map_err(invalid)?;
@@ -455,15 +466,14 @@ mod tests {
         assert!(cases.len() >= 28);
         for (n, case) in cases.iter().enumerate() {
             let text = |key: &str| case[key].as_str().unwrap_or_default().to_owned();
+            let kind = i32::try_from(case["Kind"].as_i64().unwrap()).unwrap();
             let upload = Upload {
-                kind: i32::try_from(case["Kind"].as_i64().unwrap()).unwrap(),
-                file: packed(case),
                 target: text("Target"),
                 template: templates::get(&text("Template")).cloned(),
-                ..Upload::default()
+                ..Upload::of(kind, Map::keep(packed(case)))
             };
             let read = kinetio::block_on(upload.taken());
-            let (_, d, check) = match read {
+            let (_, _, d, check) = match read {
                 Ok(read) => read,
                 Err(e) => {
                     assert_eq!(e.message, text("Err"), "#{n}");

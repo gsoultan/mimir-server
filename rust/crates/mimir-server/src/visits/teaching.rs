@@ -22,9 +22,10 @@ use tables::{Dataset, VisitForecast as Forecast};
 use super::forecast::History;
 use super::forecast_store::{self, Started};
 use super::history::Spec;
+use super::places;
 use super::planner::SERVER;
 use super::records::{self, capital};
-use super::sampling::{queries, Queried, Source};
+use super::sampling::{Missed, Queried, Source};
 use super::service::{caller, from_history, needs, Visits};
 use super::{example, store};
 use crate::accounts::service::actor;
@@ -432,18 +433,26 @@ impl Visits {
     ) -> Result<std::result::Result<(records::History, records::Findings), String>> {
         let mut spec = Spec::of(&fc.spec).normal();
         let mut read = Queried::default();
-        if !queries(&spec).is_empty() {
-            let dsn = self.forecast_dsn(fc)?;
-            let src = Source {
+        if places::reads_again(&spec) {
+            // Each list is read again from its own place; one that doesn't
+            // answer is named.
+            let dsn = if places::any_shared(&spec) {
+                self.forecast_dsn(fc)?
+            } else {
+                String::new()
+            };
+            let src = (!fc.driver.is_empty()).then(|| Source {
                 driver: &fc.driver,
                 dsn: &dsn,
-            };
-            read = match self.sample_history(src, &spec).await? {
+            });
+            let team = fc.team_id.as_deref().unwrap_or_default();
+            read = match self.sample_history(src, team, &spec).await? {
                 Ok(q) => q,
-                Err((i, why)) => {
+                Err(Missed::Query(i, why)) => {
                     let what = table_name(&spec, i);
                     return Ok(Err(format!("The {what} query didn't give rows: {why}")));
                 }
+                Err(Missed::Said(why)) => return Ok(Err(why)),
             };
         }
         let (logs, details) = match self.kept_records(&fc.id, &spec, read).await {
@@ -471,8 +480,8 @@ impl Visits {
     ) -> std::result::Result<(Vec<Vec<u8>>, Vec<u8>), String> {
         let file = |what: &str| files::read(store::forecast_file(&self.data, id, what));
         let mut logs = Vec::with_capacity(spec.logs.len());
-        for (i, l) in spec.logs.iter().enumerate() {
-            if !l.query.is_empty() {
+        for i in 0..spec.logs.len() {
+            if places::read_of(spec, i as i64) != places::Read::Upload {
                 let queried = read.logs.get_mut(i).and_then(Option::take);
                 logs.push(queried.unwrap_or_default());
                 continue;
@@ -482,8 +491,9 @@ impl Visits {
                 format!("The uploaded {what} are gone. Make the model again with the files.")
             })?);
         }
+        let placed = places::read_of(spec, -1) != places::Read::Upload;
         let details = match &spec.details {
-            Some(d) if !d.query.is_empty() => read.details.unwrap_or_default(),
+            Some(_) if placed => read.details.unwrap_or_default(),
             Some(_) => file("details").await.unwrap_or_default(),
             None => Vec::new(),
         };

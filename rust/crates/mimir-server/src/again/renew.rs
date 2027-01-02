@@ -195,8 +195,8 @@ impl Again {
     ) -> Result<(tables::Dataset, bool)> {
         let mut d = checked.data;
         let rows = Rows {
-            file: checked.file,
             raw: checked.raw,
+            ..Rows::from(checked.file)
         };
         let shared = !d.made_from.is_empty()
             || store::others_use(db, &d.id, m, &src.root.id)

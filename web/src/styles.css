@@ -7,6 +7,7 @@
 @import "@mantine/dropzone/styles.layer.css";
 @import "@mantine/notifications/styles.layer.css";
 @import "@mantine/spotlight/styles.layer.css";
+@import "./kit.css";
 
 /* Mantine owns colors and components; Tailwind is for layout. */
 @theme {
@@ -30,12 +31,22 @@ h1, h2, h3 { letter-spacing: -0.01em; }
     box-shadow: var(--mimir-shadow);
   }
   /* A box inside a panel is a soft fill, never a second outline. */
-  .m-paper[data-with-border] { border-color: transparent; background: var(--mimir-sunken); }
-  /* Filled fields: a quiet fill on the panel, the brand edge on focus. */
-  .m-input[data-variant="filled"] { background: var(--mimir-sunken); border-color: transparent; }
-  .m-input[data-variant="filled"]:focus, .m-input[data-variant="filled"]:focus-within { border-color: var(--mantine-primary-color-filled); background: var(--mimir-surface); }
-  .m-input[data-variant="filled"][data-error] { border-color: var(--mantine-color-error); }
-  .m-card .m-paper[data-with-border] .m-input[data-variant="filled"] { background: var(--mimir-surface); }
+  .m-paper[data-with-border]:not(.m-card) { border-color: transparent; background: var(--mimir-sunken); }
+  /* Fields: white with a clear edge, the brand edge on focus. */
+  .m-input[data-variant="default"] { background: var(--mimir-surface); border-color: var(--k-edge-strong); }
+  .m-input[data-variant="default"]:focus, .m-input[data-variant="default"]:focus-within { border-color: var(--mantine-primary-color-filled); box-shadow: 0 0 0 1px var(--mantine-primary-color-filled); }
+  .m-input[data-variant="default"][data-error] { border-color: var(--mantine-color-error); }
+  .m-input[data-variant="default"]:disabled, .m-input[data-variant="default"][data-disabled] { border-color: var(--k-edge); background: var(--mimir-sunken); }
+  .m-label { font-weight: 700; margin-bottom: 4px; }
+  .m-desc { font-size: 15px; margin-bottom: 4px; }
+  .m-modal-title { font-family: var(--font-display); font-size: 1.25rem; font-weight: 700; line-height: 1.3; }
+
+  /* Buttons grow with their words. */
+  .m-btn { font-weight: 700; display: inline-flex; align-items: center; justify-content: center; height: auto; min-height: var(--button-height); padding-block: 6px; }
+  .m-btn > .mantine-Button-inner { height: auto; width: 100%; }
+  .m-btn-label { white-space: normal; line-height: 1.25; height: auto; overflow: visible; }
+  .m-btn[data-variant="default"] { border-color: var(--k-edge); }
+  .m-btn[data-variant="light"] { --button-bg: var(--k-tint-2); --button-color: var(--k-tint-text); }
 
   /* Tabs: a quiet underline, the brand on the open tab. */
   .m-tabs-list { --tab-border-color: var(--mimir-line); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
@@ -58,7 +69,8 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 @media (max-width: 30em) { .conn-row { flex-wrap: wrap; } .conn-row > .mantine-Button-root, .conn-row > button { width: 100%; } }
 
 /* Status pill: a dot and a word, never a color alone. */
-.status-pill { display: inline-flex; align-items: center; gap: 6px; }
+.status-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; height: auto; min-height: 26px; }
+.status-pill .mantine-Badge-label { white-space: normal; overflow: visible; }
 .status-pill::before { content: ""; width: 6px; height: 6px; border-radius: 99px; background: currentColor; flex: none; }
 
 /* Lists of rows inside one panel. */
@@ -70,38 +82,45 @@ h1, h2, h3 { letter-spacing: -0.01em; }
    list scrolls on its own when the window is shorter than the menu.
    The line beside it belongs to the page, so it runs the whole length. */
 @media (min-width: 48em) {
-  .app-shell { display: flex; align-items: flex-start; --app-shell-navbar-offset: 0px; }
-  .app-shell > .mantine-AppShell-navbar { position: sticky; top: 0; height: 100dvh; flex: 0 0 var(--app-shell-navbar-width); border-inline-end: 0; }
+  .app-shell { display: flex; align-items: flex-start; --app-shell-navbar-offset: 0px; background: linear-gradient(var(--mimir-side), var(--mimir-side)) left / var(--app-shell-navbar-width) 100% no-repeat; }
+  .app-shell > .mantine-AppShell-navbar { position: sticky; top: 0; height: 100dvh; min-width: 0; flex: 0 0 var(--app-shell-navbar-width); border-inline-end: 0; }
   .app-shell > .mantine-AppShell-main { flex: 1 1 0; min-width: 0; border-inline-start: 1px solid var(--mimir-line); }
 }
 
-/* The sidebar's search button. */
-.side-search {
-  display: flex; align-items: center; gap: 8px; width: 100%;
-  border: 1px solid var(--mimir-line); background: var(--mimir-surface);
-  border-radius: var(--mantine-radius-md); padding: 7px 10px; font-size: 13px; color: var(--mimir-faint);
-}
-.side-search kbd { margin-left: auto; font: inherit; font-size: 11px; border: 1px solid var(--mimir-line); border-radius: 5px; padding: 0 5px; }
+/* The menu: what people came for on top, then the places. */
+.side-new { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; border-radius: 12px; font-weight: 700; text-decoration: none; background: var(--mantine-primary-color-filled); color: var(--mantine-primary-color-contrast); }
+.side-new:hover { background: var(--mantine-primary-color-filled-hover); }
+.side-new[data-slim] { flex-direction: column; gap: 3px; min-height: 50px; font-size: 12.5px; font-weight: 650; line-height: 1.15; }
+.side-search { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 10px; background: var(--mimir-surface); box-shadow: 0 0 0 1px var(--k-edge); color: var(--k-text-2); font-size: 15px; text-decoration: none; }
+.side-search:hover { box-shadow: 0 0 0 1px var(--k-edge-strong); }
+.side-search kbd { margin-left: auto; font: inherit; font-size: 12px; border: 1px solid var(--k-edge); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+.side-toggle { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: var(--k-text-2); flex: none; }
+.side-toggle:hover { background: var(--k-track); }
 
 /* Menu entries: the open page is a raised white pill. */
-.side-link { border-radius: var(--mantine-radius-md); font-weight: 550; color: var(--mantine-color-dimmed); }
-.side-link[data-active] { background: var(--mimir-surface); color: var(--mantine-color-text); box-shadow: var(--mimir-shadow); outline: 1px solid var(--mimir-line); }
+.side-link { border-radius: 10px; min-height: 44px; font-weight: 600; color: var(--k-text-2); }
+.side-link .mantine-NavLink-label { font-size: 15px; line-height: 1.25; }
+.side-link[data-active] { background: var(--mimir-surface); color: var(--mantine-color-text); box-shadow: var(--mimir-shadow); }
 .side-link[data-active] svg { color: var(--mantine-primary-color-filled); }
-.side-kbd { font: inherit; font-size: 11px; border: 1px solid var(--mimir-line); border-radius: 5px; padding: 0 5px; color: var(--mimir-faint); }
-.side-rule { height: 1px; background: var(--mimir-line); margin: 10px 12px; }
+.side-rule { height: 1px; background: var(--k-edge); margin: 6px 10px; }
+.side-group { font-size: 14px; font-weight: 650; color: var(--k-text-2); padding: 14px 12px 4px; }
+.side-pin .mantine-NavLink-label { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 
-/* The slim sidebar: icons only, each centred, names in a tooltip. */
+/* Narrow: a picture over one short word. */
 @media (min-width: 48em) {
   .app-shell > .mantine-AppShell-navbar { transition: flex-basis 160ms ease, width 160ms ease; }
 }
-.side-slim .side-search { justify-content: center; padding: 8px 0; }
-.side-slim .side-link { justify-content: center; padding-inline: 0; }
+.side-slim .side-link { flex-direction: column; justify-content: center; gap: 3px; min-height: 50px; padding: 4px 1px; text-align: center; }
 .side-slim .side-link .mantine-NavLink-section { margin-inline: 0; }
-.side-slim .side-link .mantine-NavLink-body { display: none; }
-.side-group { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--mimir-faint); padding: 14px 12px 4px; }
+.side-slim .side-link .mantine-NavLink-body { flex: none; max-width: 100%; overflow: visible; overflow-wrap: anywhere; }
+.side-slim .side-link .mantine-NavLink-label, .side-you { font-size: 12.5px; white-space: normal; overflow: visible; font-weight: 650; line-height: 1.15; }
+@media (prefers-reduced-motion: reduce) { .app-shell > .mantine-AppShell-navbar { transition: none; } }
+
+/* The room around every page. */
+.k-main > * { padding: clamp(20px, 2.8vw, 36px) clamp(16px, 4.4vw, 56px) 56px; }
 
 /* Phone bottom bar. */
-.tab-bar a, .tab-bar button { color: var(--mimir-faint); }
+.tab-bar a, .tab-bar button { color: var(--k-text-2); }
 .tab-bar [aria-current="page"] { color: var(--mantine-primary-color-filled); }
 .tab-bar .plus { background: var(--mantine-primary-color-filled); color: var(--mantine-primary-color-contrast); border-radius: 12px; width: 40px; height: 30px; display: grid; place-items: center; }
 
@@ -156,7 +175,7 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 }
 
 /* On a phone the page's buttons fill the width under the title. */
-@media (max-width: 48em) {
+@media (max-width: 47.99em) {
   .page-actions > .mantine-Group-root { width: 100%; flex-wrap: wrap; }
   .page-actions > .mantine-Group-root > * { flex: 1 1 auto; }
   .page-actions > .mantine-Button-root { width: 100%; }
@@ -205,11 +224,18 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 .q-top { display: flex; align-items: center; gap: 10px; padding: 6px 6px 8px 10px; }
 .kbd { font-size: 11px; font-weight: 650; border: 1px solid var(--mantine-color-default-border); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; line-height: 17px; background: var(--mimir-surface); color: var(--mantine-color-dimmed); }
 .gauge { display: inline-flex; gap: 3px; } .gauge i { width: 14px; height: 6px; border-radius: 3px; background: var(--mantine-color-default-border); } .gauge i[data-on] { background: currentColor; }
-.q-start { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); border-radius: var(--mantine-radius-lg); overflow: hidden; background: var(--mimir-sunken); }
+.q-start { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); border-radius: var(--mantine-radius-lg); overflow: hidden; background: var(--mimir-sunken); }
 .q-start > :first-child { padding: 22px 24px; background: linear-gradient(135deg, var(--mantine-primary-color-light), transparent 75%); }
 .q-start > :last-child { padding: 22px 24px; }
 .q-ghost { border-radius: var(--mantine-radius-md); background: var(--mimir-surface); padding: 10px 14px; color: var(--mimir-faint); font-family: var(--mantine-font-family-monospace); font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; }
-@media (max-width: 40em) { .q-start { grid-template-columns: minmax(0, 1fr); } }
+
+/* Lists show their bullets and numbers; the reset above takes them away. */
+ul.mantine-List-root { list-style-type: disc; }
+ol.mantine-List-root { list-style-type: decimal; }
+.mantine-List-item::marker { color: var(--mimir-faint); }
+
+/* A hint or a picked name longer than its field ends in three dots. */
+input, select { text-overflow: ellipsis; }
 
 /* The query builder: numbered steps down a line. */
 .qb-picks { background: var(--mimir-sunken); border-radius: var(--mantine-radius-lg); padding: 16px 14px 20px; }
@@ -255,10 +281,36 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 .ws-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; }
 .ws-name:hover, .ws-col:hover { background: var(--mantine-primary-color-light); }
 .ws-col { display: flex; align-items: center; gap: 8px; width: 100%; padding: 3px 8px 3px 34px; border-radius: 8px; }
-@media (max-width: 48em) { .ws-head { grid-template-columns: minmax(0, 1fr) auto; } .ws-mode { min-width: 0; } .ws-left, .ws-query, .ws-rows { flex: 1; min-height: 0; } }
+@media (max-width: 47.99em) { .ws-head { grid-template-columns: minmax(0, 1fr) auto; } .ws-mode { min-width: 0; } .ws-left, .ws-query, .ws-rows { flex: 1; min-height: 0; } }
 .q-peek { display: block; width: 100%; position: relative; border-radius: var(--mantine-radius-md); overflow: hidden; background: var(--mimir-code); }
 .q-peek-code { background: transparent !important; font-size: 12.5px; line-height: 1.7; padding: 12px 16px !important; color: var(--mantine-color-dimmed); max-height: 176px; overflow: hidden; }
 .q-peek-more { position: absolute; inset: auto 0 0 0; height: 56px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 8px; background: linear-gradient(transparent, var(--mimir-code) 70%); color: var(--mantine-primary-color-filled); }
 .q-peek:hover .q-peek-code { color: var(--mantine-color-text); }
 .q-peek-code { white-space: pre-wrap; word-break: break-word; }
 @media (max-width: 40em) { .q-top { flex-wrap: wrap; } .q-top > :first-child { flex-basis: 100%; } }
+
+/* The narrow menu shares the height of the window between its entries
+   (--side-n of them), so all of it fits; below 39px each it scrolls. */
+@media (min-width: 48em) {
+  .side-slim { --side-h: clamp(39px, (100dvh - 222px) / var(--side-n, 12), 57px); }
+  .side-slim .side-link, .side-new[data-slim] { min-height: var(--side-h); padding-block: 1px; }
+  .side-slim .mantine-Stack-root { gap: 0; }
+  .side-slim .side-rule { margin-block: 2px; }
+}
+@media (min-width: 48em) and (max-height: 860px) {
+  .side-slim .side-link, .side-new[data-slim] { gap: 1px; }
+  .side-slim .side-link svg { width: 19px; height: 19px; }
+  .side-slim .mantine-NavLink-body, .side-slim .mantine-NavLink-section { font-size: 12.5px; line-height: 1.15; }
+  .side-new[data-slim] svg { width: 18px; height: 18px; }
+}
+/* Lower still: the brand and the button that opens the menu share a line. */
+@media (min-width: 48em) and (max-height: 760px) {
+  .side-slim .side-top { flex-direction: row; justify-content: space-between; gap: 0; padding-inline: 3px 0; }
+  .side-slim { --side-h: clamp(39px, (100dvh - 178px) / var(--side-n, 12), 57px); }
+}
+
+/* The buttons beside a page's title: an even gap, and they wrap. */
+.page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+/* Choices in a row go on to a second line on a phone. */
+@media (max-width: 30em) { .mantine-SegmentedControl-root { flex-wrap: wrap; max-width: 100%; } .mantine-SegmentedControl-control { flex: 1 1 auto; } }

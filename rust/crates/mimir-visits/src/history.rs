@@ -14,6 +14,40 @@ use std::collections::HashMap;
 use mimir_data::schema::{self, Column};
 use serde_json::{Map, Value};
 
+/// Where one table of a history comes from when it isn't the request's own
+/// upload or connection: a saved connection its query runs on (a database,
+/// an app's web API, or storage, where the query is a file's path), or saved
+/// data, whose rows are read as they are. Empty for a spec made before tables
+/// had places of their own, which reads them as it always did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    pub connection_id: String,
+    pub dataset_id: String,
+}
+
+impl Place {
+    pub fn is_empty(&self) -> bool {
+        self.connection_id.is_empty() && self.dataset_id.is_empty()
+    }
+
+    fn of(v: &Value) -> Place {
+        Place {
+            connection_id: s(v, "connection_id"),
+            dataset_id: s(v, "dataset_id"),
+        }
+    }
+
+    fn put(&self, d: &mut Doc) {
+        if self.is_empty() {
+            return;
+        }
+        let mut p = Doc::default();
+        p.some("connection_id", &self.connection_id);
+        p.some("dataset_id", &self.dataset_id);
+        d.set("from", Value::Object(p.0));
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Log {
     pub name: String,
@@ -21,6 +55,7 @@ pub struct Log {
     pub also: Vec<String>,
     pub when: String,
     pub query: String,
+    pub from: Place,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -52,6 +87,7 @@ pub struct Details {
     pub also: Vec<String>,
     pub columns: Vec<String>,
     pub query: String,
+    pub from: Place,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -186,6 +222,7 @@ impl Log {
         d.also(&self.also);
         d.set("when", self.when.as_str());
         d.some("query", &self.query);
+        self.from.put(&mut d);
         Value::Object(d.0)
     }
 }
@@ -219,6 +256,7 @@ impl Details {
         d.also(&self.also);
         d.set("columns", self.columns.clone());
         d.some("query", &self.query);
+        self.from.put(&mut d);
         Value::Object(d.0)
     }
 }
@@ -235,6 +273,7 @@ impl Spec {
                 also: strs(&l["also"]),
                 when: s(l, "when"),
                 query: s(l, "query"),
+                from: Place::of(&l["from"]),
             }),
             measures: each(&v["measures"], |m| Measure {
                 log: n(m, "log"),
@@ -253,6 +292,7 @@ impl Spec {
                 also: strs(&d["also"]),
                 columns: strs(&d["columns"]),
                 query: s(d, "query"),
+                from: Place::of(&d["from"]),
             }),
             question: Question {
                 kind: s(q, "kind"),
@@ -456,6 +496,32 @@ impl Spec {
         cols
     }
 
+    /// Which list each of [`columns`](Spec::columns) comes from, in the
+    /// same order: its place among the logs, -1 the details, -2 none (the
+    /// calendar).
+    pub fn column_lists(&self) -> Vec<i64> {
+        let s = self.clone().normal();
+        let mut out = Vec::new();
+        for m in &s.measures {
+            out.extend([m.log, m.log]);
+        }
+        for i in 0..s.logs.len() as i64 {
+            if s.trended(i).is_some() {
+                out.push(i);
+            }
+        }
+        for i in 0..s.logs.len() as i64 {
+            out.extend([i, i]);
+        }
+        out.push(0);
+        out.extend(s.question.period_columns().iter().map(|_| -2));
+        out.extend(s.keep.iter().map(|k| k.log));
+        if let Some(d) = &s.details {
+            out.extend(d.columns.iter().map(|_| -1));
+        }
+        out
+    }
+
     pub fn answer_column(&self) -> String {
         let s = self.clone().normal();
         let q = &s.question;
@@ -595,6 +661,31 @@ mod tests {
     }
 
     #[test]
+    fn a_list_keeps_its_place() {
+        let old = serde_json::json!({"logs": [{"name": "a", "who": "id", "when": "day", "query": "SELECT 1"}],
+            "measures": [{"log": 0, "agg": "count"}], "question": {"kind": "yes_no", "log": 0, "ahead": 30},
+            "look": {"recent": 30, "longer": 90, "usual": 365}});
+        let s = Spec::of(&old);
+        assert!(s.logs[0].from.is_empty());
+        assert_eq!(
+            s.to_json(),
+            old,
+            "a spec made before places is kept as it was"
+        );
+        let placed = serde_json::json!({"logs": [
+                {"name": "a", "who": "id", "when": "day", "query": "SELECT 1", "from": {"connection_id": "c1"}},
+                {"name": "b", "who": "id", "when": "day", "from": {"dataset_id": "d1"}}],
+            "measures": [{"log": 0, "agg": "count"}], "details": {"who": "id", "columns": ["x"], "from": {"dataset_id": "d2"}},
+            "question": {"kind": "yes_no", "log": 0, "ahead": 30},
+            "look": {"recent": 30, "longer": 90, "usual": 365}});
+        let s = Spec::of(&placed);
+        assert_eq!(s.logs[0].from.connection_id, "c1");
+        assert_eq!(s.logs[1].from.dataset_id, "d1");
+        assert_eq!(s.details.as_ref().unwrap().from.dataset_id, "d2");
+        assert_eq!(s.to_json(), placed);
+    }
+
+    #[test]
     fn names_the_columns() {
         let v: Value = serde_json::from_str(
             r#"{"logs":[{"name":"invoices","who":"customer_id","when":"date","query":"select 1"},
@@ -635,6 +726,11 @@ mod tests {
                 "size",
             ]
         );
+        assert_eq!(
+            s.column_lists(),
+            vec![0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, -1, -1]
+        );
+        assert_eq!(s.column_lists().len(), s.columns().len());
         assert_eq!(s.answer_column(), "no_invoice_next_30d");
         assert_eq!(
             s.read_columns(0),

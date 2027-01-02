@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Group, Menu, Modal, Stack, Text, Title, type ButtonProps } from "@mantine/core";
+import { Alert, Badge, Button, Group, Menu, Modal, Stack, Text, type ButtonProps } from "@mantine/core";
 import { IconAlertCircle, IconChevronDown, IconCloudUpload, IconCode, IconDownload, IconFileSpreadsheet, IconFileText, IconFileTypeCsv, IconHistory, IconListDetails, IconUpload } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -56,11 +56,8 @@ export function SolutionRuns({ solutionId, shaped, latest }: { solutionId: strin
   const list = latest ? runs.map((r) => (r.id === latest.id ? latest : r)) : runs;
   return (
     <Stack gap="sm">
-      <Group justify="space-between">
-        <Group gap="xs"><IconHistory size={20} /><Title order={3} fz="lg">{t("Runs")}</Title></Group>
-        <Text size="sm" c="dimmed">{t("The last 20 are kept.")}</Text>
-      </Group>
-      {list.length === 0 ? <Card withBorder padding="lg"><Text c="dimmed" size="sm">{t("It hasn't run yet.")}</Text></Card> : (
+      <Text className="k-says">{t("The last 20 are kept.")}</Text>
+      {list.length === 0 ? <Text className="k-says">{t("It hasn't run yet.")}</Text> : (
         <RowList>
           {list.map((r) => {
             const st = runStatus(r);

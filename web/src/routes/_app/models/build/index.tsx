@@ -1,72 +1,40 @@
-import { Button, Group, SimpleGrid, Stack, Text, Title } from "@mantine/core";
-import { useDisclosure, useMediaQuery } from "@mantine/hooks";
-import { IconArrowRight } from "@tabler/icons-react";
-import { useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { IconCode, IconDatabase, IconFileUpload, IconHelp, IconLayoutGrid, IconPhoto, IconTable, IconTextSize } from "@tabler/icons-react";
+import { useQuery } from "@tanstack/react-query";
+import { createFileRoute } from "@tanstack/react-router";
 
-import { listTemplates } from "../../../../api/queries";
-import { GoalCard, WayCard, ways, type WayId } from "../../../../components/Goals";
-import { Page } from "../../../../components/Page";
-import { goals, isTemplateKind, type Goal } from "../../../../lib/goals";
+import { listDatasets } from "../../../../api/queries";
+import { EightSteps } from "../../../../components/EightSteps";
+import { GoCard, GoLine, Grid, Page, Pane } from "../../../../components/kit";
 import { t } from "../../../../i18n";
 
-export const Route = createFileRoute("/_app/models/build/")({
-  loader: ({ context }) => context.queryClient.ensureQueryData(listTemplates),
-  component: Build,
-});
+export const Route = createFileRoute("/_app/models/build/")({ component: NewModel });
 
-// Build is where every new model starts: pick what it should do, or go
-// straight to a way of building.
-function Build() {
-  const { data } = useSuspenseQuery(listTemplates);
-  const [more, { toggle }] = useDisclosure(false);
-  // On a phone the ways to build wait behind a button, below the goals.
-  const phone = useMediaQuery("(max-width: 48em)");
-  const how = (g: Goal) => {
-    if (isTemplateKind(g.id)) {
-      const n = data.templates.filter((t) => t.kind === g.id).length;
-      return n === 1 ? t("1 template") : t("{n} templates", { n });
-    }
-    // The badge on the card already says No code, so this says what it learns from.
-    if (g.learn) return g.data === "boxes" ? t("Learns from your photos") : t("Learns from a table");
-    return g.ready === "file" ? t("Bring a model file") : t("Guide and starter code");
-  };
-
+// NewModel is where every model starts: what people have decides the way.
+// What they want to know is asked there, once the data is in.
+function NewModel() {
+  const { data } = useQuery(listDatasets);
+  const saved = data?.datasets.length ?? 0;
   return (
-    <Page title={t("Build a model")} crumbs={[{ label: t("Models"), to: "/models" }, { label: t("Build a model") }]} intro={t("Tell us what you want to know. We show the easiest way to get there, step by step.")}>
-      <Stack gap="sm">
-        <Title order={2} fz="lg">{t("1. What should the model do?")}</Title>
-        <SimpleGrid cols={{ base: 2, md: 4 }} spacing={{ base: "sm", md: "md" }}>
-          {goals.map((g) => (
-            <Link key={g.id} to="/models/build/$goal" params={{ goal: g.id }} className="text-inherit no-underline">
-              <GoalCard id={g.id} title={g.title} example={g.example} ready={g.ready} how={how(g)} />
-            </Link>
-          ))}
-        </SimpleGrid>
-      </Stack>
-      <Button variant="default" hiddenFrom="sm" rightSection={<IconArrowRight size={16} className={more ? "rotate-90" : undefined} />} onClick={toggle}>{t("Other ways to build")}</Button>
-      {(!phone || more) && (
-        <Stack gap="sm">
-          <Group justify="space-between" align="flex-end">
-            <Title order={2} fz="lg">{t("Or go straight to a way of building")}</Title>
-            <Text size="sm" c="dimmed" visibleFrom="sm">{t("Not sure? Pick a goal above and we suggest one.")}</Text>
-          </Group>
-          <SimpleGrid cols={{ base: 1, md: 2 }}>
-            {ways.map((w) => <WayLink key={w.id} id={w.id}><WayCard {...w} /></WayLink>)}
-          </SimpleGrid>
-        </Stack>
-      )}
+    <Page title={t("New model")} intro={t("A model learns from your examples. Then it can answer for new ones.")}>
+      <Pane title={t("What do you have?")}>
+        <Grid min={215}>
+          <GoCard soft to={{ to: "/models/build/data" }} icon={<IconDatabase />} title={t("Your data")} text={t("Databases, CSV, Excel, online files and other apps. Mix them as you like.")} />
+          <GoCard soft to={{ to: "/models/teach", search: { data: "photos" } }} icon={<IconPhoto />} title={t("Photos or sounds")} text={t("In folders, one folder for each answer. Or mark what is in each photo.")} />
+          <GoCard soft to={{ to: "/models/finetune" }} icon={<IconTextSize />} title={t("Text")} text={t("Questions with answers, messages, or your own writing.")} />
+          <GoCard soft to={{ to: "/templates" }} icon={<IconLayoutGrid />} title={t("Nothing yet")} text={t("Look around with ready examples. You can't break anything.")} />
+        </Grid>
+      </Pane>
+      <Pane title={t("What happens then")} intro={t("8 small steps, one at a time. mimir fills in the choices, and you can stop and go on later.")}>
+        <EightSteps />
+      </Pane>
+      <Pane title={t("Something else?")}>
+        <Grid min={320} gap={10}>
+          <GoLine icon={<IconHelp />} title={t("I don't know what I need")} text={t("See what mimir can answer, with examples")} to={{ to: "/models/build/$goal", params: { goal: "yes_no" } }} />
+          <GoLine icon={<IconTable />} title={t("I want to use data that is in mimir")} text={saved ? (saved === 1 ? t("1 table, set of photos or text is here") : t("{n} tables, sets of photos and texts are here", { n: saved })) : t("The same rows or photos as another model")} to={{ to: "/datasets" }} />
+          <GoLine icon={<IconFileUpload />} title={t("I have a model file")} text={t("A Mimir Model, ONNX or GGUF, or from Hugging Face")} to={{ to: "/models/new" }} />
+          <GoLine icon={<IconCode />} title={t("I want to write the model myself")} text={t("Your own model in Rust, for developers")} to={{ to: "/models/build/code" }} />
+        </Grid>
+      </Pane>
     </Page>
   );
-}
-
-function WayLink({ id, children }: { id: WayId; children: ReactNode }) {
-  const cls = "text-inherit no-underline";
-  switch (id) {
-    case "template": return <Link to="/templates" className={cls}>{children}</Link>;
-    case "data": return <Link to="/models/teach" className={cls}>{children}</Link>;
-    case "file": return <Link to="/models/new" className={cls}>{children}</Link>;
-    case "code": return <Link to="/models/build/code" className={cls}>{children}</Link>;
-  }
 }

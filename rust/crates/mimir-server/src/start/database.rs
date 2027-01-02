@@ -21,7 +21,9 @@ use stormbreaker::prelude::*;
 use crate::config::plain;
 use crate::db::{driver, refused, LONG};
 use crate::dburl::{redact, Target};
+use crate::log;
 use crate::secret::{SecretBox, SecretError, PREFIX};
+use crate::update::launch;
 use crate::webhooks::store::DEFAULT_TEAM;
 
 use super::adopt;
@@ -82,7 +84,8 @@ pub fn open(plan: &Plan<'_>) -> Result<Opened, Error> {
     if separate_log(plan) {
         let log = connect(plan.log_database_url)
             .map_err(|e| Error::Other(format!("log database: {e}")))?;
-        let result = bring_up(&log, true, &mut opened).map_err(failed("migrate log database"));
+        let result =
+            bring_up(&log, true, plan, &mut opened).map_err(failed("migrate log database"));
         log.close();
         result?;
     }
@@ -94,7 +97,7 @@ fn separate_log(plan: &Plan<'_>) -> bool {
 }
 
 fn prepare(db: &PgDb, plan: &Plan<'_>, opened: &mut Opened) -> Result<(), Error> {
-    bring_up(db, false, opened).map_err(failed("migrate"))?;
+    bring_up(db, false, plan, opened).map_err(failed("migrate"))?;
     first_team(db).map_err(failed("first team"))?;
     opened.sealed = seal_plain(db, plan.secrets)?;
     opened.adopted = adopt::typed_sources(db, plan.secrets)?;
@@ -148,9 +151,37 @@ pub fn connect(url: &str) -> Result<PgDb, String> {
 }
 
 /// Brings the schema up to this server's.
-fn bring_up(db: &PgDb, log: bool, opened: &mut Opened) -> stormbreaker::Result<()> {
-    opened.steps += schema::bring_up(db, log)?.changes.len();
+///
+/// The version before an update can't start with a changed database, so a
+/// version on trial is kept for good first, and not after: a stop between the
+/// two could bring back the one before.
+fn bring_up(
+    db: &PgDb,
+    log: bool,
+    plan: &Plan<'_>,
+    opened: &mut Opened,
+) -> stormbreaker::Result<()> {
+    let trial = launch::on_trial(plan.data, crate::VERSION);
+    let keep = trial && !schema::steps(db, log)?.is_empty();
+    if keep {
+        told(launch::settle(plan.data, crate::VERSION));
+    }
+    let changed = schema::bring_up(db, log);
+    if keep && changed.is_err() {
+        // It is all or nothing, so the database is as it was.
+        told(launch::unsettle(plan.data, crate::VERSION));
+    }
+    opened.steps += changed?.changes.len();
     Ok(())
+}
+
+fn told(noted: Result<(), String>) {
+    if let Err(e) = noted {
+        log::warn(
+            "update: couldn't note whether this version is kept",
+            &[("error", e.into())],
+        );
+    }
 }
 
 /// Gives an empty database the team everything belongs to by default:

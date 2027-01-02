@@ -1,11 +1,12 @@
 import { Badge, Card, Group, Text, ThemeIcon } from "@mantine/core";
 import {
-  IconArrowRight, IconBooks, IconBrandRust, IconCategory, IconChartDots3, IconChartLine, IconFileUpload, IconHeartHandshake, IconListNumbers,
-  IconMessageChatbot, IconRoute, IconScan, IconTable, IconToggleRight, IconTargetArrow, IconZoomExclamation, IconUserDollar, IconActivity, IconAdjustmentsHorizontal, IconSortDescending, IconMap2, IconMessages, IconTextScan2, IconPolygon, IconPhotoExclamation, type Icon,
+  IconCategory, IconChartDots3, IconChartLine, IconHeartHandshake, IconListNumbers,
+  IconMessageChatbot, IconRoute, IconScan, IconToggleRight, IconTargetArrow, IconZoomExclamation, IconUserDollar, IconActivity, IconAdjustmentsHorizontal, IconSortDescending, IconMap2, IconMessages, IconTextScan2, IconPolygon, IconPhotoExclamation, type Icon,
 } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 
 import type { GoalId, Ready } from "../lib/goals";
+import { Facts, Pane, Tag } from "./kit";
 import { t } from "../i18n";
 
 export const goalIcons: Record<GoalId, Icon> = {
@@ -56,55 +57,16 @@ export function GoalCard({ id, title, example, ready, how }: { id: GoalId; title
   );
 }
 
-export type WayId = "template" | "data" | "file" | "code";
-
-export const ways: { id: WayId; icon: Icon; title: string; hint: string; who: string }[] = [
-  { id: "template", icon: IconBooks, title: t("Start from a template"), hint: t("A ready problem with example data. Bring a file shaped like it."), who: t("Easiest · no code") },
-  { id: "data", icon: IconTable, title: t("Start from your own data"), hint: t("Upload a table, text or photos and say which column is the answer."), who: t("No code · you choose") },
-  { id: "file", icon: IconFileUpload, title: t("Bring a trained model"), hint: t("A Mimir Model, ONNX or GGUF file, or a Hugging Face Whisper or CLIP folder, trained somewhere else."), who: t("Already trained") },
-  { id: "code", icon: IconBrandRust, title: t("Write your own model"), hint: t("Rust code on a worker, for anything the others can't do."), who: t("For developers") },
-];
-
-export function WayCard({ icon: Icon, title, hint, who }: { icon: Icon; title: string; hint: string; who: string }) {
-  return (
-    <Card withBorder radius="lg" padding="md" className="h-full transition-colors hover:border-[var(--mantine-color-teal-6)]">
-      <Group gap="sm" wrap="nowrap" align="flex-start">
-        <Icon size={26} stroke={1.6} color="var(--mantine-color-teal-7)" />
-        <div className="min-w-0 flex-1">
-          <Text fw={700}>{title}</Text>
-          <Text size="sm" c="dimmed">{hint}</Text>
-          <Text size="xs" fw={600} mt={6}>{who}</Text>
-        </div>
-        <IconArrowRight size={18} color="var(--mantine-color-gray-5)" />
-      </Group>
-    </Card>
-  );
-}
-
 // PathOption is one way to build a goal, ranked on its guide.
 export function PathOption({ best, title, hint, action, children }: { best?: boolean; title: string; hint: string; action?: ReactNode; children?: ReactNode }) {
   return (
-    <Card withBorder radius="lg" padding="lg" style={best ? { borderColor: "var(--mantine-color-teal-6)", borderWidth: 2 } : undefined}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <Group gap="xs">
-            <Text fw={700}>{title}</Text>
-            {best && <Badge size="sm">{t("Best for you")}</Badge>}
-          </Group>
-          <Text size="sm" c="dimmed">{hint}</Text>
-        </div>
-        {action}
-      </div>
+    <Pane title={<span className="inline-flex flex-wrap items-center gap-2">{title}{best && <Tag tone="good">{t("Best for you")}</Tag>}</span>} label={title} intro={hint} actions={action}>
       {children}
-    </Card>
+    </Pane>
   );
 }
 
+// Stat is one fact about a way to build it, such as how long it takes.
 export function Stat({ k, v }: { k: string; v: string }) {
-  return (
-    <div className="rounded-md bg-[var(--mantine-color-default-hover)] p-2">
-      <Text size="xs" c="dimmed">{k}</Text>
-      <Text size="sm" fw={600}>{v}</Text>
-    </div>
-  );
+  return <Facts items={[[k, v]]} min={120} />;
 }

@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 use kakarot::{Ctx, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_runtime::Map;
 use mimir_training::archive::{folder, Added, Archive};
 
 use super::archives::bad_table;
@@ -28,7 +29,7 @@ impl Datasets {
     pub(super) async fn add_media(
         &self,
         ctx: Ctx,
-        req: pb::AddMediaRequest,
+        mut req: pb::AddMediaRequest,
     ) -> Result<pb::AddMediaResponse> {
         let p = caller(&ctx)?;
         let db = self.db().await?;
@@ -46,8 +47,14 @@ impl Datasets {
                 "These are read from storage. Put the new ones there, then refresh this dataset.",
             ));
         }
+        let more = match req.upload.as_str() {
+            "" => Map::keep(std::mem::take(&mut req.archive)),
+            id => self.sent(p, id).await?.0,
+        };
         let file = self.media_of(&d).await?;
-        let (added, new) = files::aside(move || joined(&file, kind, &req)).await?;
+        let new_folders = req.new_folders;
+        let joined = move || joined(file.bytes(), more.bytes(), kind, new_folders);
+        let (added, new) = files::aside(joined).await?;
         let mut nd = d.clone();
         if let Some((file, described)) = new {
             describe(&mut nd, &described);
@@ -80,14 +87,19 @@ impl Datasets {
 }
 
 /// A ZIP and what it teaches.
-type Made = (Vec<u8>, Described);
+type Made = (Map, Described);
 
-/// The ZIP with those of the other one that `req` holds, and what it teaches
-/// then; None when they were all there.
-fn joined(file: &[u8], kind: Kind, req: &pb::AddMediaRequest) -> Result<(Added, Option<Made>)> {
+/// The ZIP with those of the other one, and what it teaches then; None when
+/// they were all there.
+fn joined(
+    file: &[u8],
+    more: &[u8],
+    kind: Kind,
+    new_folders: bool,
+) -> Result<(Added, Option<Made>)> {
     let zip = Archive::open(file).map_err(bad_table)?;
-    let more = Archive::open(&req.archive).map_err(bad_move)?;
-    let added = zip.with_added(&more, |name| kind.is(name), req.new_folders);
+    let more = Archive::open(more).map_err(bad_move)?;
+    let added = zip.with_added(&more, |name| kind.is(name), new_folders);
     let mut added = added.map_err(bad_move)?;
     if added.names.is_empty() && added.same == 0 {
         return Err(invalid(match kind {

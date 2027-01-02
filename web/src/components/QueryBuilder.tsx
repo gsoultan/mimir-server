@@ -72,7 +72,7 @@ function rowsText(n: bigint | number) {
 // target is the answer column when known; keepLearning says the rows are
 // read again on a schedule; names are the column names this query should
 // give, so the builder can offer them when renaming.
-export function QueryEditor({ connectionId, query, onQuery, target = "", keepLearning = false, label, description, placeholder, compact, names, startSql = "" }: {
+export function QueryEditor({ connectionId, query, onQuery, target = "", keepLearning = false, label, description, placeholder, compact, names, startSql = "", onTry, trying = false }: {
   connectionId: string; query: string; onQuery: (q: string) => void; target?: string; keepLearning?: boolean;
   label?: string; description?: string; placeholder?: string;
   // startSql is what writing SQL starts from while there is no query yet,
@@ -86,6 +86,9 @@ export function QueryEditor({ connectionId, query, onQuery, target = "", keepLea
   // without the speed check.
   compact?: boolean;
   names?: string[];
+  // onTry is for a page that tries the query itself: it gets a query as soon
+  // as it is taken over, and again with "Try it". trying says it is at work.
+  onTry?: (q: string) => void; trying?: boolean;
 }) {
   // open is how the workspace opened: picking, or writing SQL.
   const [open, setOpen] = useState<Mode>();
@@ -133,7 +136,7 @@ export function QueryEditor({ connectionId, query, onQuery, target = "", keepLea
         </div>
       ) : (
         <QueryCard query={query} kind={kind} picks={fromPicks && chipsOf(fromPicks)}
-          onOpen={() => setOpen(fromPicks ? "pick" : "sql")} onTry={compact ? undefined : () => setTries((n) => n + 1)}>
+          onOpen={() => setOpen(fromPicks ? "pick" : "sql")} trying={trying} onTry={onTry ? () => onTry(query) : compact ? undefined : () => setTries((n) => n + 1)}>
           <div className="q-bar">
             {problems.length > 0
               ? <Group gap={6} c="red" fw={650} wrap="nowrap"><IconAlertCircle size={16} />{problems.length === 1 ? t("1 thing to fix") : t("{n} things to fix", { n: problems.length })}</Group>
@@ -146,7 +149,7 @@ export function QueryEditor({ connectionId, query, onQuery, target = "", keepLea
       {open && (
         <QueryWorkspace connectionId={connectionId} title={label} names={names} current={empty ? startSql : query} start={fromPicks} mode={open}
           onClose={() => setOpen(undefined)}
-          onUse={(q, spec) => { onQuery(q); setPicked(spec ? { connectionId, spec, query: q.trim() } : undefined); setOpen(undefined); }} />
+          onUse={(q, spec) => { onQuery(q); onTry?.(q); setPicked(spec ? { connectionId, spec, query: q.trim() } : undefined); setOpen(undefined); }} />
       )}
     </Stack>
   );

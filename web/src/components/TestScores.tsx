@@ -12,7 +12,7 @@ import { t } from "../i18n";
 // GradePill is a grade in one word, with a dot, on one line.
 export function GradePill({ grade, size = "sm" }: { grade: Grade; size?: "sm" | "md" | "lg" }) {
   return (
-    <Badge color={gradeColor(grade)} variant={grade === 4 ? "filled" : "light"} size={size} radius="xl" className="whitespace-nowrap" styles={{ label: { overflow: "visible" } }}
+    <Badge color={gradeColor(grade)} variant={grade === 4 ? "filled" : "light"} size={size} radius="xl" className="whitespace-nowrap" styles={{ root: { flexShrink: 0, minWidth: "max-content" }, label: { overflow: "visible" } }}
       leftSection={<span aria-hidden="true" className="inline-block size-1.5 rounded-full bg-current" />}>
       {gradeWord(grade)}
     </Badge>
@@ -48,7 +48,7 @@ export function VerdictCard({ report: r }: { report: RunReport }) {
         <Badge size="xl" radius="md" color={color} variant="filled" className="whitespace-nowrap" leftSection={g >= 3 ? <IconCircleCheck size={18} /> : g === 2 ? <IconAlertCircle size={18} /> : <IconAlertTriangle size={18} />}>
           {gradeWord(g)}
         </Badge>
-        <Title order={3} fz="lg" className="min-w-0 flex-1">{v && g < 3 && v.level !== "good" ? v.title : head}</Title>
+        <Title order={3} fz="lg" className="min-w-0" style={{ flex: "1 1 200px" }}>{v && g < 3 && v.level !== "good" ? v.title : head}</Title>
       </Group>
       <Gauge grade={g} />
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl" mt="md">
@@ -91,7 +91,7 @@ export function VerdictCard({ report: r }: { report: RunReport }) {
 
 function Gauge({ grade }: { grade: Grade }) {
   return (
-    <div className="mt-3 grid grid-cols-5 gap-1" role="img" aria-label={t("Verdict: {word}", { word: gradeWord(grade) })}>
+    <div className="mt-3 grid gap-1" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(84px, 1fr))" }} role="img" aria-label={t("Verdict: {word}", { word: gradeWord(grade) })}>
       {([0, 1, 2, 3, 4] as Grade[]).map((g) => (
         <div key={g} className="flex items-center justify-center rounded px-1 py-1 text-center text-[10px] font-semibold leading-tight sm:text-[11px]"
           style={g === grade

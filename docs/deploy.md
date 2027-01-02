@@ -55,9 +55,9 @@ Read the rest of this guide with those names. Installing **doesn't start
 anything**: put your settings in `/etc/mimir-server/mimir-server.env`, then
 `systemctl enable --now mimir-server` (on Alpine, `rc-update add
 mimir-server && rc-service mimir-server start`) when you get to step 5.
-Upgrading the package keeps your changes to the settings files and
-**doesn't restart** a running console, so you choose when the new version
-(and its schema changes, step 8) takes over: `systemctl restart
+Upgrading the package asks nothing, keeps your changes to the settings
+files and **doesn't restart** a running console, so you choose when the new
+version (and its schema changes, step 8) takes over: `systemctl restart
 mimir-server`. Removing it stops the services and leaves the data,
 settings and account in place.
 
@@ -213,7 +213,9 @@ with a certificate from certbot or elsewhere. Either way the proxy must:
   Caddy's config: some versions then let the console write on.
 - **Take uploads** at least as large as `-max-model-mb` (256 MB by
   default), at `/api/uploads` as well as the RPCs, and pass them on as
-  they arrive rather than buffering them first. Both configs do.
+  they arrive rather than buffering them first. Both configs do. The web
+  app sends files in parts of 8 MB, and in parts of 1 MB where larger ones
+  are refused, so it also works behind a proxy with a lower limit.
 - **Keep `/metrics` private**, or set `MIMIR_METRICS_TOKEN`.
 
 Both configs were tried with a worker linking through the proxy; the
@@ -625,6 +627,15 @@ when nothing changes) and fails if the console would refuse a change.
 `mimir-server migrate` without `-check` applies the changes without
 starting the console, if you'd rather migrate as a separate step.
 
+With a package, step 3 is installing the new one as in step 1 and then
+`systemctl restart mimir-server`. With a container, start the new image on
+the same volume; on Kubernetes, see [the chart](../deploy/helm/mimir).
+
+Whichever way you take, everybody stays signed in, and a model that was
+learning goes on from where it had saved. Visitors wait for as long as the
+restart takes: 0.3 seconds on a small server and about a second for a
+container, measured going from 0.7.1 to 0.8.0 with 61 models.
+
 Upgrade workers right after the console: each worker's page under
 **Settings → Workers** shows the version it runs.
 
@@ -641,8 +652,10 @@ installed one, because the service can't write `/usr` (`ProtectSystem`)
 and a package manager owns `/usr/bin`. Each start, the installed binary
 switches to a newer version kept there, so `systemctl restart` keeps the
 update. A newer installed binary, from `apt upgrade` or a new image,
-wins and the kept one is deleted. A kept version that fails to start
-three times in a row is set aside and the installed binary runs again.
+wins and the kept one is deleted. A kept version that doesn't get to serve
+for a minute three times in a row is set aside and the installed binary
+runs again, unless it has changed the database's schema: the installed
+binary couldn't start with that, so the new one stays.
 
 It doesn't back up first: download a backup under **Settings → Database**
 before updating if you want a way back from a schema change. Workers on
@@ -667,10 +680,14 @@ systemctl stop mimir-server
 install -m 0755 /tmp/mimir-server-old /usr/local/bin/mimir-server
 sudo -u postgres dropdb mimir && sudo -u postgres createdb --owner mimir mimir
 # the same for the audit log database, if it has its own
+rm -rf /var/lib/mimir/updates   # a version the About page brought, which would start again
 sudo -u mimir mimir-server restore -replace -data /var/lib/mimir \
   -from /var/backups/mimir/mimir-20261022-031502
 systemctl start mimir-server
 ```
+
+With a package, put the old one back in place of `install`, for example
+`apt install --allow-downgrades ./mimir-server_0.7.1_amd64.deb`.
 
 `-replace` here lets the data folder's files be put back over the ones
 there; the databases are empty. (Restoring over the newer database

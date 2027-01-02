@@ -1,7 +1,7 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { ActionIcon, Alert, Button, Card, Group, Menu, Popover, Progress, SimpleGrid, Stack, Text, TextInput, Title, Tooltip } from "@mantine/core";
+import { Alert, Button, Card, Group, Popover, Progress, Stack, Text, TextInput } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconApi, IconDots, IconPencil, IconPin, IconPinFilled, IconPlayerPlay, IconPlayerStop, IconSearch, IconTrash } from "@tabler/icons-react";
+import { IconAlertCircle, IconApi, IconPencil, IconPin, IconPinFilled, IconPlayerPlay, IconPlayerStop, IconSearch, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -10,13 +10,12 @@ import { message } from "../../../api/client";
 import { SolutionService, type SolutionResult, type SolutionSchedule } from "../../../api/gen/mimir/v1/solution_pb";
 import { JobStatus } from "../../../api/gen/mimir/v1/training_pb";
 import { getSolution, listSolutionRuns, listSolutions, whoAmI } from "../../../api/queries";
-import { HowItWorks } from "../../../components/HowItWorks";
-import { MenuLink } from "../../../components/links";
-import { Page } from "../../../components/Page";
+import { Acts, Facts, More, Note, Page, Pane, Says, Side } from "../../../components/kit";
+import { ButtonLink } from "../../../components/links";
+import { ToneTag } from "../../../components/UseParts";
 import { shapeTitle, SolutionResultView } from "../../../components/SolutionResult";
 import { DownloadMenu, resultsURL, RunOnList, SolutionRuns } from "../../../components/SolutionRuns";
 import { TrySolutionAPI } from "../../../components/TrySolutionAPI";
-import { StatTile, StatusPill } from "../../../components/ui";
 import { ago } from "../../../lib/format";
 import { builtSteps } from "../../../lib/builtSteps";
 import { weekdays } from "../../../lib/visits";
@@ -25,9 +24,9 @@ import { t } from "../../../i18n";
 export const Route = createFileRoute("/_app/solutions/$id")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(getSolution(params.id)),
   errorComponent: ({ error }) => (
-    <Alert color="red" icon={<IconAlertCircle />} className="mx-auto max-w-5xl">
-      {message(error)} <Link to="/solutions">{t("Back to solutions")}</Link>
-    </Alert>
+    <Page title={t("Solutions")}>
+      <Note tone="look">{message(error)} <Link to="/solutions">{t("Back to solutions")}</Link></Note>
+    </Page>
   ),
   component: SolutionPage,
 });
@@ -76,92 +75,88 @@ function SolutionPage() {
   const older = !!result && !!latest && latest.id !== result.id && !busy;
   const others = useQuery(listSolutions);
 
+  const when = scheduleWords(s.steps?.schedule, (id) => others.data?.solutions.find((x) => x.id === id)?.name);
+  const steps = builtSteps(s);
   return (
     <Page
       title={s.name}
       crumbs={[{ label: t("Solutions"), to: "/solutions" }, { label: s.name }]}
-      badge={<StatusPill tone={st.tone}>{st.text}</StatusPill>}
+      badge={<ToneTag tone={st.tone}>{st.text}</ToneTag>}
       intro={<>
         {s.about ? t("Each row is {about}", { about: s.about }) : t("Your own list")}
         {" · "}{s.source === "query" ? t("rows read fresh from {name} each run", { name: s.sourceDetail }) : s.source === "dataset" ? t("rows from {name}", { name: s.sourceDetail }) : t("rows from an uploaded file")}
         {" · "}{qs.length === 1 ? t("1 question") : t("{n} questions", { n: qs.length })}
-        {scheduleWords(s.steps?.schedule, (id) => others.data?.solutions.find((x) => x.id === id)?.name) && <>{" · "}{scheduleWords(s.steps?.schedule, (id) => others.data?.solutions.find((x) => x.id === id)?.name)}</>}
-        {" · "}{t("made by {who} {when}", { who: s.createdBy, when: ago(s.createTime) })}
       </>}
-      actions={
-        <Group gap="xs">
-          <Tooltip label={pinned ? t("Unpin from the menu") : t("Pin to the menu")}>
-            <ActionIcon size={36} variant={pinned ? "light" : "default"} aria-pressed={pinned} loading={pins.busy}
-              aria-label={pinned ? t("Unpin {name} from the menu", { name: s.name }) : t("Pin {name} to the menu", { name: s.name })}
-              onClick={() => pins.toggle("own", s.id)}>{pinned ? <IconPinFilled size={18} /> : <IconPin size={18} />}</ActionIcon>
-          </Tooltip>
-          <HowItWorks kind="own" custom={builtSteps(s)} />
-          <Button variant="default" leftSection={<IconApi size={18} />} onClick={() => setTryAPI(true)}>{t("Try the API")}</Button>
-          {result && result.resultBytes > 0n && <DownloadMenu url={resultsURL(s.id)} shaped={shaped} />}
-          {canChange && (busy
-            ? <Button variant="default" color="red" leftSection={<IconPlayerStop size={18} />} loading={cancel.isPending} onClick={() => cancel.mutate({ id })}>{t("Stop")}</Button>
-            : <Button variant="default" leftSection={<IconPlayerPlay size={18} />} loading={run.isPending} onClick={() => run.mutate({ id })}>{t("Run again")}</Button>)}
-          {canChange && (
-            <Menu position="bottom-end" withinPortal>
-              <Menu.Target><ActionIcon size={36} variant="default" aria-label={t("More for {name}", { name: s.name })}><IconDots size={18} /></ActionIcon></Menu.Target>
-              <Menu.Dropdown>
-                <MenuLink to="/solutions/build" search={{ id }} leftSection={<IconPencil size={16} />} disabled={running}>{t("Change")}</MenuLink>
-                <Menu.Item color="red" leftSection={<IconTrash size={16} />} disabled={running}
-                  onClick={() => window.confirm(t("Delete {name} and its results?", { name: s.name })) && remove.mutate({ id })}>{t("Delete")}</Menu.Item>
-              </Menu.Dropdown>
-            </Menu>
-          )}
-        </Group>
-      }
+      actions={canChange && <ButtonLink variant="default" to="/solutions/build" search={{ id }} leftSection={<IconPencil size={18} />} disabled={running}>{t("Change it")}</ButtonLink>}
     >
-      {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
-      {latest?.error && !busy && <Alert color="red" icon={<IconAlertCircle />} title={t("The last run stopped")}>{latest.error}{older && " " + t("The result below is from the run before.")}</Alert>}
-      {busy && latest && (
-        <Card withBorder padding="md">
-          <Group justify="space-between" mb={6}>
-            <Text size="sm" fw={600}>{latest.status === JobStatus.QUEUED ? t("Waiting to run") : t("Answering your rows")}</Text>
-            {latest.rows > 0n && <Text size="sm" c="dimmed" className="tabular-nums">{t("{done} of {rows}", { done: latest.done.toLocaleString(), rows: latest.rows.toLocaleString() })}</Text>}
-          </Group>
-          <Progress value={latest.rows > 0n ? (Number(latest.done) / Number(latest.rows)) * 100 : 0} animated aria-label={t("How far it is")} />
-        </Card>
-      )}
-      {result && (
-        <SimpleGrid cols={{ base: 2, md: 4 }} spacing={{ base: "xs", sm: "md" }}>
-          <StatTile value={Number(result.done).toLocaleString()} label={t("rows answered")} hint={t("of {n}", { n: Number(result.rows).toLocaleString() })} />
-          <StatTile value={Number(result.failed).toLocaleString()} label={t("rows that need a look")} hint={result.failed > 0n ? t("The problem column says why") : undefined} />
-          <StatTile value={Number(result.results).toLocaleString()} label={result.results === 1n ? t("row in the result") : t("rows in the result")} hint={shapeTitle(shape)} />
-          <StatTile value={result.keys > 0n ? Number(result.keys).toLocaleString() : "–"} label={t("ids to look up")} hint={result.endTime ? t("Last {endTime}", { endTime: ago(result.endTime) }) : undefined} />
-        </SimpleGrid>
-      )}
-      <Card withBorder padding="lg" radius="lg">
-        <Group justify="space-between" mb="md" gap="xs">
-          <div>
-            <Title order={3} fz="lg">{shapeTitle(shape)}</Title>
-            {data.sample.length > 0 && result && (
-              <Text size="sm" c="dimmed">
-                {BigInt(data.sample.length) < result.results
-                  ? t("The first {n} of {total} rows. Download them all, or look one up by its id.", { n: data.sample.length, total: result.results.toLocaleString() })
-                  : t("Made {when} from {source}.", { when: ago(result.endTime), source: result.source === "upload" ? t("a list sent to it") : t("its saved list") })}
-              </Text>
-            )}
-          </div>
-          {result && result.keys > 0n && <IdLookup solutionId={s.id} keyName={s.steps?.result?.key ?? ""} result={s.steps?.result} />}
-        </Group>
-        {!result || (data.sample.length === 0 && result.results === 0n && shape === "table")
-          ? <Text c="dimmed">{busy ? t("Answering your rows. Results show here when it's done.") : t("No results yet. Run it to answer your rows.")}</Text>
-          : <>
-            <SolutionResultView result={s.steps?.result} data={{ columns: result.columns, rows: (allRows || !cut ? data.sample : data.sample.slice(0, 25)).map((r) => r.values), notes: result.notes }} steps={s.steps} />
-            {cut && data.sample.length > 25 && (
-              <Group justify="center" mt="sm">
-                <Button variant="subtle" onClick={() => setAllRows((v) => !v)}>{allRows ? t("Show fewer") : t("Show {n} rows", { n: data.sample.length })}</Button>
-              </Group>
-            )}
-          </>}
-      </Card>
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto]">
+      {error && <Note tone="look">{message(error)}</Note>}
+      {latest?.error && !busy && <Note tone="look" title={t("The last run stopped")}>{latest.error}{older && " " + t("The result below is from the run before.")}</Note>}
+      <Pane title={shapeTitle(shape)}
+          intro={data.sample.length > 0 && result && (BigInt(data.sample.length) < result.results
+            ? t("The first {n} of {total} rows. Download them all, or look one up by its id.", { n: data.sample.length, total: result.results.toLocaleString() })
+            : t("Made {when} from {source}.", { when: ago(result.endTime), source: result.source === "upload" ? t("a list sent to it") : t("its saved list") }))}
+          actions={result && result.keys > 0n && <IdLookup solutionId={s.id} keyName={s.steps?.result?.key ?? ""} result={s.steps?.result} />}
+          end={<Acts>
+            {result && result.resultBytes > 0n && <DownloadMenu url={resultsURL(s.id)} shaped={shaped} variant="light" />}
+            {canChange && <RunOnList solutionId={s.id} onStarted={() => void refresh()} />}
+          </Acts>}>
+          {!result || (data.sample.length === 0 && result.results === 0n && shape === "table")
+            ? <Says>{busy ? t("Answering your rows. Results show here when it's done.") : t("No results yet. Run it to answer your rows.")}</Says>
+            : <>
+              <SolutionResultView result={s.steps?.result} data={{ columns: result.columns, rows: (allRows || !cut ? data.sample : data.sample.slice(0, 25)).map((r) => r.values), notes: result.notes }} steps={s.steps} />
+              {cut && data.sample.length > 25 && <More onClick={() => setAllRows((v) => !v)}>{allRows ? t("Show fewer") : t("Show {n} rows", { n: data.sample.length })}</More>}
+            </>}
+      </Pane>
+      <Pane title={t("Runs by itself")} intro={when || t("Only when someone asks for it.")}
+          end={<Acts>
+            {canChange && (busy
+              ? <Button variant="default" leftSection={<IconPlayerStop size={18} />} loading={cancel.isPending} onClick={() => cancel.mutate({ id })}>{t("Stop")}</Button>
+              : <Button leftSection={<IconPlayerPlay size={18} />} loading={run.isPending} onClick={() => run.mutate({ id })}>{t("Do it again now")}</Button>)}
+            <Button variant="default" aria-pressed={pinned} loading={pins.busy} leftSection={pinned ? <IconPinFilled size={18} /> : <IconPin size={18} />} onClick={() => pins.toggle("own", s.id)}>
+              {pinned ? t("Take out of the menu") : t("Put in the menu")}
+            </Button>
+          </Acts>}>
+          {busy && latest && (
+            <div className="k-box">
+              <b className="k-name">{latest.status === JobStatus.QUEUED ? t("Waiting to run") : t("Answering your rows")}</b>
+              {latest.rows > 0n && <span className="k-says tabular-nums">{t("{done} of {rows}", { done: latest.done.toLocaleString(), rows: latest.rows.toLocaleString() })}</span>}
+              <Progress value={latest.rows > 0n ? (Number(latest.done) / Number(latest.rows)) * 100 : 0} animated aria-label={t("How far it is")} />
+            </div>
+          )}
+          {result && (
+            <Facts min={130} items={[
+              [t("rows answered"), t("{n1} of {n2}", { n1: Number(result.done).toLocaleString(), n2: Number(result.rows).toLocaleString() })],
+              [t("rows that need a look"), Number(result.failed).toLocaleString()],
+              [result.results === 1n ? t("row in the result") : t("rows in the result"), Number(result.results).toLocaleString()],
+              result.keys > 0n && [t("ids to look up"), Number(result.keys).toLocaleString()],
+              result.endTime && [t("Last time"), ago(result.endTime)],
+            ]} />
+          )}
+          {result && result.failed > 0n && <Note tone="look">{t("The problem column says why")}</Note>}
+        </Pane>
+      <Pane title={t("Every time it ran")}>
         <SolutionRuns solutionId={s.id} shaped={shaped} latest={latest} />
-        {canChange && <div className="lg:pt-10"><RunOnList solutionId={s.id} onStarted={() => void refresh()} /></div>}
-      </div>
+      </Pane>
+      <Side min={320}>
+        <Pane grow={1.6} title={t("How it works")} end={canChange && <Acts>
+          <ButtonLink variant="default" to="/solutions/build" search={{ id }} disabled={running}>{t("Change how it works")}</ButtonLink>
+          <Button variant="light" color="red" leftSection={<IconTrash size={16} />} disabled={running}
+            onClick={() => window.confirm(t("Delete {name} and its results?", { name: s.name })) && remove.mutate({ id })} loading={remove.isPending}>{t("Delete")}</Button>
+        </Acts>}>
+          {steps.length > 0 && (
+            <ol className="m-0 flex flex-col gap-2 pl-5">
+              {steps.map((x) => <li key={x.title}><b>{x.title}.</b> <span className="k-says inline">{x.body}</span></li>)}
+            </ol>
+          )}
+          <Facts min={220} items={[[t("Made by"), s.createdBy.includes("@") ? <>{s.createdBy.split("@")[0]}<wbr />@{s.createdBy.split("@").slice(1).join("@")}</> : s.createdBy], [t("Made"), ago(s.createTime)]]} />
+        </Pane>
+        <Pane title={t("Use it in your app")} intro={t("Ask it about one row or a whole list, or read its newest result, from your own app.")}>
+          <Acts>
+            <Button variant="default" leftSection={<IconApi size={18} />} onClick={() => setTryAPI(true)}>{t("Try it here")}</Button>
+            <ButtonLink variant="default" to="/apps" search={{ tab: "keys" }}>{t("Make a key")}</ButtonLink>
+          </Acts>
+        </Pane>
+      </Side>
       <TrySolutionAPI solution={s} sample={data.sample[0]?.values} opened={tryAPI} onClose={() => setTryAPI(false)} />
     </Page>
   );

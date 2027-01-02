@@ -15,7 +15,6 @@ import { message } from "../api/client";
 import { ConnectionService, type SavedConnection, type TestConnectionResponse } from "../api/gen/mimir/v1/connection_pb";
 import { allConnectionQueries, listConnections, listWorkerChoices } from "../api/queries";
 import { filled, fieldsOf, noFields, settingsOf, suggestName, type Fields, type Kind } from "../lib/connections";
-import { ago } from "../lib/format";
 import { t } from "../i18n";
 
 export { filled, fieldsOf, noFields, settingsOf, suggestName, type Fields, type Kind };
@@ -47,7 +46,7 @@ export function kindOf(kind: string): KindInfo {
 const defaultPort: Partial<Record<Kind, number>> = { postgres: 5432, mysql: 3306 };
 
 const sslChoices = [
-  { value: "prefer", label: t("Use it if the server has it") },
+  { value: "prefer", label: t("When it can") },
   { value: "require", label: t("Always use it") },
   { value: "disable", label: t("Never") },
 ];
@@ -243,11 +242,6 @@ export function StatusBadge({ c }: { c: SavedConnection }) {
     : <Badge variant="light" color="red" leftSection={<IconAlertCircle size={12} />}>{t("Can't connect")}</Badge>;
 }
 
-export function checkedText(c: SavedConnection) {
-  if (!c.checkTime) return t("Not tried yet");
-  return c.checkOk ? t("Worked {when}", { when: ago(c.checkTime) }) : t("Failed {when}", { when: ago(c.checkTime) });
-}
-
 export function usesText(n: number) {
   if (n === 0) return t("Not used yet");
   if (n === 1) return t("Used by 1 thing");
@@ -377,8 +371,8 @@ export function ConnectionPicker({ only, value, onChange, label }: { only: Group
   }
   return (
     <Stack gap={4}>
-      <Group align="flex-end" wrap="nowrap" gap="xs">
-        <Select className="flex-1" label={label ?? t("Connection")} placeholder={list.isPending ? t("Loading…") : fits.length === 0 ? t("None yet. Add one with New.") : t("Pick a connection")}
+      <Group align="flex-end" gap="xs">
+        <Select style={{ flex: "1 1 230px" }} label={label ?? t("Connection")} placeholder={list.isPending ? t("Loading…") : fits.length === 0 ? t("None yet. Add one with New.") : t("Pick a connection")}
           data={fits.map((c) => ({ value: c.id, label: `${c.name} · ${kindOf(c.kind).label}` }))} value={null}
           onChange={(v) => v && onChange(v, fits.find((c) => c.id === v))} allowDeselect={false} searchable={fits.length > 8}
           leftSection={<Ico size={16} />} />

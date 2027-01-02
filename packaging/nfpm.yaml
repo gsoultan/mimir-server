@@ -34,7 +34,11 @@ contents:
   - src: packaging/systemd/mimir-server-backup.timer
     dst: /usr/lib/systemd/system/mimir-server-backup.timer
     file_info: { mode: 0644 }
-  # Settings, kept on upgrade when you have changed them.
+  # Settings, kept on upgrade when you have changed them. These two files
+  # stay as they were in version 0.7.1, to the letter: whoever changed one
+  # is asked what to do whenever a .deb brings another, and the upgrade
+  # stops halfway where nobody can answer. New settings go in the guide
+  # and in `mimir-server -h`. CI holds them to it.
   - src: packaging/mimir-server.env
     dst: /etc/mimir-server/mimir-server.env
     type: config|noreplace

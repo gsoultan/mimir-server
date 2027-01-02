@@ -45,7 +45,8 @@ pub struct Manifest {
     pub from: String,
     /// How many starts since it was kept didn't reach [`confirm`].
     pub tries: i64,
-    /// Whether it started and served once, so it is kept for good.
+    /// Whether it is kept for good: it served once, or changed the database,
+    /// which the version before can't start with any more.
     pub ok: bool,
 }
 
@@ -101,6 +102,8 @@ impl Manifest {
         let tmp = dir.join(format!("{MANIFEST}.tmp"));
         let mut out = mimir_os::files::private_anew(&tmp)?;
         out.write_all(format!("{v:#}").as_bytes())?;
+        // A power cut may not leave it empty: the version before would start.
+        out.sync_all()?;
         drop(out);
         std::fs::rename(tmp, dir.join(MANIFEST))
     }
@@ -191,6 +194,43 @@ pub fn launch(data: &str, current: &str, say: &mut dyn Write) -> Option<PathBuf>
     Some(path)
 }
 
+/// Whether an update brought version `current`, which has yet to serve.
+pub fn on_trial(data: &str, current: &str) -> bool {
+    Manifest::read(&folder(data)).is_ok_and(|m| m.version == bare(current) && !m.ok)
+}
+
+/// Keeps version `current`, which is [`on_trial`], however its starts go: it
+/// is about to change the database, and the version it replaced can't start
+/// with what it makes of it. From there on a backup is the only way back.
+pub fn settle(data: &str, current: &str) -> Result<(), String> {
+    settled(data, current, true)
+}
+
+/// Puts version `current` back on trial, when it couldn't change the
+/// database after all.
+pub fn unsettle(data: &str, current: &str) -> Result<(), String> {
+    settled(data, current, false)
+}
+
+fn settled(data: &str, current: &str, ok: bool) -> Result<(), String> {
+    let dir = folder(data);
+    let mut m = match Manifest::read(&dir) {
+        Ok(m) => m,
+        Err(Unread::Missing) => return Ok(()),
+        Err(Unread::Broken(why)) => return Err(why),
+    };
+    if m.version != bare(current) || m.ok == ok {
+        return Ok(());
+    }
+    // The tries stay, for confirm to know that it has yet to serve. And the
+    // program has to outlast a power cut: version 0.7.1, which fetched it,
+    // leaves it to the system when to put it on the disk.
+    m.ok = ok;
+    mimir_os::files::sync(&dir.join(&m.file))
+        .and_then(|()| m.write(&dir))
+        .map_err(|e| plain(&e))
+}
+
 /// Records that version `current` started and serves, so a kept version is
 /// kept for good. Gives the version it replaced when this is the first
 /// start after an update.
@@ -201,7 +241,7 @@ pub fn confirm(data: &str, current: &str) -> Result<Option<String>, String> {
         Err(Unread::Missing) => return Ok(None),
         Err(Unread::Broken(why)) => return Err(why),
     };
-    if m.version != bare(current) || m.ok {
+    if m.version != bare(current) || m.ok && m.tries == 0 {
         return Ok(None);
     }
     (m.ok, m.tries) = (true, 0);
@@ -374,6 +414,40 @@ mod tests {
         );
         assert!(!path.exists());
         assert_eq!(start(&data, "0.3.0"), (None, String::new()));
+    }
+
+    /// Version 0.7.1 refuses to start with a database that 0.8.0 changed, so
+    /// stopping 0.8.0 a few times in its first minute may not bring it back.
+    #[test]
+    fn keeps_a_version_that_changes_the_database() {
+        let (data, path) = keep("0.4.0");
+        assert_eq!(start(&data, "0.3.0").0, Some(path.clone()));
+        assert!(on_trial(&data.0, "v0.4.0") && !on_trial(&data.0, "0.5.0"));
+        assert_eq!(settle(&data.0, "0.5.0"), Ok(()));
+        assert!(on_trial(&data.0, "0.4.0"));
+        assert_eq!(settle(&data.0, "v0.4.0"), Ok(()));
+        assert!(!on_trial(&data.0, "v0.4.0"));
+        for _ in 0..2 * MAX_TRIES {
+            assert_eq!(start(&data, "0.3.0"), (Some(path.clone()), String::new()));
+        }
+        // It still says once where it came from.
+        assert_eq!(confirm(&data.0, "v0.4.0"), Ok(Some("0.3.0".to_owned())));
+        assert_eq!(confirm(&data.0, "v0.4.0"), Ok(None));
+        // Without an update there is nothing to keep.
+        let none = Folder::new();
+        assert!(!on_trial(&none.0, "v0.4.0"));
+        assert_eq!(settle(&none.0, "v0.4.0"), Ok(()));
+    }
+
+    #[test]
+    fn gives_up_on_a_version_that_cannot_change_the_database() {
+        let (data, path) = keep("0.4.0");
+        for _ in 0..MAX_TRIES {
+            assert_eq!(start(&data, "0.3.0").0, Some(path.clone()));
+            assert_eq!(settle(&data.0, "0.4.0"), Ok(()));
+            assert_eq!(unsettle(&data.0, "0.4.0"), Ok(()));
+        }
+        assert_eq!(start(&data, "0.3.0").0, None);
     }
 
     #[test]

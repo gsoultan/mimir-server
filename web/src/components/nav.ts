@@ -4,7 +4,7 @@ import {
 } from "@tabler/icons-react";
 import { t } from "../i18n";
 
-export type NavTo = "/" | "/models" | "/try" | "/ask" | "/device" | "/training" | "/connections" | "/datasets" | "/scoring" | "/visits" | "/documents" | "/solutions" | "/benchmarks" | "/models/build" | "/apps" | "/users" | "/settings" | "/about";
+export type NavTo = "/" | "/models" | "/try" | "/ask" | "/device" | "/training" | "/connections" | "/datasets" | "/scoring" | "/visits" | "/documents" | "/solutions" | "/benchmarks" | "/models/build" | "/apps" | "/users" | "/settings" | "/about" | "/find";
 
 // needs is the permission a person must have to see the item. also lists
 // other paths that light the item up, like templates under Build.
@@ -45,7 +45,7 @@ export const groups: NavGroup[] = [
   {
     label: t("Connect"),
     items: [
-      { to: "/connections", label: t("Connections"), short: t("Data"), icon: IconDatabase, needs: "databases.query" },
+      { to: "/connections", label: t("Connections"), short: t("Connections"), icon: IconDatabase, needs: "databases.query" },
       { to: "/datasets", label: t("Datasets"), short: t("Datasets"), icon: IconTable, needs: "models.write" },
       { to: "/apps", label: t("Connect apps"), short: t("Apps"), icon: IconPlugConnected },
     ],
@@ -63,7 +63,7 @@ export const settingsItem: NavItem = { to: "/settings", label: t("Settings"), sh
 
 // Pages search finds that the menu leaves out.
 const extra: NavItem[] = [
-  { to: "/models/build", label: t("Build a model"), short: t("Build"), icon: IconSparkles, needs: "models.write" },
+  { to: "/models/build", label: t("New model"), short: t("New"), icon: IconSparkles, needs: "models.write" },
   { to: "/scoring", label: t("Score a list"), short: t("Score"), icon: IconListCheck, needs: "models.write" },
   { to: "/benchmarks", label: t("Benchmarks"), short: t("Tests"), icon: IconTrophy, needs: "models.write" },
   { to: "/users", label: t("People"), short: t("People"), icon: IconUsers, needs: "users.read" },

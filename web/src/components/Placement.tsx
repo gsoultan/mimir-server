@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Card, Group, Select, Text } from "@mantine/core";
+import { Alert, Card, Group, Select, Text, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconAlertTriangle } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -33,7 +33,7 @@ export function WorkerSelect({ workers, value, onChange, label, description, for
   workers: Worker[]; value: string; onChange: (id: string) => void; label: string; description: string; forTraining?: boolean; disabled?: boolean;
 }) {
   const data = [
-    { value: "", label: t("Automatic: any worker with room") },
+    { value: "", label: t("Any worker with room") },
     ...workers.map((w) => ({
       value: w.id,
       label: w.name,
@@ -83,7 +83,7 @@ export function RunsOn({ model, canWrite }: { model: Model; canWrite: boolean })
   const chosen = workers.find((w) => w.id === model.workerId);
   return (
     <Card withBorder radius="lg" padding="lg">
-      <Text fw={700} mb={4}>{t("Where it runs")}</Text>
+      <Title order={2} mb={4}>{t("Where it runs")}</Title>
       <Text size="sm" c="dimmed" mb="sm">{t("Keep this model on one machine, for example the one with a GPU, or let any worker answer.")}</Text>
       <WorkerSelect
         workers={workers}

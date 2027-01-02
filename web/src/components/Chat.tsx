@@ -21,7 +21,7 @@ const newID = () => crypto.randomUUID();
 // Chat talks with a language model, answer by answer as it writes. Chats
 // are kept in this browser.
 export function Chat({ model, canWrite, header }: { model: Model; canWrite: boolean; header: ReactNode }) {
-  const phone = useMediaQuery("(max-width: 48em)") ?? false;
+  const phone = useMediaQuery("(max-width: 47.99em)") ?? false;
   const queryClient = useQueryClient();
   const defaults = {
     instructions: model.language?.instructions ?? "",
@@ -136,7 +136,7 @@ export function Chat({ model, canWrite, header }: { model: Model; canWrite: bool
   const last = chat.turns.length - 1;
 
   const conversation = (
-    <Card withBorder={!phone} radius="lg" padding={0} className="flex flex-col" h={phone ? "calc(100dvh - 330px)" : "min(640px, calc(100dvh - 300px))"} mih={phone ? 360 : 420}>
+    <Card withBorder={!phone} radius="lg" padding={0} className="flex min-w-0 flex-[999_1_320px] flex-col" h={phone ? "calc(100dvh - 330px)" : "min(640px, calc(100dvh - 300px))"} mih={phone ? 360 : 420}>
       <Group justify="space-between" px={phone ? "sm" : "lg"} py="sm" className="border-b" style={{ borderColor: "var(--mantine-color-default-border)" }} wrap="nowrap">
         <Group gap="xs" wrap="nowrap" className="min-w-0">
           <Text fw={700} truncate>{chat.title}</Text>
@@ -259,8 +259,8 @@ export function Chat({ model, canWrite, header }: { model: Model; canWrite: bool
         {header}
         {settingsButton}
       </div>
-      <div className="grid grid-cols-[220px_1fr] gap-6">
-        <Stack gap={6}>
+      <div className="flex flex-wrap items-start gap-6">
+        <Stack gap={6} className="min-w-0 flex-[1_1_200px]">
           <Button variant="light" leftSection={<IconMessagePlus size={18} />} justify="flex-start" onClick={fresh}>{t("New chat")}</Button>
           {chats.length > 0 && <Text size="xs" fw={700} c="dimmed" mt="sm" px={4}>{t("YOUR CHATS")}</Text>}
           {chats.map((c) => (

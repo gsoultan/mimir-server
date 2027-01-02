@@ -171,11 +171,13 @@ file still becomes a language model.
 
 ### Fine-tune a language model on your own writing
 
-**Fine-tune it** on a language model's page teaches it from your own
-examples with LoRA: small trainable pairs next to its attention
-projections learn, while the model's own weights stay as they are,
-quantized or not. Upload either:
+**New model → Text**, or **Fine-tune it** on a language model's page, teaches
+a language model from your own examples with LoRA: small trainable pairs next
+to its attention projections learn, while the model's own weights stay as they
+are, quantized or not. Type the examples in, or upload one of:
 
+- a table (`.csv`) with the questions in one column and the answers in
+  another, which the browser turns into chats;
 - plain text (`.txt`, `.md`), such as documents or notes, which it learns
   whole, in passages of about 2,000 characters split at paragraphs; or
 - JSON Lines, one example a line, in the formats OpenAI's fine-tuning
@@ -183,10 +185,10 @@ quantized or not. Upload either:
   answers, `{"prompt": ..., "completion": ...}`, of which it learns the
   completion, or `{"text": ...}` passages.
 
-**Check the writing first** looks through it before anything is taught, since
-a model learns the mistakes in its examples along with the rest. The
-dataset's page then shows every question with its answer, and what is worth
-fixing:
+The second step, **Clean**, looks through it before anything is taught, since
+a model learns the mistakes in its examples along with the rest. It shows
+every question with its answer, and what is worth fixing, as the dataset's own
+page does:
 
 - one question with different answers, where the fix keeps the answer most
   examples give, or the last in the file;
@@ -267,6 +269,24 @@ curl localhost:8080/mimir.v1.ModelService/CreateModel \
 
 An upload needs a key or person that may add models, can be used once, by
 whoever sent it, and is removed if it isn't used within an hour.
+
+A file can also come in parts, and go on where it stopped after a dropped
+connection or a restart of the server. That is how the web app sends every
+file, 8 MB at a time. `/api/uploads` speaks [tus 1.0](https://tus.io) for
+this, so any tus client can send to it, such as tus-js-client:
+
+```js
+const file = new tus.Upload(createReadStream("photos.zip"), {
+  endpoint: "http://localhost:8080/api/uploads", chunkSize: 8 * 1024 * 1024,
+  uploadSize: statSync("photos.zip").size, headers: { Authorization: "Bearer mimir_..." },
+  onSuccess: () => console.log(file.url.split("/").pop()), // the upload
+});
+file.start();
+```
+
+What came of a file stays for six hours after its last part. Tables, photo ZIPs
+and sound ZIPs can be sent ahead in both ways too: `CreateDataset` and
+`AddMedia` take an `upload` in place of the file's bytes.
 
 ### On a server
 
@@ -480,11 +500,25 @@ fit that type before storing them. To serve a model type of your own without cha
 the server, write it in Rust and run it on a worker (see Your own model
 types).
 
-**Models → Build a model** is where a new model starts. It asks what the
-model should do (yes or no, pick a group, a number, find groups, write
-or chat, recommend, forecast, spot the odd one, pick the best action, find it in a photo), then
-ranks the ways to get there: a template, your own data, a model file
-trained elsewhere, or your own code.
+## Eight steps
+
+Every model is made, and kept good, in the same eight steps, whatever it
+learns from: **collect**, **clean**, **split**, **prepare**, **train**,
+**evaluate**, **serve** and **monitor**. Each step is one page with one
+question, filled in already, so **Next** is always a fine answer, and you can
+stop after the first one and go on later from Home.
+
+**New model** in the menu is where they start. It asks what you have: your
+data (databases, files and other apps, mixed as you like), photos or sounds,
+text, or nothing yet, which opens the templates. **I don't know what I need**
+shows everything mimir can answer, with an example of each: yes or no, a
+group, a number, groups without answers, writing, recommendations, forecasts,
+the odd one, the best action, things in photos and more. A model file trained
+elsewhere and a model in your own code start there too.
+
+**Find** in the menu, or Ctrl K, finds any model, dataset, solution or
+connection, and every part of mimir by what it is for or by the name experts
+use.
 
 ## Teach a new model
 

@@ -17,6 +17,7 @@ import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppAboutRouteImport } from './routes/_app/about'
 import { Route as AppAppsRouteImport } from './routes/_app/apps'
 import { Route as AppAskRouteImport } from './routes/_app/ask'
+import { Route as AppFindRouteImport } from './routes/_app/find'
 import { Route as AppSecurityRouteImport } from './routes/_app/security'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppTryRouteImport } from './routes/_app/try'
@@ -49,6 +50,7 @@ import { Route as AppTrainingIdRouteImport } from './routes/_app/training/$id'
 import { Route as AppTrainingCompareRouteImport } from './routes/_app/training/compare'
 import { Route as AppVisitsIndexRouteImport } from './routes/_app/visits/index'
 import { Route as AppVisitsNewRouteImport } from './routes/_app/visits/new'
+import { Route as AppWorkersIndexRouteImport } from './routes/_app/workers/index'
 import { Route as AppWorkersIdRouteImport } from './routes/_app/workers/$id'
 import { Route as AppModelsIdReportRouteImport } from './routes/_app/models/$id_.report'
 import { Route as AppModelsBuildIndexRouteImport } from './routes/_app/models/build/index'
@@ -99,6 +101,11 @@ const AppAppsRoute = AppAppsRouteImport.update({
 const AppAskRoute = AppAskRouteImport.update({
   id: '/ask',
   path: '/ask',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppFindRoute = AppFindRouteImport.update({
+  id: '/find',
+  path: '/find',
   getParentRoute: () => AppRoute,
 } as any)
 const AppSecurityRoute = AppSecurityRouteImport.update({
@@ -261,6 +268,11 @@ const AppVisitsNewRoute = AppVisitsNewRouteImport.update({
   path: '/visits/new',
   getParentRoute: () => AppRoute,
 } as any)
+const AppWorkersIndexRoute = AppWorkersIndexRouteImport.update({
+  id: '/workers/',
+  path: '/workers/',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppWorkersIdRoute = AppWorkersIdRouteImport.update({
   id: '/workers/$id',
   path: '/workers/$id',
@@ -330,6 +342,7 @@ export interface FileRoutesByFullPath {
   '/about': typeof AppAboutRoute
   '/apps': typeof AppAppsRoute
   '/ask': typeof AppAskRoute
+  '/find': typeof AppFindRoute
   '/security': typeof AppSecurityRoute
   '/settings': typeof AppSettingsRoute
   '/try': typeof AppTryRoute
@@ -363,6 +376,7 @@ export interface FileRoutesByFullPath {
   '/templates/': typeof AppTemplatesIndexRoute
   '/training/': typeof AppTrainingIndexRoute
   '/visits/': typeof AppVisitsIndexRoute
+  '/workers/': typeof AppWorkersIndexRoute
   '/models/$id/report': typeof AppModelsIdReportRoute
   '/models/build/$goal': typeof AppModelsBuildGoalRoute
   '/models/build/code': typeof AppModelsBuildCodeRoute
@@ -382,6 +396,7 @@ export interface FileRoutesByTo {
   '/about': typeof AppAboutRoute
   '/apps': typeof AppAppsRoute
   '/ask': typeof AppAskRoute
+  '/find': typeof AppFindRoute
   '/security': typeof AppSecurityRoute
   '/settings': typeof AppSettingsRoute
   '/try': typeof AppTryRoute
@@ -416,6 +431,7 @@ export interface FileRoutesByTo {
   '/templates': typeof AppTemplatesIndexRoute
   '/training': typeof AppTrainingIndexRoute
   '/visits': typeof AppVisitsIndexRoute
+  '/workers': typeof AppWorkersIndexRoute
   '/models/$id/report': typeof AppModelsIdReportRoute
   '/models/build/$goal': typeof AppModelsBuildGoalRoute
   '/models/build/code': typeof AppModelsBuildCodeRoute
@@ -437,6 +453,7 @@ export interface FileRoutesById {
   '/_app/about': typeof AppAboutRoute
   '/_app/apps': typeof AppAppsRoute
   '/_app/ask': typeof AppAskRoute
+  '/_app/find': typeof AppFindRoute
   '/_app/security': typeof AppSecurityRoute
   '/_app/settings': typeof AppSettingsRoute
   '/_app/try': typeof AppTryRoute
@@ -471,6 +488,7 @@ export interface FileRoutesById {
   '/_app/templates/': typeof AppTemplatesIndexRoute
   '/_app/training/': typeof AppTrainingIndexRoute
   '/_app/visits/': typeof AppVisitsIndexRoute
+  '/_app/workers/': typeof AppWorkersIndexRoute
   '/_app/models/$id_/report': typeof AppModelsIdReportRoute
   '/_app/models/build/$goal': typeof AppModelsBuildGoalRoute
   '/_app/models/build/code': typeof AppModelsBuildCodeRoute
@@ -493,6 +511,7 @@ export interface FileRouteTypes {
     | '/about'
     | '/apps'
     | '/ask'
+    | '/find'
     | '/security'
     | '/settings'
     | '/try'
@@ -526,6 +545,7 @@ export interface FileRouteTypes {
     | '/templates/'
     | '/training/'
     | '/visits/'
+    | '/workers/'
     | '/models/$id/report'
     | '/models/build/$goal'
     | '/models/build/code'
@@ -545,6 +565,7 @@ export interface FileRouteTypes {
     | '/about'
     | '/apps'
     | '/ask'
+    | '/find'
     | '/security'
     | '/settings'
     | '/try'
@@ -579,6 +600,7 @@ export interface FileRouteTypes {
     | '/templates'
     | '/training'
     | '/visits'
+    | '/workers'
     | '/models/$id/report'
     | '/models/build/$goal'
     | '/models/build/code'
@@ -599,6 +621,7 @@ export interface FileRouteTypes {
     | '/_app/about'
     | '/_app/apps'
     | '/_app/ask'
+    | '/_app/find'
     | '/_app/security'
     | '/_app/settings'
     | '/_app/try'
@@ -633,6 +656,7 @@ export interface FileRouteTypes {
     | '/_app/templates/'
     | '/_app/training/'
     | '/_app/visits/'
+    | '/_app/workers/'
     | '/_app/models/$id_/report'
     | '/_app/models/build/$goal'
     | '/_app/models/build/code'
@@ -709,6 +733,13 @@ declare module '@tanstack/react-router' {
       path: '/ask'
       fullPath: '/ask'
       preLoaderRoute: typeof AppAskRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/find': {
+      id: '/_app/find'
+      path: '/find'
+      fullPath: '/find'
+      preLoaderRoute: typeof AppFindRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/security': {
@@ -935,6 +966,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppVisitsNewRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/workers/': {
+      id: '/_app/workers/'
+      path: '/workers'
+      fullPath: '/workers/'
+      preLoaderRoute: typeof AppWorkersIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/workers/$id': {
       id: '/_app/workers/$id'
       path: '/workers/$id'
@@ -1026,6 +1064,7 @@ interface AppRouteChildren {
   AppAboutRoute: typeof AppAboutRoute
   AppAppsRoute: typeof AppAppsRoute
   AppAskRoute: typeof AppAskRoute
+  AppFindRoute: typeof AppFindRoute
   AppSecurityRoute: typeof AppSecurityRoute
   AppSettingsRoute: typeof AppSettingsRoute
   AppTryRoute: typeof AppTryRoute
@@ -1060,6 +1099,7 @@ interface AppRouteChildren {
   AppTemplatesIndexRoute: typeof AppTemplatesIndexRoute
   AppTrainingIndexRoute: typeof AppTrainingIndexRoute
   AppVisitsIndexRoute: typeof AppVisitsIndexRoute
+  AppWorkersIndexRoute: typeof AppWorkersIndexRoute
   AppModelsIdReportRoute: typeof AppModelsIdReportRoute
   AppModelsBuildGoalRoute: typeof AppModelsBuildGoalRoute
   AppModelsBuildCodeRoute: typeof AppModelsBuildCodeRoute
@@ -1077,6 +1117,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAboutRoute: AppAboutRoute,
   AppAppsRoute: AppAppsRoute,
   AppAskRoute: AppAskRoute,
+  AppFindRoute: AppFindRoute,
   AppSecurityRoute: AppSecurityRoute,
   AppSettingsRoute: AppSettingsRoute,
   AppTryRoute: AppTryRoute,
@@ -1111,6 +1152,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppTemplatesIndexRoute: AppTemplatesIndexRoute,
   AppTrainingIndexRoute: AppTrainingIndexRoute,
   AppVisitsIndexRoute: AppVisitsIndexRoute,
+  AppWorkersIndexRoute: AppWorkersIndexRoute,
   AppModelsIdReportRoute: AppModelsIdReportRoute,
   AppModelsBuildGoalRoute: AppModelsBuildGoalRoute,
   AppModelsBuildCodeRoute: AppModelsBuildCodeRoute,

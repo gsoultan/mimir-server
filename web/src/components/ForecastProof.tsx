@@ -1,6 +1,6 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Button, Card, Group, Loader, SegmentedControl, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Button, Group, Loader, SegmentedControl, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
 import { IconAlertCircle, IconRefresh } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -11,6 +11,7 @@ import { getVisitForecastProof } from "../api/queries";
 import { percent } from "../lib/format";
 import { leanWords } from "../lib/forecasts";
 import { t } from "../i18n";
+import { Pane } from "./kit";
 
 // Colors: the forecast in the brand teal, the overdue rule in violet,
 // guessing as a grey dashed line. Text stays in text inks.
@@ -33,21 +34,13 @@ export function ForecastProof({ id }: { id: string }) {
   });
   const p = again.data?.proof ?? data?.proof;
   return (
-    <Card withBorder padding="lg">
-      <Stack gap="lg">
-        <Group justify="space-between" align="flex-start" gap="sm">
-          <Stack gap={2} className="min-w-0 flex-1 basis-72">
-            <Title order={2}>{t("Would it have worked?")}</Title>
-            <Text size="sm" c="dimmed">{t("Checked on the latest weeks it never learned from: each week, who it said would order in the next 7 days, against who really did.")}</Text>
-          </Stack>
-          {p && !p.problem && <Button variant="default" size="xs" leftSection={<IconRefresh size={14} />} loading={again.isPending} onClick={() => again.mutate({ id, again: true })}>{t("Check again")}</Button>}
-        </Group>
+    <Pane title={t("Would it have worked?")} intro={t("Checked on the latest weeks it never learned from: each week, who it said would order in the next 7 days, against who really did.")}
+      actions={p && !p.problem && <Button variant="default" size="xs" leftSection={<IconRefresh size={14} />} loading={again.isPending} onClick={() => again.mutate({ id, again: true })}>{t("Check again")}</Button>}>
         {isPending && <Group gap="xs"><Loader size="sm" /><Text size="sm" c="dimmed">{t("Checking it on recent weeks. This takes a few seconds the first time.")}</Text></Group>}
         {(error ?? again.error) && <Alert color="red" icon={<IconAlertCircle />}>{message((again.error ?? error)!)}</Alert>}
         {p?.problem && <Alert color="orange" icon={<IconAlertCircle />}>{p.problem}</Alert>}
         {p && !p.problem && p.gain.length === 10 && <Proof p={p} />}
-      </Stack>
-    </Card>
+    </Pane>
   );
 }
 

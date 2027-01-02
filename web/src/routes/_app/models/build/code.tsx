@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Anchor, Button, Card, Code, CopyButton, Group, Loader, NumberInput, Select, SimpleGrid, Stack, Stepper, Tabs, Text, TextInput } from "@mantine/core";
+import { Alert, Anchor, Button, Code, CopyButton, Group, Loader, NumberInput, Select, Stack, Stepper, Text, TextInput } from "@mantine/core";
 import { IconAlertCircle, IconArrowLeft, IconCheck, IconCopy } from "@tabler/icons-react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -10,6 +10,7 @@ import { message } from "../../../../api/client";
 import { ModelService } from "../../../../api/gen/mimir/v1/model_pb";
 import { WorkerService } from "../../../../api/gen/mimir/v1/worker_pb";
 import { allModelQueries, allWorkerQueries, listArchitectures, listWorkers, whoAmI } from "../../../../api/queries";
+import { Pane, Pills, Side } from "../../../../components/kit";
 import { AnchorLink, ButtonLink } from "../../../../components/links";
 import { Page } from "../../../../components/Page";
 import { goalOf } from "../../../../lib/goals";
@@ -74,21 +75,17 @@ function CodeGuide() {
     input, output, items: output === "ranked" ? Number(items) || 10 : 0,
   });
 
+  const [part, setPart] = useState<"main" | "run">("main");
   const run = `MIMIR_WORKER_TOKEN=${token ?? t("<your worker token>")} cargo run --release`;
   const step = !saved ? 0 : running ? 4 : 3;
   const what = goal ? goal.example.toLowerCase().replace(/\?$/, "") : t("the question it was written for");
 
   return (
-    <Stack gap="xs">
-      <div className="mx-auto w-full max-w-5xl">
-        {goal
-          ? <AnchorLink to="/models/build/$goal" params={{ goal: goal.id }} size="sm" c="teal.8" className="inline-flex items-center gap-1"><IconArrowLeft size={16} /> {goal.title}</AnchorLink>
-          : <AnchorLink to="/models/build" size="sm" c="teal.8" className="inline-flex items-center gap-1"><IconArrowLeft size={16} />{" "}{t("Build a model")}</AnchorLink>}
-      </div>
       <Page title={t("Write your own model")} crumbs={[{ label: t("Build a model"), to: "/models/build" }, { label: t("Write your own") }]} intro={t("For anything mimir can't teach by itself. You write the model in Rust; mimir serves it like any other.")}>
-        <SimpleGrid cols={{ base: 1, md: 3 }} spacing="lg">
-          <Card withBorder radius="lg" padding="lg" className="md:col-span-2">
-            <Stepper active={step} orientation="vertical" size="sm" iconSize={30}>
+        {goal && <AnchorLink to="/models/build/$goal" params={{ goal: goal.id }} size="sm" c="teal.8" className="inline-flex items-center gap-1 self-start"><IconArrowLeft size={16} /> {goal.title}</AnchorLink>}
+        <Side min={300}>
+          <Pane grow={2} label={t("Steps")}>
+            <Stepper active={step} orientation="vertical" size="sm" iconSize={30} styles={{ step: { overflow: "visible" }, verticalSeparator: { height: 32 } }}>
               <Stepper.Step label={t("Describe it")} description={t("{arch} · reads {n2} · answers {n3}", { arch, n2: inputs.find((i) => i.value === input)!.label.toLowerCase(), n3: outputs.find((o) => o.value === output)!.label.toLowerCase() })}>
                 <Stack gap="sm" mt="md">
                   <Text fw={700} size="sm">{t("Now: describe it")}</Text>
@@ -115,7 +112,7 @@ function CodeGuide() {
                     )}
                     {create.error && <Alert color="red" icon={<IconAlertCircle />}>{message(create.error)}</Alert>}
                     {canManage && (
-                      <Card radius="md" padding="sm" className="bg-[var(--mantine-color-default-hover)]">
+                      <div className="k-box">
                         <Group gap="sm" wrap="nowrap">
                           <Loader size="sm" />
                           <div>
@@ -123,7 +120,7 @@ function CodeGuide() {
                             <Text size="xs" c="dimmed">{t("This page moves on by itself when it connects. Most people take 5 to 10 minutes.")}</Text>
                           </div>
                         </Group>
-                      </Card>
+                      </div>
                     )}
                   </Stack>
                 )}
@@ -143,11 +140,9 @@ function CodeGuide() {
                 )}
               </Stepper.Step>
             </Stepper>
-          </Card>
-          <Stack>
-            <Card withBorder radius="lg" padding="lg">
-              <Text fw={700} mb={4}>{arch}</Text>
-              <Text size="xs" c="dimmed" mb="sm">{t("So the Try page and the API know what to ask for.")}</Text>
+          </Pane>
+          <Stack gap="lg">
+            <Pane title={arch} intro={t("So the Try page and the API know what to ask for.")}>
               <Stack gap="xs">
                 <TextInput size="sm" label={t("Name in code")} description={t("Lower case, digits and dashes")} value={name} onChange={(e) => setName(e.currentTarget.value)} onBlur={() => setName(arch)} />
                 <Select size="sm" label={t("People send")} data={inputs} value={input} onChange={(v) => v && setInput(v)} allowDeselect={false} />
@@ -158,43 +153,32 @@ function CodeGuide() {
                   : <Text size="xs" c="teal.8" fw={600} className="inline-flex items-center gap-1"><IconCheck size={14} />{" "}{t("Saved. Apps and the Try page use this.")}</Text>)}
                 {saved && save.error && <Alert color="red" icon={<IconAlertCircle />}>{message(save.error)}</Alert>}
               </Stack>
-            </Card>
-            <Card withBorder radius="lg" padding="lg">
-              <Text fw={700} mb={4}>{t("Help")}</Text>
+            </Pane>
+            <Pane title={t("Help")}>
               <Stack gap={6}>
                 <Anchor size="sm" href="https://github.com/gsoultan/mimir-server/blob/main/rust/crates/mimir-worker/src/lib.rs" target="_blank">{t("Worker kit reference")}</Anchor>
                 {(["recommend", "forecast", "odd_one", "find_in_photo"] as const).filter((g) => g !== goal?.id).map((g) => (
                   <AnchorLink key={g} size="sm" to="/models/build/$goal" params={{ goal: g }}>{t("Guide:")}{" "}{goalOf(g)!.title.toLowerCase()}</AnchorLink>
                 ))}
               </Stack>
-            </Card>
+            </Pane>
           </Stack>
-        </SimpleGrid>
+        </Side>
         {!running && (
-          <Card withBorder radius="lg" padding="lg">
-            <Group justify="space-between" mb="xs">
-              <Text fw={700}>{t("src/main.rs, a starting point")}</Text>
-              <CopyButton value={mainRs(arch, location.origin, what)}>
+          <Pane title={t("src/main.rs, a starting point")} actions={<CopyButton value={mainRs(arch, location.origin, what)}>
                 {({ copied, copy }) => <Button variant="default" size="xs" onClick={copy} leftSection={copied ? <IconCheck size={14} /> : <IconCopy size={14} />}>{copied ? t("Copied") : t("Copy")}</Button>}
-              </CopyButton>
-            </Group>
-            <Tabs defaultValue="main">
-              <Tabs.List>
-                <Tabs.Tab value="main">src/main.rs</Tabs.Tab>
-                <Tabs.Tab value="run">{t("Run it")}</Tabs.Tab>
-              </Tabs.List>
-              <Tabs.Panel value="main" pt="sm"><Code block className="overflow-x-auto">{mainRs(arch, location.origin, what)}</Code></Tabs.Panel>
-              <Tabs.Panel value="run" pt="sm">
+              </CopyButton>}>
+            <Pills label={t("Parts of the starting project")} value={part} onChange={setPart} data={[{ value: "main", label: "src/main.rs" }, { value: "run", label: t("Run it") }]} />
+            {part === "main" && <Code block className="overflow-x-auto">{mainRs(arch, location.origin, what)}</Code>}
+            {part === "run" && (
                 <Stack gap="xs">
                   <Code block>{`${setup(arch)}\n# put src/main.rs in the folder, then\n${run}`}</Code>
                   <Text size="xs" c="dimmed">{t("The worker makes its own key the first time it connects, so only that machine can use the token. On a console that isn't served over https, add .with(|config| config.insecure = true) before .run() to join from another machine on a network you trust.")}</Text>
                 </Stack>
-              </Tabs.Panel>
-            </Tabs>
-          </Card>
+            )}
+          </Pane>
         )}
       </Page>
-    </Stack>
   );
 }
 
