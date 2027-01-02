@@ -279,14 +279,22 @@ fn reads_records() {
             Err(e) => {
                 let e = format!("history: {e}");
                 assert_eq!(e, text(want, "examples_error"), "{name}");
-                assert_eq!(as_go(h.find(today).to_json(None)), want["findings"], "{name}");
+                assert_eq!(
+                    as_go(h.find(today).to_json(None)),
+                    want["findings"],
+                    "{name}"
+                );
             }
             Ok(ex) => {
                 let got = sum(&format!("{name}.table"), &ex.table);
                 assert_eq!(got, text(want, "table"), "table {name}");
                 assert_eq!(json!(ex.rows), want["rows"], "{name}");
                 assert_eq!(json!(ex.sample), want["sample"], "{name}");
-                assert_eq!(as_go(h.find(today).to_json(Some(&ex))), want["findings"], "{name}");
+                assert_eq!(
+                    as_go(h.find(today).to_json(Some(&ex))),
+                    want["findings"],
+                    "{name}"
+                );
                 let peek = h.peek_examples(today).unwrap();
                 assert!(peek.table.is_empty());
                 assert_eq!((peek.rows, peek.sample), (ex.rows, ex.sample), "{name}");
