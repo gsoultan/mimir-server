@@ -1,6 +1,6 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Group, NumberInput, PasswordInput, Radio, SimpleGrid, Stack, Switch, Table, TagsInput, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Badge, Button, Group, NumberInput, PasswordInput, Radio, Stack, Switch, Table, TagsInput, Text, TextInput, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconDownload, IconUsers } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
@@ -74,16 +74,16 @@ function Settings() {
       </Group>}
       intro={owner ? t("You only need these now and then. mimir works well as it is.") : t("What's happening in {n1}.", { n1: me.user?.teamName ?? t("your team") })}>
       <Pills label={t("Parts of the settings")} value={shown} onChange={(v) => navigate({ search: { tab: v }, replace: true })} data={parts} />
-      {shown === "audit" && <AuditLog showTeam={owner} />}
-      {owner && shown === "people" && <Stack gap="lg"><Teams /><SignInProviders /><SecurityPolicy /></Stack>}
-      {owner && shown === "data" && <Stack gap="lg"><Database /><Side min={340}><Retention /><DataChecks /></Side><CompanyDaysOff /></Stack>}
+      {shown === "audit" && <Pane><AuditLog showTeam={owner} /></Pane>}
+      {owner && shown === "people" && <Stack gap="lg"><Pane><Teams /></Pane><Pane><SignInProviders /></Pane><SecurityPolicy /></Stack>}
+      {owner && shown === "data" && <Stack gap="lg"><Database /><Side min={340}><Retention /><DataChecks /></Side><Pane><CompanyDaysOff /></Pane></Stack>}
       {owner && shown === "alerts" && <Alerts />}
       {owner && shown === "server" && <Stack gap="lg">
         <Pane title={t("Workers")} intro={t("Other computers that teach models or answer questions. You do not need one to start.")}
           end={<Acts><ButtonLink to="/workers">{t("See your workers")}</ButtonLink><ButtonLink variant="default" to="/workers" search={{ tab: "add" }}>{t("Add a worker")}</ButtonLink><ButtonLink variant="default" to="/workers" search={{ tab: "rent" }}>{t("Rent a fast one")}</ButtonLink></Acts>} />
-        <Limits />
+        <Pane><Limits /></Pane>
       </Stack>}
-      {shown === "usage" && <Usage />}
+      {shown === "usage" && <Pane><Usage /></Pane>}
     </Page>
   );
 }
@@ -103,8 +103,8 @@ function Database() {
     [t("Last cleanup"), data.lastTrimTime ? t("{lastTrimTime}, {lastTrimRows} old rows removed", { lastTrimTime: ago(data.lastTrimTime), lastTrimRows: data.lastTrimRows }) : t("Not yet; it runs every hour")],
   ];
   return (
-    <SimpleGrid cols={{ base: 1, md: 2 }}>
-      <Card withBorder radius="lg" padding="lg">
+    <Side min={340}>
+      <Pane>
         <Group justify="space-between" mb="sm">
           <Title order={2} fz="lg">{t("This server's database")}</Title>
           <Badge variant="light" color={upToDate ? "teal" : "yellow"}>{upToDate ? t("Up to date (v{schemaVersion})", { schemaVersion: data.schemaVersion }) : t("Update pending (v{schemaVersion} → v{latestSchemaVersion})", { schemaVersion: data.schemaVersion, latestSchemaVersion: data.latestSchemaVersion })}</Badge>
@@ -115,15 +115,15 @@ function Database() {
           </Table.Tbody>
         </Table>
         <Text size="sm" c="dimmed" mt="sm">{t("Database updates run on their own each time the server starts, so there's nothing to click here.")}</Text>
-      </Card>
+      </Pane>
       <Stack>
-        <Card withBorder radius="lg" padding="lg">
+        <Pane>
           <Title order={2} fz="lg">{t("Back it up")}</Title>
           <Text size="sm" c="dimmed" mb="md">{t("Download a copy of the database, made with pg_dump in its custom format: people, keys, settings and model details. Restore it with pg_restore. The server needs pg_dump installed for this; without it, run pg_dump yourself. Model files live in the data folder and aren't included")}{data.logPath ? t(", and neither is the separate audit log database; back that up with pg_dump") : ""}.</Text>
           <Button component="a" href="/api/backup" download leftSection={<IconDownload size={18} />}>{t("Download a backup")}</Button>
-        </Card>
+        </Pane>
       </Stack>
-    </SimpleGrid>
+    </Side>
   );
 }
 
@@ -143,8 +143,8 @@ function Alerts() {
     <form onSubmit={(e) => { e.preventDefault(); save.mutate({ email, telegram }); }}>
       <Stack>
         <Text c="dimmed">{t("You get an alert when a webhook keeps failing. More alerts come with training.")}</Text>
-        <SimpleGrid cols={{ base: 1, md: 2 }}>
-          <Card withBorder radius="lg" padding="lg">
+        <Side min={320}>
+          <Pane>
             <Group justify="space-between" mb="sm">
               <Title order={2} fz="lg">{t("Email")}</Title>
               <Switch label={t("On")} checked={email.enabled} onChange={(e) => setEmail({ ...email, enabled: e.currentTarget.checked })} />
@@ -160,8 +160,8 @@ function Alerts() {
               <TagsInput label={t("Send to")} description={t("Press Enter after each address.")} placeholder="you@example.com" value={email.to} onChange={(to) => setEmail({ ...email, to })} />
               <Button variant="default" className="self-start" loading={test.isPending && test.variables?.channel === "email"} onClick={() => test.mutate({ channel: "email" })} disabled={!data.email?.enabled}>{t("Send a test email")}</Button>
             </Stack>
-          </Card>
-          <Card withBorder radius="lg" padding="lg">
+          </Pane>
+          <Pane>
             <Group justify="space-between" mb="sm">
               <Title order={2} fz="lg">{t("Telegram")}</Title>
               <Switch label={t("On")} checked={telegram.enabled} onChange={(e) => setTelegram({ ...telegram, enabled: e.currentTarget.checked })} />
@@ -172,8 +172,8 @@ function Alerts() {
               <TextInput label={t("Chat id")} placeholder="e.g. 123456789" value={telegram.chatId} onChange={(e) => setTelegram({ ...telegram, chatId: e.currentTarget.value })} />
               <Button variant="default" className="self-start" loading={test.isPending && test.variables?.channel === "telegram"} onClick={() => test.mutate({ channel: "telegram" })} disabled={!data.telegram?.enabled}>{t("Send a test message")}</Button>
             </Stack>
-          </Card>
-        </SimpleGrid>
+          </Pane>
+        </Side>
         {save.error && <Alert color="red" icon={<IconAlertCircle />}>{message(save.error)}</Alert>}
         <Group><Button type="submit" loading={save.isPending}>{t("Save alert settings")}</Button><Text size="sm" c="dimmed">{t("Save first, then send a test.")}</Text></Group>
       </Stack>
@@ -194,7 +194,7 @@ function DataChecks() {
     },
   });
   return (
-    <Card withBorder radius="lg" padding="lg" className="max-w-xl">
+    <Pane>
       <Title order={2} fz="lg" mb={4}>{t("Before teaching")}</Title>
       <Stack gap="sm">
         <Text size="sm" c="dimmed">{t("mimir looks through a table before a model learns from it. Some problems are serious: a column that gives the answer away, four weeks or more with no rows at all, or one row in ten that is a copy of another. Off, mimir only points them out on the dataset's Profile tab. On, teaching doesn't start until they are fixed.")}</Text>
@@ -202,7 +202,7 @@ function DataChecks() {
           onChange={(e) => save.mutate({ trainHere: training?.trainHere ?? false, stopOnBadData: e.currentTarget.checked })} />
         {save.error && <Alert color="red" icon={<IconAlertCircle />}>{message(save.error)}</Alert>}
       </Stack>
-    </Card>
+    </Pane>
   );
 }
 
@@ -215,17 +215,16 @@ function Retention() {
     onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: allSettingsQueries }); notifications.show({ color: "teal", message: t("Retention saved.") }); },
   });
   return (
-    <Card withBorder radius="lg" padding="lg" className="max-w-xl">
+    <Pane title={t("How long to remember")} intro={t("Old history is removed once an hour. Shorter keeps the database small; longer keeps more to look back on.")}>
       <form onSubmit={(e) => { e.preventDefault(); save.mutate({ retention: { auditDays: audit, deliveryDays: delivery } }); }}>
         <Stack>
-          <Text c="dimmed">{t("Old history is removed once an hour. Shorter keeps the database small; longer keeps more to look back on.")}</Text>
           <NumberInput label={t("Keep audit events for")} suffix=" days" description={t("0 keeps them forever.")} min={0} max={3650} value={audit} onChange={(v) => setAudit(Number(v) || 0)} />
           <NumberInput label={t("Keep webhook delivery history for")} suffix=" days" min={1} max={3650} value={delivery} onChange={(v) => setDelivery(Number(v) || 1)} />
           {save.error && <Alert color="red" icon={<IconAlertCircle />}>{message(save.error)}</Alert>}
           <Button type="submit" loading={save.isPending} className="self-start">{t("Save")}</Button>
         </Stack>
       </form>
-    </Card>
+    </Pane>
   );
 }
 
@@ -238,7 +237,7 @@ function SecurityPolicy() {
     onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: allSettingsQueries }); notifications.show({ color: "teal", message: t("Security settings saved.") }); },
   });
   return (
-    <Card withBorder radius="lg" padding="lg" className="max-w-xl">
+    <Pane>
       <form onSubmit={(e) => { e.preventDefault(); save.mutate({ security: { twoFactor: Number(policy) as TwoFactorPolicy } }); }}>
         <Stack>
           <Radio.Group label={t("Who must use two-step verification")} description={t("People without it set up can only do that until it's on. API keys keep working.")} value={policy} onChange={setPolicy}>
@@ -255,7 +254,7 @@ function SecurityPolicy() {
           <Button type="submit" loading={save.isPending} className="self-start">{t("Save")}</Button>
         </Stack>
       </form>
-    </Card>
+    </Pane>
   );
 }
 

@@ -1,6 +1,6 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Anchor, Badge, Button, Card, Code, CopyButton, Group, Modal, NativeSelect, PasswordInput, PinInput, SimpleGrid, Stack, Text, TextInput, Title, useMantineColorScheme } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Code, CopyButton, Group, Modal, NativeSelect, PasswordInput, PinInput, SimpleGrid, Stack, Text, TextInput, Title, useMantineColorScheme } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconCheck, IconDeviceLaptop, IconDeviceMobile } from "@tabler/icons-react";
@@ -50,14 +50,12 @@ function Security() {
         <Alert color="yellow" icon={<IconAlertCircle />} title={t("Two-step verification is required here")}>{t("An admin asks everyone with your role to use it. Set it up below; the rest of mimir unlocks right after.")}</Alert>
       )}
       <Side min={320}>
-        <Pane title={t("You")} end={<Acts>
+        <Pane title={me.user?.name} intro={<span className="break-all">{me.user?.email}</span>} end={<Acts>
           {me.permissions.includes("users.read") && <ButtonLink variant="default" to="/users">{t("People in your team")}</ButtonLink>}
           <ButtonLink variant="default" to="/device">{t("Models on this device")}</ButtonLink>
           <ButtonLink variant="default" to="/about">{t("About mimir")}</ButtonLink>
         </Acts>}>
           <Facts min={140} items={[
-            [t("Name"), <span key="n" className="break-words">{me.user?.name}</span>],
-            [t("Email"), <span key="e" className="break-all">{me.user?.email}</span>],
             role ? [t("You are"), role] : null,
             me.user?.teamName ? [t("Team"), me.user.teamName] : null,
           ]} />
@@ -202,7 +200,7 @@ function Sessions({ currentId }: { currentId: string }) {
   const sorted = [...data.sessions].sort((a, b) => Number(b.id === currentId) - Number(a.id === currentId));
   const shown = all ? sorted : sorted.slice(0, 5);
   return (
-    <Card withBorder radius="lg" padding="lg">
+    <Pane>
       <Group justify="space-between" align="flex-start" mb="sm">
         <div>
           <Title order={3} fz="lg">{t("Where you're signed in")}</Title>
@@ -217,7 +215,7 @@ function Sessions({ currentId }: { currentId: string }) {
       {sorted.length > 5 && (
         <Button variant="subtle" size="compact-sm" mt="sm" onClick={() => setAll(!all)}>{all ? t("Show fewer") : t("Show all {sorted}", { sorted: sorted.length })}</Button>
       )}
-    </Card>
+    </Pane>
   );
 }
 
