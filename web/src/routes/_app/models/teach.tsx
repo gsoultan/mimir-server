@@ -1132,11 +1132,11 @@ function Wizard({ data: dataType }: { data: DataType }) {
               <Lines>
                 {shownKinds.map((a) => (
                   <Pick key={a.name} on={arch === a.name} onPick={() => { setArch(a.name); setTouched(true); }} title={a.title}
-                    right={a.name === suggested && allowed.length > 1 ? <Tag tone="good">{t("mimir's pick")}</Tag> : undefined}
                     text={<>
                       {why(a) && <span className="block font-semibold">{why(a)}</span>}
                       <span className="block">{a.description}</span>
                       <span className="mt-1 flex flex-wrap gap-1">
+                        {a.name === suggested && allowed.length > 1 && <Tag tone="good">{t("mimir's pick")}</Tag>}
                         {a.startsFrom && <Tag>{t("Good with few photos")}</Tag>}
                         {a.output === "number" && <Tag>{t("Answers a number")}</Tag>}
                         {a.custom && <Tag>{t("Your own code")}</Tag>}
