@@ -159,7 +159,7 @@ pub fn lesson<'a>(job: &str, t: &Task<'a>) -> Lesson<'a> {
         base_features: base.map(|b| b.features.clone()).unwrap_or_default(),
         ..pb::TrainTask::default()
     };
-    let file = source.file.as_slice();
+    let file: &[u8] = &source.file;
     let examples = match source.kind {
         DatasetKind::Text => (File::Text, file),
         kind if kind.archive() => (File::Archive, file),

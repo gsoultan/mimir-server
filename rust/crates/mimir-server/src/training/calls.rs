@@ -14,7 +14,6 @@ use mimir_api::mimir::v1 as pb;
 use mimir_arch::gpu::learns_on_gpu;
 use mimir_arch::Architecture;
 use mimir_store as tables;
-use mimir_training::archive::Archive;
 use mimir_training::jobs::{Job, JobStatus};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
@@ -280,13 +279,13 @@ impl Training {
         if !stops || !matches!(d.kind, TABLE | PHOTO_TABLE) {
             return Vec::new();
         }
-        let Some(b) = self.datasets.read(&d.id).await else {
+        let Ok(Some(rows)) = self.datasets.rows_of(d).await else {
             let of = [("dataset_id", d.id.as_str().into())];
-            log::warn("bad data check: the rows are missing", &of);
+            log::warn("bad data check: the rows can't be read", &of);
             return Vec::new();
         };
-        let (photos, answer) = (d.kind == PHOTO_TABLE, d.target.clone());
-        files::work(b.len(), move || serious(b, photos, &answer)).await
+        let answer = d.target.clone();
+        files::work(rows.len(), move || serious(&rows, &answer)).await
     }
 
     async fn create_job(
@@ -443,20 +442,13 @@ fn schedule(d: &tables::Dataset, base: &str, every: i64, min_rows: i64) -> Resul
 
 /// What the profile of a table, or of the one beside photos in a ZIP,
 /// finds serious.
-fn serious(file: Vec<u8>, photos: bool, answer: &str) -> Vec<String> {
-    let table = match photos {
-        false => file,
-        true => match Archive::open(&file).and_then(|zip| zip.table()) {
-            Ok((_, table)) => table,
-            Err(_) => return Vec::new(),
-        },
-    };
+fn serious(table: &[u8], answer: &str) -> Vec<String> {
     let options = Options {
         answer,
         now: chrono::Utc::now().timestamp(),
         read: &[],
     };
-    let Ok(found) = profile::of(&table, &options) else {
+    let Ok(found) = profile::of(table, &options) else {
         return Vec::new();
     };
     let bad = found.findings.iter().filter(|f| f.level == "bad");

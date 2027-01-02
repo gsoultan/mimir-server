@@ -15,7 +15,6 @@ use kinetio_http::protobuf::Message;
 use kinetio_http::stream::BodyReader;
 use kinetio_http::{Request, StatusCode};
 use mimir_api::mimir::v1 as pb;
-use mimir_training::archive::MAX_ARCHIVE_BYTES;
 
 use super::reply::{Body, Reply};
 use super::upload::megabytes;
@@ -25,10 +24,10 @@ use crate::files;
 use crate::multipart::{self, Part};
 use crate::uploads::patience;
 
-/// The largest file a model learns from. The whole body is held in memory
-/// while it is checked; only a few are taken at once (see
-/// [`crate::uploads`]).
-const LARGEST: u64 = MAX_ARCHIVE_BYTES as u64;
+/// The largest file taken here. The whole body is held in memory while it is
+/// checked; only a few are taken at once (see [`crate::uploads`]). A larger
+/// ZIP is sent to `/api/uploads` first, and named in `RenewExamples`.
+const LARGEST: u64 = 200 << 20;
 
 /// What a form may put around the file.
 const FORM: u64 = 1 << 20;
@@ -102,7 +101,7 @@ pub async fn take(
 async fn whole(req: &Request<'_>, mut body: BodyReader, most: u64) -> Result<Vec<u8>> {
     let over = || {
         let why = format!(
-            "This file is larger than the {} this server takes.",
+            "This file is larger than the {} this server takes in one request. Send a ZIP as large as this to /api/uploads in parts, then name that upload in RenewExamples.",
             megabytes(most)
         );
         Error::new(rate_limited(), why)

@@ -430,7 +430,7 @@ async fn rows_of(runs: &Runs, sc: &Scoring) -> Result<Vec<u8>, String> {
         return Err("The uploaded rows are gone. Make a new scoring with the file.".into());
     }
     if !r.dataset_id.is_empty() {
-        return files::dataset(&runs.data, &r.dataset_id)
+        return files::table(&runs.data, &r.dataset_id)
             .await
             .map_err(|_| "The dataset these rows came from was deleted.".into());
     }

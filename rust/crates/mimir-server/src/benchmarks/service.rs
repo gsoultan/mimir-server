@@ -239,7 +239,7 @@ impl Benchmarks {
                 d.name
             )));
         }
-        let table = files::dataset(&self.data, &d.id)
+        let table = files::table(&self.data, &d.id)
             .await
             .map_err(|e| internal("read dataset", e))?;
         let (rows, n, own) = if !req.csv.is_empty() {

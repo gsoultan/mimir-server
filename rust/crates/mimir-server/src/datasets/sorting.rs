@@ -382,6 +382,7 @@ mod tests {
         let folders = zip.folders().0;
         let out: Vec<String> = folders.into_values().flatten().collect();
         let (zip, _) = zip.with_moved(&out, Place::LeftOut).unwrap();
+        let zip = zip.unwrap().to_vec();
         let zip = Archive::open(&zip).unwrap();
         let three = pb::SortMediaRequest {
             limit: 3,

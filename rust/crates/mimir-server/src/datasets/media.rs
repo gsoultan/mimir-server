@@ -20,7 +20,7 @@ use pb::move_media_request::To;
 use pb::MediaView;
 
 use super::alike;
-use super::archives::{bad_table, Upload};
+use super::archives::{bad_table, made, Upload};
 use super::archs;
 use super::check::plural;
 use super::fixes::{capital, describe};
@@ -182,15 +182,16 @@ impl Datasets {
             false => None,
         };
         let file = self.media_of(&d).await?;
+        let data = self.data.clone();
         let done = files::aside(move || {
             let _looking = looking;
-            moved(file, kind, req)
+            moved(&data, file.bytes(), kind, req)
         });
         let done = done.await?;
         let mut nd = d.clone();
-        if let Some((file, described)) = done.new {
+        if let Some((rows, described)) = done.new {
             describe(&mut nd, &described);
-            self.renew(&db, &mut nd, Rows::from(file), turn).await?;
+            self.renew(&db, &mut nd, rows, turn).await?;
             self.record
                 .audit(p, "dataset.fix", &d.name, &done.what)
                 .await;
@@ -298,7 +299,7 @@ fn one_of(zip: &Archive, kind: Kind, name: &str) -> pb::Media {
 /// What a move comes to.
 struct Moved {
     /// The ZIP after it, and what it teaches; None when nothing changes.
-    new: Option<(Map, Described)>,
+    new: Option<(Rows, Described)>,
     /// The names of those asked for after it, in order.
     names: Vec<String>,
     /// The answers they were under before, in the same order.
@@ -308,8 +309,8 @@ struct Moved {
 }
 
 /// The ZIP with what `req` names moved.
-fn moved(file: Map, kind: Kind, req: pb::MoveMediaRequest) -> Result<Moved> {
-    let zip = Archive::open(file.bytes()).map_err(bad_table)?;
+fn moved(data: &str, file: &[u8], kind: Kind, req: pb::MoveMediaRequest) -> Result<Moved> {
+    let zip = Archive::open(file).map_err(bad_table)?;
     let (folders, _) = zip.folders_of(|name| kind.is(name));
     let mut names = req.names;
     let there: HashSet<&str> = zip
@@ -359,15 +360,14 @@ fn moved(file: Map, kind: Kind, req: pb::MoveMediaRequest) -> Result<Moved> {
     });
     let before: Vec<String> = before.collect();
     let (new, now) = zip.with_moved(&names, to).map_err(bad_move)?;
-    // What is the same ZIP has nothing to keep.
-    if new == file.bytes() {
+    let Some(new) = new else {
         return Ok(Moved {
             new: None,
             names,
             folders: before,
             what: String::new(),
         });
-    }
+    };
     let n = kind.count(names.len());
     let what = match to {
         Place::Folder(f) => format!("{n} moved to {f}"),
@@ -376,7 +376,7 @@ fn moved(file: Map, kind: Kind, req: pb::MoveMediaRequest) -> Result<Moved> {
         Place::Stay => format!("{n} said to be in the right folder"),
         Place::Loose => format!("{n} taken out of their folder"),
     };
-    let (left, loose) = Archive::open(&new)
+    let (left, loose) = Archive::to_be(&new)
         .map_err(bad_table)?
         .folders_of(|name| kind.is(name));
     if left.len() < least(kind, folders.len()) && !(kind == Kind::Photos && loose > 0) {
@@ -387,7 +387,7 @@ fn moved(file: Map, kind: Kind, req: pb::MoveMediaRequest) -> Result<Moved> {
             }
         }));
     }
-    let new = described(kind, new)?;
+    let new = described(kind, made(data, &new)?)?;
     Ok(Moved {
         new: Some(new),
         names: now,
@@ -397,12 +397,12 @@ fn moved(file: Map, kind: Kind, req: pb::MoveMediaRequest) -> Result<Moved> {
 }
 
 /// A ZIP with what it teaches.
-pub(super) fn described(kind: Kind, file: Vec<u8>) -> Result<(Map, Described)> {
-    let upload = Upload::of(kind.dataset(), Map::keep(file));
+pub(super) fn described(kind: Kind, rows: Rows) -> Result<(Rows, Described)> {
+    let upload = Upload::of(kind.dataset(), rows);
     let (described, _) = upload
         .describe()
         .map_err(|e| Error::new(e.code, format!("{}.", capital(&e.message))))?;
-    Ok((upload.file, described))
+    Ok((upload.rows, described))
 }
 
 /// How many answers have to stay, of `now`. Photos of one answer teach a

@@ -950,6 +950,54 @@ fn photos_of_things_are_renewed() {
     assert_eq!(std::fs::read(path).unwrap(), newer);
 }
 
+/// A newer ZIP that was sent ahead is checked as often as somebody asks, and
+/// then used, which ends it.
+#[test]
+fn photos_sent_ahead_are_renewed() {
+    let _one = serial();
+    let Some(d) = Desk::new("Scenes ahead") else {
+        return;
+    };
+    let made = d.ask(
+        "DatasetService/CreateDataset",
+        json!({"name": "Shelf", "kind": "DATASET_KIND_BOXES", "archive": b64(&scene("boxes"))}),
+    );
+    let (m, _) = d.taught("Shelf", &made["dataset"]);
+    let newer = scene("masks");
+    let headers = [("cookie", d.admin.as_str()), ("user-agent", CHROME)];
+    let sent = http(
+        d.server.addr,
+        Method::Post,
+        "/api/uploads",
+        &newer,
+        &headers,
+    );
+    assert_eq!(sent.status, 200, "{}", sent.text());
+    let upload = json(sent.text())["upload"].clone();
+    let renew = |who: &str, look: bool| {
+        let req =
+            json!({"modelId": m.id, "upload": upload, "fileName": "newer.zip", "checkOnly": look});
+        d.call_as(who, "DatasetService/RenewExamples", &req)
+    };
+    let gone = "That upload isn't here any more";
+
+    // It is there only for whoever sent it.
+    let e = renew(&d.editor, true).unwrap_err();
+    assert!(text(&e["message"]).starts_with(gone), "{e}");
+    let seen = renew(&d.admin, true).unwrap();
+    assert!(seen.get("job").is_none(), "{seen}");
+    assert_eq!(renew(&d.admin, true).unwrap(), seen);
+    let got = renew(&d.admin, false).unwrap();
+    assert_eq!(got["check"]["rows"], seen["check"]["rows"], "{got}");
+    let of = text(&got["job"]["datasetId"]);
+    let path = test_data().join("datasets").join(format!("{of}.zip"));
+    assert_eq!(std::fs::read(path).unwrap(), newer);
+    for look in [true, false] {
+        let e = renew(&d.admin, look).unwrap_err();
+        assert!(text(&e["message"]).starts_with(gone), "{e}");
+    }
+}
+
 #[test]
 fn writing_becomes_a_dataset() {
     let _one = serial();

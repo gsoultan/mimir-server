@@ -64,8 +64,9 @@ pub fn settings(s: pb::TrainingSettings) -> Settings {
 }
 
 /// Where the examples of a run a worker was sent are: taken out of `task`,
-/// or the handwritten digits in the folder `digits`.
-pub fn source(task: &mut pb::TrainTask, digits: &Path) -> Source {
+/// or the handwritten digits in the folder `digits`. What doesn't fit in memory
+/// is kept in the folder `spare` for as long as it learns.
+pub fn source(task: &mut pb::TrainTask, digits: &Path, spare: &Path) -> Source {
     let kind = DatasetKind::of(task.dataset_kind as i32).unwrap_or_default();
     let file = match kind {
         DatasetKind::Mnist => Vec::new(),
@@ -76,10 +77,11 @@ pub fn source(task: &mut pb::TrainTask, digits: &Path) -> Source {
     let columns = std::mem::take(&mut task.columns);
     Source {
         kind,
-        file,
+        file: file.into(),
         target: std::mem::take(&mut task.target),
         columns: columns.into_iter().map(wire::column_back).collect(),
         digits: digits.to_path_buf(),
+        spare: Some(spare.to_path_buf()),
     }
 }
 
@@ -208,10 +210,11 @@ mod tests {
         ] {
             let source = Source {
                 kind,
-                file: b"a,b\n1,2\n".to_vec(),
+                file: b"a,b\n1,2\n".to_vec().into(),
                 target: "b".into(),
                 columns: vec![column()],
                 digits: "digits".into(),
+                spare: Some("spare".into()),
             };
             let task = Task {
                 arch: mimir_arch::lookup("table-mlp").unwrap(),
@@ -229,7 +232,8 @@ mod tests {
             assert_eq!(from.next(), Some(source.file.as_ptr()));
             assert_eq!(from.next(), Some(base.weights.bytes().as_ptr()));
             let mut sent = arrived(lesson);
-            assert_eq!(super::source(&mut sent, Path::new("digits")), source);
+            let took = super::source(&mut sent, Path::new("digits"), Path::new("spare"));
+            assert_eq!(took, source);
             let got = super::base(&mut sent).unwrap().unwrap();
             assert_eq!(got.weights.bytes(), [1, 2]);
             // Only a language model has an adapter to go on from.

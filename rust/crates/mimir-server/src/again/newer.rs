@@ -16,15 +16,16 @@ use kakarot::{Code, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_runtime::Map;
 use mimir_store as tables;
-use mimir_training::archive::Archive;
+use mimir_training::archive::{Archive, NewZip};
 use mimir_training::renew::{add_rows, compare_tables, Added, TableChange};
 use sha2::{Digest, Sha256};
 
 use crate::auth::{failed_precondition, hex};
 use crate::csv;
-use crate::datasets::archives::{bad_table, is_archive, Upload};
+use crate::datasets::archives::{bad_table, is_archive, made, Upload};
 use crate::datasets::check::{check_table, INFO};
 use crate::datasets::fixes::{bad_fix, columns, describe, hints};
+use crate::datasets::keep::Rows;
 use crate::datasets::reads::tidied;
 use crate::datasets::schema::Column;
 use crate::datasets::table::{read_table, Table, MAX_FEATURES, MAX_ROWS, MAX_TABLE_BYTES};
@@ -40,8 +41,10 @@ pub struct Newer {
     /// The examples as they are.
     pub data: tables::Dataset,
     /// Their file before any fixes; none when it is missing.
-    pub old: Option<Vec<u8>>,
-    pub file: Vec<u8>,
+    pub old: Option<Map>,
+    pub rows: Rows,
+    /// The data folder.
+    pub home: String,
     /// Whether the file is written as the examples are: in plain form.
     pub plain: bool,
     /// How its rows join the examples; unspecified picks for itself.
@@ -61,10 +64,8 @@ pub struct Checked {
     pub how: pb::FileUse,
     /// The examples as they will be.
     pub data: tables::Dataset,
-    /// What their file will hold.
-    pub file: Map,
-    /// `file` before the examples' fixes; none without any.
-    pub raw: Option<Vec<u8>>,
+    /// What their files will hold.
+    pub rows: Rows,
     pub added: i64,
     /// The hash of the file as it was sent.
     pub sum: String,
@@ -72,10 +73,10 @@ pub struct Checked {
 
 /// A newer ZIP with what people moved in the one before moved the same way,
 /// and how many files those are. An older one that can't be read has none.
-fn moved_as_before(
-    new: &[u8],
+fn moved_as_before<'a>(
+    new: &'a [u8],
     old: &[u8],
-) -> Result<Option<(Vec<u8>, usize)>, mimir_training::Error> {
+) -> Result<Option<(NewZip<'a>, usize)>, mimir_training::Error> {
     match Archive::open(old) {
         Ok(old) => Archive::open(new)?.moved_as_in(&old),
         Err(_) => Ok(None),
@@ -106,18 +107,21 @@ impl Newer {
     /// Checks the file and works out the examples after it. The error says
     /// what to do about the file.
     pub fn check(mut self) -> Result<Checked> {
-        fits(self.data.kind, &self.file)?;
-        let sum = hex(&Sha256::digest(&self.file));
+        fits(self.data.kind, self.file())?;
+        let sum = hex(&Sha256::digest(self.file()));
         let was = columns(&self.data.columns);
         let mut known = Vec::new();
         if self.data.kind == archs::TABLE && self.plain {
             known.clone_from(&was);
         } else if self.data.kind == archs::TABLE {
             // Compared and added to as they came, before any fixes.
-            let file = std::mem::take(&mut self.file);
-            (self.file, known) = tidied(file, &was, false);
+            let (plain, read) = tidied(self.file(), &was, false);
+            known = read;
+            if let Some(plain) = plain {
+                self.rows = plain.into();
+            }
         }
-        if !self.again && self.old.as_ref() == Some(&self.file) {
+        if !self.again && self.old() == Some(self.file()) {
             return Err(same_file());
         }
         let mut check = pb::RenewCheck {
@@ -142,6 +146,14 @@ impl Newer {
         }
     }
 
+    fn file(&self) -> &[u8] {
+        self.rows.file.bytes()
+    }
+
+    fn old(&self) -> Option<&[u8]> {
+        self.old.as_ref().map(Map::bytes)
+    }
+
     /// A newer ZIP of photos or sounds. Such a file has every example, so
     /// it always replaces them.
     fn archive(self, mut c: pb::RenewCheck, sum: String, was: Vec<Column>) -> Result<Checked> {
@@ -152,19 +164,20 @@ impl Newer {
         }
         let mut upload = Upload {
             target: self.data.target.clone(),
-            ..Upload::of(self.data.kind, Map::keep(self.file))
+            ..Upload::of(self.data.kind, self.rows)
         };
         // A table read before its cells were put in plain form stays so.
         if was.iter().any(|c| !c.reads.is_empty()) {
             upload.known = was;
-            upload.tidy()?;
+            upload.tidy(&self.home)?;
         }
-        let moved = self.old.as_deref().map_or(Ok(None), |old| {
-            moved_as_before(upload.file.bytes(), old).map_err(bad_table)
+        let moved = self.old.as_ref().map_or(Ok(None), |old| {
+            moved_as_before(upload.rows.file.bytes(), old.bytes()).map_err(bad_table)
         })?;
         let mut kept = 0;
-        if let Some((file, n)) = moved {
-            (upload.file, kept) = (Map::keep(file), n);
+        if let Some((zip, n)) = moved {
+            let rows = made(&self.home, &zip)?;
+            (upload.rows, kept) = (rows, n);
         }
         let (d, mut looked) = upload.describe()?;
         if kept > 0 {
@@ -196,8 +209,7 @@ impl Newer {
         Ok(Checked {
             how: pb::FileUse::Replace,
             added: data.rows,
-            file: upload.file,
-            raw: None,
+            rows: upload.rows,
             data,
             check: c,
             sum,
@@ -214,13 +226,14 @@ impl Newer {
     ) -> Result<Checked> {
         let mut data = self.data;
         let target = data.target.clone();
-        has_answer(&self.file, &target)?;
+        let mut learn = self.rows;
+        has_answer(learn.file.bytes(), &target)?;
         let hints = hints(was);
         let parse = |b: &[u8]| read_table(b, &target, &hints, known);
-        let old = self.old.as_deref();
-        let mut t = parse(&self.file).map_err(invalid)?;
-        let change =
-            compare_tables(old.unwrap_or_default(), &self.file, &target).map_err(bad_table)?;
+        let old = self.old.as_ref().map(Map::bytes);
+        let mut t = parse(learn.file.bytes()).map_err(invalid)?;
+        let change = compare_tables(old.unwrap_or_default(), learn.file.bytes(), &target);
+        let change = change.map_err(bad_table)?;
         if !self.again && change.identical {
             return Err(same_file());
         }
@@ -243,7 +256,6 @@ impl Newer {
         };
         c.r#use = how;
 
-        let mut learn = self.file;
         let added = if how == pb::FileUse::Add {
             let old = old.filter(|_| c.can_add).ok_or_else(|| {
                 invalid(format!(
@@ -251,9 +263,9 @@ impl Newer {
                     column_change(&change)
                 ))
             })?;
-            let joined = join(old, &learn)?;
+            let joined = join(old, learn.file.bytes())?;
             t = parse(&joined.table).map_err(too_many)?;
-            learn = joined.table;
+            learn = joined.table.into();
             c.duplicates = count(joined.duplicates);
             count(joined.added)
         } else {
@@ -261,12 +273,15 @@ impl Newer {
         };
         let before = Before::of(&data);
         let fixes = cleanup::fixes_of(&data.fixes);
-        let mut raw = None;
         if !fixes.is_empty() {
             // The newer rows are cleaned as the examples are.
-            let (fixed, done) = cleanup::apply(&learn, &fixes).map_err(|e| bad_fix(&e))?;
+            let fixed = cleanup::apply(learn.file.bytes(), &fixes);
+            let (fixed, done) = fixed.map_err(|e| bad_fix(&e))?;
             t = parse(&fixed).map_err(invalid)?;
-            raw = Some(std::mem::replace(&mut learn, fixed));
+            learn = Rows {
+                raw: Some(learn.file),
+                ..Rows::from(fixed)
+            };
             data.fixes = cleanup::fixes_json(&done);
         }
         describe(&mut data, &t.describe());
@@ -279,8 +294,7 @@ impl Newer {
             check: c,
             how,
             data,
-            file: Map::keep(learn),
-            raw,
+            rows: learn,
             added,
             sum,
         })

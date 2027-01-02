@@ -191,12 +191,10 @@ impl Again {
         let count = i64::try_from(answers.len()).unwrap_or(i64::MAX);
         let fixed = match fixes_of(&src.data.fixes).is_empty() {
             true => None,
-            false => Some(
-                self.datasets
-                    .read(&src.data.id)
-                    .await
-                    .ok_or_else(unreadable)?,
-            ),
+            false => {
+                let rows = files::table(&self.data, &src.data.id).await;
+                Some(rows.map_err(|_| unreadable())?)
+            }
         };
         let answered = Answered {
             answers,

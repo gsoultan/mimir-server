@@ -193,7 +193,7 @@ impl Solutions {
                 .table(p, &rows.dataset_id)
                 .await?
                 .map_err(|d| invalid(format!("{d} isn't a table; pick a table dataset.")))?;
-            let b = files::dataset(&self.data, &d.id).await;
+            let b = files::table(&self.data, &d.id).await;
             return Ok(Given {
                 rows: b.map_err(|e| internal("read dataset", e))?,
                 from: Origin::Dataset(d),
@@ -283,7 +283,7 @@ impl Solutions {
                     "The uploaded rows are gone. Upload the file again under Change.".into()
                 });
         }
-        files::dataset(&self.data, &row.dataset_id)
+        files::table(&self.data, &row.dataset_id)
             .await
             .map_err(|_| {
                 "The dataset these rows came from was deleted. Pick other rows under Change.".into()

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 
 import { t } from "../i18n";
 import { count } from "../lib/templates";
-import { pathOf, zip } from "../lib/zip";
+import { pathOf, zip, type ZipEntry } from "../lib/zip";
 
 // A box over something in a photo, as shares of the photo's width and
 // height, so it stays put however big the photo is shown.
@@ -45,7 +45,7 @@ const LeastDrag = 0.005;
 // BoxMarker lets someone pick photos and drag a box over each thing in
 // them, such as a defect, then hands back a ZIP of the photos and a
 // boxes.csv, as the upload of photos with boxes takes it.
-export function BoxMarker({ onDone }: { onDone: (zipped: Uint8Array, summary: string) => void }) {
+export function BoxMarker({ onDone }: { onDone: (zipped: Blob, summary: string) => void }) {
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [at, setAt] = useState(0);
   const [label, setLabel] = useState("defect");
@@ -133,10 +133,10 @@ export function BoxMarker({ onDone }: { onDone: (zipped: Uint8Array, summary: st
   async function done() {
     setBusy(true);
     try {
-      const entries = await Promise.all(photos.map(async (p) => ({ path: p.path, data: new Uint8Array(await p.file.arrayBuffer()) })));
-      entries.push({ path: "boxes.csv", data: new TextEncoder().encode(boxesCsv(photos)) });
+      const entries: ZipEntry[] = photos.map((p) => ({ path: p.path, data: p.file }));
+      entries.push({ path: "boxes.csv", data: new Blob([boxesCsv(photos)]) });
       const clean = photos.length - marked;
-      onDone(zip(entries), tally(photos.length, boxes, clean));
+      onDone(await zip(entries), tally(photos.length, boxes, clean));
     } finally {
       setBusy(false);
     }

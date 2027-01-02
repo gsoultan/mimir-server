@@ -324,7 +324,7 @@ impl Visits {
                     d.name
                 )));
             }
-            src.making.customers = files::dataset(&self.data, &d.id)
+            src.making.customers = files::table(&self.data, &d.id)
                 .await
                 .map_err(|e| internal("read dataset", e))?;
             src.source = d.name;

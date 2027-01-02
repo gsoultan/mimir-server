@@ -89,7 +89,7 @@ pub use budget::{
     compute_budget, compute_budget_at, compute_in_use, kept_for_later, let_go_of_kept,
     memory_short, set_compute_budget, set_compute_budget_at, set_memory_short,
 };
-pub use cache::{in_memory, open_weights, Cache, Gate, Helper, LanguageFiles, Loader};
+pub use cache::{in_memory, mapped, open_weights, Cache, Gate, Helper, LanguageFiles, Loader};
 pub use cancel::Cancel;
 pub use encoder::{encoder_kind, Purpose, TextEncoder};
 pub use error::{Error, Result};

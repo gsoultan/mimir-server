@@ -7,6 +7,7 @@
 //! The examples runs learn from: the rows of `datasets`, their files in
 //! the data folder, and reading them again from where they came.
 
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +15,7 @@ use std::time::Duration;
 use kakarot::Error as ApiError;
 use mimir_store as tables;
 use mimir_training::jobs::{Benchmark, Dataset, Origin, Sample};
-use mimir_training::{DatasetKind, Datasets, Error, Result, Source};
+use mimir_training::{DatasetKind, Datasets, Error, Held, Result, Source};
 use serde_json::Value;
 
 use super::rows::{doc, read};
@@ -100,10 +101,11 @@ async fn row(desk: &Desk, id: &str) -> Result<tables::Dataset> {
     found.ok_or(Error::NotFound)
 }
 
-/// Reads a file; one that isn't there is as gone as its row would be.
-fn file(path: &Path) -> Result<Option<Vec<u8>>> {
-    match std::fs::read(path) {
-        Ok(b) => Ok(Some(b)),
+/// What opening a file came to; one that isn't there is as gone as its row
+/// would be.
+fn found<T>(file: io::Result<T>) -> Result<Option<T>> {
+    match file {
+        Ok(file) => Ok(Some(file)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(Error::other(e.to_string())),
     }
@@ -119,16 +121,17 @@ pub fn source(data: &str, d: &Dataset) -> Result<Source> {
             ..Source::default()
         });
     }
-    let table = file(&dir.join(format!("{}.csv", d.id)))?;
-    let b = match table {
-        Some(b) => Some(b),
-        None => file(&dir.join(format!("{}.zip", d.id)))?,
+    let open = |ext: &str| found(Held::open(&dir.join(format!("{}.{ext}", d.id))));
+    let file = match open("csv")? {
+        Some(table) => Some(table),
+        None => open("zip")?,
     };
     Ok(Source {
         kind: d.kind,
-        file: b.ok_or(Error::NotFound)?,
+        file: file.ok_or(Error::NotFound)?,
         target: d.target.clone(),
         columns: d.columns.clone(),
+        spare: Some(dir),
         ..Source::default()
     })
 }
@@ -156,7 +159,8 @@ impl Datasets for StoredDatasets {
             })
         })?;
         let read = |b: tables::Benchmark| {
-            let rows = file(&benchmarks::store::path(&self.data, &b.id)).map_err(|e| {
+            let rows = std::fs::read(benchmarks::store::path(&self.data, &b.id));
+            let rows = found(rows).map_err(|e| {
                 let name = go_quote(&b.name);
                 e.during(&format!("couldn't read the benchmark {name}"))
             })?;

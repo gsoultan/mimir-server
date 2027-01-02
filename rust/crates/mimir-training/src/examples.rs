@@ -18,23 +18,25 @@ use mimir_data::gorand::{Pcg, Rand};
 
 use crate::alike::Look;
 use crate::error::{Error, Result};
+use crate::held::Held;
 use crate::load::stats;
 
 /// The numbers of every example of a source, kept as small as they came:
-/// photos stay bytes until a batch of them is read.
+/// photos and sounds stay bytes until a batch of them is read, and may be on
+/// the disk.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Inputs {
     /// Rows of numbers, end to end.
     Rows { x: Vec<f32>, width: usize },
     /// Photos, and a row of numbers beside each when width isn't 0.
     Photos {
-        pixels: Vec<u8>,
+        pixels: Held,
         size: usize,
         x: Vec<f32>,
         width: usize,
     },
-    /// Sounds, as samples.
-    Sounds { samples: Vec<i16>, size: usize },
+    /// Sounds, as samples of two bytes, the lower one first.
+    Sounds { samples: Held, size: usize },
 }
 
 impl Inputs {
@@ -47,12 +49,12 @@ impl Inputs {
         }
     }
 
-    /// The bytes they all take.
+    /// The bytes they all take in memory.
     fn bytes(&self) -> usize {
         match self {
             Inputs::Rows { x, .. } => size_of_val(x.as_slice()),
-            Inputs::Photos { pixels, x, .. } => pixels.len() + size_of_val(x.as_slice()),
-            Inputs::Sounds { samples, .. } => size_of_val(samples.as_slice()),
+            Inputs::Photos { pixels, x, .. } => pixels.memory() + size_of_val(x.as_slice()),
+            Inputs::Sounds { samples, .. } => samples.memory(),
         }
     }
 
@@ -71,12 +73,16 @@ impl Inputs {
                 out.extend_from_slice(part(x, i, *width));
             }
             Inputs::Sounds { samples, size } => {
-                let one = part(samples, i, *size);
-                out.extend(one.iter().map(|&s| f32::from(s) / f32::from(i16::MAX)));
+                let one = part(samples, i, *size * SAMPLE).as_chunks::<SAMPLE>().0;
+                let samples = one.iter().map(|&s| i16::from_le_bytes(s));
+                out.extend(samples.map(|s| f32::from(s) / f32::from(i16::MAX)));
             }
         }
     }
 }
+
+/// The bytes of a sample of a sound.
+pub(crate) const SAMPLE: usize = size_of::<i16>();
 
 /// The i-th run of width items.
 pub(crate) fn part<T>(v: &[T], i: usize, width: usize) -> &[T] {
@@ -469,7 +475,7 @@ impl Examples {
         order.filter_map(shot).collect()
     }
 
-    /// The bytes their source takes, with all of its examples.
+    /// The bytes their source takes in memory, with all of its examples.
     pub(crate) fn bytes(&self) -> usize {
         let answers = match &self.source.answers {
             Answers::Labels(y) => size_of_val(y.as_slice()),
@@ -941,7 +947,9 @@ mod tests {
             Pool {
                 answers: Answers::Labels((0..all.len()).map(label).collect()),
                 inputs: Inputs::Photos {
-                    pixels: all.iter().flat_map(|&(s, l)| drawn(s, l)).collect(),
+                    pixels: (all.iter().flat_map(|&(s, l)| drawn(s, l)))
+                        .collect::<Vec<u8>>()
+                        .into(),
                     size: PHOTO_PIXELS,
                     x: Vec::new(),
                     width: 0,

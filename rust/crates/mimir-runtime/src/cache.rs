@@ -42,7 +42,7 @@ const MAPPED_FROM: u64 = 8 << 20;
 /// Whether a model's file of size bytes is mapped, and so takes none of
 /// this process's own memory. Windows doesn't let a mapped file be replaced
 /// or removed, so there it never is.
-pub(crate) fn mapped(size: u64) -> bool {
+pub fn mapped(size: u64) -> bool {
     cfg!(unix) && size >= MAPPED_FROM
 }
 

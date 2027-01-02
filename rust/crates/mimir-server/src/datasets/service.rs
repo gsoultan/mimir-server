@@ -16,13 +16,13 @@ use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_arch::Architecture;
-use mimir_runtime::Map;
 use mimir_store as tables;
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::archs::{self, Shape};
 use super::fixes;
+use super::keep::Rows;
 use super::sample::memory;
 use super::sources;
 use super::store::{self, Use, ORIGIN_FORECAST};
@@ -92,16 +92,27 @@ impl Datasets {
         }
     }
 
-    /// The file that the caller sent ahead as `id`, and what it holds.
-    pub(super) async fn sent(&self, p: &Principal, id: &str) -> Result<(Map, Spare)> {
-        let uploads = self
-            .uploads
-            .as_ref()
-            .ok_or_else(|| Error::new(Code::INVALID, "Send the file with the call itself here."))?;
-        let mut upload = uploads.take(id, &uploader(p)).await?;
-        let file = Spare::at(std::mem::take(&mut upload.path));
-        let map = files::examples(file.path()).await;
-        Ok((map.map_err(|e| internal("read upload", e))?, file))
+    fn uploads(&self) -> Result<&Uploads> {
+        let none = || Error::new(Code::INVALID, "Send the file with the call itself here.");
+        self.uploads.as_deref().ok_or_else(none)
+    }
+
+    /// The file that the caller sent ahead as `id`.
+    pub(crate) async fn sent(&self, p: &Principal, id: &str) -> Result<Rows> {
+        let mut upload = self.uploads()?.take(id, &uploader(p)).await?;
+        let there = Spare::at(std::mem::take(&mut upload.path));
+        let file = files::examples(there.path()).await;
+        Ok(Rows {
+            there: Some(there),
+            ..Rows::from(file.map_err(|e| internal("read upload", e))?)
+        })
+    }
+
+    /// The same, to be looked at only: it stays for the call that uses it.
+    pub(crate) async fn sent_to_look(&self, p: &Principal, id: &str) -> Result<Rows> {
+        let path = self.uploads()?.find(id, &uploader(p)).await?;
+        let file = files::examples(path).await;
+        Ok(Rows::from(file.map_err(|e| internal("read upload", e))?))
     }
 
     /// The same, within the memory `guard` watches.
@@ -525,11 +536,6 @@ impl Datasets {
         }
     }
 
-    /// A table's CSV, else a photo ZIP.
-    pub(crate) async fn read(&self, id: &str) -> Option<Vec<u8>> {
-        files::dataset(&self.data, id).await.ok()
-    }
-
     /// [`sample`] of a table's file, reading only its start when the rows
     /// are all in it.
     async fn first_rows(&self, id: &str, n: usize) -> Option<Vec<Vec<String>>> {
@@ -542,7 +548,7 @@ impl Datasets {
                 return Some(rows);
             }
         }
-        let b = self.read(id).await?;
+        let b = files::table(&self.data, id).await.ok()?;
         Some(files::work(b.len(), move || sample(&b, n)).await)
     }
 }

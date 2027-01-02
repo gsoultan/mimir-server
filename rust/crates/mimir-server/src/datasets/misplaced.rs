@@ -256,12 +256,14 @@ mod tests {
         let (zip, _) = zip
             .with_moved(&["lake/wrong.png".to_owned()], Place::Stay)
             .unwrap();
+        let zip = zip.unwrap().to_vec();
         let zip = Archive::open(&zip).unwrap();
         let res = found(&zip, &all, &none).unwrap();
         assert_eq!(told(&res), [wrong("rose", "lake")]);
         let (zip, _) = zip
             .with_moved(&["rose/wrong.png".to_owned()], Place::Folder("lake"))
             .unwrap();
+        let zip = zip.unwrap().to_vec();
         let zip = Archive::open(&zip).unwrap();
         assert_eq!(found(&zip, &all, &none).unwrap().total, 0);
     }

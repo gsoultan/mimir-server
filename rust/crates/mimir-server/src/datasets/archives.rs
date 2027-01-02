@@ -17,15 +17,15 @@ use std::path::Path;
 
 use kakarot::{Code, Error, Result};
 use mimir_api::mimir::v1 as pb;
-use mimir_runtime::Map;
 use mimir_store as tables;
 use mimir_training::archive::{
-    good_photo_labels, sound_labels, tidy_archive, Archive, Folders, MAX_PHOTOS,
+    good_photo_labels, sound_labels, tidy_archive, Archive, Folders, NewZip, MAX_PHOTOS,
 };
 
 use super::archs;
 use super::check::{balance, check_table, parse_matched, plural, Check, BAD, INFO, WARN};
 use super::framing;
+use super::keep::Rows;
 use super::pictures::pictures;
 use super::scenes;
 use super::schema::{self, Column};
@@ -48,10 +48,10 @@ pub fn is_archive(kind: i32) -> bool {
 }
 
 /// A ZIP of examples and how to read it.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Upload {
     pub kind: i32,
-    pub file: Map,
+    pub rows: Rows,
     /// For a table beside photos, its answer column; "" for the last one
     /// or the template's.
     pub target: String,
@@ -65,10 +65,10 @@ pub struct Upload {
 
 impl Upload {
     /// A ZIP of `kind`.
-    pub fn of(kind: i32, file: Map) -> Upload {
+    pub fn of(kind: i32, rows: impl Into<Rows>) -> Upload {
         Upload {
             kind,
-            file,
+            rows: rows.into(),
             target: String::new(),
             template: None,
             given: HashMap::new(),
@@ -81,60 +81,60 @@ impl Upload {
         Ok(Upload::of(kind, files::examples(path).await?))
     }
 
-    /// [`Upload::describe`] on another thread, with the ZIP back.
-    pub async fn read(self) -> Result<(Map, Described, pb::DataCheck)> {
-        files::aside(move || {
-            let (d, check) = self.describe()?;
-            Ok((self.file, d, check))
-        })
-        .await
+    /// [`Upload::describe`] on another thread.
+    pub async fn read(self) -> Result<(Described, pb::DataCheck)> {
+        files::aside(move || self.describe()).await
+    }
+
+    fn file(&self) -> &[u8] {
+        self.rows.file.bytes()
     }
 
     /// What the ZIP holds and what to fix in it.
     pub fn describe(&self) -> Result<(Described, pb::DataCheck)> {
         match self.kind {
-            archs::PHOTOS => photos(self.file.bytes(), self.template.as_ref()),
+            archs::PHOTOS => photos(self.file(), self.template.as_ref()),
             archs::PHOTO_TABLE => self.photo_table(),
-            archs::SOUNDS => sounds(self.file.bytes()),
-            _ => scenes::boxes(self.file.bytes()),
+            archs::SOUNDS => sounds(self.file()),
+            _ => scenes::boxes(self.file()),
         }
     }
 
     /// Puts the table beside the photos in plain form, before it is first
-    /// read. Says whether it wasn't.
-    pub fn tidy(&mut self) -> Result<bool> {
-        if self.kind != archs::PHOTO_TABLE || self.file.is_empty() {
-            return Ok(false); // describing it says what is wrong
+    /// read. The ZIP is then a new one in the data folder `data`.
+    pub fn tidy(&mut self, data: &str) -> Result<()> {
+        if self.kind != archs::PHOTO_TABLE || self.file().is_empty() {
+            return Ok(()); // describing it says what is wrong
         }
-        let (plain, known) = tidy_archive(self.file.bytes(), &self.known).map_err(bad_table)?;
+        let (plain, known) = tidy_archive(self.file(), &self.known).map_err(bad_table)?;
+        let plain = plain.map(|zip| made(data, &zip)).transpose()?;
         self.known = known;
-        let Some(plain) = plain else {
-            return Ok(false);
-        };
-        self.file = Map::keep(plain);
-        Ok(true)
+        if let Some(rows) = plain {
+            self.rows = rows;
+        }
+        Ok(())
     }
 
-    /// [`Upload::tidy`] and [`Upload::read`]: a ZIP that has just come. Says
-    /// too whether it is as it came.
-    pub async fn taken(mut self) -> Result<(Map, bool, Described, pb::DataCheck)> {
+    /// [`Upload::tidy`] and [`Upload::read`]: a ZIP that has just come, as it
+    /// is to be kept.
+    pub async fn taken(mut self, data: String) -> Result<(Rows, Described, pb::DataCheck)> {
         files::aside(move || {
-            let as_it_came = !self.tidy()?;
+            self.tidy(&data)?;
             let (d, check) = self.describe()?;
-            Ok((self.file, as_it_came, d, check))
+            Ok((self.rows, d, check))
         })
         .await
     }
 
     /// Photos beside a table that names one for each row.
     fn photo_table(&self) -> Result<(Described, pb::DataCheck)> {
-        if self.file.is_empty() {
+        if self.file().is_empty() {
             return Err(invalid(
                 "The file is empty. Upload a ZIP with data.csv and a photos folder.",
             ));
         }
         let tpl = self.template.as_ref();
-        let zip = Archive::open(self.file.bytes()).map_err(bad_table)?;
+        let zip = Archive::open(self.file()).map_err(bad_table)?;
         let (name, csv) = zip.table().map_err(bad_table)?;
         let (table, matched) =
             parse_matched(&csv, &self.target, tpl, &self.given, &self.known).map_err(invalid)?;
@@ -170,21 +170,21 @@ impl Datasets {
     /// The rows of a table, or of the table in a ZIP of photos; None when
     /// its file is gone.
     pub(crate) async fn rows_of(&self, d: &tables::Dataset) -> Result<Option<Vec<u8>>> {
-        let Some(b) = self.read(&d.id).await else {
-            return Ok(None);
-        };
-        rows_in(d.kind, b).await.map(Some)
+        rows_of(&self.data, d).await
     }
 }
 
-/// The rows in the file of a dataset of `kind`: the file itself, or the
-/// table in a ZIP of photos.
-pub async fn rows_in(kind: i32, file: Vec<u8>) -> Result<Vec<u8>> {
-    if kind != archs::PHOTO_TABLE {
-        return Ok(file);
+/// The rows of a table, or of the table in a ZIP of photos; None when its file
+/// is gone.
+pub async fn rows_of(data: &str, d: &tables::Dataset) -> Result<Option<Vec<u8>>> {
+    if d.kind != archs::PHOTO_TABLE {
+        return Ok(files::table(data, &d.id).await.ok());
     }
-    let rows = files::aside(move || table(&file)).await;
-    rows.map_err(|e| internal("read dataset", e))
+    let Ok(zip) = files::archive(data, &d.id).await else {
+        return Ok(None);
+    };
+    let rows = files::aside(move || table(zip.bytes())).await;
+    rows.map(Some).map_err(|e| internal("read dataset", e))
 }
 
 /// The table of a ZIP of photos: what is shown of its rows, and profiled.
@@ -411,6 +411,11 @@ fn invalid(why: impl Into<String>) -> Error {
     Error::new(Code::INVALID, why)
 }
 
+/// A ZIP made of others, in the data folder `data`.
+pub fn made(data: &str, zip: &NewZip) -> Result<Rows> {
+    Rows::of_zip(data, zip).map_err(|e| internal("write examples", e))
+}
+
 /// What is wrong with an upload, for whoever sent it, or what broke here.
 pub fn bad_table(e: mimir_training::Error) -> Error {
     match e {
@@ -464,16 +469,18 @@ mod tests {
             serde_json::from_str(include_str!("../../testdata/archives.json")).unwrap();
         let cases = cases.as_array().unwrap();
         assert!(cases.len() >= 28);
+        let data = std::env::temp_dir().join(format!("mimir-zips-{}", std::process::id()));
+        let data = data.to_str().unwrap().to_owned();
         for (n, case) in cases.iter().enumerate() {
             let text = |key: &str| case[key].as_str().unwrap_or_default().to_owned();
             let kind = i32::try_from(case["Kind"].as_i64().unwrap()).unwrap();
             let upload = Upload {
                 target: text("Target"),
                 template: templates::get(&text("Template")).cloned(),
-                ..Upload::of(kind, Map::keep(packed(case)))
+                ..Upload::of(kind, packed(case))
             };
-            let read = kinetio::block_on(upload.taken());
-            let (_, _, d, check) = match read {
+            let read = kinetio::block_on(upload.taken(data.clone()));
+            let (_, d, check) = match read {
                 Ok(read) => read,
                 Err(e) => {
                     assert_eq!(e.message, text("Err"), "#{n}");
@@ -494,5 +501,9 @@ mod tests {
                 case["Dataset"]
             );
         }
+        // Nothing is left of those it made.
+        let left = std::fs::read_dir(format!("{data}/datasets")).unwrap();
+        assert_eq!(left.count(), 0);
+        std::fs::remove_dir_all(data).unwrap();
     }
 }

@@ -356,7 +356,7 @@ impl Datasets for Office {
         let (_, file) = shelf.datasets.get(&d.id).ok_or(Error::NotFound)?;
         Ok(Source {
             kind: DatasetKind::Table,
-            file: file.clone(),
+            file: file.clone().into(),
             target: d.target.clone(),
             columns: d.columns.clone(),
             ..Source::default()

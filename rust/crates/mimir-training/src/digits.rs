@@ -77,7 +77,7 @@ fn half(dir: &Path, name: &str) -> Result<Pool> {
     }
     Ok(Pool {
         inputs: Inputs::Photos {
-            pixels,
+            pixels: pixels.into(),
             size,
             x: Vec::new(),
             width: 0,

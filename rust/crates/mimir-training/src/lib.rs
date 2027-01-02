@@ -47,6 +47,7 @@ pub mod examples;
 pub mod foresee;
 pub mod frozen;
 pub mod group;
+mod held;
 pub mod holdout;
 pub mod jobs;
 pub mod json;
@@ -77,6 +78,7 @@ mod zip;
 
 pub use error::{Error, Result};
 pub use group::Group;
+pub use held::{memory_of, Held};
 pub use jobs::{Datasets, Host, Jobs, Models, Workers};
 pub use load::Source;
 pub use network::{counts_rarer, PLATEAU_AFTER, STOP_AFTER};

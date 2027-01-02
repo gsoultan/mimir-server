@@ -97,7 +97,8 @@ impl Like {
     /// Makes up `n` rows, unless whoever asked is gone first.
     fn make(self, n: usize, seed: u64, stop: &Cancel) -> Result<Made> {
         let broken = |e: mimir_training::Error| internal("make rows", e);
-        let (table, _) = without_tests(self.csv, &self.frozen, &self.fixes).map_err(broken)?;
+        let left = without_tests(&self.csv, &self.frozen, &self.fixes).map_err(broken)?;
+        let table = left.map_or(self.csv, |(table, _)| table);
         let (header, rows) = read_csv(&table)
             .map_err(|e| invalid(&format!("The dataset's table can't be read: {e}")))?;
         let each = (header.len() as u64).pow(2).max(1);
@@ -161,9 +162,8 @@ impl Datasets {
             name => name,
         };
         let name = clean_name("dataset", &name)?;
-        let Some(rows) = self.read(&d.id).await else {
-            return Err(internal("read dataset", "store: not found"));
-        };
+        let rows = files::table(&self.data, &d.id).await;
+        let rows = rows.map_err(|e| internal("read dataset", e))?;
         let like = Like::of(&d, rows, self.frozen(&db, &d.id).await?);
         let seed = fnv64a(&format!(
             "{}/{n}/{}",

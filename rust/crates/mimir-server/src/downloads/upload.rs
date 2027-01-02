@@ -74,6 +74,8 @@ struct Waiting {
 
 /// The uploads waiting to be used.
 pub struct Uploads {
+    /// The server's data folder.
+    data: PathBuf,
     /// The folder the models are in: uploads are written beside them, so
     /// that one is moved into place rather than copied.
     dir: PathBuf,
@@ -107,6 +109,7 @@ impl Uploads {
         let dir = Path::new(data).join("models");
         Arc::new(Uploads {
             parts: Parts::new(&dir, most.max(MAX_ARCHIVE_BYTES as u64)),
+            data: data.into(),
             dir,
             most,
             waiting: Mutex::default(),
@@ -150,6 +153,24 @@ impl Uploads {
         match self.whole(id, owner) {
             Some(upload) => Ok(upload),
             None => self.parts.take(id, owner).await,
+        }
+    }
+
+    /// Where the upload `id` of `owner` is, to be looked at only: it can still
+    /// be taken.
+    ///
+    /// # Errors
+    /// Why there is none to look at.
+    pub async fn find(&self, id: &str, owner: &str) -> Result<PathBuf> {
+        let theirs = |w: &&Waiting| w.owner == owner && w.since.elapsed() < KEPT_FOR;
+        let whole = self
+            .waiting()
+            .get(id)
+            .filter(theirs)
+            .map(|w| w.upload.path.clone());
+        match whole {
+            Some(path) => Ok(path),
+            None => self.parts.find(id, owner).await,
         }
     }
 
@@ -212,8 +233,8 @@ impl Uploads {
         let mut every = crate::background::Every::new(SWEEP_EVERY);
         while every.beat(&stop).await {
             self.sweep(KEPT_FOR);
-            let dir = self.dir.clone();
-            files::aside(move || remove_stale(&dir, STALE)).await;
+            let data = self.data.clone();
+            files::aside(move || remove_stale(&data, STALE)).await;
         }
     }
 
@@ -327,18 +348,17 @@ enum Broken {
     Disk(io::Error),
 }
 
-/// Removes the files a server that stopped left half written in `dir`, and
-/// those whose next part didn't come. Only old ones go, so that a file another
-/// server sharing the folder is writing stays.
-pub fn remove_stale(dir: &Path, age: Duration) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
+/// Removes the files a server that stopped left half written in its data
+/// folder, and those whose next part didn't come. Only old ones go, so that a
+/// file another server sharing the folder is writing stays.
+pub fn remove_stale(data: &Path, age: Duration) {
+    let written = ["models", "models/versions", "datasets"].map(|dir| data.join(dir));
+    let entries = written.iter().filter_map(|dir| std::fs::read_dir(dir).ok());
     let old = |e: &std::fs::DirEntry| {
         let changed = e.metadata().and_then(|m| m.modified()).ok()?;
         SystemTime::now().duration_since(changed).ok()
     };
-    for e in entries.flatten() {
+    for e in entries.flatten().flatten() {
         let ours = e.file_name().to_string_lossy().starts_with(PREFIX);
         if ours && old(&e).is_some_and(|t| t > age) {
             let _ = std::fs::remove_file(e.path());
@@ -402,15 +422,19 @@ mod tests {
 
     #[test]
     fn half_written_files_of_a_stopped_server_go() {
-        let dir = folder("stale").join("models");
-        std::fs::write(dir.join(".upload-1"), "x").unwrap();
-        std::fs::write(dir.join("m.mim"), "x").unwrap();
-        remove_stale(&dir, STALE);
-        assert!(dir.join(".upload-1").exists());
+        let data = folder("stale");
+        std::fs::create_dir(data.join("datasets")).unwrap();
+        let (kept, half) = (data.join("models/m.mim"), data.join("models/.upload-1"));
+        let zip = data.join("datasets/.upload-2");
+        for file in [&kept, &half, &zip] {
+            std::fs::write(file, "x").unwrap();
+        }
+        remove_stale(&data, STALE);
+        assert!(half.exists() && zip.exists());
         std::thread::sleep(Duration::from_millis(5));
-        remove_stale(&dir, Duration::ZERO);
-        assert!(!dir.join(".upload-1").exists() && dir.join("m.mim").exists());
-        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+        remove_stale(&data, Duration::ZERO);
+        assert!(kept.exists() && !half.exists() && !zip.exists());
+        std::fs::remove_dir_all(&data).unwrap();
     }
 
     #[test]

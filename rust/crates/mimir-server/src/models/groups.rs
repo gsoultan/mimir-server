@@ -186,13 +186,14 @@ impl Groups {
             let d = dataset_of(d);
             let mut src = source(&data, &d).map_err(|_| UNREAD.to_owned())?;
             let tests = frozen(&data, &benchmarks).map_err(|_| UNREAD.to_owned())?;
-            let all = std::mem::take(&mut src.file);
             let left = match names_benchmarks(&report) {
-                true => without_tests(all, &tests, &d.fixes),
-                false => without(all, &tests),
+                true => without_tests(&src.file, &tests, &d.fixes),
+                false => without(&src.file, &tests),
             };
-            let found = left.and_then(|(file, _)| {
-                src.file = file;
+            let found = left.and_then(|left| {
+                if let Some((file, _)) = left {
+                    src.file = file.into();
+                }
                 held_out_rows(&src, &kind, &settings, &report, &columns, renewed)
             });
             let (rows, by) = found

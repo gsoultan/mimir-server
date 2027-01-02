@@ -9,6 +9,8 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use mimir_arch::media::{PHOTO_PIXELS, PHOTO_SIZE, SOUND_SAMPLES};
 use mimir_arch::registry::{input, output};
@@ -22,8 +24,9 @@ use mimir_arch::kinds::oddphoto;
 use crate::archive::{good_photo_labels, photo_labels, sound_labels, Archive, Folders, MAX_PHOTOS};
 use crate::balance::balance;
 use crate::error::{Error, Result};
-use crate::examples::{split, Answers, Examples, Inputs, Parting, Pool};
+use crate::examples::{split, Answers, Examples, Inputs, Parting, Pool, SAMPLE};
 use crate::group::{agreed, Group};
+use crate::held::{Filling, Held};
 use crate::holdout::go_by_no_date;
 use crate::memory::{fit_table, keep, narrow, Plan, Shares, Size};
 use crate::room::{most, picked};
@@ -31,14 +34,14 @@ use crate::settings::{DatasetKind, Settings};
 use crate::tickets;
 use crate::{closely, digits};
 
-/// Where a job's examples come from: a table, a ZIP, or writing held in
-/// memory, or the built-in handwritten digits in a folder.
+/// Where a job's examples come from: a table, a ZIP or writing in one file, or
+/// the built-in handwritten digits in a folder.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Source {
     pub kind: DatasetKind,
     /// The CSV of a table, the ZIP of the photo and sound kinds, or the
     /// writing a language model learns from.
-    pub file: Vec<u8>,
+    pub file: Held,
     /// The answer column, or empty for the last.
     pub target: String,
     /// The dataset's columns as first found; their kinds are kept, so a
@@ -46,6 +49,10 @@ pub struct Source {
     pub columns: Vec<Column>,
     /// Where the handwritten digits are (see [`crate::digits`]).
     pub digits: PathBuf,
+    /// A folder on a disk to keep photos and sounds in for as long as a run
+    /// learns from them, when there is too little memory for that. Without it
+    /// the run learns from as many as fit.
+    pub spare: Option<PathBuf>,
 }
 
 impl Source {
@@ -225,24 +232,28 @@ fn load_photo_table(
         ..Spec::default()
     };
     let size = (t.rows, PHOTO_PIXELS + row * size_of::<f32>());
-    let rows = match most(src, a, &like, s, size, group)? {
+    let room = most(src, a, &like, s, size, group)?;
+    let rows = match room.files {
         fit if fit < t.rows => Shares::of(&t.y, t.rows).pick(fit),
         _ => (0..t.rows).collect(),
     };
     let mut kept = Vec::new();
-    let mut pixels = Vec::new();
-    for &i in &rows {
-        go_on(watch)?;
-        let cell = t.photos.get(i).and_then(|cell| zip.find(&name, cell));
-        let Some(photo) = cell.and_then(|p| zip.photo(p, PHOTO_SIZE).ok()) else {
-            continue;
+    let mut pixels = room.into;
+    let photo = |&i: &usize| {
+        let cell = t.photos.get(i).and_then(|cell| zip.find(&name, cell))?;
+        zip.photo(cell, PHOTO_SIZE).ok()
+    };
+    each(&rows, watch, photo, |&i, photo| {
+        let Some(photo) = photo else {
+            return Ok(());
         };
         kept.push(i);
-        pixels.extend(photo);
-        if kept.len() > MAX_PHOTOS {
-            return Err(Error::Table(format!("at most {MAX_PHOTOS} photos")));
+        pixels.add(&photo)?;
+        match kept.len() > MAX_PHOTOS {
+            true => Err(Error::Table(format!("at most {MAX_PHOTOS} photos"))),
+            false => Ok(()),
         }
-    }
+    })?;
     let (skipped, left) = (rows.len() - kept.len(), t.rows - rows.len());
     let x = t.numbers(&csv, kept.iter().copied());
     keep(&mut t, &kept);
@@ -254,7 +265,7 @@ fn load_photo_table(
         )));
     }
     let inputs = Inputs::Photos {
-        pixels,
+        pixels: pixels.done()?,
         size: PHOTO_PIXELS,
         x,
         width: t.features.len(),
@@ -368,36 +379,69 @@ pub(crate) fn some_of(files: &mut Vec<(&str, usize)>, most: usize) {
     narrow(files, &picked(&classes, most));
 }
 
+/// So many photos are read at once at most: one of 50 megapixels takes 150 MB
+/// until it is shrunk.
+const AT_ONCE: usize = 4;
+
+/// Gives `take` what `read` makes of each, in order. A few are read at once, on
+/// the CPUs the run may use.
+pub(crate) fn each<T: Sync, R: Send>(
+    all: &[T],
+    watch: &dyn Watch,
+    read: impl Fn(&T) -> R + Sync,
+    mut take: impl FnMut(&T, R) -> Result<()>,
+) -> Result<()> {
+    for some in all.chunks(4 * AT_ONCE) {
+        go_on(watch)?;
+        let made: Vec<Mutex<Option<R>>> = some.iter().map(|_| Mutex::default()).collect();
+        let next = AtomicUsize::new(0);
+        looma::for_each_index(0..AT_ONCE, |_| loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let (Some(one), Some(made)) = (some.get(i), made.get(i)) else {
+                break;
+            };
+            let one = read(one);
+            *made.lock().unwrap_or_else(PoisonError::into_inner) = Some(one);
+        });
+        for (one, made) in some.iter().zip(made) {
+            if let Some(made) = made.into_inner().unwrap_or_else(PoisonError::into_inner) {
+                take(one, made)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// What is read from files that each have one answer.
-struct Read<T> {
-    /// Their numbers, end to end, and the place of each one's label.
-    all: Vec<T>,
+struct Read {
+    /// Their bytes, end to end, and the place of each one's label.
+    all: Held,
     classes: Vec<usize>,
     /// How many couldn't be read.
     skipped: usize,
 }
 
-fn read_files<T>(
+fn read_files(
     files: &[(&str, usize)],
+    mut all: Filling,
     watch: &dyn Watch,
-    read: impl Fn(&str) -> Result<Vec<T>>,
-) -> Result<Read<T>> {
-    let mut out = Read {
-        all: Vec::new(),
-        classes: Vec::new(),
-        skipped: 0,
-    };
-    for &(name, c) in files {
-        go_on(watch)?;
-        match read(name) {
-            Ok(one) => {
-                out.all.extend(one);
-                out.classes.push(c);
-            }
-            Err(_) => out.skipped += 1,
-        }
-    }
-    Ok(out)
+    read: impl Fn(&str) -> Result<Vec<u8>> + Sync,
+) -> Result<Read> {
+    let (mut classes, mut skipped) = (Vec::new(), 0);
+    let read = |&(name, _): &(&str, usize)| read(name).ok();
+    each(files, watch, read, |&(_, c), one| {
+        let Some(one) = one else {
+            skipped += 1;
+            return Ok(());
+        };
+        classes.push(c);
+        Ok(all.add(&one)?)
+    })?;
+    Ok(Read {
+        all: all.done()?,
+        classes,
+        skipped,
+    })
 }
 
 /// Reads a ZIP of photos sorted into one folder per answer.
@@ -421,8 +465,9 @@ fn load_photos(
     let size = like.size();
     let mut files = files_of(&folders, &labels);
     let all = files.len();
-    some_of(&mut files, most(src, a, &like, s, (all, size), group)?);
-    let read = read_files(&files, watch, |n| zip.photo(n, side))?;
+    let room = most(src, a, &like, s, (all, size), group)?;
+    some_of(&mut files, room.files);
+    let read = read_files(&files, room.into, watch, |n| zip.photo(n, side))?;
     let (labels, classes) = match a.name == ODD_PHOTO {
         true => good_or_odd(&labels, &read.classes)?,
         false => (labels, read.classes),
@@ -494,9 +539,13 @@ fn load_sounds(
     };
     let mut files = files_of(&folders, &labels);
     let all = files.len();
-    let size = (all, SOUND_SAMPLES * size_of::<i16>());
-    some_of(&mut files, most(src, a, &like, s, size, group)?);
-    let read = read_files(&files, watch, |n| zip.sound(n))?;
+    let room = most(src, a, &like, s, (all, SOUND_SAMPLES * SAMPLE), group)?;
+    some_of(&mut files, room.files);
+    let sound = |n: &str| {
+        let samples = zip.sound(n)?.into_iter();
+        Ok(samples.flat_map(i16::to_le_bytes).collect())
+    };
+    let read = read_files(&files, room.into, watch, sound)?;
     if read.classes.len() < MIN_ROWS {
         return Err(Error::Table(format!(
             "only {} sounds could be read; at least {MIN_ROWS} are needed. Sounds must be WAV files",
@@ -716,7 +765,7 @@ mod tests {
     fn what_a_table_cant_teach_is_said() {
         let say = |csv: String, kind: &str| {
             let src = Source {
-                file: csv.into_bytes(),
+                file: csv.into(),
                 ..Source::default()
             };
             let s = Settings::defaults_for(DatasetKind::Table);
@@ -746,13 +795,18 @@ mod tests {
     fn photos_and_sounds_stay_on_their_side() {
         type Read = fn(&[i16]) -> Inputs;
         let photos: Read = |of| Inputs::Photos {
-            pixels: of.iter().flat_map(|&v| [v as u8, 7, 9]).collect(),
+            pixels: (of.iter().flat_map(|&v| [v as u8, 7, 9]))
+                .collect::<Vec<u8>>()
+                .into(),
             size: 3,
             x: Vec::new(),
             width: 0,
         };
         let sounds: Read = |of| Inputs::Sounds {
-            samples: of.iter().flat_map(|&v| [v, -v]).collect(),
+            samples: (of.iter().flat_map(|&v| [v, -v]))
+                .flat_map(i16::to_le_bytes)
+                .collect::<Vec<u8>>()
+                .into(),
             size: 2,
         };
         let s = Settings {
@@ -777,6 +831,75 @@ mod tests {
             let known = later.iter().filter(|v| learned.contains(v)).count();
             assert!(known <= 2, "{known} of {} were learned from", later.len());
         }
+    }
+
+    /// What doesn't fit in memory is read from the disk, and a model learns
+    /// the same from it. Without a disk it learns from fewer.
+    #[test]
+    fn sounds_are_kept_on_the_disk_when_memory_is_short() {
+        let wav = |i: u16| {
+            let samples = (0..40u16).flat_map(|t| (i * 31 + t * 200).to_le_bytes());
+            let mut b = b"RIFF\x74\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+            b.extend([16_000u32, 32_000].map(u32::to_le_bytes).as_flattened());
+            b.extend(b"\x02\0\x10\0data\x50\0\0\0");
+            b.extend(samples);
+            b
+        };
+        // Together they come to 22 MB.
+        let files: Vec<(String, Vec<u8>)> = (0..700)
+            .map(|i| {
+                (
+                    format!("{}/{i}.wav", ["yes", "no"][usize::from(i % 2)]),
+                    wav(i),
+                )
+            })
+            .collect();
+        let named: Vec<(&str, &[u8])> = files.iter().map(|(n, b)| (&**n, &**b)).collect();
+        let dir = std::env::temp_dir().join(format!("mimir-dots-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut src = Source {
+            kind: DatasetKind::Sounds,
+            file: crate::zip::tests::zip(&named).into(),
+            ..Source::default()
+        };
+        let load = |src: &Source, budget| {
+            let s = Settings {
+                budget,
+                ..Settings::defaults_for(DatasetKind::Sounds)
+            };
+            let l = load(src, lookup("sound").unwrap(), &s, 42, &Unwatched).unwrap();
+            let memory = l.train.bytes();
+            (l, memory)
+        };
+        let (roomy, held) = load(&src, 0);
+        let (few, _) = load(&src, 1);
+        assert_eq!((roomy.left, roomy.skipped), (0, 0));
+        assert!(few.left > 100 && held > 700 * SOUND_SAMPLES * SAMPLE);
+        src.spare = Some(dir.clone());
+        let (all, held) = load(&src, 1);
+        assert_eq!((all.left, all.skipped), (0, 0));
+        let learned = |e: &Examples| {
+            let one = |&i: &usize| {
+                let mut x = Vec::new();
+                e.write(i, &mut x);
+                (
+                    i,
+                    e.label(i),
+                    crate::examples::fnv1a(x.iter().flat_map(|v| v.to_le_bytes())),
+                )
+            };
+            e.rows().iter().map(one).collect::<Vec<_>>()
+        };
+        assert_eq!(learned(&all.train), learned(&roomy.train));
+        assert_eq!(learned(&all.test.unwrap()), learned(&roomy.test.unwrap()));
+        assert_eq!(all.spec, roomy.spec);
+        if cfg!(unix) {
+            assert!(held < 1 << 20, "{held} bytes in memory");
+            // Nothing is left behind, even when the server is killed now.
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        }
+        drop((all.train, src));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

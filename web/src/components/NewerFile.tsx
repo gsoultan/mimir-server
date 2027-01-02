@@ -15,11 +15,14 @@ import { allDatasetQueries, allModelQueries, allTrainingQueries, exampleFiles } 
 import { ago } from "../lib/format";
 import { count } from "../lib/templates";
 import { score } from "../lib/training";
+import { discard } from "../lib/upload";
 import { Switcher } from "./kit";
 import { t } from "../i18n";
 import { CodeBlock } from "./CodeBlock";
 import { DataCheck } from "./DataCheck";
 import { ButtonLink } from "./links";
+import { Sending, useSending } from "./Sending";
+import { Shrinking, usePacking } from "./Shrinking";
 
 const archive = (k: DatasetKind) => k === DatasetKind.PHOTOS || k === DatasetKind.PHOTO_TABLE || k === DatasetKind.SOUNDS || k === DatasetKind.BOXES;
 
@@ -83,7 +86,9 @@ function Changes({ check: c, kind }: { check: RenewCheck; kind: DatasetKind }) {
         <Mark tone="warn">{t("New answers: {names}. It learns from scratch so it can give them too.", { names: c.newAnswers.join(", ") })}</Mark>
       )}
       {c.fewerRows && (
-        <Mark tone="warn">{t("Replacing keeps {n} examples where it had {was}. If this file only has the newest rows, choose Add instead.", { n: c.learnRows.toLocaleString(), was: c.previousRows.toLocaleString() })}</Mark>
+        <Mark tone="warn">{archive(kind)
+          ? t("Replacing keeps {n} examples where it had {was}. If this ZIP only has the newest ones, upload one with all of them, old and new.", { n: c.learnRows.toLocaleString(), was: c.previousRows.toLocaleString() })
+          : t("Replacing keeps {n} examples where it had {was}. If this file only has the newest rows, choose Add instead.", { n: c.learnRows.toLocaleString(), was: c.previousRows.toLocaleString() })}</Mark>
       )}
       {c.duplicates > 0n && (
         <Mark tone="info">{t("{n} rows are exactly the same as rows already in the examples, so they're added once.", { n: c.duplicates.toLocaleString() })}</Mark>
@@ -92,16 +97,22 @@ function Changes({ check: c, kind }: { check: RenewCheck; kind: DatasetKind }) {
   );
 }
 
+// Picked is a newer file, as it is sent, and its id on the server, which is
+// empty while it isn't there.
+type Picked = { name: string; file: Blob; upload: string };
+
 // RenewDialog takes a newer file of a model's examples, shows what
 // changed, and starts a pass that carries on from the model.
 export function RenewDialog({ model: m, kind, opened, onClose }: { model: Model; kind: DatasetKind; opened: boolean; onClose: () => void }) {
   const phone = useMediaQuery("(max-width: 47.99em)", false, { getInitialValueInEffect: false });
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [file, setFile] = useState<{ name: string; bytes: Uint8Array; size: number }>();
+  const [file, setFile] = useState<Picked>();
   const [use, setUse] = useState<FileUse>(FileUse.UNSPECIFIED);
   const [fresh, setFresh] = useState(false);
   const [pickError, setPickError] = useState("");
+  const pack = usePacking();
+  const way = useSending();
   const check = useMutation(DatasetService.method.renewExamples);
   const send = useMutation(DatasetService.method.renewExamples, {
     onSuccess: async (res) => {
@@ -115,28 +126,50 @@ export function RenewDialog({ model: m, kind, opened, onClose }: { model: Model;
       close();
       if (res.job) await navigate({ to: "/training/$id", params: { id: res.job.id } });
     },
+    onError: (_, sent) => { if (sent.upload) discard(sent.upload); },
   });
-  const close = () => { setFile(undefined); setUse(FileUse.UNSPECIFIED); setFresh(false); setPickError(""); check.reset(); send.reset(); onClose(); };
+  const drop = () => { pack.stop(); way.stop(); if (file?.upload) discard(file.upload); };
+  const close = () => { drop(); setFile(undefined); setUse(FileUse.UNSPECIFIED); setFresh(false); setPickError(""); check.reset(); send.reset(); onClose(); };
   const zip = archive(kind);
 
-  const run = (bytes: Uint8Array, name: string, u: FileUse) => check.mutate({ modelId: m.id, file: bytes, fileName: name, use: u, checkOnly: true });
+  // there sends a file that isn't on the server, and does the rest with it.
+  const there = async (f: Picked, rest: (f: Picked) => void) => {
+    setPickError("");
+    try {
+      const upload = f.upload || await way.run(f.file);
+      if (!upload) return;
+      const sent = { ...f, upload };
+      setFile(sent);
+      rest(sent);
+    } catch (err) { setPickError(message(err)); }
+  };
+  const look = (f: Picked, u: FileUse) => there(f, ({ name, upload }) => check.mutate({ modelId: m.id, upload, fileName: name, use: u, checkOnly: true }));
   const pick = async (files: FileWithPath[]) => {
     const f = files[0];
     if (!f) return;
+    drop();
     setPickError("");
-    const bytes = new Uint8Array(await f.arrayBuffer());
-    setFile({ name: f.name, bytes, size: f.size });
+    setFile({ name: f.name, file: f, upload: "" });
     setUse(FileUse.UNSPECIFIED);
+    check.reset();
     send.reset();
-    run(bytes, f.name, FileUse.UNSPECIFIED);
+    try {
+      const made = zip ? await pack.run([f], kind === DatasetKind.PHOTOS || kind === DatasetKind.PHOTO_TABLE) : { file: f };
+      if (made) await look({ name: f.name, file: made.file, upload: "" }, FileUse.UNSPECIFIED);
+    } catch (err) { setPickError(message(err)); }
   };
   const c = check.data?.check;
   const chosen = use === FileUse.UNSPECIFIED ? (c?.use ?? FileUse.REPLACE) : use;
   const choose = (v: string) => {
     const u = Number(v) as FileUse;
     setUse(u);
-    if (file) run(file.bytes, file.name, u);
+    if (file) void look(file, u);
   };
+  const learn = (f: Picked) => there(f, ({ name, upload }) => {
+    // It is used up now, whatever becomes of it.
+    setFile({ ...f, upload: "" });
+    send.mutate({ modelId: m.id, upload, fileName: name, use: chosen, fresh });
+  });
   const error = send.error ?? check.error;
 
   return (
@@ -160,6 +193,8 @@ export function RenewDialog({ model: m, kind, opened, onClose }: { model: Model;
           </Group>
         </Dropzone>
         {pickError && <Alert color="red" icon={<IconAlertCircle />}>{pickError}</Alert>}
+        {pack.packing && <Shrinking packing={pack.packing} onStop={pack.stop} onKeep={pack.keep} />}
+        {way.sending && <Sending sending={way.sending} onStop={way.stop} />}
         {check.isPending && <Group gap="xs"><Loader size="sm" /><Text size="sm" c="dimmed">{t("Checking what changed…")}</Text></Group>}
         {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
         {c && !check.isPending && (
@@ -222,9 +257,9 @@ export function RenewDialog({ model: m, kind, opened, onClose }: { model: Model;
           <Button variant="subtle" color="gray" onClick={close}>{t("Cancel")}</Button>
           <Button
             leftSection={<IconFileUpload size={18} />}
-            disabled={!file || !c || check.isPending}
+            disabled={!file || !c || check.isPending || !!way.sending}
             loading={send.isPending}
-            onClick={() => file && send.mutate({ modelId: m.id, file: file.bytes, fileName: file.name, use: chosen, fresh })}
+            onClick={() => file && void learn(file)}
           >
             {t("Keep learning from it")}
           </Button>

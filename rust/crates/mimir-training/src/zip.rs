@@ -7,7 +7,8 @@
 //! Reading and writing ZIP files: stored and deflated entries, ZIP64 for long
 //! lists, every size checked against the file.
 
-use std::io::Read;
+use std::borrow::Cow;
+use std::io::{self, Read, Write};
 
 use ferrostat::codec::Gunzip;
 
@@ -343,85 +344,115 @@ fn crc32(b: &[u8]) -> u32 {
 pub struct Change<'a> {
     pub name: Option<&'a str>,
     pub comment: Option<&'a str>,
-    pub body: Option<&'a [u8]>,
 }
 
 /// The names and comments of an entry are in UTF-8.
 const UTF8: u16 = 1 << 11;
 
-/// The ZIP b with what one entry holds replaced, and every other entry
-/// copied as it is packed.
-pub fn replace(b: &[u8], name: &str, with: &[u8]) -> Told<Vec<u8>> {
-    rewrite(b, |e| Change {
-        body: (e.name == name).then_some(with),
-        ..Change::default()
-    })
+/// The ZIP b with what entry `with` holds replaced, and every other entry
+/// as it is packed.
+pub fn replace<'a>(b: &'a [u8], with: &Entry, body: Vec<u8>) -> Told<NewZip<'a>> {
+    let mut new = NewZip::default();
+    let mut body = Some(body);
+    for e in &entries(b, usize::MAX)? {
+        let body = body.take_if(|_| e.line == with.line);
+        new.add(b, e, Change::default(), body)?;
+    }
+    new.finish()
 }
 
 /// The ZIP b with every entry changed as `change` says. What an entry holds
-/// is copied as it is packed, unless that is new too.
-pub fn rewrite<'a>(b: &[u8], change: impl Fn(&Entry) -> Change<'a>) -> Told<Vec<u8>> {
-    let list = entries(b, usize::MAX)?;
-    let mut out = Written::with_capacity(b.len());
-    for e in &list {
-        out.copy(b, e, change(e))?;
+/// stays as it is packed.
+pub fn rewrite<'a, 'n>(b: &'a [u8], change: impl Fn(&Entry) -> Change<'n>) -> Told<NewZip<'a>> {
+    let mut new = NewZip::default();
+    for e in &entries(b, usize::MAX)? {
+        new.add(b, e, change(e), None)?;
     }
-    out.finish()
+    new.finish()
 }
 
 /// The ZIP b with entries of ZIP `other` after its own, each under the name
-/// beside it. What they hold is copied as it is packed.
-pub fn join(b: &[u8], other: &[u8], more: &[(&Entry, String)]) -> Told<Vec<u8>> {
-    let extra: usize = more.iter().map(|(e, name)| e.packed + name.len()).sum();
-    let mut out = Written::with_capacity(b.len().saturating_add(extra));
+/// beside it. What they hold stays as it is packed.
+pub fn join<'a>(b: &'a [u8], other: &'a [u8], more: &[(&Entry, String)]) -> Told<NewZip<'a>> {
+    let mut new = NewZip::default();
     for e in &entries(b, usize::MAX)? {
-        out.copy(b, e, Change::default())?;
+        new.add(b, e, Change::default(), None)?;
     }
     for (e, name) in more {
         let change = Change {
             name: Some(name),
             comment: Some(""),
-            body: None,
         };
-        out.copy(other, e, change)?;
+        new.add(other, e, change, None)?;
     }
-    out.finish()
+    new.finish()
 }
 
-/// A ZIP being written.
-#[derive(Default)]
-struct Written {
-    out: Vec<u8>,
-    /// The list of its files, which comes after them.
-    lines: Vec<u8>,
-    files: usize,
+/// A ZIP made of others. What its files hold stays where it is until the ZIP
+/// is written, so a large one takes little memory.
+#[derive(Clone, Debug, Default)]
+pub struct NewZip<'a> {
+    /// What comes before each file, one after the other.
+    heads: Vec<u8>,
+    /// Where what comes before a file ends in those, and what the file holds.
+    files: Vec<(usize, Cow<'a, [u8]>)>,
+    /// The list of the files, which comes after them, and its end.
+    list: Vec<u8>,
+    len: usize,
 }
 
-impl Written {
-    fn with_capacity(bytes: usize) -> Written {
-        Written {
-            out: Vec::with_capacity(bytes),
-            ..Written::default()
+impl<'a> NewZip<'a> {
+    /// How many bytes it has.
+    #[allow(clippy::len_without_is_empty)] // it always has an end
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Writes it from its start to its end.
+    pub fn write_to(&self, to: &mut impl Write) -> io::Result<()> {
+        let mut from = 0;
+        for (end, body) in &self.files {
+            to.write_all(self.heads.get(from..*end).unwrap_or_default())?;
+            to.write_all(body)?;
+            from = *end;
         }
+        to.write_all(&self.list)
     }
 
-    /// Adds entry e of ZIP b, with what `new` says changed.
-    fn copy(&mut self, b: &[u8], e: &Entry, new: Change<'_>) -> Told<()> {
+    /// The whole of it, in memory.
+    pub fn to_vec(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.len);
+        // Writing to memory can't fail.
+        let _ = self.write_to(&mut out);
+        out
+    }
+
+    /// Its files as [`entries`] reads them once it is written, apart from
+    /// where they are.
+    pub fn entries(&self) -> Told<Vec<Entry>> {
+        let mut out = Vec::with_capacity(self.files.len());
+        let mut at = 0;
+        while out.len() < self.files.len() {
+            let e = line(&self.list, at).ok_or(Bad::NotZip)?;
+            at = e.line.end;
+            out.push(e);
+        }
+        Ok(out)
+    }
+
+    /// Adds entry e of ZIP b, with what `new` says changed, and what it holds
+    /// where there is a `body`.
+    fn add(&mut self, b: &'a [u8], e: &Entry, new: Change<'_>, body: Option<Vec<u8>>) -> Told<()> {
         let too_long = |_| Bad::TooBig;
-        let (out, lines) = (&mut self.out, &mut self.lines);
-        let body = match new.body {
-            Some(body) => body,
-            None => packed(b, e)?,
-        };
         let line = b.get(e.line.clone()).ok_or(Bad::NotZip)?;
         // The sizes are written before the file, not after it.
         let mut flags = e.flags & !8;
-        let (method, crc, full) = match new.body {
+        let (method, crc, full, body) = match body {
             Some(body) => {
                 flags &= !1;
-                (0, crc32(body), body.len() as u64)
+                (0, crc32(&body), body.len() as u64, Cow::Owned(body))
             }
-            None => (e.method, e.crc, e.size),
+            None => (e.method, e.crc, e.size, Cow::Borrowed(packed(b, e)?)),
         };
         // The bytes of a name and a comment are in the letters of whoever
         // made the ZIP, so those that stay are copied as they are, and both
@@ -436,7 +467,7 @@ impl Written {
                 )
             }
         };
-        let at = u32::try_from(out.len()).map_err(too_long)?;
+        let at = u32::try_from(self.len).map_err(too_long)?;
         let sizes = [
             u32::try_from(body.len()).map_err(too_long)?,
             u32::try_from(full).map_err(too_long)?,
@@ -454,43 +485,41 @@ impl Written {
         common.extend(title_len.to_le_bytes());
         common.extend(0u16.to_le_bytes());
 
-        out.extend(LOCAL.to_le_bytes());
-        out.extend(&common);
-        out.extend(title);
-        out.extend(body);
+        let list = &mut self.list;
+        list.extend(CENTRAL.to_le_bytes());
+        list.extend(line.get(4..6).ok_or(Bad::NotZip)?);
+        list.extend(&common);
+        list.extend(comment_len.to_le_bytes());
+        list.extend([0; 4]);
+        list.extend(line.get(38..42).ok_or(Bad::NotZip)?);
+        list.extend(at.to_le_bytes());
+        list.extend(title);
+        list.extend(comment);
 
-        lines.extend(CENTRAL.to_le_bytes());
-        lines.extend(line.get(4..6).ok_or(Bad::NotZip)?);
-        lines.extend(&common);
-        lines.extend(comment_len.to_le_bytes());
-        lines.extend([0; 4]);
-        lines.extend(line.get(38..42).ok_or(Bad::NotZip)?);
-        lines.extend(at.to_le_bytes());
-        lines.extend(title);
-        lines.extend(comment);
-        self.files += 1;
+        let from = self.heads.len();
+        self.heads.extend(LOCAL.to_le_bytes());
+        self.heads.extend(&common);
+        self.heads.extend(title);
+        self.len += self.heads.len() - from + body.len();
+        self.files.push((self.heads.len(), body));
         Ok(())
     }
 
-    fn finish(self) -> Told<Vec<u8>> {
+    /// Ends its list.
+    fn finish(mut self) -> Told<NewZip<'a>> {
         let too_long = |_| Bad::TooBig;
-        let Written {
-            mut out,
-            lines,
-            files,
-        } = self;
-        let files = u16::try_from(files).map_err(too_long)?;
-        let at = u32::try_from(out.len()).map_err(too_long)?;
-        let len = u32::try_from(lines.len()).map_err(too_long)?;
-        out.extend(lines);
-        out.extend(END.to_le_bytes());
-        out.extend([0; 4]);
-        out.extend(files.to_le_bytes());
-        out.extend(files.to_le_bytes());
-        out.extend(len.to_le_bytes());
-        out.extend(at.to_le_bytes());
-        out.extend([0; 2]);
-        Ok(out)
+        let files = u16::try_from(self.files.len()).map_err(too_long)?;
+        let at = u32::try_from(self.len).map_err(too_long)?;
+        let len = u32::try_from(self.list.len()).map_err(too_long)?;
+        self.list.extend(END.to_le_bytes());
+        self.list.extend([0; 4]);
+        self.list.extend(files.to_le_bytes());
+        self.list.extend(files.to_le_bytes());
+        self.list.extend(len.to_le_bytes());
+        self.list.extend(at.to_le_bytes());
+        self.list.extend([0; 2]);
+        self.len += self.list.len();
+        Ok(self)
     }
 }
 
@@ -546,8 +575,14 @@ pub(crate) mod tests {
         out
     }
 
+    /// A ZIP as it is once it is written.
+    pub(crate) fn written(new: &NewZip) -> Vec<u8> {
+        let out = new.to_vec();
+        assert_eq!(out.len(), new.len());
+        out
+    }
+
     fn deflate(b: &[u8]) -> Vec<u8> {
-        use std::io::Write;
         let mut w = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
         w.write_all(b).unwrap();
         w.finish().unwrap()
@@ -563,8 +598,13 @@ pub(crate) mod tests {
         assert_eq!(read(&z, &list[1], 10), Err(Bad::TooBig));
         assert_eq!(entries(&z, 2), Err(Bad::TooMany));
 
-        let new = replace(&z, "d/data.csv", b"new").unwrap();
+        let new = replace(&z, &list[1], b"new".to_vec()).unwrap();
+        let told = new.entries().unwrap();
+        let new = written(&new);
         let list = entries(&new, 10).unwrap();
+        // What it says of its files is so once it is written.
+        let as_told = |e: &Entry| (e.name.clone(), e.comment.clone(), e.stamp(), e.at);
+        assert!(told.iter().map(as_told).eq(list.iter().map(as_told)));
         let all: Vec<Vec<u8>> = list
             .iter()
             .map(|e| read(&new, e, 1 << 20).unwrap())
@@ -589,7 +629,10 @@ pub(crate) mod tests {
                 for e in entries(&bad, 100).unwrap_or_default() {
                     let _ = read(&bad, &e, 1 << 16);
                 }
-                let _ = replace(&bad, "a.txt", b"x");
+                for e in entries(&bad, 1).unwrap_or_default() {
+                    let _ = replace(&bad, &e, b"x".to_vec()).map(|new| written(&new));
+                }
+                let _ = rewrite(&bad, |_| Change::default()).map(|new| written(&new));
             }
             for e in entries(&z[..i], 100).unwrap_or_default() {
                 let _ = read(&z[..i], &e, 1 << 16);

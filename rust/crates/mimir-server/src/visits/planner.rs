@@ -270,7 +270,7 @@ impl Visits {
                 "The uploaded customers are gone. Make a new plan with the file.".into(),
             ));
         } else if !plan.dataset_id.is_empty() {
-            files::dataset(&self.data, &plan.dataset_id)
+            files::table(&self.data, &plan.dataset_id)
                 .await
                 .map_err(|_| "The dataset the customers came from was deleted.".to_owned())?
         } else {

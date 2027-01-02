@@ -27,7 +27,7 @@
 use mimir_data::table::Table;
 
 use crate::error::{Error, Result};
-use crate::examples::{fnv1a, Inputs};
+use crate::examples::{fnv1a, Inputs, SAMPLE};
 use crate::holdout::Rows;
 use crate::memory::narrow;
 use crate::renew::ByName;
@@ -166,9 +166,8 @@ fn files(inputs: &Inputs) -> Vec<u64> {
             photos.map(|dots| fnv1a(dots.iter().copied())).collect()
         }
         Inputs::Sounds { samples, size } => {
-            let sounds = samples.chunks((*size).max(1));
-            let bytes = |one: &[i16]| fnv1a(one.iter().flat_map(|s| s.to_le_bytes()));
-            sounds.map(bytes).collect()
+            let sounds = samples.chunks((*size * SAMPLE).max(1));
+            sounds.map(|one| fnv1a(one.iter().copied())).collect()
         }
         Inputs::Rows { .. } => Vec::new(),
     }
@@ -236,7 +235,7 @@ mod tests {
     /// its cells in these columns.
     fn drawn(csv: &str, columns: &[&str]) -> Vec<(Vec<String>, u64)> {
         let src = Source {
-            file: csv.as_bytes().to_vec(),
+            file: csv.to_owned().into(),
             target: "y".into(),
             ..Source::default()
         };
@@ -324,7 +323,7 @@ mod tests {
         let csv = "a,b,y\n1,2,no\n3.50,x y,yes\n1,2,no\n4,é,yes\n5,z,no\n6,z,no\n7,z,no\n8,z,no\n9,z,no\n9,,no\n";
         let tickets: Vec<u64> = {
             let src = Source {
-                file: csv.into(),
+                file: csv.to_owned().into(),
                 ..Source::default()
             };
             of_table(&src.table().unwrap(), &src.file, &settings(), SEED).unwrap()
@@ -337,7 +336,7 @@ mod tests {
         ];
         assert_eq!(tickets[..4], first);
         let photos = Inputs::Photos {
-            pixels: vec![1, 2, 3, 4, 5, 6],
+            pixels: vec![1, 2, 3, 4, 5, 6].into(),
             size: 3,
             x: Vec::new(),
             width: 0,
@@ -347,7 +346,7 @@ mod tests {
             [1_065_250_336_561_676, 8_334_939_349_593_845]
         );
         let sounds = Inputs::Sounds {
-            samples: vec![1, -2, 300, -400],
+            samples: [1_i16, -2, 300, -400].map(i16::to_le_bytes).concat().into(),
             size: 2,
         };
         assert_eq!(
@@ -375,7 +374,7 @@ mod tests {
         }
         let none = |csv: &str, s: &Settings| {
             let src = Source {
-                file: csv.into(),
+                file: csv.to_owned().into(),
                 ..Source::default()
             };
             let t = src.table().unwrap();

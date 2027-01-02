@@ -602,7 +602,8 @@ pub fn leave_benchmarks_out(
             out.benchmarks.push(b.id);
         }
     }
-    let file = std::mem::take(&mut table.file);
-    (table.file, out.rows) = without_tests(file, &tests, &d.fixes)?;
+    if let Some((left, rows)) = without_tests(&table.file, &tests, &d.fixes)? {
+        (table.file, out.rows) = (left.into(), rows);
+    }
     Ok(out)
 }

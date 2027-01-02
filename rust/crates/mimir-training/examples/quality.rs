@@ -387,7 +387,7 @@ fn main() {
         let (seen, untouched) = part(t);
         let source = Source {
             kind: DatasetKind::Table,
-            file: csv(&t.header, &seen),
+            file: csv(&t.header, &seen).into(),
             target: t.target.into(),
             ..Source::default()
         };

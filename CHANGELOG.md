@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### ZIPs of photos and sounds of up to 1 GB
+
+- **The limit is 1 GB, up from 200 MB**, for photos, photos with a table or
+  with boxes, and sounds.
+- **The server's memory stays small.** It reads large ZIPs from the disk, also
+  while you move, add or sort photos and while a model learns from them.
+- **A model learns from all of them, however little memory there is.** What
+  doesn't fit in memory goes to the disk while it learns, in place of being left
+  out. With 30,000 photos on a server with 2 GB it learned from all of them
+  rather than about 10,400, and took 794 MB of memory rather than 1,827 MB.
+- **Send photos as they are** when every dot counts, such as for tiny defects:
+  when they come to more than 200 MB, your browser still makes them smaller, and
+  one button sends them whole instead.
+- **More photos fit.** So many photos that even the small ones come to more than
+  200 MB were refused, and now work.
+- **A newer file for a model** goes in parts too, with its progress shown, and
+  large photos in it are made smaller the same way. In the API, `RenewExamples`
+  takes an `upload`.
+- A file the server's disk has no room for is refused before it is sent.
+
 ### A new look, in eight steps
 
 - **Every model is made in the same eight steps**, whatever it learns from:

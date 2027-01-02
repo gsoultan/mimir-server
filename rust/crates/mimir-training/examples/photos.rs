@@ -59,7 +59,7 @@ fn main() {
     }
     let source = Source {
         kind: DatasetKind::Photos,
-        file: std::fs::read(learn).unwrap(),
+        file: std::fs::read(learn).unwrap().into(),
         ..Source::default()
     };
     let unseen = std::fs::read(unseen).unwrap();

@@ -1,13 +1,18 @@
 import { expect, test } from "bun:test";
-import { bestSide, sides, sources, spread } from "./shrink";
-import { zip } from "./zip";
+import { bestSide, Plenty, rooms, sides, sources, spread } from "./shrink";
+import { MaxZip, zip } from "./zip";
 
 test("bestSide is the longest at which all fit", () => {
   const took = [[200, 80, 40], [400, 120, 60]];
-  expect(bestSide(took, 10, 3000)).toBe(sides[0]);
-  expect(bestSide(took, 10, 2999)).toBe(sides[1]);
-  expect(bestSide(took, 10, 500)).toBe(sides[2]);
-  expect(bestSide(took, 10, 499)).toBeUndefined();
+  const all = (room: number) => sides.map(() => room);
+  expect(bestSide(took, 10, all(3000))).toBe(sides[0]);
+  expect(bestSide(took, 10, all(2999))).toBe(sides[1]);
+  expect(bestSide(took, 10, all(500))).toBe(sides[2]);
+  expect(bestSide(took, 10, all(499))).toBeUndefined();
+  // Only the smallest may take more than is plenty.
+  expect(bestSide(took, 10, [999, 999, 500])).toBe(sides[2]);
+  expect(rooms.map((room) => room > Plenty)).toEqual([false, false, true]);
+  expect(Math.max(...rooms)).toBeLessThan(MaxZip);
 });
 
 test("spread picks from the start to the end", () => {
@@ -16,8 +21,8 @@ test("spread picks from the start to the end", () => {
 });
 
 test("sources lists the files of a ZIP, or the files picked, without hidden ones", async () => {
-  const data = new Uint8Array([1]);
-  const packed = new File([zip([{ path: "cat/1.jpg", data }, { path: "__MACOSX/cat/1.jpg", data }, { path: "cat/.DS_Store", data }]) as BlobPart], "photos.zip");
+  const data = new Blob(["a"]);
+  const packed = new File([await zip([{ path: "cat/1.jpg", data }, { path: "__MACOSX/cat/1.jpg", data }, { path: "cat/.DS_Store", data }])], "photos.zip");
   expect((await sources([packed])).map((s) => s.path)).toEqual(["cat/1.jpg"]);
   expect((await sources([new File(["a"], "1.jpg"), new File(["bc"], "2.jpg")])).map((s) => [s.path, s.size])).toEqual([["1.jpg", 1], ["2.jpg", 2]]);
 });

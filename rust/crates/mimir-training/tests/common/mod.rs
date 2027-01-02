@@ -35,7 +35,7 @@ pub fn kind(name: &str) -> &'static Architecture {
 pub fn table(csv: impl Into<Vec<u8>>, target: &str) -> Source {
     Source {
         kind: DatasetKind::Table,
-        file: csv.into(),
+        file: csv.into().into(),
         target: target.into(),
         ..Source::default()
     }

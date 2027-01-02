@@ -11,9 +11,7 @@ use std::collections::HashMap;
 
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
-use mimir_runtime::Map;
 use mimir_store as tables;
-use mimir_training::archive::MAX_ARCHIVE_BYTES;
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
@@ -42,6 +40,10 @@ use crate::visits::service::Visits;
 fn invalid(msg: impl Into<String>) -> Error {
     Error::new(Code::INVALID, msg)
 }
+
+/// The most that photos or sounds read from storage may have. They are in memory
+/// until they are kept.
+const MAX_FETCHED: usize = 200 << 20;
 
 /// Cols with date as the column a person picked as saying when each row
 /// happened; "" picks none.
@@ -120,9 +122,8 @@ impl Datasets {
                 "The built-in handwritten digits are ready as they are.",
             ));
         }
-        let Some(b) = self.read(&d.id).await else {
-            return Err(internal("read dataset", "store: not found"));
-        };
+        let b = files::examples(self.file_path(&d)).await;
+        let b = b.map_err(|e| internal("read dataset", e))?;
         let target = if tpl.is_none() {
             d.target.clone()
         } else {
@@ -148,19 +149,19 @@ impl Datasets {
         if is_archive(d.kind) {
             let upload = Upload {
                 kind: d.kind,
-                file: Map::keep(b),
+                rows: Rows::from(b),
                 target,
                 template: tpl,
                 given: req.r#match,
                 known,
             };
-            let (_, described, c) = upload.read().await?;
+            let (described, c) = upload.read().await?;
             nd = described;
             check = Some(c);
         } else if d.kind == archs::TABLE {
             let matched = req.r#match;
             let (t, c) = files::work(b.len(), move || {
-                describe_table(&b, &target, tpl.as_ref(), &matched, &known)
+                describe_table(b.bytes(), &target, tpl.as_ref(), &matched, &known)
                     .map(|(t, c)| (t.describe(), c))
             })
             .await
@@ -232,16 +233,16 @@ impl Datasets {
         let mut d = blank(kind);
         let mut dsn = String::new();
         let mut from_query = false;
-        // The file that was sent ahead, where there is one.
-        let mut sent = None;
-        let file: Map;
+        let rows: Rows;
         if req.example {
             let Some(tpl) = tpl.clone() else {
                 return Err(invalid("Pick a template to use its example data."));
             };
             kind = template_kind(&tpl);
             d.kind = kind;
-            file = Map::keep(files::aside(move || example::example(&tpl).data).await);
+            rows = files::aside(move || example::example(&tpl).data)
+                .await
+                .into();
         } else if conn.is_some() || !query.is_empty() {
             if !p.can(auth::DATABASE_QUERY) {
                 return Err(Error::new(
@@ -258,7 +259,7 @@ impl Datasets {
                 ..By::default()
             };
             let read = self.fetch_to_learn(&conn, &query, by, None).await?;
-            file = Map::keep(read.csv);
+            rows = read.csv.into();
             from_query = !query.is_empty();
             if from_query {
                 d.sample = sample_json(&read.report);
@@ -281,7 +282,7 @@ impl Datasets {
             match kind {
                 archs::TABLE => {
                     let table = from.table(path, MAX_TABLE_BYTES).await;
-                    file = Map::keep(table.map_err(|why| bad_bucket(&why))?);
+                    rows = table.map_err(|why| bad_bucket(&why))?.into();
                     // Kept so the tables can be fetched again.
                     storage::DRIVER.clone_into(&mut d.driver);
                     (d.source_query, d.connection_id) = (path.to_owned(), id);
@@ -289,8 +290,8 @@ impl Datasets {
                 }
                 // Read once: photos aren't fetched again.
                 _ if is_archive(kind) => {
-                    let zip = from.archive(path, MAX_ARCHIVE_BYTES).await;
-                    file = Map::keep(zip.map_err(|why| bad_bucket(&why))?);
+                    let zip = from.archive(path, MAX_FETCHED).await;
+                    rows = zip.map_err(|why| bad_bucket(&why))?.into();
                 }
                 _ => {
                     return Err(invalid(
@@ -299,18 +300,18 @@ impl Datasets {
                 }
             }
         } else if !req.upload.is_empty() {
-            let (map, spare) = self.sent(p, &req.upload).await?;
-            (file, sent) = (map, Some(spare));
+            rows = self.sent(p, &req.upload).await?;
         } else if is_archive(kind) {
-            file = Map::keep(std::mem::take(&mut req.archive));
+            rows = std::mem::take(&mut req.archive).into();
         } else if kind == archs::TEXT {
-            file = Map::keep(std::mem::take(&mut req.text));
+            rows = std::mem::take(&mut req.text).into();
         } else {
-            file = Map::keep(std::mem::take(&mut req.csv));
+            rows = std::mem::take(&mut req.csv).into();
         }
         let mut check = None;
         let rows = match kind {
             archs::TABLE => {
+                let file = rows.file;
                 if file.is_empty() {
                     return Err(invalid(
                         "The file is empty. Upload a CSV with a header row.",
@@ -343,26 +344,20 @@ impl Datasets {
                 let upload = Upload {
                     target: req.target.trim().to_owned(),
                     template: tpl,
-                    ..Upload::of(kind, file)
+                    ..Upload::of(kind, rows)
                 };
-                let (file, as_it_came, nd, c) = upload.taken().await?;
+                let (rows, nd, c) = upload.taken(self.data.clone()).await?;
                 describe(&mut d, &nd);
                 check = Some(c);
-                Some(Rows {
-                    sent: sent.filter(|_| as_it_came),
-                    ..Rows::from(file)
-                })
+                Some(rows)
             }
             archs::TEXT => {
-                let (nd, file) = files::work(file.len(), move || {
-                    scenes::text(file.bytes()).map(|nd| (nd, file))
+                let (nd, rows) = files::work(rows.file.len(), move || {
+                    scenes::text(rows.file.bytes()).map(|nd| (nd, rows))
                 })
                 .await?;
                 describe(&mut d, &nd);
-                Some(Rows {
-                    sent,
-                    ..Rows::from(file)
-                })
+                Some(rows)
             }
             archs::MNIST => {
                 d.rows = 60000;

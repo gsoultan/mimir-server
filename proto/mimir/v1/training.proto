@@ -141,6 +141,10 @@ message RenewExamplesRequest {
   // fresh learns from scratch instead of carrying on from the model, as
   // in ModelService.TeachAgain.
   bool fresh = 6;
+  // upload names a file sent beforehand to /api/uploads, in place of file
+  // (CreateDatasetRequest.upload). With check_only it is only looked at, and
+  // stays for the call that uses it.
+  string upload = 7;
 }
 
 // RenewCheck says what changed between the examples a model learned from

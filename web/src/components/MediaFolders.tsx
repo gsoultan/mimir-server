@@ -56,7 +56,7 @@ export function MediaFolders({ d }: { d: Dataset }) {
   const [naming, setNaming] = useState(false);
   const [adding, setAdding] = useState(false);
   // made is what was added into folders that weren't there before.
-  const [done, setDone] = useState<{ says: string; undo: Step[]; made?: { folders: string[]; names: string[] } }>();
+  const [done, setDone] = useState<{ says: string; undo: Step[]; same?: boolean; made?: { folders: string[]; names: string[] } }>();
   const { data, error, isPlaceholderData, isFetching } = useQuery({ ...listMedia(d.id, at.view, at.folder, finds ? 0 : (page - 1) * perPage, finds ? 1 : perPage), placeholderData: keepPreviousData });
   // A version is what a run learned from, so it stays as it was.
   const fixed = Boolean(d.versionOf);
@@ -111,7 +111,7 @@ export function MediaFolders({ d }: { d: Dataset }) {
     clear();
     setAdding(false);
     const there = res.same === 0n ? "" : ` ${res.same === 1n ? t("1 was here already.") : t("{n} were here already.", { n: res.same.toLocaleString() })}`;
-    if (res.names.length === 0) return setDone({ says: photos ? t("All of these photos are here already, so none was added.") : t("All of these sounds are here already, so none was added."), undo: [] });
+    if (res.names.length === 0) return setDone({ says: photos ? t("All of these photos are here already, so none was added.") : t("All of these sounds are here already, so none was added."), undo: [], same: true });
     const into = res.folders.length === 1 && res.folders[0] && res.loose === 0n ? t("{what} added to {folder}.", { what: say(res.names.length), folder: res.folders[0].name }) : t("{what} added.", { what: say(res.names.length) });
     const made = res.strange.filter((f) => res.folders.some((g) => g.name === f));
     setDone({
@@ -200,7 +200,7 @@ export function MediaFolders({ d }: { d: Dataset }) {
         {done && !move.error && (
           <Alert color="teal" variant="light" icon={<IconCheck />} withCloseButton onClose={() => setDone(undefined)} role="status">
             <Group justify="space-between" gap="sm" wrap="wrap">
-              <Text size="sm" className="min-w-0 flex-1 basis-60"><b>{done.says}</b> {t("Models you taught before stay as they are. Teach again to use the change.")}</Text>
+              <Text size="sm" className="min-w-0 flex-1 basis-60"><b>{done.says}</b>{!done.same && <> {t("Models you taught before stay as they are. Teach again to use the change.")}</>}</Text>
               {done.undo.length > 0 && (
                 <Button size="xs" variant="default" leftSection={<IconArrowBackUp size={16} />} loading={move.isPending}
                   onClick={() => move.mutate({ steps: done.undo, says: t("Undone.") })}>{t("Undo")}</Button>

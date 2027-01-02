@@ -611,7 +611,7 @@ pub fn queued<'a>(
 pub fn examples(target: &str) -> mimir_training::Source {
     mimir_training::Source {
         kind: mimir_training::DatasetKind::Table,
-        file: buyers_table().into_bytes(),
+        file: buyers_table().into(),
         target: target.to_owned(),
         ..mimir_training::Source::default()
     }

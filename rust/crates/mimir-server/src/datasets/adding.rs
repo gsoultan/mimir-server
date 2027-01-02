@@ -15,7 +15,7 @@ use mimir_api::mimir::v1 as pb;
 use mimir_runtime::Map;
 use mimir_training::archive::{folder, Added, Archive};
 
-use super::archives::bad_table;
+use super::archives::{bad_table, made};
 use super::fixes::describe;
 use super::keep::{self, Rows};
 use super::media::{bad_move, count, described, invalid, refused, Kind};
@@ -49,16 +49,20 @@ impl Datasets {
         }
         let more = match req.upload.as_str() {
             "" => Map::keep(std::mem::take(&mut req.archive)),
-            id => self.sent(p, id).await?.0,
+            id => self.sent(p, id).await?.file,
         };
         let file = self.media_of(&d).await?;
         let new_folders = req.new_folders;
-        let joined = move || joined(file.bytes(), more.bytes(), kind, new_folders);
-        let (added, new) = files::aside(joined).await?;
+        let data = self.data.clone();
+        let joined = files::aside(move || {
+            let (file, more) = (file.bytes(), more.bytes());
+            joined(&data, file, more, kind, new_folders)
+        });
+        let (added, new) = joined.await?;
         let mut nd = d.clone();
-        if let Some((file, described)) = new {
+        if let Some((rows, described)) = new {
             describe(&mut nd, &described);
-            self.renew(&db, &mut nd, Rows::from(file), turn).await?;
+            self.renew(&db, &mut nd, rows, turn).await?;
             let what = format!("{} added", kind.count(added.names.len()));
             self.record.audit(p, "dataset.add", &d.name, &what).await;
         }
@@ -87,11 +91,12 @@ impl Datasets {
 }
 
 /// A ZIP and what it teaches.
-type Made = (Map, Described);
+type Made = (Rows, Described);
 
 /// The ZIP with those of the other one, and what it teaches then; None when
 /// they were all there.
 fn joined(
+    data: &str,
     file: &[u8],
     more: &[u8],
     kind: Kind,
@@ -100,17 +105,15 @@ fn joined(
     let zip = Archive::open(file).map_err(bad_table)?;
     let more = Archive::open(more).map_err(bad_move)?;
     let added = zip.with_added(&more, |name| kind.is(name), new_folders);
-    let mut added = added.map_err(bad_move)?;
+    let (new, added) = added.map_err(bad_move)?;
     if added.names.is_empty() && added.same == 0 {
         return Err(invalid(match kind {
             Kind::Photos => "There are no photos in that. JPG, PNG and GIF files work.",
             Kind::Sounds => "There are no sounds in that. WAV files work.",
         }));
     }
-    let new = std::mem::take(&mut added.zip);
-    let new = match added.names.is_empty() {
-        true => None,
-        false => Some(described(kind, new)?),
-    };
+    let new = new
+        .map(|zip| described(kind, made(data, &zip)?))
+        .transpose()?;
     Ok((added, new))
 }

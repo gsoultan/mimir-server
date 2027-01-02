@@ -19,6 +19,7 @@ use common::leaving::{answered, leave_everywhere};
 use common::*;
 use kinetio_http::Method;
 
+use mimir_runtime::Map;
 use mimir_server::datasets::keep;
 use serde_json::{json, Value};
 use stormbreaker::driver::postgres::AsyncPgDb;
@@ -763,7 +764,7 @@ fn tables_are_created_checked_and_refreshed() {
     );
     let mut boxes = dataset(&home.id, "shop", 7, "2026-02-03T00:00:00Z");
     boxes.insert(&db).unwrap();
-    std::fs::write(dir.join(format!("{}.csv", boxes.id)), "PK").unwrap();
+    std::fs::write(dir.join(format!("{}.zip", boxes.id)), "PK").unwrap();
     let (status, body) = check(json!({ "datasetId": boxes.id }));
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.contains("that isn't a ZIP file"), "{body}");
@@ -1671,6 +1672,138 @@ fn photos_are_added_and_wait_to_be_sorted() {
     ask("DeleteDataset", json!({ "id": heap }));
 }
 
+/// A ZIP too large to be held in memory is changed on the disk, and what was
+/// written beside it on the way is gone at the end.
+#[test]
+fn large_photos_are_moved_and_added() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let home = Passing::new(&db, "Large");
+    let admin = user(&db, &home.id, &format!("la-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let rust = server(url.clone());
+    let as_admin = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let send = |what: &str, req: Value| -> (StatusCode, Value) {
+        let what = format!("DatasetService/{what}");
+        let (status, body) = call(rust.addr, &what, &req.to_string(), &as_admin);
+        (status, serde_json::from_str(&body).unwrap())
+    };
+    let ask = |what: &str, req: Value| -> Value {
+        let (status, body) = send(what, req);
+        assert_eq!(status, StatusCode::OK, "{what}: {body}");
+        body
+    };
+    // Whatever reads a photo doesn't mind what comes after its end.
+    let large = |shade: u8| {
+        let mut body = photo([shade, 80, 160]);
+        body.resize(3 << 20, shade);
+        body
+    };
+    let ahead = |files: &[(&str, u8)]| {
+        let mut zip = mimir_server::templates::zip::Writer::new();
+        for (name, shade) in files {
+            let body = large(*shade);
+            zip.add(name, 0, &body, &body);
+        }
+        let zip = zip.finish();
+        let size = zip.len().to_string();
+        let more = [
+            as_admin[0],
+            as_admin[1],
+            ("tus-resumable", "1.0.0"),
+            ("upload-length", &size),
+            ("upload-offset", "0"),
+            ("content-type", "application/offset+octet-stream"),
+        ];
+        let begun = http(rust.addr, Method::Post, "/api/uploads", b"", &more);
+        assert_eq!(begun.status, 201, "{}", begun.text());
+        let place = begun.header("location");
+        let got = http(rust.addr, Method::Patch, place, &zip, &more);
+        assert_eq!(got.status, 204, "{}", got.text());
+        place.rsplit('/').next().unwrap().to_owned()
+    };
+    let files = [
+        ("cat/1.png", 1),
+        ("cat/2.png", 2),
+        ("dog/1.png", 3),
+        ("dog/2.png", 4),
+    ];
+    let made = ask(
+        "CreateDataset",
+        json!({ "name": "large", "kind": "DATASET_KIND_PHOTOS", "upload": ahead(&files) }),
+    );
+    let set = made["dataset"]["id"].as_str().unwrap().to_owned();
+    let folder = test_data().join("datasets");
+    // The photos there are now, each read and as it was sent.
+    let there = || {
+        let left = std::fs::read_dir(&folder).unwrap().flatten();
+        let left = left.filter(|e| e.file_name().to_string_lossy().starts_with(".upload-"));
+        assert_eq!(left.count(), 0);
+        let zip = std::fs::read(folder.join(format!("{set}.zip"))).unwrap();
+        let zip = mimir_training::archive::Archive::open(&zip).unwrap();
+        let names: Vec<String> = zip.names().map(str::to_owned).collect();
+        let shades = names.iter().map(|n| {
+            let body = zip.read(n, 4 << 20).unwrap();
+            let shade = *body.last().unwrap();
+            assert!(body == large(shade), "{n}");
+            shade
+        });
+        let mut all: Vec<(String, u8)> = names.iter().cloned().zip(shades).collect();
+        all.sort();
+        all
+    };
+    let want = |files: &[(&str, u8)]| -> Vec<(String, u8)> {
+        files.iter().map(|(n, s)| ((*n).to_owned(), *s)).collect()
+    };
+    assert_eq!(there(), want(&files));
+
+    let moved = ask(
+        "MoveMedia",
+        json!({ "id": set, "names": ["cat/2.png"], "folder": "dog" }),
+    );
+    assert_eq!(moved["dataset"]["rows"], "4", "{moved}");
+    let now = there();
+    let shades: Vec<(bool, u8)> = now
+        .iter()
+        .map(|(n, s)| (n.starts_with("dog/"), *s))
+        .collect();
+    assert_eq!(now.len(), 4);
+    assert!(
+        shades.contains(&(true, 2)) && shades.contains(&(false, 1)),
+        "{now:?}"
+    );
+
+    // One is there already, and one is new.
+    let more = ahead(&[("cat/1.png", 1), ("owl/1.png", 5)]);
+    let added = ask(
+        "AddMedia",
+        json!({ "id": set, "upload": more, "newFolders": true }),
+    );
+    assert_eq!(
+        (&added["names"], &added["same"]),
+        (&json!(["owl/1.png"]), &json!("1")),
+        "{added}"
+    );
+    let more = there();
+    assert_eq!(more.len(), 5);
+    assert!(more.contains(&("owl/1.png".to_owned(), 5)), "{more:?}");
+
+    // What is refused leaves everything as it was.
+    let (status, body) = send(
+        "MoveMedia",
+        json!({ "id": set, "names": ["cat/9.png"], "folder": "dog" }),
+    );
+    assert_ne!(status, StatusCode::OK, "{body}");
+    assert_eq!(there(), more);
+    ask("DeleteDataset", json!({ "id": set }));
+    assert!(!folder.join(format!("{set}.zip")).exists());
+}
+
 #[test]
 fn what_reads_a_dataset_and_its_versions_is_listed() {
     let url = url_of_test();
@@ -2364,7 +2497,7 @@ fn rows_of_a_dataset_that_is_gone_are_let_go() {
         let delete = "DatasetService/DeleteDataset";
         answered(&t.front(), &t.cookie, delete, &gone).await;
         let rows = keep::Rows {
-            raw: Some(CAME.into()),
+            raw: Some(Map::keep(CAME)),
             ..keep::Rows::from(Vec::from(FIXED))
         };
         keep::refresh(&db, &t.data, &mut d, rows).await.unwrap();
@@ -2388,9 +2521,9 @@ fn rows_that_cant_be_kept_change_nothing() {
     odd.target = "\0".into();
     kinetio::Runtime::new().unwrap().block_on(async {
         let db = AsyncPgDb::connect(&url_of_test()).await.unwrap();
-        let refresh = async |d: &tables::Dataset, raw: Option<&str>| {
+        let refresh = async |d: &tables::Dataset, raw: Option<&'static str>| {
             let rows = keep::Rows {
-                raw: raw.map(Into::into),
+                raw: raw.map(Map::keep),
                 ..keep::Rows::from(Vec::from(FIXED))
             };
             keep::refresh(&db, &t.data, &mut d.clone(), rows).await
