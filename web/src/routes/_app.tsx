@@ -1,9 +1,9 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, AppShell, Avatar, Button, Drawer, Group, Menu, NavLink, ScrollArea, Stack, Text, Tooltip, UnstyledButton, useMantineColorScheme } from "@mantine/core";
+import { AppShell, Avatar, Drawer, Group, Menu, NavLink, ScrollArea, Stack, Text, Tooltip, UnstyledButton, useMantineColorScheme } from "@mantine/core";
 import { useDisclosure, useHotkeys, useLocalStorage, useMediaQuery } from "@mantine/hooks";
 import { Spotlight, spotlight, type SpotlightActionData } from "@mantine/spotlight";
-import { IconAlertCircle, IconBox, IconDeviceDesktop, IconKey, IconLanguage, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLogout, IconMenu2, IconMoon, IconPlus, IconSearch, IconSelector, IconShieldLock, IconSun, IconWifiOff } from "@tabler/icons-react";
+import { IconBox, IconDeviceDesktop, IconKey, IconLanguage, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLogout, IconMenu2, IconMoon, IconPlus, IconSearch, IconSelector, IconShieldLock, IconSun } from "@tabler/icons-react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, Outlet, redirect, SearchParamError, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactElement } from "react";
@@ -15,6 +15,7 @@ import { aboutItem, deviceItem, groups, isActive, nav, navItem, settingsItem, ty
 import { NavItemLink } from "../components/links";
 import { linkPath, pinKey, usePinnedSolutions, usePins, type Solution } from "../lib/solutions";
 import { ChangePasswordModal } from "../components/ChangePasswordModal";
+import { Broken, NotYours, Offline } from "../components/data/Trouble";
 import { roleLabel } from "../lib/roles";
 import { lang, languages, setLang, t } from "../i18n";
 
@@ -60,28 +61,9 @@ function ErrorPage({ error, reset }: { error: unknown; reset: () => void }) {
     return null;
   }
   // Offline, models saved on this device still answer.
-  if (!navigator.onLine) {
-    return (
-      <Stack align="flex-start" p="xl" className="mx-auto max-w-2xl">
-        <Alert color="gray" icon={<IconWifiOff />} title={t("You're offline")} className="w-full">{t("mimir needs the server for this page. Models saved on this device still answer.")}</Alert>
-        <Group>
-          <Button component={Link} to="/device">{t("Models on this device")}</Button>
-          <Button variant="default" onClick={again}>{t("Try again")}</Button>
-        </Group>
-      </Stack>
-    );
-  }
-  return (
-    <Stack align="flex-start" p="xl" className="mx-auto max-w-2xl">
-      <Alert color={code === Code.PermissionDenied ? "yellow" : "red"} icon={<IconAlertCircle />} title={code === Code.PermissionDenied ? t("This page isn't for your account") : t("Something went wrong")} className="w-full">
-        {message(error)}
-      </Alert>
-      <Group>
-        <Button component={Link} to="/" onClick={reset}>{t("Go home")}</Button>
-        <Button variant="default" onClick={again}>{t("Try again")}</Button>
-      </Group>
-    </Stack>
-  );
+  if (!navigator.onLine) return <Offline onAgain={again} />;
+  if (code === Code.PermissionDenied) return <NotYours error={message(error)} onHome={reset} />;
+  return <Broken error={message(error)} onAgain={again} onHome={reset} />;
 }
 
 

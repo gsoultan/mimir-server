@@ -35,7 +35,7 @@ export const Route = createFileRoute("/_app/workers/$id")({
   ]),
   errorComponent: ({ error }) => (
     <Alert color="red" icon={<IconAlertCircle />} className="mx-auto max-w-5xl">
-      {message(error)} <Link to="/settings" search={{ tab: "workers" }}>{t("Back to workers")}</Link>
+      {message(error)} <Link to="/workers">{t("Back to workers")}</Link>
     </Alert>
   ),
   component: WorkerPage,
@@ -55,7 +55,7 @@ function WorkerPage() {
   const refresh = () => queryClient.invalidateQueries({ queryKey: allWorkerQueries });
   const remove = useMutation(WorkerService.method.deleteWorker, {
     onSuccess: async () => {
-      await navigate({ to: "/settings", search: { tab: "workers" } });
+      await navigate({ to: "/workers" });
       await refresh();
       await queryClient.invalidateQueries({ queryKey: allModelQueries });
       notifications.show({ message: t("Worker removed. Its token no longer works, and its models run wherever there's room.") });
@@ -97,7 +97,7 @@ function WorkerPage() {
         : w.lastSeen ? t("Offline since {lastSeen}", { lastSeen: ago(w.lastSeen) }) : t("Hasn't connected yet")}
       actions={
         <Group>
-          <Button variant="subtle" color="gray" leftSection={<IconArrowLeft size={16} />} onClick={() => navigate({ to: "/settings", search: { tab: "workers" } })}>{t("All workers")}</Button>
+          <Button variant="subtle" color="gray" leftSection={<IconArrowLeft size={16} />} onClick={() => navigate({ to: "/workers" })}>{t("All workers")}</Button>
           <Button variant="default" leftSection={<IconKey size={16} />} onClick={replace.open}>{t("New token")}</Button>
           <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} onClick={confirm.open}>{t("Remove")}</Button>
         </Group>
