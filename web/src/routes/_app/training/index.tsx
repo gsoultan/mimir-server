@@ -1,30 +1,47 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { useMutation } from "@connectrpc/connect-query";
-import { ActionIcon, Badge, Button, Card, Checkbox, Collapse, Group, List, Menu, Modal, Progress, SegmentedControl, Stack, Switch, Text, UnstyledButton } from "@mantine/core";
+import { Button, Checkbox, List, Modal, NativeSelect, NumberInput, Progress, Stack, Switch, Table, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconArrowsDiff, IconChevronDown, IconChevronRight, IconCopy, IconDots, IconExternalLink, IconPlug, IconPlugX, IconSchool, IconTrash } from "@tabler/icons-react";
+import { IconArrowsDiff, IconChartLine, IconPlug, IconPlugX, IconPlus, IconRoute, IconSchool } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
+import { z } from "zod";
 
 import { message } from "../../../api/client";
 import { JobStatus, TrainingService, type Job } from "../../../api/gen/mimir/v1/training_pb";
 import { VisitService } from "../../../api/gen/mimir/v1/visit_pb";
 import { allModelQueries, allTrainingQueries, allVisitQueries, listArchitectures, listJobs, listVisitForecasts, listVisitPlans, whoAmI } from "../../../api/queries";
-import { AnchorLink, ButtonLink, MenuLink } from "../../../components/links";
+import { Acts, Entry, Facts, Lines, Note, Pane, Pills, Says, Side, Small, Tag, Wide } from "../../../components/kit";
+import { AnchorLink, ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
+import { TrainingChart } from "../../../components/TrainingChart";
 import { UseLink } from "../../../components/UsedBy";
-import { RowList, StatusPill } from "../../../components/ui";
 import { locale, t } from "../../../i18n";
-import { maxCompare } from "../../../lib/compare";
+import { maxCompare, parseIds } from "../../../lib/compare";
 import { ago, percent } from "../../../lib/format";
 import { forecastState, forecastTone, fromOrders } from "../../../lib/forecasts";
 import { busy, groupRuns, latestDone, repeats, sameNames, type RunGroup } from "../../../lib/runGroups";
-import { active, jobTone, progress, repeatWord, score, statusWord, whyFailed } from "../../../lib/training";
+import { active, jobTone, progress, repeatChoicesFor, repeatWord, rightOf, score, statusWord, whyFailed } from "../../../lib/training";
 import { forecastKey, useKind, useUsedBy, type Use } from "../../../lib/usedby";
 import { repeatText } from "../../../lib/visits";
 
+const parts = ["one", "side", "auto"] as const;
+type Part = (typeof parts)[number];
+const shows = ["all", "repeats", "busy"] as const;
+type Show = (typeof shows)[number];
+
+// The Training page: every time a model learned. One by one shows the list
+// on the left and the one picked on the right; Side by side compares runs;
+// Learns by itself lists what learns again on its own and changes when.
+// What is open is kept in the address, so Back and reload keep it.
 export const Route = createFileRoute("/_app/training/")({
+  validateSearch: z.object({
+    part: z.enum(parts).optional(),
+    show: z.enum(shows).optional(),
+    pick: z.string().optional(),
+    ids: z.string().optional(),
+  }),
   loader: ({ context }) => Promise.all([
     context.queryClient.ensureQueryData(listJobs),
     context.queryClient.ensureQueryData(listArchitectures),
@@ -36,9 +53,10 @@ export const Route = createFileRoute("/_app/training/")({
 });
 
 const week = 604800n;
-type Show = "all" | "repeats" | "busy";
 
 function Training() {
+  const search = Route.useSearch();
+  const navigate = useNavigate();
   const { data } = useSuspenseQuery({ ...listJobs, refetchInterval: (q) => (q.state.data?.jobs.some(active) ? 2000 : false) });
   const { data: archs } = useSuspenseQuery(listArchitectures);
   const { data: fs } = useSuspenseQuery(listVisitForecasts);
@@ -58,16 +76,17 @@ function Training() {
   const setForecastRepeat = useMutation(VisitService.method.setVisitForecastRepeat, { onSuccess: refresh, onError: failed });
   const setPlanRepeat = useMutation(VisitService.method.setVisitPlanRepeat, { onSuccess: refresh, onError: failed });
 
+  const part: Part = search.part ?? "one";
+  const show: Show = search.show ?? "all";
+  const go = (s: Partial<typeof search>) => void navigate({ to: "/training", search: { ...search, ...s }, replace: true });
+
   const groups = groupRuns(data.jobs, fs.forecasts, ps.plans);
   const twins = sameNames(groups);
-  const [show, setShow] = useState<Show>("all");
   const shownGroups = groups.filter((g) => show === "all" || (show === "repeats" ? repeats(g) : busy(g)));
-  const [open, setOpen] = useState<string[]>([]);
-  const toggle = (key: string) => setOpen((o) => (o.includes(key) ? o.filter((k) => k !== key) : [...o, key]));
+  const picked = shownGroups.find((g) => g.key === search.pick) ?? shownGroups[0];
   // The runs ticked to compare, in the order they were ticked.
-  const [picked, setPicked] = useState<string[]>([]);
-  const shown = picked.filter((id) => data.jobs.some((j) => j.id === id));
-  const pick = (id: string, on: boolean) => setPicked((p) => (on ? [...p.filter((x) => x !== id), id] : p.filter((x) => x !== id)));
+  const ticked = parseIds(search.ids).filter((id) => data.jobs.some((j) => j.id === id));
+  const tick = (id: string, on: boolean) => go({ ids: (on ? [...ticked.filter((x) => x !== id), id] : ticked.filter((x) => x !== id)).join(",") || undefined });
   const canCompare = data.jobs.length > 1;
   const [deleting, setDeleting] = useState<RunGroup | null>(null);
 
@@ -94,153 +113,144 @@ function Training() {
     }
   };
 
+  const repeatBusy = setRepeat.isPending || setForecastRepeat.isPending || setPlanRepeat.isPending;
+  const onRepeat = (g: RunGroup, seconds: bigint, minNewRows?: bigint) => {
+    if (g.kind === "forecast") setForecastRepeat.mutate({ id: g.forecast.id, repeatSeconds: seconds });
+    else if (g.kind === "plan") setPlanRepeat.mutate({ id: g.plan.id, repeatSeconds: seconds });
+    else {
+      const j = seconds > 0n ? (g.runs.find((r) => r.repeatSeconds > 0n) ?? latestDone(g)) : g.runs.find((r) => r.repeatSeconds > 0n);
+      if (j) setRepeat.mutate({ id: j.id, repeatSeconds: seconds, minNewRows: minNewRows ?? j.minNewRows });
+    }
+  };
+
   const count = (s: Show) => groups.filter((g) => s === "all" || (s === "repeats" ? repeats(g) : busy(g))).length;
+  const learningNow = data.jobs.filter((j) => j.status === JobStatus.RUNNING).length;
+  const waiting = data.jobs.filter((j) => j.status === JobStatus.QUEUED).length;
+  const monthAgo = Date.now() / 1000 - 30 * 86400;
+  const thisMonth = data.jobs.filter((j) => j.createTime && Number(j.createTime.seconds) > monthAgo).length;
 
   return (
     <Page
       title={t("Training")}
-      intro={t("Every model you have taught, when it learns again, and each time it has learned so far.")}
-      actions={
-        <Group gap="xs">
-          {canCompare && (
-            shown.length < 2
-              ? <Button variant="default" disabled leftSection={<IconArrowsDiff size={18} />} title={t("Tick two or more runs to compare them")}>{t("Compare")}</Button>
-              : <ButtonLink variant="default" to="/training/compare" search={{ ids: shown.join(",") }} leftSection={<IconArrowsDiff size={18} />}>{t("Compare {n} runs", { n: shown.length })}</ButtonLink>
-          )}
-          <ButtonLink to="/models/teach" leftSection={<IconSchool size={18} />}>{t("Teach a new model")}</ButtonLink>
-        </Group>
-      }
+      intro={t("Every time a model learned: how it went, and what you chose.")}
+      actions={<ButtonLink to="/models/teach" leftSection={<IconPlus size={18} />}>{t("Make a new model")}</ButtonLink>}
     >
       {groups.length === 0 ? (
-        <Card withBorder radius="lg" padding="xl" className="text-center">
-          <Text fw={600}>{t("Nothing has been taught yet")}</Text>
-          <Text c="dimmed" mb="md">{t("Upload a table of examples or use the built-in handwritten digits, and watch a model learn.")}</Text>
-          <Group justify="center"><ButtonLink to="/models/teach">{t("Teach a new model")}</ButtonLink></Group>
-        </Card>
+        <Pane title={t("Nothing has been taught yet")} intro={t("Upload a table of examples or use the built-in handwritten digits, and watch a model learn.")}
+          end={<ButtonLink to="/models/teach" leftSection={<IconSchool size={18} />}>{t("Teach a new model")}</ButtonLink>} />
       ) : (
-        <Stack gap="sm">
-          <div className="max-w-full overflow-x-auto">
-            <SegmentedControl value={show} onChange={(v) => setShow(v as Show)} data={[
-              { value: "all", label: t("All {n}", { n: count("all") }) },
-              { value: "repeats", label: t("Learns on its own {n}", { n: count("repeats") }) },
-              { value: "busy", label: t("Learning now {n}", { n: count("busy") }) },
-            ]} />
-          </div>
-          {shownGroups.length === 0 ? (
-            <Card withBorder padding="lg"><Text c="dimmed" size="sm">{t("Nothing here right now.")}</Text></Card>
-          ) : (
-            <RowList>
-              {shownGroups.map((g) => (
-                <GroupRow key={g.key} g={g} uses={usesOf(g)} twin={(twins.get(g.name.trim().toLowerCase()) ?? 0) > 1} numbers={numbers}
-                  open={open.includes(g.key)} onToggle={() => toggle(g.key)} canChange={canChange}
-                  compare={canCompare ? { shown, pick } : undefined}
+        <>
+          <Pills label={t("Show")} value={part} onChange={(v) => go({ part: v })} data={[
+            { value: "one", label: t("One by one") },
+            { value: "side", label: t("Side by side") },
+            { value: "auto", label: t("Learns by itself") },
+          ]} />
+          {part === "one" && (
+            <Side min={340}>
+              <Pane grow={1} label={t("Every time a model learned")}>
+                <NativeSelect label={t("Show")} value={show} onChange={(e) => go({ show: e.currentTarget.value as Show, pick: undefined })} data={[
+                  { value: "all", label: t("All {n}", { n: count("all") }) },
+                  { value: "repeats", label: t("Learns on its own {n}", { n: count("repeats") }) },
+                  { value: "busy", label: t("Learning now {n}", { n: count("busy") }) },
+                ]} />
+                {shownGroups.length === 0 ? <Says>{t("Nothing here right now.")}</Says> : (
+                  <Lines label={t("Every time a model learned")}>
+                    {shownGroups.map((g) => (
+                      <Entry key={g.key} on={g.key === picked?.key} onPick={() => go({ pick: g.key })} title={g.name} text={summary(g, numbers)} right={<State g={g} />} />
+                    ))}
+                  </Lines>
+                )}
+                <Facts min={110} items={[[t("Learning now"), learningNow], [t("Waiting"), waiting], [t("This month"), thisMonth]]} />
+              </Pane>
+              {picked && (
+                <GroupPane key={picked.key} g={picked} uses={usesOf(picked)} twin={(twins.get(picked.name.trim().toLowerCase()) ?? 0) > 1} numbers={numbers} canChange={canChange}
+                  compare={canCompare ? { shown: ticked, pick: tick } : undefined}
                   onStop={(j) => cancel.mutate({ id: j.id })} onResume={(j) => resume.mutate({ id: j.id })}
                   onDeleteRun={(j) => removeRun.mutate({ id: j.id }, { onSuccess: async () => { await refresh(); notifications.show({ message: t("Run deleted.") }); } })}
-                  onDelete={() => setDeleting(g)}
-                  repeatBusy={setRepeat.isPending || setForecastRepeat.isPending || setPlanRepeat.isPending}
-                  onRepeat={(on) => {
-                    const seconds = on ? week : 0n;
-                    if (g.kind === "forecast") setForecastRepeat.mutate({ id: g.forecast.id, repeatSeconds: seconds });
-                    else if (g.kind === "plan") setPlanRepeat.mutate({ id: g.plan.id, repeatSeconds: seconds });
-                    else {
-                      const j = on ? latestDone(g) : g.runs.find((r) => r.repeatSeconds > 0n);
-                      if (j) setRepeat.mutate({ id: j.id, repeatSeconds: seconds });
-                    }
-                  }} />
-              ))}
-            </RowList>
+                  onDelete={() => setDeleting(picked)} repeatBusy={repeatBusy} onRepeat={(on) => onRepeat(picked, on ? week : 0n)} />
+              )}
+            </Side>
           )}
-          {canCompare && <Text size="xs" c="dimmed">{t("Tick two or more to compare their latest runs, or open a row to tick older runs.")}</Text>}
-        </Stack>
+          {part === "one" && canCompare && (
+            <Note tone="tip">
+              {ticked.length < 2
+                ? t("Tick two or more to compare their latest runs, or open a row to tick older runs.")
+                : <>{t("{n} runs ticked.", { n: ticked.length })}{" "}<AnchorLink to="/training/compare" search={{ ids: ticked.join(",") }}>{t("Compare {n} runs", { n: ticked.length })}</AnchorLink></>}
+            </Note>
+          )}
+          {part === "side" && <SideBySide jobs={data.jobs} numbers={numbers} ticked={ticked} />}
+          {part === "auto" && <LearnsItself groups={groups} jobs={data.jobs} canChange={canChange} busy={repeatBusy} onRepeat={onRepeat} />}
+        </>
       )}
       <DeleteDialog g={deleting} uses={deleting ? usesOf(deleting) : []} busy={removeForecast.isPending || removeRun.isPending} onClose={() => setDeleting(null)} onDelete={() => deleting && deleteGroup(deleting)} />
     </Page>
   );
 }
 
-type RowProps = {
-  g: RunGroup; uses: Use[]; twin: boolean; numbers: Set<string>; open: boolean; onToggle: () => void; canChange: boolean;
+type GroupProps = {
+  g: RunGroup; uses: Use[]; twin: boolean; numbers: Set<string>; canChange: boolean;
   compare?: { shown: string[]; pick: (id: string, on: boolean) => void };
   onStop: (j: Job) => void; onResume: (j: Job) => void; onDeleteRun: (j: Job) => void; onDelete: () => void;
   repeatBusy: boolean; onRepeat: (on: boolean) => void;
 };
 
-function GroupRow({ g, uses, twin, numbers, open, onToggle, canChange, compare, onStop, onResume, onDeleteRun, onDelete, repeatBusy, onRepeat }: RowProps) {
+// GroupPane is the one picked on the left: how its newest run goes, what
+// uses it, when it learns again, and each of its runs.
+function GroupPane({ g, uses, twin, numbers, canChange, compare, onStop, onResume, onDeleteRun, onDelete, repeatBusy, onRepeat }: GroupProps) {
   const latest = g.runs[0];
   const done = latestDone(g);
-  const tick = compare && latest && (
-    <Checkbox mt={4} aria-label={t("Compare {name}", { name: g.name })} checked={compare.shown.includes(latest.id)}
-      disabled={!compare.shown.includes(latest.id) && compare.shown.length >= maxCompare} onChange={(e) => compare.pick(latest.id, e.currentTarget.checked)} />
-  );
-
+  const number = !!latest && numbers.has(latest.architecture);
+  const epochs = latest?.settings?.epochs ?? 0;
+  const right = latest ? rightOf(latest) : 0;
   return (
-    <div>
-      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-3 px-4 py-4 sm:px-5 md:grid-cols-[auto_minmax(0,1fr)_220px_auto] md:items-center md:gap-x-4">
-        <div className="min-w-[18px] md:self-start md:pt-0.5">{tick}</div>
-        <div className="min-w-0">
-          <Group gap="xs" wrap="wrap">
-            <Title g={g} />
-            <Badge variant="light" color="gray" radius="sm">{kindWord(g)}</Badge>
-            <State g={g} />
-          </Group>
-          <Text size="sm" c="dimmed" mt={2}>{summary(g, numbers)}</Text>
-          {latest && active(latest) && <Progress value={progress(latest)} color="violet" mt="xs" size="sm" radius="xl" animated={latest.status === JobStatus.RUNNING} aria-label={t("Progress")} />}
-          {g.kind !== "plan" && <UsedLine uses={uses} />}
-          {twin && (
-            <Group gap={6} wrap="nowrap" mt="xs" px="sm" py={4} className="w-fit max-w-full rounded-lg" bg="var(--mantine-color-orange-light)" c="var(--mantine-color-orange-light-color)">
-              <IconCopy size={15} className="shrink-0" />
-              <Text size="xs" fw={500}>
-                {uses.length === 0
-                  ? t("Another one has the same name, and nothing uses this one, so it is safe to delete.")
-                  : t("Another one has the same name. Check which one your solutions use before deleting.")}
-              </Text>
-            </Group>
-          )}
-          {g.runs.length > 0 && (
-            <UnstyledButton onClick={onToggle} mt="xs" aria-expanded={open} className="text-[var(--mantine-primary-color-filled)]">
-              <Group gap={4} wrap="nowrap">
-                {open ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
-                <Text size="sm" fw={600} c="inherit">
-                  {open ? t("Hide the runs") : g.runs.length === 1 ? t("Show its 1 run") : t("Show all {n} runs", { n: g.runs.length })}
-                </Text>
-              </Group>
-            </UnstyledButton>
-          )}
-        </div>
-        <div className="col-start-2 md:col-start-auto"><Schedule g={g} canChange={canChange} busy={repeatBusy} onRepeat={onRepeat} done={!!done} /></div>
-        <Group gap="xs" wrap="nowrap" className="col-start-2 md:col-start-auto md:justify-end">
+    <Pane grow={1.3} title={<Title g={g} />} intro={summary(g, numbers)} actions={<State g={g} />}
+      end={
+        <Acts>
           <Actions g={g} onStop={onStop} onResume={onResume} />
+          {g.kind === "model" && done && <ButtonLink variant="default" to="/models/$id" params={{ id: done.modelId }}>{t("Open the model")}</ButtonLink>}
+          {g.kind === "model" && latest && <ButtonLink variant="default" to="/training/$id" params={{ id: latest.id }}>{t("Open the latest run")}</ButtonLink>}
+          {g.kind === "forecast" && <ButtonLink variant="default" to="/visits/forecasts/$id" params={{ id: g.forecast.id }}>{t("Open details")}</ButtonLink>}
           {g.kind !== "plan" && (
-            <Menu position="bottom-end" withinPortal>
-              <Menu.Target><ActionIcon variant="default" size="lg" aria-label={t("More")}><IconDots size={18} /></ActionIcon></Menu.Target>
-              <Menu.Dropdown>
-                {g.kind === "forecast"
-                  ? <MenuLink to="/visits/forecasts/$id" params={{ id: g.forecast.id }} leftSection={<IconExternalLink size={16} />}>{t("Open details")}</MenuLink>
-                  : latest && <MenuLink to="/training/$id" params={{ id: latest.id }} leftSection={<IconExternalLink size={16} />}>{t("Open the latest run")}</MenuLink>}
-                {g.kind === "model" && done && <MenuLink to="/models/$id" params={{ id: done.modelId }} leftSection={<IconExternalLink size={16} />}>{t("Open the model")}</MenuLink>}
-                <Menu.Divider />
-                <Menu.Item color="red" leftSection={<IconTrash size={16} />} onClick={onDelete} disabled={g.kind === "model" && g.runs.every(active)}>
-                  {g.kind === "forecast" ? t("Delete with its runs") : t("Delete its runs")}
-                </Menu.Item>
-              </Menu.Dropdown>
-            </Menu>
+            <Button variant="default" color="red" c="red" onClick={onDelete} disabled={g.kind === "model" && g.runs.every(active)}>
+              {g.kind === "forecast" ? t("Delete with its runs") : t("Delete its runs")}
+            </Button>
           )}
-        </Group>
-      </div>
-      {g.runs.length > 0 && (
-        <Collapse expanded={open}>
-          <div className="border-t border-[var(--mantine-color-default-border)] bg-[var(--mantine-color-default-hover)] px-4 pb-3 pt-2 sm:pl-14 sm:pr-5">
-            <Text size="xs" fw={700} tt="uppercase" c="dimmed" py={6} style={{ letterSpacing: "0.05em" }}>{t("Runs, newest first")}</Text>
-            {g.runs.map((j, i) => <RunLine key={j.id} j={j} first={i === 0} group={g} numbers={numbers} compare={compare} onStop={onStop} onResume={onResume} onDelete={onDeleteRun} tryable={!!j.modelId && j.status === JobStatus.SUCCEEDED && j.modelId !== done?.modelId} />)}
-          </div>
-        </Collapse>
+        </Acts>
+      }
+    >
+      {latest && active(latest) && <Progress value={progress(latest)} size="sm" radius="xl" animated={latest.status === JobStatus.RUNNING} aria-label={t("Progress")} />}
+      {latest && g.kind !== "plan" && (active(latest) || latest.history.length > 1) && <TrainingChart history={latest.history} epochs={epochs} number={number} />}
+      {latest && g.kind !== "plan" && (
+        <Facts min={130} items={[
+          epochs > 0 && [t("Round"), t("{n} of {total}", { n: Math.min(latest.epoch + (active(latest) ? 1 : 0), epochs), total: epochs })],
+          right > 0 && [active(latest) ? t("Right so far") : t("Score"), score(right, number, latest.architecture)],
+          latest.createTime && [t("Started"), ago(latest.createTime)],
+        ]} />
       )}
-    </div>
+      {latest?.status === JobStatus.FAILED && latest.error && <Note tone="look">{whyFailed(latest.error)}</Note>}
+      {g.kind !== "plan" && <UsedLine uses={uses} />}
+      {twin && (
+        <Note tone="look">
+          {uses.length === 0
+            ? t("Another one has the same name, and nothing uses this one, so it is safe to delete.")
+            : t("Another one has the same name. Check which one your solutions use before deleting.")}
+        </Note>
+      )}
+      <Schedule g={g} canChange={canChange} busy={repeatBusy} onRepeat={onRepeat} done={!!done} />
+      {g.runs.length > 0 && (
+        <div>
+          <Small>{g.runs.length === 1 ? t("Its 1 run") : t("All {n} runs, newest first", { n: g.runs.length })}</Small>
+          <Lines>
+            {g.runs.map((j, i) => <RunLine key={j.id} j={j} first={i === 0} group={g} numbers={numbers} compare={compare} onStop={onStop} onResume={onResume} onDelete={onDeleteRun} tryable={!!j.modelId && j.status === JobStatus.SUCCEEDED && j.modelId !== done?.modelId} />)}
+          </Lines>
+        </div>
+      )}
+    </Pane>
   );
 }
 
 function Title({ g }: { g: RunGroup }) {
-  const p = { fw: 700, c: "inherit", truncate: true } as const;
+  const p = { c: "inherit", fz: "inherit", fw: "inherit", className: "break-words" } as const;
   if (g.kind === "forecast") return <AnchorLink {...p} to="/visits/forecasts/$id" params={{ id: g.forecast.id }}>{g.name}</AnchorLink>;
   if (g.kind === "plan") return <AnchorLink {...p} to="/visits/$id" params={{ id: g.plan.id }}>{g.name}</AnchorLink>;
   return <AnchorLink {...p} to="/training/$id" params={{ id: g.runs[0]?.id ?? "" }}>{g.name}</AnchorLink>;
@@ -252,47 +262,42 @@ function kindWord(g: RunGroup): string {
   return t("Model");
 }
 
+const toneOf = { ok: "good", warn: "look", bad: "bad", busy: "busy", idle: "plain" } as const;
+
 function State({ g }: { g: RunGroup }) {
-  if (g.kind === "plan") return null;
-  if (g.kind === "forecast") return <StatusPill tone={forecastTone(g.forecast)}>{forecastState(g.forecast)}</StatusPill>;
+  if (g.kind === "plan") return <Tag>{kindWord(g)}</Tag>;
+  if (g.kind === "forecast") return <Tag tone={toneOf[forecastTone(g.forecast)]}>{forecastState(g.forecast)}</Tag>;
   const j = g.runs[0];
   if (!j) return null;
-  return <StatusPill tone={jobTone[j.status]}>{statusWord[j.status]}</StatusPill>;
+  return <Tag tone={toneOf[jobTone[j.status]]}>{statusWord[j.status]}</Tag>;
 }
 
-// summary is when it last learned and how its newest model does.
+// summary is what it is, when it last learned and how its newest model does.
 function summary(g: RunGroup, numbers: Set<string>): string {
   if (g.kind === "plan") {
     const p = g.plan;
     if (p.runs > 0) return t("{visits} visits, {covered} of likely orders", { visits: Number(p.visits).toLocaleString(), covered: percent(p.covered) });
-    return "";
+    return kindWord(g);
   }
   const done = latestDone(g);
   const when = g.runs[0] ? t("Last taught {when}", { when: ago(g.runs[0].createTime) }) : t("Not taught yet");
   let how = done ? score(done.accuracy, numbers.has(done.architecture), done.architecture) : "";
   if (g.kind === "forecast" && !fromOrders(g.forecast) && g.forecast.chanceScore > 0) how = t("Order or not, right {score}", { score: percent(g.forecast.chanceScore) });
-  return how ? `${when} · ${how}` : when;
+  const kind = g.kind === "forecast" ? `${kindWord(g)} · ` : "";
+  return kind + (how ? `${when} · ${how}` : when);
 }
 
 function UsedLine({ uses }: { uses: Use[] }) {
   if (uses.length === 0) {
-    return (
-      <Group gap={6} mt="xs" wrap="nowrap" c="dimmed">
-        <IconPlugX size={15} className="shrink-0" />
-        <Text size="xs">{t("Not used by any solution or plan yet")}</Text>
-      </Group>
-    );
+    return <div className="flex items-center gap-2"><IconPlugX size={16} className="shrink-0" aria-hidden /><Says>{t("Not used by any solution or plan yet")}</Says></div>;
   }
   return (
-    <Group gap={6} mt="xs" wrap="wrap">
-      <Group gap={5} wrap="nowrap"><IconPlug size={15} /><Text size="xs" fw={650}>{t("Used by")}</Text></Group>
+    <div className="flex flex-wrap items-center gap-2">
+      <IconPlug size={16} className="shrink-0" aria-hidden /><b>{t("Used by")}</b>
       {uses.map((u) => (
-        <Badge key={u.kind + u.id} variant="light" color="teal" radius="xl" tt="none" fw={500} className="max-w-full" styles={{ label: { display: "flex", gap: 6, overflow: "hidden" } }}>
-          <Text span size="xs" c="dimmed" className="shrink-0">{useKind(u)}</Text>
-          <UseLink use={u} size="xs" c="var(--mantine-color-teal-light-color)" />
-        </Badge>
+        <Tag key={u.kind + u.id} tone="good"><span className="opacity-70">{useKind(u)}</span>{" "}<UseLink use={u} size="sm" c="inherit" /></Tag>
       ))}
-    </Group>
+    </div>
   );
 }
 
@@ -315,32 +320,29 @@ function Schedule({ g, canChange, busy, onRepeat, done }: { g: RunGroup; canChan
   const title = g.kind === "plan" ? t("Made again on its own") : on ? t("Learns again on its own") : t("Learns once");
   const detail = on ? (next ? t("Runs {when}, next {next}.", { when, next }) : t("Runs {when}.", { when })) : why || t("Turn on to learn again every week.");
   return (
-    <Group gap="sm" wrap="nowrap" align="flex-start">
-      <Switch mt={2} checked={on} disabled={!canChange || busy || (!on && !!why)} onChange={(e) => onRepeat(e.currentTarget.checked)} aria-label={t("Keep running on its own")} />
-      <div className="min-w-0">
-        <Text size="sm" fw={650}>{title}</Text>
-        <Text size="xs" c="dimmed">{detail}</Text>
-      </div>
-    </Group>
+    <div className="k-box">
+      <Switch checked={on} disabled={!canChange || busy || (!on && !!why)} onChange={(e) => onRepeat(e.currentTarget.checked)}
+        label={<b>{title}</b>} description={detail} aria-label={t("Keep running on its own")} />
+    </div>
   );
 }
 
 function Actions({ g, onStop, onResume }: { g: RunGroup; onStop: (j: Job) => void; onResume: (j: Job) => void }) {
-  if (g.kind === "plan") return <ButtonLink size="xs" variant="default" to="/visits/$id" params={{ id: g.plan.id }}>{t("Open")}</ButtonLink>;
+  if (g.kind === "plan") return <ButtonLink to="/visits/$id" params={{ id: g.plan.id }}>{t("Open")}</ButtonLink>;
   const latest = g.runs[0];
   const done = latestDone(g);
   const out: ReactNode[] = [];
-  if (latest && active(latest)) out.push(<Button key="stop" size="xs" variant="default" onClick={() => onStop(latest)}>{t("Stop")}</Button>);
-  else if (latest && (latest.status === JobStatus.CANCELLED || latest.status === JobStatus.FAILED)) out.push(<Button key="resume" size="xs" variant="default" onClick={() => onResume(latest)}>{t("Resume")}</Button>);
-  if (g.kind === "forecast" && !fromOrders(g.forecast)) out.push(<ButtonLink key="open" size="xs" to="/visits/forecasts/$id" params={{ id: g.forecast.id }}>{t("Open")}</ButtonLink>);
-  else if (done) out.push(<ButtonLink key="try" size="xs" to="/try" search={{ model: done.modelId }}>{t("Try it")}</ButtonLink>);
+  if (g.kind === "forecast" && !fromOrders(g.forecast)) out.push(<ButtonLink key="open" to="/visits/forecasts/$id" params={{ id: g.forecast.id }} leftSection={<IconChartLine size={18} />}>{t("Open")}</ButtonLink>);
+  else if (done) out.push(<ButtonLink key="try" to="/try" search={{ model: done.modelId }}>{t("Try it")}</ButtonLink>);
+  if (latest && active(latest)) out.push(<Button key="stop" variant="light" color="orange" onClick={() => onStop(latest)}>{t("Stop here")}</Button>);
+  else if (latest && (latest.status === JobStatus.CANCELLED || latest.status === JobStatus.FAILED)) out.push(<Button key="resume" variant="default" onClick={() => onResume(latest)}>{t("Go on from there")}</Button>);
   return <>{out}</>;
 }
 
 const dateTime = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
 function RunLine({ j, first, group, numbers, compare, onStop, onResume, onDelete, tryable }: {
-  j: Job; first: boolean; group: RunGroup; numbers: Set<string>; compare?: RowProps["compare"];
+  j: Job; first: boolean; group: RunGroup; numbers: Set<string>; compare?: GroupProps["compare"];
   onStop: (j: Job) => void; onResume: (j: Job) => void; onDelete: (j: Job) => void; tryable: boolean;
 }) {
   const bits = [
@@ -349,27 +351,135 @@ function RunLine({ j, first, group, numbers, compare, onStop, onResume, onDelete
     j.status === JobStatus.SUCCEEDED ? score(j.accuracy, numbers.has(j.architecture), j.architecture) : "",
   ].filter(Boolean);
   return (
-    <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 border-t border-dashed border-[var(--mantine-color-default-border)] py-2 first-of-type:border-t-0 sm:grid-cols-[auto_200px_minmax(0,1fr)_auto]">
-      <div className="min-w-[18px]">
-        {compare && <Checkbox aria-label={t("Compare {name}", { name: j.name })} checked={compare.shown.includes(j.id)}
-          disabled={!compare.shown.includes(j.id) && compare.shown.length >= maxCompare} onChange={(e) => compare.pick(j.id, e.currentTarget.checked)} />}
-      </div>
-      <Group gap={6} wrap="nowrap">
-        <AnchorLink size="sm" fw={600} c="inherit" to="/training/$id" params={{ id: j.id }} className="whitespace-nowrap">{j.createTime ? dateTime.format(timestampDate(j.createTime)) : ""}</AnchorLink>
-        {first && <Badge size="xs" variant="light" color="teal">{t("Latest")}</Badge>}
-      </Group>
-      <Group gap={6} wrap="wrap" className="col-start-2 sm:col-start-auto">
-        <Text size="sm" c="dimmed">{bits.join(" · ")}</Text>
-        {j.status !== JobStatus.SUCCEEDED && <StatusPill tone={jobTone[j.status]}>{statusWord[j.status]}</StatusPill>}
-        {j.status === JobStatus.FAILED && j.error && <Text size="xs" c="red" className="w-full">{whyFailed(j.error)}</Text>}
-      </Group>
-      <Group gap={4} wrap="nowrap" className="col-start-2 sm:col-start-auto sm:justify-end">
-        {active(j) && <Button size="compact-xs" variant="default" onClick={() => onStop(j)}>{t("Stop")}</Button>}
-        {(j.status === JobStatus.CANCELLED || j.status === JobStatus.FAILED) && <Button size="compact-xs" variant="default" onClick={() => onResume(j)}>{t("Resume")}</Button>}
-        {tryable && <ButtonLink size="compact-xs" variant="default" to="/try" search={{ model: j.modelId }}>{t("Try this one")}</ButtonLink>}
-        {!active(j) && <Button size="compact-xs" variant="subtle" color="red" onClick={() => onDelete(j)}>{t("Delete")}</Button>}
-      </Group>
+    <div className="k-line">
+      {compare && <Checkbox aria-label={t("Compare {name}", { name: `${j.name}, ${j.createTime ? dateTime.format(timestampDate(j.createTime)) : ""}` })} checked={compare.shown.includes(j.id)}
+        disabled={!compare.shown.includes(j.id) && compare.shown.length >= maxCompare} onChange={(e) => compare.pick(j.id, e.currentTarget.checked)} />}
+      <span className="k-line-text">
+        <b className="k-name"><AnchorLink c="inherit" to="/training/$id" params={{ id: j.id }}>{j.createTime ? dateTime.format(timestampDate(j.createTime)) : j.name}</AnchorLink>{first && <>{" "}<Tag tone="good">{t("Latest")}</Tag></>}</b>
+        <span className="k-says">{bits.join(" · ")}{j.status !== JobStatus.SUCCEEDED && <>{bits.length ? " · " : ""}{statusWord[j.status]}</>}</span>
+        {j.status === JobStatus.FAILED && j.error && <Text size="sm" c="red">{whyFailed(j.error)}</Text>}
+      </span>
+      <span className="k-line-end">
+        {active(j) && <Button size="compact-sm" variant="default" onClick={() => onStop(j)}>{t("Stop")}</Button>}
+        {(j.status === JobStatus.CANCELLED || j.status === JobStatus.FAILED) && <Button size="compact-sm" variant="default" onClick={() => onResume(j)}>{t("Resume")}</Button>}
+        {tryable && <ButtonLink size="compact-sm" variant="default" to="/try" search={{ model: j.modelId }}>{t("Try this one")}</ButtonLink>}
+        {!active(j) && <Button size="compact-sm" variant="subtle" color="red" onClick={() => onDelete(j)}>{t("Delete")}</Button>}
+      </span>
     </div>
+  );
+}
+
+// SideBySide picks two runs (or the ones ticked) and opens them side by side.
+function SideBySide({ jobs, numbers, ticked }: { jobs: Job[]; numbers: Set<string>; ticked: string[] }) {
+  const done = jobs.filter((j) => j.status === JobStatus.SUCCEEDED || j.history.length > 0);
+  const label = (j: Job) => `${j.name}, ${j.createTime ? dateTime.format(timestampDate(j.createTime)) : ""}${j.status === JobStatus.SUCCEEDED ? ` · ${score(j.accuracy, numbers.has(j.architecture), j.architecture)}` : ""}`;
+  const [first, setFirst] = useState(ticked[0] ?? done[1]?.id ?? "");
+  const [second, setSecond] = useState(ticked[1] ?? done[0]?.id ?? "");
+  const choices = done.map((j) => ({ value: j.id, label: label(j) }));
+  const ids = [first, second, ...ticked.filter((x) => x !== first && x !== second)].filter(Boolean).slice(0, maxCompare);
+  return (
+    <Pane title={t("Side by side")} intro={t("Pick two. mimir shows what was different.")}
+      end={
+        <Acts>
+          {ids.length >= 2 && first !== second
+            ? <ButtonLink to="/training/compare" search={{ ids: ids.join(",") }} leftSection={<IconArrowsDiff size={18} />}>{t("Compare {n} runs", { n: ids.length })}</ButtonLink>
+            : <Button disabled leftSection={<IconArrowsDiff size={18} />}>{t("Compare")}</Button>}
+        </Acts>
+      }>
+      {choices.length < 2 ? <Says>{t("Teach at least two models first. Then you can put them side by side.")}</Says> : (
+        <Side min={260}>
+          <NativeSelect label={t("First")} value={first} onChange={(e) => setFirst(e.currentTarget.value)} data={choices} />
+          <NativeSelect label={t("Second")} value={second} onChange={(e) => setSecond(e.currentTarget.value)} data={choices} />
+        </Side>
+      )}
+      {ticked.length > 2 && <Says>{t("The runs you ticked come along too, up to {n} at once.", { n: maxCompare })}</Says>}
+    </Pane>
+  );
+}
+
+// LearnsItself lists what learns again on its own, and changes when.
+function LearnsItself({ groups, jobs, canChange, busy, onRepeat }: { groups: RunGroup[]; jobs: Job[]; canChange: boolean; busy: boolean; onRepeat: (g: RunGroup, seconds: bigint, minNewRows?: bigint) => void }) {
+  const can = groups.filter((g) => g.kind !== "model" || latestDone(g));
+  const [key, setKey] = useState(can.find(repeats)?.key ?? can[0]?.key ?? "");
+  const g = can.find((x) => x.key === key);
+  const j = g?.kind === "model" ? (g.runs.find((r) => r.repeatSeconds > 0n) ?? latestDone(g)) : undefined;
+  const current = g?.kind === "forecast" ? g.forecast.repeatSeconds : g?.kind === "plan" ? g.plan.repeatSeconds : j?.repeatSeconds ?? 0n;
+  const [every, setEvery] = useState(String(current));
+  const [rows, setRows] = useState<number | string>(Number(j?.minNewRows ?? 0n));
+  const uploadOnly = g?.kind === "forecast" && g.forecast.source !== "database";
+  const when = (x: RunGroup) => {
+    if (x.kind === "plan") return repeatText(x.plan);
+    const s = x.kind === "forecast" ? x.forecast.repeatSeconds : x.runs.find((r) => r.repeatSeconds > 0n)?.repeatSeconds ?? 0n;
+    return s > 0n ? repeatWord(s) : t("Never. You do it yourself.");
+  };
+  const passes = jobs.filter((p) => p.parentId !== "").slice(0, 8);
+  const pick = (k: string) => {
+    setKey(k);
+    const x = can.find((c) => c.key === k);
+    const r = x?.kind === "model" ? (x.runs.find((p) => p.repeatSeconds > 0n) ?? latestDone(x)) : undefined;
+    setEvery(String(x?.kind === "forecast" ? x.forecast.repeatSeconds : x?.kind === "plan" ? x.plan.repeatSeconds : r?.repeatSeconds ?? 0n));
+    setRows(Number(r?.minNewRows ?? 0n));
+  };
+  const n = BigInt(Math.max(0, Math.floor(Number(rows) || 0)));
+  const changed = BigInt(every) !== current || (!!j && n !== j.minNewRows);
+  return (
+    <Side min={340}>
+      <Pane grow={1.3} title={t("These learn by themselves")} intro={t("mimir reads the new rows and only switches when the new one is better.")}>
+        {can.length === 0 ? <Says>{t("Nothing has finished learning yet, so nothing can learn again on its own.")}</Says> : (
+          <Lines label={t("These learn by themselves")}>
+            {can.map((x) => (
+              <Entry key={x.key} on={x.key === key} onPick={() => pick(x.key)} icon={x.kind === "plan" ? <IconRoute size={20} /> : x.kind === "forecast" ? <IconChartLine size={20} /> : <IconSchool size={20} />}
+                title={x.name} text={when(x)} right={repeats(x) ? <Tag tone="good">{t("On")}</Tag> : <Tag>{t("Off")}</Tag>} />
+            ))}
+          </Lines>
+        )}
+        {passes.length > 0 && (
+          <div>
+            <Small>{t("The last times")}</Small>
+            <Wide label={t("The last times")}>
+              <Table verticalSpacing="xs">
+                <Table.Thead><Table.Tr><Table.Th>{t("When")}</Table.Th><Table.Th>{t("Model")}</Table.Th><Table.Th>{t("What came of it")}</Table.Th></Table.Tr></Table.Thead>
+                <Table.Tbody>
+                  {passes.map((p) => (
+                    <Table.Tr key={p.id}>
+                      <Table.Td><AnchorLink to="/training/$id" params={{ id: p.id }}>{ago(p.createTime)}</AnchorLink></Table.Td>
+                      <Table.Td>{p.name}</Table.Td>
+                      <Table.Td>{p.status === JobStatus.FAILED ? whyFailed(p.error) : p.note || statusWord[p.status]}</Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            </Wide>
+          </div>
+        )}
+      </Pane>
+      {g && (
+        <Pane grow={1} title={t("Change it")}
+          end={canChange && <Acts><Button loading={busy} disabled={!changed || (uploadOnly && every !== "0")} onClick={() => onRepeat(g, BigInt(every), j ? n : undefined)}>{t("Save")}</Button></Acts>}>
+          <NativeSelect label={t("Model")} value={key} onChange={(e) => pick(e.currentTarget.value)} data={can.map((x) => ({ value: x.key, label: x.name }))} />
+          {g.kind === "plan" ? (
+            <Stack gap="xs">
+              <Says>{t("A visit plan is made again on its own from its own page.")}</Says>
+              <Switch checked={repeats(g)} disabled={!canChange || busy} onChange={(e) => onRepeat(g, e.currentTarget.checked ? week : 0n)} label={t("Made again on its own")} />
+            </Stack>
+          ) : (
+            <>
+              <NativeSelect label={t("When")} value={every} disabled={!canChange || uploadOnly} onChange={(e) => setEvery(e.currentTarget.value)} data={repeatChoicesFor(n, current)} />
+              {j && every !== "0" && <NumberInput label={t("Wait for this many new rows")} description={t("0 learns every time, new rows or not.")} min={0} max={1_000_000_000} step={100} thousandSeparator="," value={rows} onChange={setRows} disabled={!canChange} />}
+              {uploadOnly && <Note tone="info">{t("It reads an uploaded file.")}</Note>}
+              {j && (
+                <Facts min={130} items={[
+                  j.repeatSeconds > 0n && j.nextRunTime && [t("Next time"), ago(j.nextRunTime)],
+                  j.trainedRows > 0n && [t("Learned from"), t("{n} rows", { n: j.trainedRows.toLocaleString() })],
+                ]} />
+              )}
+              {j?.checkTime && j.checkNote && <Says>{t("Looked")}{" "}{ago(j.checkTime)}: {j.checkNote}</Says>}
+              <Note tone="info">{t("It goes on from what it knows, with the same choices, and replaces the model only if it scores at least as well. If a new column came in, teach it again yourself.")}</Note>
+            </>
+          )}
+        </Pane>
+      )}
+    </Side>
   );
 }
 
@@ -393,10 +503,10 @@ function DeleteDialog({ g, uses, busy, onClose, onDelete }: { g: RunGroup | null
               ? t("It stops learning, and its runs go too. The models it made stay on the Models page.")
               : t("Its runs go, and it stops learning on its own. The model stays on the Models page, so what uses it keeps working.")}
           </Text>
-          <Group justify="flex-end" gap="xs" mt="xs">
+          <Acts>
             <Button variant="default" onClick={onClose}>{t("Keep it")}</Button>
             <Button color="red" loading={busy} onClick={onDelete}>{forecast && uses.length > 0 ? t("Delete anyway") : t("Delete")}</Button>
-          </Group>
+          </Acts>
         </Stack>
       )}
     </Modal>

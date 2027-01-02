@@ -1,51 +1,61 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { ActionIcon, Alert, Badge, Button, Card, Group, Menu, Modal, SimpleGrid, Stack, Tabs, Text, Textarea, TextInput } from "@mantine/core";
+import { Alert, Button, Group, Modal, Text, Textarea, TextInput } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconDots, IconFileDescription, IconListCheck, IconPlayerPlay, IconRoute, IconSparkles, IconTemplate, IconTrash } from "@tabler/icons-react";
+import { IconAlertCircle, IconFileDescription, IconListCheck, IconPlayerPlay, IconRoute, IconSparkles, IconTemplate, IconTrash, IconTrophy } from "@tabler/icons-react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, linkOptions, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { z } from "zod";
 
 import { message } from "../../../api/client";
-import { ModelService } from "../../../api/gen/mimir/v1/model_pb";
+import { ModelService, type Model } from "../../../api/gen/mimir/v1/model_pb";
+import { JobStatus, type Job } from "../../../api/gen/mimir/v1/training_pb";
 import { allModelQueries, getJob, getModel, listArchitectures, listVisitForecasts, modelQuality, modelReviews, whoAmI } from "../../../api/queries";
-import { forecastModels } from "../../../lib/forecasts";
-import { ButtonLink } from "../../../components/links";
-import { CodeBlock } from "../../../components/CodeBlock";
-import { Page } from "../../../components/Page";
-import { SaveAsTemplate } from "../../../components/SaveAsTemplate";
-import { CutoffCard, yesNo } from "../../../components/Cutoff";
 import { hasCases, KnownAnswersCard, TestQuestionsCard } from "../../../components/Cases";
-import { LanguageDefaults } from "../../../components/LanguageDefaults";
-import { OnDevice } from "../../../components/OnDevice";
-import { RunOnItsOwn } from "../../../components/RunOnItsOwn";
-import { RunsOn } from "../../../components/Placement";
-import { InUse } from "../../../components/InUse";
-import { Versions } from "../../../components/Versions";
-import { TeachAgain, WhereItReads } from "../../../components/TeachAgain";
-import { RenewalPill, RenewalSettings, WhereItLearns } from "../../../components/NewerFile";
-import { ago, bytes } from "../../../lib/format";
-import { isVisitModel, scores } from "../../../lib/scoring";
-import { explains } from "../../../lib/explain";
-import { ColumnsThatMatter } from "../../../components/Why";
+import { CutoffCard, useAnswering, yesNo } from "../../../components/Cutoff";
+import { DayBars } from "../../../components/DayBars";
 import { FairAcrossGroups } from "../../../components/Fairness";
-import { ReviewQueue } from "../../../components/Review";
-import { StatTile, StatusPill } from "../../../components/ui";
 import { HowItLearns } from "../../../components/HowItLearns";
+import { InUse } from "../../../components/InUse";
+import { Acts, Facts, Fold, GoLine, Lines, Note, Pane, Pick, Pills, Says, Side, StepPage, Tag } from "../../../components/kit";
+import { LanguageDefaults } from "../../../components/LanguageDefaults";
+import { ButtonLink } from "../../../components/links";
+import { ApiUse, headline, liveGap, monitorTitle, serveIcons, shapeOf, StepTiles, type Shape } from "../../../components/ModelSteps";
+import { RenewalPill, RenewalSettings, WhereItLearns } from "../../../components/NewerFile";
+import { OnDevice } from "../../../components/OnDevice";
+import { Page } from "../../../components/Page";
+import { RunsOn } from "../../../components/Placement";
+import { ReviewQueue } from "../../../components/Review";
+import { RunOnItsOwn } from "../../../components/RunOnItsOwn";
 import { RunReport } from "../../../components/RunReport";
+import { SaveAsTemplate } from "../../../components/SaveAsTemplate";
+import { StudyCard } from "../../../components/StudyPictures";
+import { TeachAgain, WhereItReads } from "../../../components/TeachAgain";
 import { GradePill } from "../../../components/TestScores";
-import { gradeWord as gradeWordOf, overall } from "../../../lib/grade";
 import { UsedBy } from "../../../components/UsedBy";
-import { useUsedBy } from "../../../lib/usedby";
+import { Versions } from "../../../components/Versions";
+import { ColumnsThatMatter } from "../../../components/Why";
 import { t } from "../../../i18n";
+import { explains } from "../../../lib/explain";
+import { forecastModels } from "../../../lib/forecasts";
+import { ago, bytes } from "../../../lib/format";
+import { overall } from "../../../lib/grade";
+import { answerWord } from "../../../lib/models";
+import { isVisitModel, scores } from "../../../lib/scoring";
+import { useUsedBy } from "../../../lib/usedby";
 
-const tabs = ["overview", "scores", "review", "use", "versions", "runs", "settings"] as const;
+// The parts of a model's page. scores and use are the older names of the
+// Evaluate and Serve steps, kept so links from before still open them.
+const tabs = ["overview", "versions", "review", "known", "runs", "settings", "about", "scores", "use"] as const;
 type Tab = (typeof tabs)[number];
+const stepIds = ["evaluate", "serve", "monitor"] as const;
+type Step = (typeof stepIds)[number];
+const serveWays = ["here", "list", "app"] as const;
+type Way = (typeof serveWays)[number];
 
 export const Route = createFileRoute("/_app/models/$id")({
-  validateSearch: z.object({ tab: z.enum(tabs).optional() }),
+  validateSearch: z.object({ tab: z.enum(tabs).optional(), step: z.enum(stepIds).optional(), way: z.enum(serveWays).optional() }),
   loader: ({ context, params }) => Promise.all([
     context.queryClient.ensureQueryData(getModel(params.id)),
     context.queryClient.ensureQueryData(listArchitectures),
@@ -61,20 +71,159 @@ export const Route = createFileRoute("/_app/models/$id")({
 function ModelDetails() {
   const { id } = Route.useParams();
   const search = Route.useSearch();
-  const { queryClient } = Route.useRouteContext();
   const navigate = useNavigate();
   const { data } = useSuspenseQuery(getModel(id));
   const { data: archs } = useSuspenseQuery(listArchitectures);
   const { data: me } = useSuspenseQuery(whoAmI);
   const canWrite = me.permissions.includes("models.write");
-  const usedBy = useUsedBy();
+  const canAnswer = me.permissions.includes("models.predict");
   const m = data.model!;
   const arch = archs.architectures.find((a) => a.name === m.architecture);
+  const s = shapeOf(m, arch);
+  const { data: quality } = useQuery(modelQuality(m.id));
+  // The run that taught it holds its test scores and, for "Best of
+  // several", what it tried.
+  const { data: job } = useQuery({ ...getJob(m.jobId), enabled: m.jobId !== "" });
+  const report = job?.job?.report;
+  const { data: reviews } = useQuery({ ...modelReviews(m.id), enabled: s.picks && canAnswer && m.reviewBelow > 0 });
+  const waiting = Number(reviews?.waiting ?? 0n);
+  const look = !!(quality?.dropped || quality?.dataChanged);
+
+  const step: Step | undefined = search.step ?? (search.tab === "scores" && report ? "evaluate" : search.tab === "use" ? "serve" : undefined);
+  const tab: Tab = search.tab && search.tab !== "scores" && search.tab !== "use" ? search.tab : "overview";
+  const open = (to: { tab?: Tab; step?: Step; way?: Way }) => void navigate({ to: "/models/$id", params: { id }, search: to, replace: !to.step });
+
+  if (step === "evaluate") return <Evaluate m={m} s={s} job={job?.job} canWrite={canWrite} />;
+  if (step === "serve") return <Serve m={m} s={s} way={search.way ?? "here"} canWrite={canWrite} onWay={(way) => open({ step: "serve", way })} />;
+  if (step === "monitor") return <Monitor m={m} s={s} canWrite={canWrite} />;
+
+  const grade = report ? overall(report) : undefined;
+  const right = m.accuracy > 0 ? Math.round(m.accuracy * 100) : 0;
+  const checked = Number(quality?.weekFeedback ?? 0n);
+  const parts: { value: Tab; label: string }[] = [
+    { value: "overview", label: t("Overview") },
+    { value: "versions", label: t("Versions") },
+    ...(s.picks ? [{ value: "review" as const, label: waiting > 0 ? t("Check answers ({n})", { n: waiting > 99 ? "99+" : waiting }) : t("Check answers") }] : []),
+    ...(hasCases(m, arch) ? [{ value: "known" as const, label: t("Known answers") }] : []),
+    ...(!s.plain ? [{ value: "runs" as const, label: t("Where it runs") }] : []),
+    ...(canWrite ? [{ value: "settings" as const, label: t("Settings") }] : []),
+    { value: "about" as const, label: t("About") },
+  ];
+
+  return (
+    <Page
+      title={m.name}
+      crumbs={[{ label: t("Your models"), to: "/models" }, { label: m.name }]}
+      badge={<Group gap={6} wrap="wrap">{look ? <Tag tone="look">{t("Needs a look")}</Tag> : <Tag tone="good">{t("Ready")}</Tag>}{!s.plain && <RenewalPill modelId={m.id} />}</Group>}
+      intro={right > 0 && !s.plain ? t("{kind}. {score}", { kind: answerWord(arch, m), score: headline(m, report, s.number) }) : answerWord(arch, m)}
+      actions={
+        <Group gap="xs">
+          <ButtonLink to="/try" search={{ model: m.id }} leftSection={<IconPlayerPlay size={18} />}>{s.writes ? t("Chat with it") : t("Ask it something")}</ButtonLink>
+          <ButtonLink variant="default" to="/models/$id" params={{ id: m.id }} search={{ step: "serve", way: "app" }}>{t("Use it from your app")}</ButtonLink>
+        </Group>
+      }
+    >
+      {!s.plain && <StepTiles m={m} look={look} />}
+      <Pills label={t("Parts of this model")} value={parts.some((p) => p.value === tab) ? tab : "overview"} onChange={(v) => open({ tab: v })} data={parts} />
+
+      {tab === "overview" && (
+        <>
+          {!s.plain && (
+            <Side min={320}>
+              <Pane title={t("How well it does")} actions={grade && <GradePill grade={grade.grade} />}
+                end={<Acts>{canWrite && m.jobId !== "" && <TeachAgain model={m} />}{report && <Button variant="default" onClick={() => open({ step: "evaluate" })}>{t("See the whole test")}</Button>}</Acts>}>
+                <Facts min={120} items={[
+                  right > 0 && [t("It gets"), t("{n} of 100", { n: right })],
+                  [t("This week"), checked > 0 ? t("{n} of 100", { n: Math.round((quality?.weekAccuracy ?? 0) * 100) }) : "–"],
+                ]} />
+                <Says>{checked > 0 ? liveGap(quality?.weekAccuracy ?? 0, m.accuracy, checked) : t("unknown: no app sends answers back")}</Says>
+                {quality?.dropped && <Note tone="look">{t("It gets fewer right than before. Newer rows would help.")}</Note>}
+                {!quality?.dropped && quality?.dataChanged && <Note tone="look">{t("The questions it gets now look different from the rows it learned from.")}</Note>}
+              </Pane>
+              <Pane title={t("Asked this week")} intro={t("{n} times.", { n: Number(quality?.weekAnswers ?? 0n).toLocaleString() })}
+                end={<Acts><Button variant="default" onClick={() => open({ step: "monitor" })}>{t("See what changed")}</Button><ButtonLink variant="default" to="/try" search={{ model: m.id }}>{t("Ask it something")}</ButtonLink></Acts>}>
+                <DayBars quality={quality} />
+              </Pane>
+            </Side>
+          )}
+          {explains(m, arch) && <ColumnsThatMatter model={m} />}
+          <Lines>
+            {!s.plain && canWrite && scores(arch) && <GoLine icon={<IconListCheck size={20} />} title={t("Score a list")} text={t("One answer for each row of a file.")} to={linkOptions({ to: "/scoring", search: { model: m.id } })} />}
+            {!s.plain && canWrite && <PlanVisits m={m} s={s} />}
+          </Lines>
+          <UsedBy uses={useUsedBy().get(m.id) ?? []} />
+          {s.media && (
+            <Pane title={s.media === "Transcribe" ? t("Turns speech into text") : t("Finds photos by what is in them")}>
+              <Says>
+                {s.media === "Transcribe"
+                  ? t("Give it a recording and it writes down what is said, in the language spoken or translated into English. It works out the language itself if you don't say.")
+                  : t("Give it photos and a few words, and it says which photos fit the words best. Use it to search photos by a description, or to sort photos into labels you choose, without teaching it first.")}
+              </Says>
+            </Pane>
+          )}
+          {s.writes && (
+            <Pane title={m.baseModelId ? t("A fine-tune") : t("Teach it your writing")}
+              end={canWrite && <ButtonLink variant="default" to="/models/finetune" search={{ model: m.id }} leftSection={<IconSparkles size={16} />}>{t("Fine-tune it")}</ButtonLink>}>
+              <Says>
+                {m.baseModelId
+                  ? <>{t("It runs on")}{" "}<Link to="/models/$id" params={{ id: m.baseModelId }}>{m.baseModelName || t("its base model")}</Link>{" "}{t("with small adapters it learned from your examples; this file holds only the adapters. Fine-tune it again to keep teaching it.")}</>
+                  : t("Fine-tune it on your documents or on example chats, so it knows what you know and answers your way. It learns small adapters next to the model, which stays as it is.")}
+              </Says>
+              <Says>{t("It also makes embeddings for search: POST /v1/embeddings with its API name as model.")}</Says>
+            </Pane>
+          )}
+        </>
+      )}
+
+      {tab === "versions" && <VersionsPart m={m} s={s} canWrite={canWrite} />}
+      {tab === "review" && s.picks && <ReviewQueue model={m} canWrite={canWrite} canAnswer={canAnswer} />}
+      {tab === "known" && hasCases(m, arch) && (
+        <>
+          <KnownAnswersCard model={m} arch={arch} canWrite={canWrite} />
+          <TestQuestionsCard model={m} arch={arch} canWrite={canWrite} />
+        </>
+      )}
+      {tab === "runs" && !s.plain && (
+        <Side min={320}>
+          <RunsOn model={m} canWrite={canWrite} />
+          <OnDevice model={m} arch={arch} canWrite={canWrite} />
+          {canWrite && <RunOnItsOwn model={m} arch={arch} />}
+        </Side>
+      )}
+      {tab === "settings" && canWrite && <SettingsPart m={m} s={s} />}
+      {tab === "about" && <AboutPart m={m} s={s} job={job?.job} />}
+    </Page>
+  );
+}
+
+function PlanVisits({ m, s }: { m: Model; s: Shape }) {
+  const { data: forecasts } = useQuery(listVisitForecasts);
+  if (!forecasts || forecastModels(forecasts.forecasts).has(m.id) || !isVisitModel(m, s.arch)) return null;
+  return <GoLine icon={<IconRoute size={20} />} title={t("Plan visits")} text={t("Who to visit next, and in which order.")} to={linkOptions({ to: "/visits/new", search: { model: m.id } })} />;
+}
+
+function VersionsPart({ m, s, canWrite }: { m: Model; s: Shape; canWrite: boolean }) {
+  const [savingTemplate, savingTemplateOn] = useDisclosure();
+  // A model taught from a table can become a template for the team.
+  const templatable = !s.plain && m.jobId !== "" && s.columns.length > 0 && !s.wantsPhoto && !s.wantsSound;
+  return (
+    <>
+      <Versions model={m} number={s.number} canWrite={canWrite} trialable={!s.plain && s.arch?.output !== "boxes"} />
+      {canWrite && templatable && (
+        <Pane title={t("Save as a template")} intro={t("Your team can start a new model from the same columns and choices.")}
+          end={<Button variant="default" leftSection={<IconTemplate size={16} />} onClick={savingTemplateOn.open}>{t("Save as a template")}</Button>} />
+      )}
+      {savingTemplate && <SaveAsTemplate modelId={m.id} modelName={m.name} onClose={savingTemplateOn.close} />}
+    </>
+  );
+}
+
+function SettingsPart({ m, s }: { m: Model; s: Shape }) {
+  const navigate = useNavigate();
+  const { queryClient } = Route.useRouteContext();
   const [name, setName] = useState(m.name);
   const [description, setDescription] = useState(m.description);
   const [confirming, confirm] = useDisclosure();
-  const [savingTemplate, savingTemplateOn] = useDisclosure();
-
   const refresh = () => queryClient.invalidateQueries({ queryKey: allModelQueries });
   const update = useMutation(ModelService.method.updateModel, {
     onSuccess: async () => { await refresh(); notifications.show({ color: "teal", message: t("Saved.") }); },
@@ -82,277 +231,169 @@ function ModelDetails() {
   const remove = useMutation(ModelService.method.deleteModel, {
     onSuccess: async () => {
       await navigate({ to: "/models" });
-      queryClient.removeQueries({ queryKey: getModel(id).queryKey });
+      queryClient.removeQueries({ queryKey: getModel(m.id).queryKey });
       await refresh();
       notifications.show({ message: t("{name} was deleted.", { name: m.name }) });
     },
   });
-
-  const shape = m.inputShape.length > 0 ? m.inputShape : arch?.inputShape ?? [];
-  const input = shape.reduce((a, b) => a * b, 1n);
-  const number = arch?.output === "number";
-  const wantsPhoto = (arch?.input === "image" && shape.length === 0) || arch?.input === "photo_table" || arch?.input === "scene";
-  const wantsSound = arch?.input === "sound";
-  const columns = arch?.input === "image" || arch?.input === "scene" || wantsSound ? [] : m.columns.length > 0 ? m.columns.filter((c) => c.kind !== "photo" && c.kind !== "id") : m.features.map((name) => ({ name, kind: "number" }));
-  const named = columns.length > 0 || wantsPhoto || wantsSound;
-  const sample = (c: { kind: string; values?: string[] }) => c.kind === "number" ? "1.5" : c.kind === "yesno" ? "yes" : c.kind === "category" || c.kind === "key" ? c.values?.[0] ?? "a" : c.kind === "date" ? "2026-01-31" : c.kind === "id" ? "1042" : t("some words");
-  const fields = JSON.stringify(Object.fromEntries(columns.map((c) => [c.name, sample(c)])));
-  const body = (id: string) => named
-    ? `{"${id}": "${m.id}"${columns.length > 0 ? `, "fields": ${fields}` : ""}${wantsPhoto ? t(", \"photo\": \"<the photo, base64>\"") : ""}${wantsSound ? t(", \"sound\": \"<the WAV file, base64>\"") : ""}}`
-    : `{"${id}": "${m.id}", "input": {"values": [ /* ${input} numbers */ ]}}`;
-  const writes = arch?.output === "text";
-  // Speech and photo search models answer through their own calls, and
-  // have no answers to count or devices to run on.
-  const media = arch?.output === "transcript" ? "Transcribe" : arch?.output === "matches" ? "MatchPhotos" : undefined;
-  // Document search models and re-rankers answer through the
-  // OpenAI-style /v1/embeddings and /v1/rerank.
-  const searchApi = arch?.output === "embeddings" ? "embeddings" : arch?.output === "relevance" ? "rerank" : undefined;
-  const plain = writes || !!media || !!searchApi;
-  // A model taught from a table can become a template for the team.
-  const templatable = !plain && m.jobId !== "" && columns.length > 0 && !wantsPhoto && !wantsSound;
-  const method = media ? `MediaService/${media}` : `PredictService/${writes ? "Generate" : "Predict"}`;
-  const request = (id: string) => writes
-    ? `{"${id}": "${m.id}", "prompt": "Once upon a time", "${id === "modelId" ? "maxTokens" : "max_tokens"}": 128}`
-    : media === "Transcribe"
-    ? `{"${id}": "${m.id}", "recording": "${t("<the WAV file, base64>")}", "language": ""}`
-    : media
-    ? `{"${id}": "${m.id}", "photos": ["${t("<a JPG or PNG, base64>")}"], "texts": ["a dog", "a cat"]}`
-    : body(id);
-  const curl = searchApi
-    ? `curl ${location.origin}/v1/${searchApi} \\
-  -H 'Authorization: Bearer mimir_...' \\
-  -H 'Content-Type: application/json' \\
-  -d '${searchApi === "embeddings" ? `{"model": "${m.id}", "input": ["How long does delivery take?"]}` : `{"model": "${m.id}", "query": "How long does delivery take?", "documents": ["Orders arrive in 3 to 5 days.", "We are closed on holidays."]}`}'`
-    : `curl ${location.origin}/mimir.v1.${method} \\
-  -H 'Authorization: Bearer mimir_...' \\
-  -H 'Content-Type: application/json' \\
-  -d '${request("modelId")}'`;
-  const grpc = `grpcurl -plaintext -H 'Authorization: Bearer mimir_...' \\
-  -d '${request("model_id")}' \\
-  ${location.host} mimir.v1.${method}`;
-  const answer = arch?.output === "outline" ? t("You get back an outline: for each pixel of the photo stretched to width by height, row by row, 0 for nothing or the place of its label among {n1}, counting from 1, and how much of the photo each covers.", { n1: m.labels.join(", ") }) : arch?.output === "details" ? t("You get back details: for each of {n1}, the text as the message writes it (empty when it doesn't hold it), where it starts and ends in characters, and how sure the model is.", { n1: m.labels.join(", ") }) : arch?.output === "boxes" ? t("You get back boxes: each thing found, its score, and where it is as shares of the photo (left, top, width, height).") : number ? t("You get back a number in value.") : arch?.output === "numbers" ? t("You get back a number for each of {n1}, in that order, in output; value is the first.", { n1: m.labels.join(", ") }) : t("You get back the likeliest of: {n1}.", { n1: m.labels.join(", ") });
-
-  const { data: quality } = useQuery(modelQuality(m.id));
-  // The run that taught it holds its test scores and, for "Best of
-  // several", what it tried.
-  const { data: job } = useQuery({ ...getJob(m.jobId), enabled: m.jobId !== "" });
-  const report = job?.job?.report;
-  const grade = report ? overall(report) : undefined;
-  const { data: forecasts } = useQuery(listVisitForecasts);
-  const tab = search.tab ?? "overview";
-  const setTab = (t: string | null) => void navigate({ to: "/models/$id", params: { id }, search: { tab: (t ?? "overview") as Tab }, replace: true });
-  const checked = Number(quality?.weekFeedback ?? 0n);
-  // A model that picks a label says how sure it is, so its unsure answers
-  // can wait for people to check them.
-  const picks = !plain && (arch?.output === "" || arch?.output === "class" || arch?.output === "ranked");
-  const canAnswer = me.permissions.includes("models.predict");
-  const { data: reviews } = useQuery({ ...modelReviews(m.id), enabled: picks && canAnswer && m.reviewBelow > 0 });
-  const waiting = Number(reviews?.waiting ?? 0n);
-
   return (
-    <Page
-      title={m.name}
-      crumbs={[{ label: t("Models"), to: "/models" }, { label: m.name }]}
-      badge={<Group gap={6} wrap="wrap">{quality?.dropped || quality?.dataChanged ? <StatusPill tone="warn">{t("Needs a look")}</StatusPill> : <StatusPill tone="ok">{t("Ready")}</StatusPill>}{!plain && <RenewalPill modelId={m.id} />}</Group>}
-      intro={t("{n1}{n2} · {sizeBytes} · added {createTime}{n5}", { n1: arch?.title ?? m.architecture, n2: m.baseModelName ? t(", fine-tuned from {name}", { name: m.baseModelName }) : "", sizeBytes: bytes(m.sizeBytes), createTime: ago(m.createTime), n5: m.updateTime && m.createTime && m.updateTime.seconds - m.createTime.seconds > 60n ? t(" · last learned {updateTime}", { updateTime: ago(m.updateTime) }) : "" })}
-      actions={
-        <Group gap="xs">
-          {!plain && <ButtonLink variant="default" to="/models/$id/report" params={{ id: m.id }} leftSection={<IconFileDescription size={18} />}>{t("Model report")}</ButtonLink>}
-          {canWrite && scores(arch) && <ButtonLink variant="default" to="/scoring" search={{ model: m.id }} leftSection={<IconListCheck size={18} />}>{t("Score a list")}</ButtonLink>}
-          {canWrite && forecasts && !forecastModels(forecasts.forecasts).has(m.id) && isVisitModel(m, arch) && <ButtonLink variant="default" to="/visits/new" search={{ model: m.id }} leftSection={<IconRoute size={18} />}>{t("Plan visits")}</ButtonLink>}
-          {canWrite && !plain && m.jobId !== "" && <TeachAgain model={m} />}
-          <ButtonLink to="/try" search={{ model: m.id }} leftSection={<IconPlayerPlay size={18} />}>{writes ? t("Chat with it") : t("Try it")}</ButtonLink>
-          {canWrite && templatable && (
-            <Menu position="bottom-end" radius="md" shadow="md">
-              <Menu.Target><ActionIcon variant="default" size={36} radius="md" aria-label={t("More")}><IconDots size={18} /></ActionIcon></Menu.Target>
-              <Menu.Dropdown>
-                <Menu.Item leftSection={<IconTemplate size={16} />} onClick={savingTemplateOn.open}>{t("Save as a template")}</Menu.Item>
-              </Menu.Dropdown>
-            </Menu>
-          )}
-        </Group>
-      }
-    >
-      <Tabs value={tab} onChange={setTab} keepMounted={false}>
-        <Tabs.List mb="lg">
-          <Tabs.Tab value="overview">{t("Overview")}</Tabs.Tab>
-          {report && <Tabs.Tab value="scores" rightSection={grade ? <GradePill grade={grade.grade} /> : undefined}>{report.kind === "groups" ? t("How the groups came out") : t("Test scores")}</Tabs.Tab>}
-          {picks && <Tabs.Tab value="review" rightSection={waiting > 0 ? <Badge size="sm" variant="light" circle={waiting < 10}>{waiting > 99 ? "99+" : waiting}</Badge> : undefined}>{t("Check answers")}</Tabs.Tab>}
-          <Tabs.Tab value="use">{t("Use from your app")}</Tabs.Tab>
-          <Tabs.Tab value="versions">{t("Versions")}</Tabs.Tab>
-          {!plain && <Tabs.Tab value="runs">{t("Where it runs")}</Tabs.Tab>}
-          <Tabs.Tab value="settings">{canWrite ? t("Settings") : t("About")}</Tabs.Tab>
-        </Tabs.List>
-
-        {report && (
-          <Tabs.Panel value="scores">
-            <Stack gap="md">
-              <Text size="sm" c="dimmed">{report.kind !== "groups" && report.kind !== "map" && <>{t("How it did on examples it never learned from, kept aside before teaching.")}{" "}</>}{m.jobId && <Link to="/training/$id" params={{ id: m.jobId }}>{t("See how it learned")}</Link>}</Text>
-              <RunReport report={report} input={arch?.input} />
-            </Stack>
-          </Tabs.Panel>
-        )}
-
-        <Tabs.Panel value="overview">
-          <Stack gap="lg">
-            {!plain && (
-              <SimpleGrid cols={{ base: 2, md: 4 }}>
-                <StatTile value={Number(quality?.weekAnswers ?? 0n).toLocaleString()} label={t("answers this week")} />
-                <StatTile value={checked > 0 ? `${Math.round((quality?.weekAccuracy ?? 0) * 100)} of 100` : "–"} label={number ? t("close this week") : t("right this week")} hint={checked > 0 ? liveGap(quality?.weekAccuracy ?? 0, m.accuracy, checked) : t("unknown: no app sends answers back")} />
-                <StatTile value={m.accuracy > 0 ? `${Math.round(m.accuracy * 100)} of 100` : "–"} label={t("when taught")} hint={report ? <Link to="/models/$id" params={{ id: m.id }} search={{ tab: "scores" }}>{grade ? t("{word}: see the test scores", { word: gradeWordOf(grade.grade) }) : t("See the test scores")}</Link> : m.jobId ? <Link to="/training/$id" params={{ id: m.jobId }}>{t("See how it learned")}</Link> : undefined} />
-                <StatTile value={bytes(m.sizeBytes)} label={t("model size")} hint={arch?.title} />
-              </SimpleGrid>
-            )}
-            <SimpleGrid cols={{ base: 1, md: explains(m, arch) ? 2 : 1 }}>
-              {!plain && <InUse model={m} number={number} canWrite={canWrite} />}
-              {explains(m, arch) && <ColumnsThatMatter model={m} />}
-            </SimpleGrid>
-            {arch && arch.output !== "transcript" && arch.output !== "matches" && <HowItLearns arch={arch} report={report} />}
-            {explains(m, arch) && m.jobId !== "" && <FairAcrossGroups model={m} />}
-            {!plain && <WhereItLearns model={m} number={number} canWrite={canWrite} />}
-            {!plain && <WhereItReads model={m} canWrite={canWrite} />}
-            <UsedBy uses={usedBy.get(m.id) ?? []} />
-            {media && (
-              <Card withBorder padding="lg">
-                <Text fw={700} mb={4}>{media === "Transcribe" ? "Turns speech into text" : "Finds photos by what is in them"}</Text>
-                <Text size="sm" c="dimmed">
-                  {media === "Transcribe"
-                    ? "Give it a recording and it writes down what is said, in the language spoken or translated into English. It works out the language itself if you don't say."
-                    : "Give it photos and a few words, and it says which photos fit the words best. Use it to search photos by a description, or to sort photos into labels you choose, without teaching it first."}
-                </Text>
-              </Card>
-            )}
-            {writes && m.language && <LanguageDefaults model={m} canWrite={canWrite} />}
-            {writes && (
-              <Card withBorder padding="lg">
-                <Text fw={700} mb={4}>{m.baseModelId ? t("A fine-tune") : t("Teach it your writing")}</Text>
-                <Text size="sm" c="dimmed" mb="sm">
-                  {m.baseModelId
-                    ? <>{t("It runs on")}{" "}<Link to="/models/$id" params={{ id: m.baseModelId }}>{m.baseModelName || t("its base model")}</Link>{" "}{t("with small adapters it learned from your examples; this file holds only the adapters. Fine-tune it again to keep teaching it.")}</>
-                    : t("Fine-tune it on your documents or on example chats, so it knows what you know and answers your way. It learns small adapters next to the model, which stays as it is.")}
-                </Text>
-                <Text size="sm" c="dimmed" mb="sm">{t("It also makes embeddings for search: POST /v1/embeddings with its API name as model.")}</Text>
-                {canWrite && <ButtonLink variant="default" to="/models/finetune" search={{ model: m.id }} leftSection={<IconSparkles size={16} />}>{t("Fine-tune it")}</ButtonLink>}
-              </Card>
-            )}
-          </Stack>
-        </Tabs.Panel>
-
-        {picks && (
-          <Tabs.Panel value="review">
-            <ReviewQueue model={m} canWrite={canWrite} canAnswer={canAnswer} />
-          </Tabs.Panel>
-        )}
-
-        <Tabs.Panel value="use">
-          <Card withBorder padding="lg">
-            <Text fw={700} mb={4}>{t("Use it from your app")}</Text>
-            <Text size="sm" c="dimmed" mb="sm">
-              {writes
-                ? t("Send the start of a text as prompt; get back how the model carries on, in text.")
-                : searchApi === "embeddings"
-                ? t("Send texts as input; get back a list of numbers for each, whose products with another's say how alike they are, as OpenAI's embeddings API does. Collections use it to find passages when you choose it as the model that reads the documents.")
-                : searchApi
-                ? t("Send a question and passages; get back each passage's chance of answering the question, from 0 to 1, best first. Collections use it when you choose it as their re-ranker.")
-                : media === "Transcribe"
-                ? t("Send a WAV recording of up to 2 hours, and the code of the language spoken if you know it (such as en or de; leave it empty to have it found). Set translate to get English instead. You get back the text, and each 30-second part with its start and end in seconds.")
-                : media
-                ? t("Send up to 64 photos (JPG, PNG or GIF) and up to 64 short texts in English. For each photo you get back how well it fits each text, as similarity (from -1 to 1; higher is a better fit) and as chance (the texts share each photo, adding up to 1).")
-                : named
-                ? t("Send {n1}. {answer}", { n1: [columns.length > 0 && t("each column by name in fields"), wantsPhoto && t("the photo as a JPG, PNG or GIF")].filter(Boolean).join(t(", and ")), answer })
-                : arch?.custom
-                ? t("Send the {n1} its code reads; get back {n2}.", { n1: input.toString() === "1" ? t("number") : t("{n} numbers", { n: input.toString() }), n2: number ? t("a number in value") : arch.output === "ranked" ? t("the top {items}, best first, in guesses", { items: arch.items }) : t("the likeliest answers") })
-                : t("Send {n1} numbers between 0 and 1; get back the likeliest answers.", { n1: input.toString() })}{" "}{t("Your app needs a key:")}{" "}<Link to="/apps">{t("make one under Connect your apps")}</Link>.
-            </Text>
-            {searchApi ? <CodeBlock code={curl} /> : (
-              <Tabs defaultValue="http">
-                <Tabs.List>
-                  <Tabs.Tab value="http">{t("HTTP")}</Tabs.Tab>
-                  <Tabs.Tab value="grpc">{t("gRPC")}</Tabs.Tab>
-                </Tabs.List>
-                <Tabs.Panel value="http" pt="sm"><CodeBlock code={curl} /></Tabs.Panel>
-                <Tabs.Panel value="grpc" pt="sm"><CodeBlock code={grpc} /></Tabs.Panel>
-              </Tabs>
-            )}
-          </Card>
-        </Tabs.Panel>
-
-        <Tabs.Panel value="versions">
-          <Stack gap="lg">
-            <Versions model={m} number={number} canWrite={canWrite} trialable={!plain && arch?.output !== "boxes"} />
-            {hasCases(m, arch) && <TestQuestionsCard model={m} arch={arch} canWrite={canWrite} />}
-          </Stack>
-        </Tabs.Panel>
-
-        {!plain && (
-          <Tabs.Panel value="runs">
-            <SimpleGrid cols={{ base: 1, md: 2 }}>
-              <RunsOn model={m} canWrite={canWrite} />
-              <OnDevice model={m} arch={arch} canWrite={canWrite} />
-              {canWrite && <RunOnItsOwn model={m} arch={arch} />}
-            </SimpleGrid>
-          </Tabs.Panel>
-        )}
-
-        <Tabs.Panel value="settings">
-          <Stack gap="lg" maw={640}>
-            <Card withBorder padding="lg">
-              <Stack>
-                <TextInput label={t("Name")} maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)} readOnly={!canWrite} />
-                <Textarea label={t("Description")} description={t("Shown on the model list and in search.")} maxLength={500} autosize minRows={2} value={description} onChange={(e) => setDescription(e.currentTarget.value)} readOnly={!canWrite} />
-                {update.error && <Alert color="red" icon={<IconAlertCircle />}>{message(update.error)}</Alert>}
-                {canWrite && <Group justify="flex-end">
-                  <Button
-                    loading={update.isPending}
-                    disabled={!name.trim() || (name === m.name && description === m.description)}
-                    onClick={() => update.mutate({ id, name, description })}
-                  >{t("Save")}</Button>
-                </Group>}
-              </Stack>
-            </Card>
-            {!plain && <RenewalSettings model={m} canWrite={canWrite} />}
-            {yesNo(m, arch) && <CutoffCard model={m} canWrite={canWrite} />}
-            {hasCases(m, arch) && <KnownAnswersCard model={m} arch={arch} canWrite={canWrite} />}
-            {canWrite && (
-              <Card withBorder padding="lg" style={{ borderColor: "var(--mantine-color-red-light-hover)" }}>
-                <Group justify="space-between" wrap="wrap" gap="sm">
-                  <div className="min-w-0 flex-1">
-                    <Text fw={650}>{t("Delete this model")}</Text>
-                    <Text size="sm" c="dimmed">{t("Apps using it stop getting answers. This can't be undone.")}</Text>
-                  </div>
-                  <Button variant="default" color="red" c="red" leftSection={<IconTrash size={16} />} onClick={confirm.open}>{t("Delete model")}</Button>
-                </Group>
-              </Card>
-            )}
-          </Stack>
-        </Tabs.Panel>
-      </Tabs>
-
+    <>
+      <Pane title={t("What is it for?")}
+        end={<Button loading={update.isPending} disabled={!name.trim() || (name === m.name && description === m.description)} onClick={() => update.mutate({ id: m.id, name, description })}>{t("Save")}</Button>}>
+        <TextInput label={t("Name")} maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)} />
+        <Textarea label={t("Description")} description={t("Shown on the model list and in search.")} maxLength={500} autosize minRows={2} value={description} onChange={(e) => setDescription(e.currentTarget.value)} />
+        {update.error && <Alert color="red" icon={<IconAlertCircle />}>{message(update.error)}</Alert>}
+      </Pane>
+      {s.writes && m.language && <LanguageDefaults model={m} canWrite />}
+      {!s.plain && <RenewalSettings model={m} canWrite />}
+      <Pane title={t("Delete this model")} intro={t("Apps using it stop getting answers. This can't be undone.")}
+        end={<Button variant="default" color="red" c="red" leftSection={<IconTrash size={16} />} onClick={confirm.open}>{t("Delete model")}</Button>} />
       <Modal opened={confirming} onClose={confirm.close} title={t("Delete {name}?", { name: m.name })} centered>
         <Text mb="lg">{t("Apps using this model will stop getting answers. This can't be undone.")}</Text>
         {remove.error && <Alert color="red" mb="md" icon={<IconAlertCircle />}>{message(remove.error)}</Alert>}
-        <Group justify="flex-end">
+        <Acts>
           <Button variant="default" onClick={confirm.close}>{t("Keep it")}</Button>
-          <Button color="red" loading={remove.isPending} onClick={() => remove.mutate({ id })}>{t("Delete")}</Button>
-        </Group>
+          <Button color="red" loading={remove.isPending} onClick={() => remove.mutate({ id: m.id })}>{t("Delete")}</Button>
+        </Acts>
       </Modal>
-      {savingTemplate && <SaveAsTemplate modelId={m.id} modelName={m.name} onClose={savingTemplateOn.close} />}
-    </Page>
+    </>
   );
 }
 
-// CodeBlock is a request to copy, with a copy button in its corner.
+function AboutPart({ m, s, job }: { m: Model; s: Shape; job?: Job }) {
+  const { data: me } = useSuspenseQuery(whoAmI);
+  const canWrite = me.permissions.includes("models.write");
+  return (
+    <>
+      <Pane title={t("About this model")}
+        end={<Acts>
+          {!s.plain && <ButtonLink variant="default" to="/models/$id/report" params={{ id: m.id }} leftSection={<IconFileDescription size={18} />}>{t("Model report")}</ButtonLink>}
+          {m.jobId && <ButtonLink variant="default" to="/training/$id" params={{ id: m.jobId }}>{t("See how it learned")}</ButtonLink>}
+        </Acts>}>
+        <Facts min={150} items={[
+          [t("How it learns"), s.arch?.title ?? m.architecture],
+          !!m.baseModelName && [t("Fine-tuned from"), m.baseModelName],
+          [t("Size"), bytes(m.sizeBytes)],
+          [t("Added"), ago(m.createTime)],
+          !!(m.updateTime && m.createTime && m.updateTime.seconds - m.createTime.seconds > 60n) && [t("Last learned"), ago(m.updateTime)],
+          !!job?.datasetName && [t("Learned from"), job.datasetName],
+        ]} />
+        {!canWrite && m.description && <Says>{m.description}</Says>}
+      </Pane>
+      {s.arch && s.arch.output !== "transcript" && s.arch.output !== "matches" && <HowItLearns arch={s.arch} report={job?.report} />}
+    </>
+  );
+}
 
-// liveGap compares how often a model was right this week, over checked
-// answers sent back, with its score when taught: the gap that says it
-// does worse in use than it learned to. Under 20 checked answers are too
-// few to compare.
-function liveGap(week: number, taught: number, checked: number) {
-  const n = checked.toLocaleString();
-  if (taught <= 0) return t("of {n1} checked", { n1: n });
-  if (checked < 20) return t("of {n1} checked, too few to compare with when taught", { n1: n });
-  const gap = Math.round((week - taught) * 100);
-  if (gap <= -3) return t("{pts} points below when taught, of {n1} checked", { pts: -gap, n1: n });
-  if (gap >= 3) return t("{pts} points above when taught, of {n1} checked", { pts: gap, n1: n });
-  return t("about the same as when taught, of {n1} checked", { n1: n });
+// Step 6: how it did on rows it never saw, and everything to look closer.
+function Evaluate({ m, s, job, canWrite }: { m: Model; s: Shape; job?: Job; canWrite: boolean }) {
+  const report = job?.report;
+  const answering = useAnswering(s.arch?.output === "class" && job ? m.id : "", job?.id ?? "");
+  const grade = report ? overall(report) : undefined;
+  const steps = stepLinks(m);
+  return (
+    <StepPage step="evaluate" goTo={steps} about={<><Link to="/models/$id" params={{ id: m.id }}>{m.name}</Link>{job?.trainedRows ? ` · ${t("{n} rows", { n: job.trainedRows.toLocaleString() })}` : ""}</>}
+      title={headline(m, report, s.number)}
+      intro={report && report.kind !== "groups" && report.kind !== "map" ? t("Can you trust it? mimir tested it on examples it never learned from, kept aside before teaching.") : undefined}
+      back={{ to: linkOptions({ to: "/models/$id", params: { id: m.id } }), label: t("Back to the model") }}
+      next={{ label: t("Next: serve"), to: linkOptions({ to: "/models/$id", params: { id: m.id }, search: { step: "serve" } }) }}
+      hint={t("Not happy? Go back and teach it longer.")}>
+      {!report ? (
+        <Pane title={t("No test yet")} intro={m.jobId ? t("The run that taught it has no test to show.") : t("This model was uploaded, so mimir never tested it.")} />
+      ) : (
+        <Pane title={report.kind === "groups" ? t("How the groups came out") : t("How many does it get right?")} actions={grade && <GradePill grade={grade.grade} />}>
+          <RunReport report={report} input={s.arch?.input} answering={answering} />
+        </Pane>
+      )}
+      {job && job.status === JobStatus.SUCCEEDED && report?.kind !== "groups" && <StudyCard job={job} canWrite={canWrite} number={s.number} run={job.accuracy} />}
+      {explains(m, s.arch) && m.jobId !== "" && <FairAcrossGroups model={m} />}
+      {yesNo(m, s.arch) && <CutoffCard model={m} canWrite={canWrite} />}
+      <Fold title={t("More to do with the score")} names={t("A report, known answers, test questions, compare, a benchmark")}>
+        <Lines>
+          {!s.plain && <GoLine icon={<IconFileDescription size={20} />} title={t("Model report")} text={t("One page to print or send.")} to={linkOptions({ to: "/models/$id/report", params: { id: m.id } })} />}
+          {hasCases(m, s.arch) && <GoLine title={t("Known answers and test questions")} to={linkOptions({ to: "/models/$id", params: { id: m.id }, search: { tab: "known" } })} />}
+          {m.jobId && <GoLine title={t("See how it learned")} to={linkOptions({ to: "/training/$id", params: { id: m.jobId } })} />}
+          <GoLine title={t("Put it side by side with another run")} to={linkOptions({ to: "/training", search: { part: "side" } })} />
+          {canWrite && <GoLine icon={<IconTrophy size={20} />} title={t("Benchmarks")} text={t("Give several models the same test.")} to={linkOptions({ to: "/benchmarks" })} />}
+          {canWrite && <GoLine icon={<IconTemplate size={20} />} title={t("Save as a template")} to={linkOptions({ to: "/models/$id", params: { id: m.id }, search: { tab: "versions" } })} />}
+        </Lines>
+      </Fold>
+    </StepPage>
+  );
+}
+
+const stepLinks = (m: Model) => (id: string) => {
+  if (id === "evaluate" || id === "serve" || id === "monitor") return linkOptions({ to: "/models/$id", params: { id: m.id }, search: { step: id } });
+  return m.jobId ? linkOptions({ to: "/training/$id", params: { id: m.jobId } }) : undefined;
+};
+
+// Step 7: ask it here, a whole list, or from your app.
+function Serve({ m, s, way, canWrite, onWay }: { m: Model; s: Shape; way: Way; canWrite: boolean; onWay: (w: Way) => void }) {
+  const list = canWrite && !s.plain && scores(s.arch);
+  const shown: Way = way === "list" && !list ? "here" : way;
+  return (
+    <StepPage step="serve" goTo={stepLinks(m)} about={<><Link to="/models/$id" params={{ id: m.id }}>{m.name}</Link> · {t("ready to use")}</>}
+      title={t("How do you want to use it?")} intro={t("It is ready. Try it here, or put it to work.")}
+      back={{ to: linkOptions({ to: "/models/$id", params: { id: m.id }, search: { step: "evaluate" } }) }}
+      next={{ label: t("Next: monitor"), to: linkOptions({ to: "/models/$id", params: { id: m.id }, search: { step: "monitor" } }) }}
+      hint={t("You can use all three.")}>
+      <Side min={320}>
+        <div className="flex flex-col gap-3" role="radiogroup" aria-label={t("How do you want to use it?")}>
+          <Pick on={shown === "here"} onPick={() => onWay("here")} icon={serveIcons.here} title={s.writes ? t("Chat with it here") : t("Ask it here")} text={t("One at a time, on this page.")} />
+          {list && <Pick on={shown === "list"} onPick={() => onWay("list")} icon={serveIcons.list} title={t("Send a whole table")} text={t("mimir fills in the answers.")} />}
+          <Pick on={shown === "app"} onPick={() => onWay("app")} icon={serveIcons.app} title={t("Connect your app")} text={t("Your app asks. mimir answers.")} />
+          {s.picks && <Note tone="tip">{t("When mimir is not sure, it says so. Then a person can decide.")}</Note>}
+        </div>
+        {shown === "here" && (
+          <Pane title={s.writes ? t("Chat with it") : t("Ask it something")} intro={t("Fill in what you know, and see the answer and why.")}
+            end={<ButtonLink to="/try" search={{ model: m.id }} leftSection={<IconPlayerPlay size={18} />}>{s.writes ? t("Chat with it") : t("Try it")}</ButtonLink>}>
+            {s.columns.length > 0 && <Says>{t("It asks for: {list}.", { list: s.columns.slice(0, 8).map((c) => c.name).join(", ") + (s.columns.length > 8 ? t(" and {n} more", { n: s.columns.length - 8 }) : "") })}</Says>}
+          </Pane>
+        )}
+        {shown === "list" && (
+          <Pane title={t("Send a whole table")} intro={t("Give a list and get it back with an answer on every row. It can also do it on its own, every night.")}
+            end={<ButtonLink to="/scoring" search={{ model: m.id }} leftSection={<IconListCheck size={18} />}>{t("Score a list")}</ButtonLink>} />
+        )}
+        {shown === "app" && <Pane title={t("Use it from your app")}><ApiUse m={m} s={s} /></Pane>}
+      </Side>
+      <Fold title={t("More ways to use it")} names={t("On a worker, on phones, on its own machine, try a new version first")}>
+        <Lines>
+          {!s.plain && <GoLine title={t("Where it runs")} text={t("On this server, on a worker, on people's devices, or as one file of its own.")} to={linkOptions({ to: "/models/$id", params: { id: m.id }, search: { tab: "runs" } })} />}
+          <GoLine title={t("Try a new version on a few questions first")} to={linkOptions({ to: "/models/$id", params: { id: m.id }, search: { tab: "versions" } })} />
+          {canWrite && !s.plain && <PlanVisits m={m} s={s} />}
+          <GoLine title={t("Connect your apps")} text={t("Keys, examples and messages back.")} to={linkOptions({ to: "/apps" })} />
+        </Lines>
+      </Fold>
+    </StepPage>
+  );
+}
+
+// Step 8: is it still right, do the questions still look the same, and is
+// it still asked. Everything that keeps it good is under it.
+function Monitor({ m, s, canWrite }: { m: Model; s: Shape; canWrite: boolean }) {
+  const { data: quality } = useQuery(modelQuality(m.id));
+  const look = !!(quality?.dropped || quality?.dataChanged);
+  return (
+    <StepPage step="monitor" goTo={stepLinks(m)} about={<><Link to="/models/$id" params={{ id: m.id }}>{m.name}</Link> · {t("added {when}", { when: ago(m.createTime) })}</>}
+      title={s.plain ? t("How it is used") : monitorTitle(quality)} intro={t("The world changes, and your model does not. So mimir keeps checking.")}
+      back={{ to: linkOptions({ to: "/models/$id", params: { id: m.id }, search: { step: "serve" } }) }}
+      next={{ label: t("Back to the model"), to: linkOptions({ to: "/models/$id", params: { id: m.id } }) }}
+      hint={look ? t("Teach it again with newer rows. The old model keeps working meanwhile.") : undefined}>
+      {look && canWrite && m.jobId !== "" && !s.plain && <Pane title={t("Teach it again")} intro={t("Newer rows go in, and the model you have keeps answering until the new one is ready.")} end={<TeachAgain model={m} />} />}
+      {!s.plain && <InUse model={m} number={s.number} canWrite={canWrite} />}
+      <Pane title={t("Is anybody using it?")} intro={t("{n} answers this week.", { n: Number(quality?.weekAnswers ?? 0n).toLocaleString() })}>
+        <DayBars quality={quality} days={14} />
+      </Pane>
+      {!s.plain && <WhereItLearns model={m} number={s.number} canWrite={canWrite} />}
+      {!s.plain && <WhereItReads model={m} canWrite={canWrite} />}
+      <Fold title={t("Keep it good")} names={t("Check unsure answers, learn by itself, older versions")}>
+        <Lines>
+          {s.picks && <GoLine title={t("Check answers")} text={t("When it is less sure, a person says what is right.")} to={linkOptions({ to: "/models/$id", params: { id: m.id }, search: { tab: "review" } })} />}
+          {canWrite && !s.plain && <GoLine title={t("When it learns again")} text={t("Reminders, a newer file, and teaching again when it gets worse.")} to={linkOptions({ to: "/models/$id", params: { id: m.id }, search: { tab: "settings" } })} />}
+          <GoLine title={t("Older versions")} text={t("Put an older one back.")} to={linkOptions({ to: "/models/$id", params: { id: m.id }, search: { tab: "versions" } })} />
+          <GoLine title={t("Learns by itself")} to={linkOptions({ to: "/training", search: { part: "auto" } })} />
+        </Lines>
+      </Fold>
+    </StepPage>
+  );
 }
