@@ -13,7 +13,7 @@ use mimir_data::schema::{encode_row, parse_number, Column, NUMBER};
 use mimir_data::text::go_quote;
 
 use crate::error::{Error, Result};
-use crate::media::Shown;
+use crate::media::{Shown, MOST_SCENE_SIZE, SCENE_SIZE};
 use crate::registry::{input, Architecture};
 
 /// The numbers of the photo and sound of a question, already read, since
@@ -25,6 +25,18 @@ pub struct Files<'a> {
     /// How the model is shown the photo: as its own file notes it
     /// ([`Tensors::shown`](crate::tensors::Tensors::shown)).
     pub shown: Shown,
+    /// How many dots each way the whole of the photo has for a model that finds
+    /// or outlines things, as its own shape says: fewer for one from before.
+    pub side: Option<usize>,
+}
+
+impl Files<'_> {
+    fn side(&self) -> usize {
+        let side = self
+            .side
+            .filter(|side| (1..=MOST_SCENE_SIZE).contains(side));
+        side.unwrap_or(SCENE_SIZE)
+    }
 }
 
 fn bad<T>(m: impl Into<String>) -> Result<T> {
@@ -46,7 +58,7 @@ pub fn encode(
             if files.photo.is_empty() {
                 return bad("This model finds things in a photo. Send one.");
             }
-            let scene = files.shown.scene(files.photo);
+            let scene = files.shown.scene(files.photo, files.side());
             return scene
                 .map(|pixels| crate::media::floats(&pixels))
                 .or_else(|_| bad("That photo can't be read. Send a JPG, PNG or GIF."));

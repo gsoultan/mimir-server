@@ -24,10 +24,12 @@ use ferrostat::nn::Module as _;
 use ferrostat::random::Rng;
 use ferrostat::tensor::Tape;
 use ferrostat::vision::{BBox, Detection};
+use mim::DType;
 use mimir_arch::kinds::learner;
 use mimir_arch::kinds::network::{Base, Net};
-use mimir_arch::kinds::scenes::{Boxed, MASK_DOTS};
-use mimir_arch::media::{Shown, SCENE_PIXELS};
+use mimir_arch::kinds::scenes::Boxed;
+use mimir_arch::media::{Shown, WIDE_SCENE_SIZE};
+use mimir_arch::tensors::Tensor;
 use mimir_arch::{lookup, open, starting, How, Spec, Tensors, Unwatched};
 use serde::Deserialize;
 
@@ -140,49 +142,52 @@ fn networks_answer() {
 
 /// Every weight's name and shape, as the test data writes them.
 fn names(t: &Tensors) -> Vec<String> {
-    let of = |(name, t): (&String, &mimir_arch::tensors::Tensor)| {
+    let of = |(name, t): (&String, &Tensor)| {
         let dims: Vec<String> = t.dims.iter().map(u64::to_string).collect();
         format!("{name} [{}]", dims.join(" "))
     };
     t.tensors.iter().map(of).collect()
 }
 
-/// Two photos with one thing in each, both boxed and masked.
-fn photos() -> Boxed {
+/// Two photos of so many dots each way with one thing in each, both boxed and
+/// masked.
+fn photos(side: usize) -> Boxed {
+    let dots = side * side;
     let thing = |class| Detection {
         bbox: BBox::new(20.0, 30.0, 70.0, 90.0),
         class,
         score: 0.0,
     };
-    let mut masks = vec![0; 2 * MASK_DOTS];
+    let mut masks = vec![0; 2 * dots];
     for (i, m) in masks.iter_mut().enumerate() {
-        let (x, y) = (i % 128, i / 128 % 128);
+        let (x, y) = (i % side, i / side % side);
         if (20..70).contains(&x) && (30..90).contains(&y) {
-            *m = 1 + (i / MASK_DOTS) as u8;
+            *m = 1 + (i / dots) as u8;
         }
     }
     Boxed {
-        pixels: (0..2 * SCENE_PIXELS).map(|i| (i % 251) as u8).collect(),
+        pixels: (0..6 * dots).map(|i| (i % 251) as u8).collect(),
         truth: vec![vec![thing(0)], vec![thing(1)]],
         labels: labels(),
         masks,
         held: 1,
+        ..Boxed::new(side)
     }
 }
 
 #[test]
 fn a_taught_network_keeps_the_weights_the_go_servers_do() {
     for (kind, told) in told() {
+        if let Some(How::Boxes(_)) = learner(&kind).map(|l| &l.how) {
+            // Those that look for things are other networks by now. Theirs are
+            // still read (see networks_answer).
+            continue;
+        }
         let a = lookup(&kind).unwrap();
-        let t = match learner(&kind).map(|l| &l.how) {
-            Some(How::Boxes(fit)) => fit(&photos(), 1, &Unwatched).unwrap().learned.model,
-            _ => {
-                let mut tape = Tape::new();
-                let mut rng = Rng::seed_from_u64(1);
-                let net = Net::fresh(&mut tape, a, &spec(&kind), &mut rng).unwrap();
-                net.save(&tape).unwrap()
-            }
-        };
+        let mut tape = Tape::new();
+        let mut rng = Rng::seed_from_u64(1);
+        let net = Net::fresh(&mut tape, a, &spec(&kind), &mut rng).unwrap();
+        let t = net.save(&tape).unwrap();
         assert_eq!(names(&t), told.names, "{kind}");
         // It notes how it was shown the photos, which theirs don't.
         let upright = t.shown() == Shown::Upright;
@@ -270,6 +275,53 @@ fn a_photo_network_starts_from_a_ready_made_one() {
     assert_eq!(model.width(), 3 * side * side);
     let said = model.ask(&vec![0.5; model.width()]).unwrap();
     assert!(said.len() == 3 && said.iter().all(|v| v.is_finite()));
+}
+
+/// Kinds that look for things in photos read and answer as they were taught,
+/// from nothing and from a ready-made network, whose first layers stay.
+#[test]
+fn things_are_looked_for_from_a_ready_made_network() {
+    let knew = starting::read(&resnet::resnet18()).unwrap();
+    for (kind, wide, answers) in [
+        ("find-things", 32, 600),
+        ("find-pretrained", 64, 600),
+        ("outline-things", 16, 192 * 192),
+        ("outline-pretrained", 64, 192 * 192),
+    ] {
+        let (a, side) = (lookup(kind).unwrap(), WIDE_SCENE_SIZE);
+        assert_eq!(a.photo_size(), side, "{kind}");
+        let ready = starting::of(kind).is_some();
+        let b = Boxed {
+            start: ready.then(|| knew.clone()),
+            ..photos(side)
+        };
+        let Some(How::Boxes(fit)) = learner(kind).map(|l| &l.how) else {
+            unreachable!("{kind} learns from photos");
+        };
+        let made = fit(&b, 1, &Unwatched).unwrap().learned.model;
+        let first = &made.tensors["Net.Stem.Layers.0.BN.Bias"];
+        assert_eq!(first.dims, [wide], "{kind}");
+        assert_eq!(made.shown(), Shown::Upright, "{kind}");
+        // None of them says anything yet, so it does as well in 8 bits.
+        let small = |t: &Tensor| t.dtype == DType::I8;
+        assert!(made.tensors.values().any(small), "{kind}");
+        for (name, w) in made.tensors.iter().filter(|_| ready) {
+            if name.starts_with("Net.Stem.") && name.ends_with("BN.Weight") {
+                assert_eq!(w, &knew.tensors[name], "{kind}: {name}");
+            }
+        }
+        let s = Spec {
+            input_shape: vec![3, side, side],
+            labels: labels(),
+            ..Spec::default()
+        };
+        let model = open(a, &s, &made.write().unwrap()).unwrap();
+        assert_eq!((model.width(), model.answers()), (3 * side * side, answers));
+        let said = model.ask(&vec![0.5; 2 * model.width()]).unwrap();
+        assert!(said.iter().all(|v| v.is_finite()), "{kind}");
+        let (one, other) = said.split_at(answers);
+        assert_eq!(one, other, "{kind} says the same of the same photo");
+    }
 }
 
 /// What a network answers is the same to the bit whether it is run as for

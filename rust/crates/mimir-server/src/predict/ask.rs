@@ -19,7 +19,7 @@ use kinetio::time::timeout;
 use mimir_api::mimir::v1 as pb;
 use mimir_arch::answer::{of_pieces, Found};
 use mimir_arch::ask::{encode, Files};
-use mimir_arch::media::{floats, pieces, SCENE_SIZE};
+use mimir_arch::media::{floats, pieces};
 use mimir_arch::registry::output;
 use mimir_data::gofmt::duration;
 use mimir_os::cpus;
@@ -103,6 +103,7 @@ impl Question {
                 let (media, fields) = (media.clone(), self.fields.clone());
                 let (kind, columns) = (m.kind.clone(), m.columns.clone());
                 let (features, shown) = (m.features.clone(), m.shown);
+                let side = m.spec.input_shape.last().copied();
                 unpacked(
                     media,
                     |m| &m.photo,
@@ -111,6 +112,7 @@ impl Question {
                             photo: &media.photo,
                             sound: &media.sound,
                             shown,
+                            side,
                         };
                         encode(&kind, &columns, &features, &fields, sent)
                     },
@@ -596,7 +598,7 @@ fn boxes(out: &[f32], labels: &[String]) -> Vec<pb::Box> {
 /// What outlining a photo found: a label's number for each dot, and how much
 /// of the photo each covers.
 fn outline(out: &[f32], labels: &[String]) -> pb::Outline {
-    let side = i32::try_from(SCENE_SIZE).unwrap_or(0);
+    let side = i32::try_from(out.len().isqrt()).unwrap_or(0);
     // Label numbers are small whole numbers, 0 for none.
     let classes: Vec<u8> = out.iter().map(|v| *v as u8).collect();
     let mut counts = vec![0u32; labels.len()];

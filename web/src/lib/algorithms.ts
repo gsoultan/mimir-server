@@ -151,7 +151,9 @@ export function idea(arch: string): { idea: string; like: string } | undefined {
     case "map-rows": return { idea: t("Squeezes many columns into a map where similar rows sit close together."), like: t("A city map: many details, flattened onto one page.") };
     case "odd-photo": return { idea: t("Learns to draw good photos again from a small summary of each, so it draws anything it has never seen badly, and that is where the flaw is."), like: t("A proofreader who knows the page so well that any smudge jumps out.") };
     case "find-things":
-    case "outline-things": return { idea: t("Finds where things are in a photo, as a box or as an exact outline."), like: t("Drawing a box around every car in a car park photo.") };
+    case "find-pretrained":
+    case "outline-things":
+    case "outline-pretrained": return { idea: t("Finds where things are in a photo, as a box or as an exact outline."), like: t("Drawing a box around every car in a car park photo.") };
     case "language-model": return { idea: t("Writes one word at a time, each picked from everything before it."), like: t("Your phone's next-word suggestion, but far better.") };
   }
   return undefined;
@@ -163,12 +165,18 @@ export function idea(arch: string): { idea: string; like: string } | undefined {
 // usual one takes seconds.
 export const fewPhotos = (d: Pick<Dataset, "kind" | "rows" | "labels">): boolean => d.kind === DatasetKind.PHOTOS && Number(d.rows) < 300 * d.labels.length;
 
+// fewScenes says the same of photos with a box around each thing in them, or a
+// mask. With 300 photos of blood cells one that starts from nothing finds as
+// many, and with fewer photos the ready-made one finds more.
+const fewScenes = (d: Pick<Dataset, "kind" | "rows">): boolean => d.kind === DatasetKind.BOXES && Number(d.rows) < 300;
+
 // usual is the kind to suggest for a dataset when nothing is known of its
 // rows: one that starts from a ready-made network for few photos, else trying
-// several and keeping the best, else what the server offers first.
+// several and keeping the best, else what the server offers first of those
+// that start from nothing.
 export function usual(d: Pick<Dataset, "kind" | "rows" | "labels"> | undefined, allowed: Architecture[]): string {
-  const ready = d && fewPhotos(d) ? allowed.find((a) => a.startsFrom) : undefined;
-  return (ready ?? allowed.find((a) => isAuto(a.name)) ?? allowed[0])?.name ?? "";
+  const ready = d && (fewPhotos(d) || fewScenes(d)) ? allowed.find((a) => a.startsFrom) : undefined;
+  return (ready ?? allowed.find((a) => isAuto(a.name)) ?? allowed.find((a) => !a.startsFrom) ?? allowed[0])?.name ?? "";
 }
 
 // learnsWith names the kind of model an architecture learns with, for

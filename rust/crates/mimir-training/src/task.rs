@@ -11,7 +11,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use mimir_arch::registry::output;
-use mimir_arch::{sureness, Architecture, How, Learner, Module, Spec, Tensors, Watch};
+use mimir_arch::{starting, sureness, Architecture, How, Learner, Module, Spec, Tensors, Watch};
 use mimir_data::schema::Column;
 use mimir_runtime::Map;
 
@@ -173,6 +173,20 @@ pub(crate) fn millis(since: Instant) -> i64 {
 }
 
 impl Task<'_> {
+    /// What the ready-made network that its kind starts from knows; None for a
+    /// kind that starts from nothing.
+    pub(crate) fn knows(&self) -> Result<Option<Tensors>> {
+        let Some(known) = starting::of(&self.arch.name) else {
+            return Ok(None);
+        };
+        let couldnt = |e: &dyn std::fmt::Display| {
+            Error::Other(format!("couldn't start from {}: {e}", known.name))
+        };
+        let file = self.ready.ok_or_else(|| couldnt(&"its file isn't here"))?;
+        let file = std::fs::read(file).map_err(|e| couldnt(&e))?;
+        Ok(Some(starting::read(&file).map_err(|e| couldnt(&e))?))
+    }
+
     /// The group, when more than one worker teaches the run.
     pub(crate) fn together(&self) -> Option<&dyn Group> {
         self.group.filter(|g| g.size() > 1)

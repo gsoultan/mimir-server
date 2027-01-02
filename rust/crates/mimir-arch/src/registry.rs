@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 
 use serde_json::Value;
 
-use crate::media::{PHOTO_SIZE, PICTURE_SIZE};
+use crate::media::{PHOTO_SIZE, PICTURE_SIZE, WIDE_SCENE_SIZE};
 use crate::starting;
 
 /// What a kind reads.
@@ -26,7 +26,7 @@ pub mod input {
     pub const TABLE: &str = "table";
     /// A photo and a row of numbers, end to end.
     pub const PHOTO_TABLE: &str = "photo_table";
-    /// A whole photo to find things in, stretched to 128 by 128 dots.
+    /// A whole photo to find things in, stretched to a square.
     pub const SCENE: &str = "scene";
     /// A second of sound: 16,000 samples from -1 to 1.
     pub const SOUND: &str = "sound";
@@ -159,8 +159,12 @@ impl Architecture {
         self.input == input::IMAGE && self.photo_size() == PHOTO_SIZE
     }
 
-    /// How many dots wide and high the photos it reads are.
+    /// How many dots wide and high the photos are that it learns from. A model
+    /// notes its own, which may be fewer for one from before.
     pub fn photo_size(&self) -> usize {
+        if self.input == input::SCENE {
+            return WIDE_SCENE_SIZE;
+        }
         match starting::of(&self.name) {
             Some(_) => PICTURE_SIZE,
             None => PHOTO_SIZE,
@@ -260,7 +264,7 @@ mod tests {
 
     #[test]
     fn every_kind_is_read() {
-        assert_eq!(all().len(), 62);
+        assert_eq!(all().len(), 64);
         assert!(all().is_sorted_by(|a, b| a.name < b.name));
         for a in all() {
             assert!(

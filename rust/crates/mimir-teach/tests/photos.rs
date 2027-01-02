@@ -21,6 +21,7 @@ use mimir_arch::kinds::network::{build, Net};
 use mimir_arch::{lookup, media, Module, Spec, Unwatched};
 use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::schema::{is_photo_name, is_sound_name};
+use mimir_teach::boxes::Sees;
 use mimir_teach::{boxes, masks};
 
 #[test]
@@ -29,12 +30,12 @@ fn learns_to_find_things() {
     let Some(zip) = data("find-things") else {
         return;
     };
-    let got = boxes::find(&Upload::unzip(&zip), 0.2, &Unwatched).unwrap();
+    let got = boxes::find(&Upload::unzip(&zip), 0.2, Sees::default(), &Unwatched).unwrap();
     let report = got.report.unwrap();
     println!("precision {} {report:?}", got.accuracy);
     assert_eq!(got.labels, ["blue", "yellow"]);
     assert_eq!(report.examples, 4);
-    assert_eq!(report.size_bytes, 3_569_664);
+    assert_eq!(report.size_bytes, got.file.len() as i64);
 }
 
 #[test]
@@ -43,7 +44,7 @@ fn learns_to_outline_things() {
     let Some(zip) = data("outline-things") else {
         return;
     };
-    let got = masks::outline(&Upload::unzip(&zip), 0.2, &Unwatched).unwrap();
+    let got = masks::outline(&Upload::unzip(&zip), 0.2, Sees::default(), &Unwatched).unwrap();
     println!("overlap {}", got.accuracy);
     assert_eq!(got.labels, ["yellow", "blue"]);
     // The Go server's lay 0.9555 on the real ones.

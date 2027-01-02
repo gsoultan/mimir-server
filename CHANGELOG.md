@@ -19,6 +19,41 @@
 - It works on the teach page and for **Add photos**. Photos with boxes are sent
   as they are, since the boxes are in dots of the photo.
 
+### Things in photos are found and outlined far better
+
+- **More of them are found.** mimir learned from some photos of a set and was
+  asked about the others, which it never saw. This many of 100 came out right
+  (mean average precision at an overlap of half):
+
+  | Photos to learn from | Before | `find-things` | `find-pretrained` |
+  | --- | ---: | ---: | ---: |
+  | 110 of people in a street | 47 | 81 | 85 |
+  | 292 of blood cells | 52 | 88 | 88 |
+  | 600 of safety gear | 6 | 15 | 21 |
+  | 30 of people in a street | | 41 | 80 |
+  | 50 of blood cells | | 85 | 86 |
+
+  Boxes sit closer to the things, too: averaged over overlaps from half to
+  nearly whole, people went from 13 to 35 and 40, blood cells from 24 to 54
+  and 50. A photo of many things can now have 100 boxes, where it had 20 at
+  most.
+- **Outlines fit better.** They overlap the real ones of people by 63 of 100
+  (62 before) and of lumps in ultrasound photos by 56 (39 before), and
+  `outline-pretrained` comes to 74 and 59.
+- **Two new kinds start from a ready-made network, and need fewer photos.**
+  `find-pretrained` and `outline-pretrained` start from the same ResNet-18 as
+  `photo-pretrained`, which the machine that teaches downloads once; the teach
+  page shows where it comes from and its license. They are the recommended kinds
+  for fewer than 300 photos.
+- `find-things` is a network of another shape now, which also looks at the finer
+  details of a photo, learns from every dot around the middle of a thing and
+  sees photos at 192 by 192 in place of 128 by 128. They are shown mirrored,
+  nearer and further away while it learns. Teaching takes about as long as it
+  did.
+- Models taught before stay as they are and still answer.
+- The API: the kinds `find-pretrained` and `outline-pretrained`, and a finder
+  answers with up to 100 `boxes`.
+
 ### The ResNet that starts from nothing learns much better
 
 - **More photos come out right.** `photo-resnet` now takes steps a tenth the
