@@ -77,7 +77,7 @@ const wrong = () => {
     const text = e.tagName === "SELECT" ? e.selectedOptions[0]?.text : e.value ? (e.getAttribute("aria-haspopup") === "listbox" ? e.value : "") : e.placeholder;
     if (!text || !seen(e) || e.closest("[data-may-cut]")) continue;
     const s = getComputedStyle(e); pen.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
-    if (pen.measureText(text).width > e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) + 2) out.add(`field too short for its words: ${text}`);
+    if (pen.measureText(text).width > e.getBoundingClientRect().width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) + 2) out.add(`field too short for its words: ${text}`);
   }
   // A short button that still needs two lines, where there is room for one.
   if (innerWidth >= 1024) for (const e of root.querySelectorAll(".mantine-Button-label")) {
