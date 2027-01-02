@@ -65,8 +65,10 @@ const LARGE: [(&str, usize); 3] = [
 /// little there is, and for other kinds.
 pub(crate) fn least(a: &Architecture, labels: usize, file: i64) -> Option<i64> {
     let takes = match a.name.as_str() {
-        "find-things" => find::takes(labels),
-        "outline-things" => outline::takes(labels),
+        "find-things" => find::takes(labels, false),
+        "find-pretrained" => find::takes(labels, true),
+        "outline-things" => outline::takes(labels, false),
+        "outline-pretrained" => outline::takes(labels, true),
         name => (LARGE.iter().find(|(of, _)| *of == name)?.1 << 20) + scratch(),
     };
     let held = i64::try_from(takes).ok()?.saturating_add(file.max(0));
@@ -283,11 +285,14 @@ mod tests {
         for kind in ["photo-cnn", "sound", "odd-photo", "table-mlp"] {
             assert_eq!(least(lookup(kind).unwrap(), 3, 0), None, "{kind}");
         }
-        let scenes = ["find-things", "outline-things"].map(|kind| {
-            let a = lookup(kind).unwrap();
-            [1, 200].map(|labels| least(a, labels, 0).unwrap())
-        });
-        assert!(scenes.iter().all(|[few, many]| few < many));
+        for what in ["find", "outline"] {
+            let [small, ready] = ["things", "pretrained"].map(|of| {
+                let a = lookup(&format!("{what}-{of}")).unwrap();
+                [1, 200].map(|labels| least(a, labels, 0).unwrap())
+            });
+            assert!(small[0] < small[1] && ready[0] < ready[1]);
+            assert!(small[0] < ready[0], "{what}");
+        }
     }
 
     #[test]

@@ -4,7 +4,11 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Outlining things in photos: a U-Net says what is at every dot of a photo.
+//! Outlining things in photos: a residual network says what is at every dot of
+//! a photo. It starts from nothing and is small, or from a ready-made network
+//! that knows how things look already.
+//!
+//! Models from before are U-Nets on smaller photos. They are still read.
 
 use std::sync::Arc;
 
@@ -14,17 +18,17 @@ use serde::{Deserialize, Serialize};
 
 use super::chain::{plain, Chain, Layout, Step, Window};
 use super::network::{photo_of, Net, Network};
-use super::scenes::{ask, teach, Batch, Boxed, Lessons, Scored, MASK_DOTS};
+use super::ready::{eyes, grown, start, WIDE};
+use super::scenes::{ask, kept, teach, Batch, Boxed, Lessons, Scored};
 use crate::error::{Error, Result};
 use crate::learner::{How, Learned, Learner, Watch};
-use crate::media::{SCENE_PIXELS, SCENE_SIZE};
+use crate::media::{MOST_SCENE_SIZE, SCENE_SIZE};
 use crate::module::{questions, Module};
 use crate::tensors::Tensors;
 
-/// The channels of the U-Net's first level, and how many levels it goes
-/// down.
-const BASE: usize = 16;
-const DEPTH: usize = 3;
+/// How many channels a residual network that starts from nothing sees a photo in
+/// first. With more it outlines things no better.
+const NARROW: usize = 16;
 
 /// How many photos it learns from at a time, and what its random choices start
 /// from.
@@ -32,9 +36,10 @@ const AT_A_TIME: usize = 4;
 const SEED: u64 = 17;
 
 /// The bytes that teaching it these many kinds of thing takes at least, beside
-/// the photos and their masks.
-pub fn takes(labels: usize) -> usize {
-    (72 << 20) + labels * (1450 << 10)
+/// the photos and their masks, from nothing or from a ready-made network.
+pub fn takes(labels: usize, ready: bool) -> usize {
+    let itself = if ready { 311 << 20 } else { 91 << 20 };
+    itself + labels * (2800 << 10)
 }
 
 pub static OUTLINER: Learner = Learner {
@@ -49,22 +54,66 @@ pub static OUTLINER: Learner = Learner {
 struct Shape {
     /// Kinds of thing, not counting nothing.
     classes: usize,
+    /// How many dots each way the photos have that it reads.
+    #[serde(default = "before")]
+    side: usize,
+    /// How many channels the residual network sees a photo in first; 0 for a
+    /// model from before.
+    #[serde(default)]
+    wide: usize,
+    /// How many channels the first level of a U-Net has, and how many levels it
+    /// goes down; 0 but for a model from before.
+    #[serde(default)]
     base: usize,
+    #[serde(default)]
     depth: usize,
+}
+
+/// How many dots a photo had each way before a file noted it.
+fn before() -> usize {
+    SCENE_SIZE
 }
 
 /// Lays an outliner out: what it makes of a photo is, for every dot, a
 /// score for nothing and one for each class.
 fn lay(tape: &mut Tape<f32>, s: Shape, rng: &mut Rng) -> Result<Net> {
     let mut on = Layout { tape, rng };
-    let body = level(&mut on, s, 0, 3)?;
-    let last = on.look(s.base, s.classes + 1, Window::of(1), true)?;
-    let chain = photo_of(SCENE_SIZE, [body, vec![("Net.Out".to_owned(), last)]]);
-    Ok(Net::of(chain, SCENE_PIXELS, (s.classes + 1) * MASK_DOTS))
+    let (all, dots) = (s.classes + 1, s.side * s.side);
+    let chain = match s.wide {
+        1.. => seen(&mut on, (s.side, s.wide), all)?,
+        0 => {
+            let body = level(&mut on, s, 0, 3)?;
+            let last = on.look(s.base, all, Window::of(1), true)?;
+            photo_of(s.side, [body, vec![("Net.Out".to_owned(), last)]])
+        }
+    };
+    Ok(Net::of(chain, 3 * dots, all * dots))
 }
 
-/// The i-th level of the U-Net, given `from` channels: it looks twice, has
-/// the levels below look at half the size, and joins what they saw to what
+/// What a residual network sees in a photo, grown from a quarter of its size
+/// to all of it, and joined with a look at the dots themselves, which says where
+/// exactly a thing ends.
+fn seen(on: &mut Layout<'_>, (side, wide): (usize, usize), all: usize) -> Result<Chain> {
+    let (mut far, mut from) = eyes(on, side, wide)?;
+    for (i, to) in [32, 16].into_iter().enumerate() {
+        far.extend(grown(on, &format!("Out.Up.{i}"), (from, to))?);
+        far.push(plain(Step::Relu));
+        from = to;
+    }
+    let look = |on: &mut Layout<'_>, name: &str, seen: usize| {
+        on.filter(name, (seen, from), Window::of(3), Some(Step::Relu))
+    };
+    let mut near = vec![plain(Step::Picture(side))];
+    near.extend(look(on, "Out.Near", 3)?);
+    let mut out = vec![plain(Step::Beside(vec![far, near]))];
+    out.extend(look(on, "Out.Join", 2 * from)?);
+    let last = on.look(from, all, Window::of(1), true)?;
+    out.push(("Out.Says".to_owned(), last));
+    Ok(out)
+}
+
+/// The i-th level of a U-Net from before, given `from` channels: it looks twice,
+/// has the levels below look at half the size, and joins what they saw to what
 /// it did.
 fn level(on: &mut Layout<'_>, s: Shape, i: usize, from: usize) -> Result<Chain> {
     let wide = s.base << i;
@@ -100,15 +149,17 @@ fn level(on: &mut Layout<'_>, s: Shape, i: usize, from: usize) -> Result<Chain> 
 fn fit(b: &Boxed, epochs: usize, w: &dyn Watch) -> Result<Scored> {
     let shape = Shape {
         classes: b.labels.len(),
-        base: BASE,
-        depth: DEPTH,
+        side: b.side,
+        wide: if b.start.is_some() { WIDE } else { NARROW },
+        base: 0,
+        depth: 0,
     };
     if shape.classes < 1 {
         return Err(Error::Table(
             "no colour of the masks says what it is".into(),
         ));
     }
-    if b.masks.len() != b.photos() * MASK_DOTS {
+    if b.masks.len() != b.photos() * b.dots() {
         return Err(Error::Table(
             "the photos have no masks to learn from; add a masks folder with one for each photo"
                 .into(),
@@ -118,11 +169,14 @@ fn fit(b: &Boxed, epochs: usize, w: &dyn Watch) -> Result<Scored> {
     let another = |tape: &mut Tape<f32>| lay(tape, shape, &mut Rng::seed_from_u64(SEED));
     let mut tape = Tape::new();
     let mut net = another(&mut tape)?;
+    if let Some(known) = &b.start {
+        start(&mut net, &mut tape, known)?;
+    }
     teach(
         (&mut tape, &mut net),
         b,
         &Lessons {
-            rate: 2e-3,
+            rate: if b.start.is_some() { 1e-3 } else { 2e-3 },
             at_a_time: AT_A_TIME,
             seed: SEED,
             another: &another,
@@ -131,23 +185,27 @@ fn fit(b: &Boxed, epochs: usize, w: &dyn Watch) -> Result<Scored> {
         w,
         |tape, y, batch| off(tape, y, batch, shape.classes + 1),
     )?;
-    let mut share = Shares::new(shape.classes + 1);
-    b.held(AT_A_TIME, |batch| {
+    let (model, accuracy) = kept((&mut tape, &mut net), b, |tape, net| {
+        let mut share = Shares::new(shape.classes + 1);
+        b.held(AT_A_TIME, |batch| {
+            tape.reset();
+            let y = ask(tape, net, batch)?;
+            let mut said = vec![0.0; batch.masks.len()];
+            likeliest(tape.value(y)?, &mut said)?;
+            for (&said, &is) in said.iter().zip(&batch.masks) {
+                share.add(said as usize, is);
+            }
+            Ok(())
+        })?;
         tape.reset();
-        let y = ask(&mut tape, &mut net, batch)?;
-        let mut said = vec![0.0; batch.n * MASK_DOTS];
-        likeliest(tape.value(y)?, &mut said)?;
-        for (&said, &is) in said.iter().zip(&batch.masks) {
-            share.add(said as usize, is);
-        }
-        Ok(())
+        let how_well = if b.held > 0 { share.things() } else { 0.0 };
+        Ok((how_well, how_well))
     })?;
-    tape.reset();
     Ok(Scored {
         learned: Learned {
-            model: net.save(&tape)?.with_shape(serde_json::to_string(&shape)?),
+            model: model.with_shape(serde_json::to_string(&shape)?),
             labels: b.labels.clone(),
-            accuracy: if b.held > 0 { share.things() } else { 0.0 },
+            accuracy,
             ..Learned::default()
         },
         ..Scored::default()
@@ -159,10 +217,11 @@ fn fit(b: &Boxed, epochs: usize, w: &dyn Watch) -> Result<Scored> {
 /// count as much in as big ones.
 fn off(tape: &mut Tape<f32>, y: Var, batch: &Batch, classes: usize) -> Result<Var> {
     let y = tape.permute(y, &[0, 2, 3, 1])?;
-    let y = tape.reshape(y, &[batch.n * MASK_DOTS, classes])?;
+    let dots = batch.masks.len();
+    let y = tape.reshape(y, &[dots, classes])?;
     let each = tape.cross_entropy(y, &batch.masks)?;
     let p = tape.softmax(y, 1)?;
-    let is = tape.input_fn(&[batch.n * MASK_DOTS, classes], |i| {
+    let is = tape.input_fn(&[dots, classes], |i| {
         let class = batch.masks.get(i / classes);
         f32::from(class == Some(&(i % classes)))
     })?;
@@ -279,52 +338,61 @@ pub fn outlined(out: &[f32], labels: &[String]) -> Vec<f64> {
 fn open(shape: &str, t: &Tensors) -> Result<Arc<dyn Module>> {
     let s: Shape = serde_json::from_str(shape)
         .map_err(|e| Error::Weights(format!("an outliner's shape: {e}")))?;
-    let wrong = || {
-        Error::Weights(format!(
-            "an outliner's shape {{Classes:{} Base:{} Depth:{}}} doesn't fit",
-            s.classes, s.base, s.depth
-        ))
-    };
-    let halves = u32::try_from(s.depth)
-        .ok()
-        .and_then(|d| 1usize.checked_shl(d))
-        .is_some_and(|by| SCENE_SIZE.is_multiple_of(by));
-    if s.classes < 1 || s.base < 1 || s.depth < 1 || !halves {
-        return Err(wrong());
-    }
+    let wrong = || Error::Weights(format!("an outliner's shape {shape} doesn't fit"));
     // A shape bigger than the weights must not be laid out.
-    let classes = t.tensor("Net.Out.Bias")?.dims == [s.classes as u64 + 1];
-    let mid = (s.base as u64).checked_mul(1 << s.depth);
-    if !classes || t.tensor("Net.Mid.B.BN.Bias")?.dims.first().copied() != mid {
+    let classes = |name: &str| Ok::<_, Error>(t.tensor(name)?.dims == [s.classes as u64 + 1]);
+    let (says, by) = match s.wide {
+        1.. => {
+            let wide = t.tensor("Net.Stem.Layers.0.BN.Bias")?.dims == [s.wide as u64];
+            (classes("Out.Says.Bias")? && wide, 32)
+        }
+        0 => {
+            let halves = u32::try_from(s.depth).ok();
+            let by = halves.and_then(|d| 1usize.checked_shl(d)).unwrap_or(0);
+            let mid = s.base.checked_mul(by).filter(|&mid| mid > 0 && s.depth > 0);
+            let wide = t.tensor("Net.Mid.B.BN.Bias")?.dims.first().copied();
+            let fits = mid.is_some_and(|mid| wide == Some(mid as u64));
+            (classes("Net.Out.Bias")? && fits, by)
+        }
+    };
+    let whole = s.side.is_multiple_of(by);
+    if s.classes < 1 || !says || !whole || !(1..=MOST_SCENE_SIZE).contains(&s.side) {
         return Err(wrong());
     }
     let lay = move |tape: &mut Tape<f32>, rng: &mut Rng| lay(tape, s, rng);
-    Ok(Arc::new(Outliner(Network::open(Box::new(lay), t)?)))
+    Ok(Arc::new(Outliner {
+        net: Network::open(Box::new(lay), t)?,
+        dots: s.side * s.side,
+    }))
 }
 
 /// An opened outliner. For each dot of a photo, row by row, it answers with
 /// 0 for nothing or 1 more than its label's place.
-struct Outliner(Network);
+struct Outliner {
+    net: Network,
+    /// How many dots a photo has.
+    dots: usize,
+}
 
 impl Module for Outliner {
     fn width(&self) -> usize {
-        SCENE_PIXELS
+        3 * self.dots
     }
 
     fn answers(&self) -> usize {
-        MASK_DOTS
+        self.dots
     }
 
     fn run(&self, rows: &[f32], out: &mut [f32]) -> Result<()> {
         let wrong = || Error::Input("answers of another size".into());
-        if out.len() != questions(SCENE_PIXELS, rows)? * MASK_DOTS {
+        if out.len() != questions(self.width(), rows)? * self.dots {
             return Err(wrong());
         }
         let mut rest = out;
-        self.0.each(rows, &mut |y| {
+        self.net.each(rows, &mut |y| {
             let n = y.dims().first().copied().unwrap_or(0);
             let (to, after) = std::mem::take(&mut rest)
-                .split_at_mut_checked(n * MASK_DOTS)
+                .split_at_mut_checked(n * self.dots)
                 .ok_or_else(wrong)?;
             rest = after;
             likeliest(y, to)
@@ -361,11 +429,20 @@ mod tests {
         let mut t = Tensors::new();
         t.put_floats("Net.Out.Bias", &[3], &[0.0; 3]);
         t.put_floats("Net.Mid.B.BN.Bias", &[128], &[0.0; 128]);
+        t.put_floats("Out.Says.Bias", &[3], &[0.0; 3]);
+        t.put_floats("Net.Stem.Layers.0.BN.Bias", &[16], &[0.0; 16]);
         for shape in [
             r#"{"classes":2,"base":16,"depth":99}"#,
             r#"{"classes":2,"base":4096,"depth":3}"#,
             r#"{"classes":2000000000,"base":16,"depth":3}"#,
             r#"{"classes":2,"base":16,"depth":0}"#,
+            r#"{"classes":2,"base":16,"depth":3,"side":100}"#,
+            r#"{"classes":2,"base":16,"depth":3,"side":0}"#,
+            r#"{"classes":2,"base":16,"depth":3,"side":80000}"#,
+            r#"{"classes":2,"side":192}"#,
+            r#"{"classes":2,"side":192,"wide":64}"#,
+            r#"{"classes":9,"side":192,"wide":16}"#,
+            r#"{"classes":2,"side":100,"wide":16}"#,
         ] {
             let e = open(shape, &t).err().unwrap().to_string();
             assert!(e.contains("doesn't fit"), "{e}");

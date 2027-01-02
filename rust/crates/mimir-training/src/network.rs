@@ -20,7 +20,6 @@ use ferrostat::train::{cross_entropy, Trainer};
 use mimir_arch::kinds::network::{self, Net};
 use mimir_arch::layers::{self, Layer};
 use mimir_arch::registry::{input, output};
-use mimir_arch::starting::{self, Starting};
 use mimir_arch::{sureness, Architecture, Learner, Spec, Tensors};
 
 use crate::either;
@@ -752,9 +751,9 @@ fn lay(t: &Task<'_>, spec: &Spec, features: &[String]) -> Result<(Tape<f32>, Net
     let new = || -> Result<(Tape<f32>, Net)> {
         let mut tape = Tape::new();
         let mut rng = Rng::seed_from_u64(SEED);
-        let net = match starting::of(&t.arch.name) {
+        let net = match t.knows()? {
             None => Net::fresh(&mut tape, t.arch, spec, &mut rng)?,
-            Some(known) => ready_made(t, spec, known, &mut tape, &mut rng)?,
+            Some(known) => ready_made(t, spec, &known, &mut tape, &mut rng)?,
         };
         Ok((tape, net))
     };
@@ -778,23 +777,20 @@ fn lay(t: &Task<'_>, spec: &Spec, features: &[String]) -> Result<(Tape<f32>, Net
 fn ready_made(
     t: &Task<'_>,
     spec: &Spec,
-    known: &Starting,
+    known: &Tensors,
     tape: &mut Tape<f32>,
     rng: &mut Rng,
 ) -> Result<Net> {
-    let couldnt = |e: &dyn std::fmt::Display| {
-        Error::Other(format!("couldn't start from {}: {e}", known.name))
-    };
-    let file = t.ready.ok_or_else(|| couldnt(&"its file isn't here"))?;
-    let file = fs::read(file).map_err(|e| couldnt(&e))?;
     let base = network::Base {
-        weights: &starting::read(&file).map_err(|e| couldnt(&e))?,
+        weights: known,
         labels: &[],
         features: &[],
     };
     match Net::starting(tape, t.arch, spec, &[], Some(base), rng)? {
         (net, true) => Ok(net),
-        (_, false) => Err(couldnt(&"its file is of another network")),
+        (_, false) => Err(Error::Other(
+            "couldn't start from the ready-made network: its file is of another".into(),
+        )),
     }
 }
 
@@ -936,13 +932,15 @@ fn average(tape: &mut Tape<f32>, g: &dyn Group, w: f64) -> Result<()> {
 
 #[cfg(test)]
 #[path = "../../mimir-arch/tests/common/resnet.rs"]
-mod resnet;
+pub(crate) mod resnet;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use image::codecs::png::PngEncoder;
     use image::{ImageEncoder, Rgb, RgbImage};
+
+    use mimir_arch::starting;
 
     use super::*;
     use crate::load::Source;

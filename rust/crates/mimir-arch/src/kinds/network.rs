@@ -131,13 +131,24 @@ impl Layout<'_> {
     /// size at first; `width` scales the channels.
     pub(super) fn resnet(&mut self, name: &str, width: f64, small: bool) -> Result<(Chain, usize)> {
         let wide = |i: usize| (((64 << i) as f64 * width) as usize).max(8);
+        let mut from = wide(0);
+        let mut out = self.stem(name, from, small)?;
+        for i in 0..4 {
+            out.extend(self.stage(name, i, (from, wide(i)))?);
+            from = wide(i);
+        }
+        Ok((out, from))
+    }
+
+    /// What a residual network called name does first: a look at `to`
+    /// channels, at a quarter of the photo's size unless it is small.
+    pub(super) fn stem(&mut self, name: &str, to: usize, small: bool) -> Result<Chain> {
         let stem = match small {
             true => Window::of(3),
             false => Window::of(7).every(2),
         };
-        let mut from = wide(0);
         let first = format!("{name}.Stem.Layers.0");
-        let mut out = self.filter(&first, (3, from), stem, Some(Step::Relu))?;
+        let mut out = self.filter(&first, (3, to), stem, Some(Step::Relu))?;
         if !small {
             out.push(plain(Step::Largest(Pool2d {
                 kernel: (3, 3),
@@ -145,16 +156,25 @@ impl Layout<'_> {
                 padding: (1, 1),
             })));
         }
-        for i in 0..4 {
-            let to = wide(i);
-            for j in 0..2 {
-                let step = if i > 0 && j == 0 { 2 } else { 1 };
-                let block = format!("{name}.Stages.{i}.Layers.{j}");
-                out.extend(self.residual(&block, (from, to), step)?);
-                from = to;
-            }
+        Ok(out)
+    }
+
+    /// The i-th of its four stages, each after the first at half the size of
+    /// the one before.
+    pub(super) fn stage(
+        &mut self,
+        name: &str,
+        i: usize,
+        (mut from, to): (usize, usize),
+    ) -> Result<Chain> {
+        let mut out = Chain::new();
+        for j in 0..2 {
+            let step = if i > 0 && j == 0 { 2 } else { 1 };
+            let block = format!("{name}.Stages.{i}.Layers.{j}");
+            out.extend(self.residual(&block, (from, to), step)?);
+            from = to;
         }
-        Ok((out, from))
+        Ok(out)
     }
 
     /// A block of a residual network: what two filters find, added to what
@@ -467,7 +487,7 @@ impl Net {
     }
 
     /// Changes every step; f says when one fails.
-    fn every(&mut self, f: &mut dyn FnMut(&str, &mut Step) -> Result<()>) -> Result<()> {
+    pub(super) fn every(&mut self, f: &mut dyn FnMut(&str, &mut Step) -> Result<()>) -> Result<()> {
         self.chains_mut().try_for_each(|chain| each_mut(chain, f))
     }
 

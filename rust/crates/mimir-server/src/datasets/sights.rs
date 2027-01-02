@@ -108,7 +108,7 @@ pub(super) fn open(folder: &Path) -> Result<Option<Arc<dyn Module>>> {
     let Some(file) = file_of(folder)? else {
         return Ok(None);
     };
-    let eyes = starting::eyes(EYES, &file);
+    let eyes = starting::eyes(&file);
     eyes.map(Some).map_err(|e| internal("open a network", e))
 }
 

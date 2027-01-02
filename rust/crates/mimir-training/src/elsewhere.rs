@@ -14,11 +14,11 @@
 
 use std::time::Instant;
 
-use mimir_arch::media::SCENE_SIZE;
 use mimir_arch::registry::output;
 use mimir_arch::{Spec, Watch};
 use mimir_data::schema::is_sound_name;
 use mimir_runtime::LanguageModel;
+use mimir_teach::boxes::Sees;
 use mimir_teach::writing::{Message, Writing};
 use mimir_teach::{boxes, language, lora, masks, media, search, writing, BoxReport, Files};
 
@@ -325,9 +325,14 @@ pub(crate) fn boxes(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
     let start = Instant::now();
     follow.progress(0, 0, 1, &[]);
     let watch = Within::new(t, follow, 0);
+    let side = t.arch.photo_size();
+    let sees = Sees {
+        side,
+        start: t.knows()?,
+    };
     let made = match outline {
-        true => masks::outline(&zip, t.settings.hold_out, &watch)?,
-        false => boxes::find(&zip, t.settings.hold_out, &watch)?,
+        true => masks::outline(&zip, t.settings.hold_out, sees, &watch)?,
+        false => boxes::find(&zip, t.settings.hold_out, sees, &watch)?,
     };
     let history = one_epoch(start, made.accuracy);
     follow.progress(1, 0, 1, &history);
@@ -338,7 +343,7 @@ pub(crate) fn boxes(t: &Task<'_>, follow: &dyn Follow) -> Result<Outcome> {
         weights: made.file,
         history,
         spec: Spec {
-            input_shape: vec![3, SCENE_SIZE, SCENE_SIZE],
+            input_shape: vec![3, side, side],
             labels: made.labels,
             ..Spec::default()
         },
@@ -374,9 +379,33 @@ fn found_report(r: BoxReport) -> Report {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use image::codecs::png::PngEncoder;
+    use image::{ExtendedColorType, ImageEncoder, Rgb, RgbImage};
+
     use super::*;
+    use crate::closely::tests::with_boxes;
     use crate::load::Source;
+    use crate::network::resnet;
     use crate::settings::Settings;
+    use crate::task::Nobody;
+    use crate::{fit, Error};
+
+    /// Stops a run once it has taken a step, of so many in all.
+    struct Stops(AtomicUsize);
+
+    impl Follow for Stops {
+        fn progress(&self, _: usize, step: usize, steps: usize, _: &[Epoch]) {
+            if step > 0 {
+                self.0.store(steps, Ordering::SeqCst);
+            }
+        }
+
+        fn stopped(&self) -> bool {
+            self.0.load(Ordering::SeqCst) > 0
+        }
+    }
 
     struct Quiet;
 
@@ -413,5 +442,69 @@ mod tests {
         assert_eq!(watch.room(), Some(42));
         assert_eq!(Within::new(&task(0), &Quiet, 500).budget(), None);
         assert_eq!(Within::new(&task(1000), &Quiet, 0).budget(), Some(0));
+    }
+
+    /// Photos that are half one colour, and the masks that say so.
+    fn with_masks() -> Source {
+        let png = |left: [u8; 3], right: [u8; 3]| {
+            let of = |x, _| Rgb(if x < 32 { left } else { right });
+            let mut b = Vec::new();
+            PngEncoder::new(&mut b)
+                .write_image(
+                    &RgbImage::from_fn(64, 48, of),
+                    64,
+                    48,
+                    ExtendedColorType::Rgb8,
+                )
+                .unwrap();
+            b
+        };
+        let mut files = vec![(
+            "labels.csv".to_owned(),
+            b"colour,what\n#ff0000,damp\n".to_vec(),
+        )];
+        for i in 0..12 {
+            files.push((format!("w{i}.png"), png([90, 60, 9 * i], [200; 3])));
+            files.push((format!("masks/w{i}.png"), png([255, 0, 0], [0; 3])));
+        }
+        let named: Vec<(&str, &[u8])> = files.iter().map(|(n, b)| (&**n, &**b)).collect();
+        Source {
+            kind: DatasetKind::Boxes,
+            file: crate::zip::tests::zip(&named),
+            ..Source::default()
+        }
+    }
+
+    #[test]
+    fn things_are_looked_for_from_the_ready_made_network() {
+        let folder = std::env::temp_dir().join(format!("mimir-eyes-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("net.safetensors");
+        std::fs::write(&file, resnet::resnet18()).unwrap();
+        let (boxes, masks) = (with_boxes(), with_masks());
+        for (kind, source) in [("find-pretrained", &boxes), ("outline-pretrained", &masks)] {
+            let task = |ready| Task {
+                arch: mimir_arch::lookup(kind).unwrap(),
+                source,
+                settings: Settings {
+                    hold_out: 0.2,
+                    ..Settings::default()
+                },
+                history: Vec::new(),
+                checkpoints: None,
+                base: None,
+                ready,
+                group: None,
+            };
+            // It is stopped once it learns, which would take minutes here.
+            let learns = Stops(AtomicUsize::new(0));
+            let stopped = fit(&task(Some(&file)), &learns).unwrap_err();
+            assert!(matches!(stopped, Error::Stopped), "{kind}: {stopped}");
+            // Ten photos, gone over as often as so few are.
+            assert_eq!(learns.0.load(Ordering::SeqCst), 180, "{kind}");
+            let why = fit(&task(None), &Nobody).unwrap_err().to_string();
+            assert!(why.contains("couldn't start from ResNet-18"), "{why}");
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

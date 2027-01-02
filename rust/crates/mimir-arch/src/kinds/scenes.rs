@@ -8,34 +8,38 @@
 //! from, with a box around each thing or a mask, and learning from them a few
 //! at a time.
 
-use ferrostat::nn::{optim::Optimizer, Module as Layered};
+use ferrostat::nn::Module as Layered;
 use ferrostat::tensor::{Tape, Var};
-use ferrostat::vision::{BBox, Detection};
+use ferrostat::vision::Detection;
 use mimir_data::gorand::{Pcg, Rand};
 
 use super::network::Net;
+use super::ready::{settle, Pace};
+use super::views::View;
 use crate::error::{Error, Result};
 use crate::learner::{go_on, Learned, Watch};
-use crate::media::{SCENE_PIXELS, SCENE_SIZE};
 use crate::room::{smaller, Steps};
-
-/// How many dots a mask of one photo has.
-pub const MASK_DOTS: usize = SCENE_SIZE * SCENE_SIZE;
+use crate::tensors::Tensors;
 
 /// Photos and where the things in them are.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Boxed {
-    /// [`SCENE_PIXELS`] bytes a photo, as [`crate::media::scene`] reads
+    /// How many dots each way they have here.
+    pub side: usize,
+    /// Three bytes for each dot of a photo, as [`crate::media::scene`] reads
     /// one.
     pub pixels: Vec<u8>,
     /// Each photo's boxes, in those pixels.
     pub truth: Vec<Vec<Detection>>,
     /// What each class is.
     pub labels: Vec<String>,
-    /// For a model that outlines things, each photo's mask: [`MASK_DOTS`]
-    /// classes, row by row, 0 for nothing, else 1 more than the place of
+    /// For a model that outlines things, each photo's mask: the class of each
+    /// of its dots, row by row, 0 for nothing, else 1 more than the place of
     /// its label. Empty for boxes alone.
     pub masks: Vec<u8>,
+    /// What a ready-made network knows already, for a kind that starts from
+    /// one (see [`crate::starting::read`]).
+    pub start: Option<Tensors>,
     /// How many of the photos, the last, are kept aside to score the model
     /// on.
     pub held: usize,
@@ -63,6 +67,19 @@ pub(super) struct Batch {
 }
 
 impl Boxed {
+    /// None yet, of a model that reads them with `side` dots each way.
+    pub fn new(side: usize) -> Boxed {
+        Boxed {
+            side,
+            ..Boxed::default()
+        }
+    }
+
+    /// How many dots a photo has.
+    pub fn dots(&self) -> usize {
+        self.side * self.side
+    }
+
     /// How many photos there are.
     pub fn photos(&self) -> usize {
         self.truth.len()
@@ -81,27 +98,33 @@ impl Boxed {
         }
     }
 
-    /// Gets the photos at these places. With turn, each is flipped left to
-    /// right at random, so a model learns from twice the photos.
+    /// Gets the photos at these places. With turn, each is shown another way
+    /// every time (see [`View`]), so a model learns from many more photos.
     fn fill(&self, places: &[usize], mut turn: Option<&mut Rand>, to: &mut Batch) {
         to.n = places.len();
         to.photos.clear();
         to.truth.clear();
         to.masks.clear();
         for &i in places {
-            let flip = turn.as_mut().is_some_and(|r| r.int_n(2) == 1);
-            rows(&self.pixels, i, SCENE_PIXELS, flip, |v| {
-                to.photos.push(f32::from(v) / 255.0);
-            });
-            rows(&self.masks, i, MASK_DOTS, flip, |v| {
-                to.masks.push(usize::from(v));
-            });
-            let boxes = self.truth.get(i).cloned().unwrap_or_default();
-            to.truth.push(if flip {
-                boxes.into_iter().map(flipped).collect()
-            } else {
-                boxes
-            });
+            let dots = self.dots();
+            let photo = self.pixels.get(3 * i * dots..3 * (i + 1) * dots);
+            let mask = self.masks.get(i * dots..(i + 1) * dots);
+            let (photo, mask) = (photo.unwrap_or_default(), mask.unwrap_or_default());
+            let things = self.truth.get(i).into_iter().flatten().copied();
+            let Some(r) = turn.as_deref_mut() else {
+                to.photos
+                    .extend(photo.iter().map(|&v| f32::from(v) / 255.0));
+                to.masks.extend(mask.iter().map(|&v| usize::from(v)));
+                to.truth.push(things.collect());
+                continue;
+            };
+            let view = View::any(r, self.side);
+            view.photo(photo, self.side, &mut to.photos);
+            if !mask.is_empty() {
+                view.mask(mask, self.side, &mut to.masks);
+            }
+            let seen = things.filter_map(|d| view.thing(d, self.side));
+            to.truth.push(seen.collect());
         }
     }
 
@@ -115,29 +138,6 @@ impl Boxed {
             f(&batch)?;
         }
         Ok(())
-    }
-}
-
-/// Calls f with the dots of the i-th picture of so many, each row the other
-/// way round when flip.
-fn rows(all: &[u8], i: usize, size: usize, flip: bool, mut f: impl FnMut(u8)) {
-    let one = all.get(i * size..(i + 1) * size).unwrap_or_default();
-    for row in one.as_chunks::<SCENE_SIZE>().0 {
-        if flip {
-            row.iter().rev().for_each(|&v| f(v));
-        } else {
-            row.iter().for_each(|&v| f(v));
-        }
-    }
-}
-
-/// A box in a photo flipped left to right.
-fn flipped(d: Detection) -> Detection {
-    let side = SCENE_SIZE as f64;
-    let b = d.bbox;
-    Detection {
-        bbox: BBox::new(side - b.x2, b.y1, side - b.x1, b.y2),
-        ..d
     }
 }
 
@@ -169,9 +169,11 @@ fn steps(
     };
     let mut tape = Tape::new();
     let mut net = (how.another)(&mut tape)?;
-    // Beside its steps there are the photos, and the two numbers that the
-    // optimizer keeps of each weight.
-    let most = most.saturating_sub(b.bytes() + 2 * tape.memory());
+    begin(&mut net, &mut tape, b)?;
+    // Beside its steps there are the photos, what it started from, and the two
+    // numbers that the optimizer keeps of each weight.
+    let known = b.start.as_ref().map_or(0, Tensors::bytes);
+    let most = most.saturating_sub(b.bytes() + known + 2 * tape.memory());
     let n = LEAST.min(b.learned_from()?);
     let mut batch = Batch::default();
     b.fill(&(0..n).collect::<Vec<_>>(), None, &mut batch);
@@ -180,6 +182,15 @@ fn steps(
         loss(tape, y, &batch)
     })?;
     Ok(Some((steps, most)))
+}
+
+/// Readies net to learn from b's photos.
+fn begin(net: &mut Net, tape: &mut Tape<f32>, b: &Boxed) -> Result<()> {
+    net.set_training(true);
+    match b.start {
+        Some(_) => settle(net, tape),
+        None => Ok(()),
+    }
 }
 
 /// Teaches net from b's photos, going over them epochs times; loss says how
@@ -195,13 +206,13 @@ pub(super) fn teach(
 ) -> Result<()> {
     let n = b.learned_from()?;
     let steps = steps(b, how, w, &mut loss)?;
-    let mut opt = Optimizer::adam(how.rate).clip_grad_norm(10.0);
     let mut r = Rand::new(Pcg::new(how.seed, b.photos() as u64));
     let mut order: Vec<usize> = (0..n).collect();
     let total = epochs.max(1) * n.div_ceil(how.at_a_time.max(1));
     let mut done = 0;
     let mut batch = Batch::default();
-    net.set_training(true);
+    begin(net, tape, b)?;
+    let mut pace = Pace::of((&mut *net, tape), b.start.is_some(), how.rate, total)?;
     for _ in 0..epochs.max(1) {
         r.shuffle(&mut order);
         for whole in order.chunks(how.at_a_time.max(1)) {
@@ -217,7 +228,7 @@ pub(super) fn teach(
                 let share = part.len() as f32 / whole.len() as f32;
                 tape.backward_with(off, &[share])?;
             }
-            opt.step(tape)?;
+            pace.step(tape, done)?;
             tape.clear_grads();
             done += 1;
             w.progress(done, total);
@@ -227,25 +238,63 @@ pub(super) fn teach(
     Ok(())
 }
 
+/// Weights that take less than this, in bytes, aren't made smaller.
+const SMALL: usize = 1 << 20;
+
+/// How much less well, from 0 to 1, a network in 8 bits may do.
+const WORSE: f64 = 0.005;
+
+/// What net learned, in 8 bits when it does as well so (see
+/// [`Tensors::in_eight_bits`]). `score` asks it about the photos kept aside, and
+/// gives how well it did, from 0 to 1, and what else came of it. That is given
+/// back as it was for what is kept.
+pub(super) fn kept<T>(
+    (tape, net): (&mut Tape<f32>, &mut Net),
+    b: &Boxed,
+    mut score: impl FnMut(&mut Tape<f32>, &mut Net) -> Result<(f64, T)>,
+) -> Result<(Tensors, T)> {
+    tape.reset();
+    let full = net.save(tape)?;
+    let (was, made) = score(tape, net)?;
+    if b.held == 0 || full.bytes() < SMALL {
+        return Ok((full, made));
+    }
+    let small = full.in_eight_bits();
+    tape.reset();
+    net.load(tape, &small)?;
+    let (now, again) = score(tape, net)?;
+    Ok(match now >= was - WORSE {
+        true => (small, again),
+        false => (full, made),
+    })
+}
+
 /// What net makes of a batch.
 pub(super) fn ask(tape: &mut Tape<f32>, net: &mut Net, batch: &Batch) -> Result<Var> {
-    let x = tape.input_slice(&[batch.n, SCENE_PIXELS], &batch.photos)?;
+    let each = batch.photos.len() / batch.n.max(1);
+    let x = tape.input_slice(&[batch.n, each], &batch.photos)?;
     Ok(net.forward(tape, x)?)
 }
 
-/// Photos with something in each, for tests: squares of the class that their
-/// colour says, on grey.
 #[cfg(test)]
-pub(super) fn squares(photos: usize, labels: usize) -> Boxed {
+#[path = "../../tests/common/resnet.rs"]
+pub(super) mod resnet;
+
+/// Photos of `side` dots each way with something in each, for tests: squares of
+/// the class that their colour says, on grey.
+#[cfg(test)]
+pub(super) fn squares(side: usize, photos: usize, labels: usize) -> Boxed {
+    use ferrostat::vision::BBox;
+
     let mut b = Boxed {
         labels: (0..labels).map(|i| format!("thing {i}")).collect(),
-        ..Boxed::default()
+        ..Boxed::new(side)
     };
     for i in 0..photos {
         let (class, at) = (i % labels, 16 + 8 * (i % 9));
         for c in 0..3 {
-            for dot in 0..MASK_DOTS {
-                let (y, x) = (dot / SCENE_SIZE, dot % SCENE_SIZE);
+            for dot in 0..b.dots() {
+                let (y, x) = (dot / side, dot % side);
                 let inside = (at..at + 30).contains(&x) && (at..at + 30).contains(&y);
                 b.pixels
                     .push(if inside { (80 * c + class) as u8 } else { 128 });
@@ -268,53 +317,10 @@ pub(super) fn squares(photos: usize, labels: usize) -> Boxed {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::super::{find, outline};
-    use super::*;
+    use super::{resnet, *};
     use crate::learner::How;
-
-    #[test]
-    fn a_flipped_photo_keeps_its_boxes_around_its_things() {
-        // One thing, 10 wide and 20 high, at the left edge.
-        let mut b = Boxed {
-            pixels: vec![0; SCENE_PIXELS],
-            masks: vec![0; MASK_DOTS],
-            truth: vec![vec![Detection {
-                bbox: BBox::new(0.0, 5.0, 10.0, 25.0),
-                class: 0,
-                score: 0.0,
-            }]],
-            labels: vec!["cup".into()],
-            held: 0,
-        };
-        for y in 5..25 {
-            for x in 0..10 {
-                b.masks[y * SCENE_SIZE + x] = 1;
-                for c in 0..3 {
-                    b.pixels[c * MASK_DOTS + y * SCENE_SIZE + x] = 255;
-                }
-            }
-        }
-        let mut r = Rand::new(Pcg::new(1, 1));
-        let (mut kept, mut turned) = (0, 0);
-        let mut batch = Batch::default();
-        for _ in 0..20 {
-            b.fill(&[0], Some(&mut r), &mut batch);
-            let at = batch.truth[0][0].bbox;
-            if at.x1 == 0.0 {
-                kept += 1;
-            } else {
-                turned += 1;
-                assert_eq!((at.x1, at.x2), (118.0, 128.0));
-            }
-            assert_eq!((at.y1, at.y2), (5.0, 25.0));
-            for (i, &m) in batch.masks.iter().enumerate() {
-                let (x, y) = ((i % SCENE_SIZE) as f64, (i / SCENE_SIZE) as f64);
-                let inside = x >= at.x1 && x < at.x2 && y >= at.y1 && y < at.y2;
-                assert_eq!(m == 1, inside);
-                assert_eq!(batch.photos[2 * MASK_DOTS + i] == 1.0, inside);
-            }
-        }
-        assert!(kept > 0 && turned > 0);
-    }
+    use crate::media::WIDE_SCENE_SIZE;
+    use crate::starting;
 
     /// A run that may hold so much.
     struct Room(usize);
@@ -329,29 +335,53 @@ mod tests {
     /// isn't.
     #[test]
     fn a_run_takes_about_what_it_is_said_to() {
-        type Takes = fn(usize) -> usize;
-        for (learner, takes) in [
-            (&find::FINDER, find::takes as Takes),
-            (&outline::OUTLINER, outline::takes),
+        type Takes = fn(usize, bool) -> usize;
+        let known = starting::read(&resnet::resnet18()).unwrap();
+        for (learner, takes, what) in [
+            (&find::FINDER, find::takes as Takes, "find"),
+            (&outline::OUTLINER, outline::takes, "outline"),
         ] {
             let How::Boxes(fit) = learner.how else {
                 unreachable!("they learn from photos");
             };
-            for labels in [2, 40] {
-                let b = squares(2, labels);
+            for (labels, ready) in [(2, false), (40, false), (2, true), (40, true)] {
+                let mut b = squares(WIDE_SCENE_SIZE, 2, labels);
+                b.start = ready.then(|| known.clone());
                 let of = |all: usize| fit(&b, 1, &Room(b.bytes() + all)).err();
-                assert_eq!(of(takes(labels)), None, "{labels} kinds of thing");
-                assert_eq!(of(takes(labels) / 4 * 3), Some(Error::Memory));
+                let all = takes(labels, ready);
+                assert_eq!(of(all), None, "{what}: {labels} kinds of thing, {ready}");
+                assert_eq!(of(all / 4 * 3), Some(Error::Memory), "{what}, {ready}");
             }
         }
     }
 
     #[test]
     fn there_must_be_photos_to_learn_from() {
-        let none = Boxed::default().learned_from().unwrap_err();
+        let none = Boxed::new(128).learned_from().unwrap_err();
         assert_eq!(
             none.to_string(),
             "this table doesn't fit: no photos to learn from"
         );
+    }
+
+    #[test]
+    fn photos_kept_aside_are_seen_as_they_are() {
+        let b = Boxed {
+            held: 2,
+            ..squares(64, 5, 2)
+        };
+        let mut seen = Vec::new();
+        b.held(1, |batch| {
+            let first = batch.photos.iter().map(|&v| (v * 255.0).round() as u8);
+            assert!(
+                first.eq(b.pixels[3 * 64 * 64 * (3 + seen.len())..][..3 * 64 * 64]
+                    .iter()
+                    .copied())
+            );
+            seen.extend(batch.truth.iter().cloned());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, b.truth[3..]);
     }
 }

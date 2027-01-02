@@ -230,7 +230,9 @@ fn workers_that_share_a_run_need_less_each() {
 #[test]
 fn nothing_is_told_of_kinds_that_learn_otherwise() {
     for name in [
+        "find-pretrained",
         "find-things",
+        "outline-pretrained",
         "outline-things",
         "speech-to-text",
         "text-embedding",

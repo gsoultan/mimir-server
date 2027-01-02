@@ -21,9 +21,14 @@ pub const PHOTO_PIXELS: usize = 3 * PHOTO_SIZE * PHOTO_SIZE;
 /// reads. It learned from ones of 224; at 160 it does as well on a few
 /// hundred photos, in half the time.
 pub const PICTURE_SIZE: usize = 160;
-/// The width and height a photo to find things in is stretched to, whole.
+/// The width and height a photo to find things in was stretched to, whole, for
+/// models from before.
 pub const SCENE_SIZE: usize = 128;
 pub const SCENE_PIXELS: usize = 3 * SCENE_SIZE * SCENE_SIZE;
+/// The same for models taught now, which make more of a larger photo.
+pub const WIDE_SCENE_SIZE: usize = 192;
+/// A model that says it reads one of more dots each way than this is broken.
+pub const MOST_SCENE_SIZE: usize = 1024;
 /// Every sound is read as one second at this many samples a second.
 pub const SOUND_RATE: u32 = 16_000;
 pub const SOUND_SAMPLES: usize = 16_000;
@@ -95,15 +100,15 @@ impl Shown {
         }
     }
 
-    /// The whole of a photo to find things in, stretched to [`SCENE_PIXELS`] bytes.
-    pub fn scene(self, b: &[u8]) -> Result<Vec<u8>, Unreadable> {
+    /// The whole of a photo to find things in, stretched to `side` dots each way.
+    pub fn scene(self, b: &[u8], side: usize) -> Result<Vec<u8>, Unreadable> {
         match self {
             Shown::AsSaved => {
                 let (img, _) = opened(b)?;
                 let whole = (img.width() as usize, img.height() as usize);
-                Ok(averaged(&img, (0, 0), whole, SCENE_SIZE))
+                Ok(averaged(&img, (0, 0), whole, side))
             }
-            Shown::Upright => Ok(scene(b)?.pixels),
+            Shown::Upright => Ok(scene(b, side)?.pixels),
         }
     }
 }
@@ -360,18 +365,18 @@ pub fn pieces(b: &[u8], piece: usize) -> Result<Pieces, Unreadable> {
 /// A photo to find things in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scene {
-    /// The whole photo, stretched to [`SCENE_PIXELS`] bytes.
+    /// The whole photo, stretched to as many dots each way as were asked for.
     pub pixels: Vec<u8>,
     /// The photo's own width and height.
     pub width: usize,
     pub height: usize,
 }
 
-/// Reads a JPG, PNG or GIF to find things in.
-pub fn scene(b: &[u8]) -> Result<Scene, Unreadable> {
+/// Reads a JPG, PNG or GIF to find things in, `side` dots each way.
+pub fn scene(b: &[u8], side: usize) -> Result<Scene, Unreadable> {
     let img = decode(b)?;
     let (width, height) = (img.width() as usize, img.height() as usize);
-    let pixels = fitted(&img, |r, i, out| r.resize(i, SCENE_SIZE, SCENE_SIZE, out))?;
+    let pixels = fitted(&img, |r, i, out| r.resize(i, side, side, out))?;
     Ok(Scene {
         pixels,
         width,
@@ -633,7 +638,7 @@ mod tests {
             // So is the scene's picture, and the photo's middle square is
             // blue: the red third lies above it, and reaches only the top
             // rows, through the filter.
-            let s = scene(&b).unwrap();
+            let s = scene(&b, SCENE_SIZE).unwrap();
             assert_eq!((s.width, s.height), (20, 60));
             let plane = SCENE_SIZE * SCENE_SIZE;
             assert!(s.pixels[5 * SCENE_SIZE + 64] > 200, "red on top");
@@ -661,7 +666,7 @@ mod tests {
             let (mid, last) = (side / 2, side - 1);
             [red(0, mid), red(last, mid), red(mid, 0), red(mid, last)]
         };
-        let scene = |shown: Shown| edges(&shown.scene(&b).unwrap(), SCENE_SIZE);
+        let scene = |shown: Shown| edges(&shown.scene(&b, SCENE_SIZE).unwrap(), SCENE_SIZE);
         assert_eq!(scene(Shown::AsSaved), [true, false, false, false]);
         assert_eq!(scene(Shown::Upright), [false, false, true, false]);
         assert_eq!(Shown::of(Shown::Upright.number()), Shown::Upright);
@@ -766,7 +771,7 @@ mod tests {
                 Rgba([0, 0, 0, 255])
             }
         });
-        let s = scene(&png(&img)).unwrap();
+        let s = scene(&png(&img), SCENE_SIZE).unwrap();
         assert_eq!(
             (s.width, s.height, s.pixels.len()),
             (400, 100, SCENE_PIXELS)

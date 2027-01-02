@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use kakarot::{Code, Error, Result};
 use mimir_api::mimir::v1 as pb;
-use mimir_arch::media::SCENE_SIZE;
+use mimir_arch::media::{SCENE_SIZE, WIDE_SCENE_SIZE};
 use mimir_arch::Unwatched;
 use mimir_teach::boxes::{read_boxes, RawBox};
 use mimir_teach::masks::{has_masks, read_masks};
@@ -37,7 +37,7 @@ pub fn boxes(zip: &[u8]) -> Result<(Described, pb::DataCheck)> {
     }
     let zip = Archive::open(zip).map_err(bad_table)?;
     if has_masks(&zip) {
-        let t = read_masks(&zip, &Unwatched).map_err(bad)?;
+        let t = read_masks(&zip, SCENE_SIZE, &Unwatched).map_err(bad)?;
         let covered = t.labels.iter().cloned().zip(t.covered).collect();
         let check = check_masks(t.photos.len(), &covered, &t.missing);
         let mut d = scenes(t.photos.len(), t.labels, t.missing.len());
@@ -75,7 +75,7 @@ pub fn text(file: &[u8]) -> Result<Described> {
 }
 
 fn scenes(photos: usize, labels: Vec<String>, missing: usize) -> Described {
-    let side = count(SCENE_SIZE);
+    let side = count(WIDE_SCENE_SIZE);
     Described {
         rows: count(photos),
         labels,

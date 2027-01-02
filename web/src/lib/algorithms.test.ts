@@ -6,7 +6,7 @@ import { ArchitectureSchema } from "../api/gen/mimir/v1/model_pb";
 import { DatasetKind } from "../api/gen/mimir/v1/training_pb";
 import { usual } from "./algorithms";
 
-const kinds = (...names: string[]) => names.map((name) => create(ArchitectureSchema, { name, startsFrom: name === "photo-pretrained" ? { name: "ResNet-18" } : undefined }));
+const kinds = (...names: string[]) => names.map((name) => create(ArchitectureSchema, { name, startsFrom: name.endsWith("-pretrained") ? { name: "ResNet-18" } : undefined }));
 
 test("few photos start from a ready-made network", () => {
   const photos = kinds("photo-cnn", "photo-pretrained", "photo-resnet");
@@ -16,6 +16,14 @@ test("few photos start from a ready-made network", () => {
   expect(of(600)).toBe("photo-cnn");
   expect(of(40, DatasetKind.MNIST)).toBe("photo-cnn");
   expect(usual({ kind: DatasetKind.PHOTOS, rows: 40n, labels: ["cat", "dog"] }, kinds("photo-cnn"))).toBe("photo-cnn");
+});
+
+test("things are looked for from a ready-made network", () => {
+  const finders = kinds("find-pretrained", "find-things", "photo-cnn");
+  const of = (rows: number, allowed = finders) => usual({ kind: DatasetKind.BOXES, rows: BigInt(rows), labels: ["cup"] }, allowed);
+  expect(of(120)).toBe("find-pretrained");
+  expect(of(300)).toBe("find-things");
+  expect(of(120, kinds("outline-pretrained", "outline-things"))).toBe("outline-pretrained");
 });
 
 test("tables try several kinds first", () => {
