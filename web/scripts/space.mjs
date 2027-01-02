@@ -47,7 +47,7 @@ const wrong = () => {
     if (!seen(e) || e.closest("svg, .cm-editor, [data-may-cut]")) continue;
     const s = getComputedStyle(e);
     // Text cut off without three dots, or a button whose words don't fit.
-    if (/hidden|clip/.test(s.overflowX) && e.scrollWidth > e.clientWidth + 2 && s.textOverflow !== "ellipsis" && e.clientWidth > 8 && !/INPUT|SELECT/.test(e.tagName)) out.add(`cut off: ${name(e)}`);
+    if (/hidden|clip/.test(s.overflowX) && e.scrollWidth > e.clientWidth + 2 && s.textOverflow !== "ellipsis" && e.clientWidth > 8 && e.innerText?.trim() && !/INPUT|SELECT/.test(e.tagName)) out.add(`cut off: ${name(e)}`);
     if (/hidden|clip/.test(s.overflowY) && e.scrollHeight > e.clientHeight + 3 && e.clientHeight > 8 && s.webkitLineClamp === "none" && /BUTTON|A|B|SPAN|P|H1|H2|H3/.test(e.tagName)) out.add(`cut off below: ${name(e)}`);
     if (e.tagName === "SELECT" && !e.multiple) continue;
     // Words broken into single letters: a column squeezed to nothing.
@@ -84,6 +84,12 @@ const wrong = () => {
     const k = [...row.children].filter(seen);
     for (let i = 1; i < k.length; i++) { const a = k[i - 1].getBoundingClientRect(), b = k[i].getBoundingClientRect(); if (Math.abs(a.top - b.top) < 3 && Math.abs(a.height - b.height) > 3) out.add(`not equally high: ${name(k[i - 1])} ${a.height | 0} / ${name(k[i])} ${b.height | 0}`); }
   }
+  // A card with a large hole in the middle: its parts pulled apart.
+  for (const card of root.querySelectorAll(".m-card, .k-box, .k-side > *")) {
+    const k = [...card.children].filter(seen).map((e) => [e, e.getBoundingClientRect()]).sort((a, b) => a[1].top - b[1].top);
+    let low = -Infinity; for (const [e, r] of k) { if (low > -Infinity && r.top - low > 220) out.add(`large hole in "${name(card)}" above: ${name(e)}`); low = Math.max(low, r.bottom); }
+  }
+  if (/Can't reach the server|Something went wrong|Terjadi kesalahan/.test(document.body.innerText)) out.add("the page did not open");
   const t = document.body.innerText.match(/.*(\bundefined\b|\bNaN\b|\[object |\{[a-z]\w*\}).*/); if (t) out.add("odd text: " + t[0].slice(0, 100));
   return [...out];
 };
