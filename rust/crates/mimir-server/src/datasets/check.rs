@@ -18,7 +18,7 @@ use regex::Regex;
 use super::pictures;
 use super::schema::{self, go_lower};
 use super::service::sample;
-use super::table::{read_table, Table, MAX_DISTINCT};
+use super::table::{read_table, Table};
 use crate::templates::{self, Template};
 use crate::text::go_quote;
 
@@ -190,16 +190,31 @@ static ID_NAME: LazyLock<Option<Regex>> = LazyLock::new(|| {
         .ok()
 });
 
-/// A checked column that looks like an ID.
+/// How many words a cell of text has on average when these say something,
+/// rather than name what the row is about.
+const SAYS: f64 = 3.0;
+
+/// How much of a number column a number answer may say before it is asked
+/// whether the column is known in time.
+const CLOSE: f64 = 0.95;
+
+/// A checked column that looks like an ID: each row has another.
 pub fn is_id(cc: &pb::ColumnCheck, rows: i64) -> bool {
     let filled = rows - cc.empty;
-    let most = i64::try_from(MAX_DISTINCT).unwrap_or(i64::MAX);
-    filled >= 20
-        && cc.distinct >= filled.min(most)
-        && (cc.found_kind != schema::NUMBER
-            || ID_NAME
-                .as_ref()
-                .is_some_and(|r| r.is_match(&go_lower(&cc.found))))
+    // More than a thousand are counted give or take one in a hundred.
+    let all = match cc.values {
+        ..=1000 => cc.distinct >= filled,
+        values => values as f64 >= 0.95 * filled as f64,
+    };
+    let kind = match cc.found_kind.as_str() {
+        schema::DATE => false,
+        schema::TEXT => cc.words < SAYS,
+        schema::NUMBER => ID_NAME
+            .as_ref()
+            .is_some_and(|r| r.is_match(&go_lower(&cc.found))),
+        _ => true,
+    };
+    filled >= 20 && all && kind
 }
 
 fn cells_model(t: Option<&Template>) -> bool {
@@ -220,8 +235,8 @@ fn round(f: f64) -> i64 {
 }
 
 /// That a column is an ID, never changes or gives the answer away. True when
-/// it was an ID or empty.
-fn column_notes(c: &mut Check, cc: &pb::ColumnCheck, tab: &Table) -> bool {
+/// it was an ID or empty. `own` says that no template asked for the column.
+fn column_notes(c: &mut Check, cc: &pb::ColumnCheck, tab: &Table, own: bool) -> bool {
     let rows = i64::try_from(tab.rows).unwrap_or(0);
     let filled = rows - cc.empty;
     if filled == 0 {
@@ -236,6 +251,16 @@ fn column_notes(c: &mut Check, cc: &pb::ColumnCheck, tab: &Table) -> bool {
     if id {
         c.note(INFO, format!("{} looks like an ID.", cc.found),
             "It only tells rows apart, so it tells the model nothing about a new row. It does no harm; just don't expect it to help.");
+    } else if cc.found_kind == schema::ID {
+        let each = filled as f64 / cc.values.max(1) as f64;
+        let each = if each >= 1.5 {
+            format!("Each one is in about {} rows.", thousands(round(each)))
+        } else {
+            "Some are in more than one row.".to_owned()
+        };
+        c.note(INFO, format!("{} is an ID that comes back.", cc.found),
+            format!("{each} The model doesn't learn from the ID itself, as that says nothing about a new one. But it knows which rows belong together: when you teach a model, pick it under \"Keep rows of the same one together\", and the score holds for new ones too."));
+        return true;
     } else if cc.distinct == 1 && cc.found_kind != schema::NUMBER {
         c.note(
             INFO,
@@ -248,8 +273,18 @@ fn column_notes(c: &mut Check, cc: &pb::ColumnCheck, tab: &Table) -> bool {
     } else if cc.tells_answer {
         c.note(WARN, format!("{} gives the answer away.", cc.found),
             format!("Every value of {} goes with exactly one answer. If it's the answer under another name, or only known once the answer is (like a reason for leaving), take it out of the file: the model would score well here and poorly in use.", cc.found));
+    } else if own && follows(tab, &cc.found) >= CLOSE {
+        c.note(WARN, format!("{} nearly gives the answer away.", cc.found),
+            format!("It goes up and down with {}. If you know it only once you know the answer, like a total that the answer is a part of, take it out of the file: the model would score well here and poorly in use. If you know it before, keep it.", tab.target));
     }
     id
+}
+
+/// How much the numbers of a column go along with the answer, from 0 to 1.
+fn follows(tab: &Table, column: &str) -> f64 {
+    let at = tab.columns.iter().position(|c| c.name == column);
+    at.and_then(|at| tab.profile.get(at))
+        .map_or(0.0, |p| p.follows)
 }
 
 fn rows_note(c: &mut Check, t: Option<&Template>, rows: i64, unit: &str) {
@@ -320,7 +355,9 @@ pub fn check_table(
             cc.empty = i64::try_from(p.empty).unwrap_or(0);
             cc.unreadable = i64::try_from(p.unreadable).unwrap_or(0);
             cc.words = p.words;
+            cc.codes = p.codes;
             cc.distinct = i64::try_from(p.distinct).unwrap_or(0);
+            cc.values = i64::try_from(p.values).unwrap_or(0);
             cc.tells_answer = p.tells_answer;
             if found != name {
                 cc.status = "renamed".into();
@@ -481,10 +518,22 @@ pub fn check_table(
                 means,
             );
         }
-        if column_notes(&mut c, cc, tab) {
+        if column_notes(&mut c, cc, tab, t.is_none()) {
             continue;
         }
-        if cc.found_kind == schema::TEXT {
+        if cc.codes && cc.values * 2 <= rows - cc.empty {
+            c.note(
+                INFO,
+                format!("{} holds {} codes that come back.", cc.found, thousands(cc.values)),
+                "The model learns what goes with each of them, and can only guess for a code it has never seen.",
+            );
+        } else if cc.codes {
+            c.note(
+                INFO,
+                format!("{} holds codes, not words.", cc.found),
+                "A code helps the model only when the same one comes back in other rows, and most of these don't.",
+            );
+        } else if cc.found_kind == schema::TEXT {
             c.note(
                 INFO,
                 format!(
@@ -916,6 +965,8 @@ pub fn describe_table(
 #[allow(clippy::unwrap_used, clippy::panic)]
 pub(super) mod tests {
     use super::*;
+    use std::fmt::Write as _;
+
     use kinetio_http::protobuf::Message;
     use serde_json::Value;
 
@@ -1026,6 +1077,61 @@ pub(super) mod tests {
         });
     }
 
+    /// Takes out what is meant to differ from Go's, which called a column of
+    /// dates or of sentences an ID when no two rows have the same, and counted
+    /// the words of codes.
+    pub fn since_go(got: &mut Value, want: &mut Value) {
+        let notes = |v: &mut Value, drop: &dyn Fn(&str) -> bool| {
+            if let Some(notes) = v.pointer_mut("/notes").and_then(Value::as_array_mut) {
+                notes.retain(|n| !drop(n["title"].as_str().unwrap()));
+            }
+        };
+        let columns = got["columns"].as_array().cloned().unwrap_or_default();
+        for c in &columns {
+            let (Some(name), Some(kind)) = (c["found"].as_str(), c["foundKind"].as_str()) else {
+                continue;
+            };
+            let id = format!("{name} looks like an ID.");
+            let holds = format!("{name} holds ");
+            let sentences = kind == schema::TEXT && c["words"].as_f64() >= Some(SAYS);
+            let was_id = want["notes"]
+                .as_array()
+                .is_some_and(|notes| notes.iter().any(|n| n["title"] == id.as_str()));
+            if kind == schema::DATE || sentences && was_id {
+                notes(want, &|t| t == id);
+            }
+            if c["codes"] == true || sentences && was_id {
+                notes(got, &|t| t.starts_with(&holds));
+                notes(want, &|t| t.starts_with(&holds));
+            }
+        }
+        // A template's check doesn't say how columns it has no use for are
+        // read, but those of dates are named for it.
+        if let Some(out) = want
+            .pointer_mut("/pictures/leftOut")
+            .and_then(Value::as_array_mut)
+        {
+            let is =
+                |n: &str| n.starts_with("created") || n.ends_with("_date") || n.ends_with("_at");
+            out.retain(|c| !is(c.as_str().unwrap()));
+        }
+        let columns = got.pointer_mut("/columns").and_then(Value::as_array_mut);
+        for c in columns.into_iter().flatten() {
+            if let Some(c) = c.as_object_mut() {
+                c.remove("values");
+                c.remove("codes");
+            }
+        }
+        for v in [got, want] {
+            if v.pointer("/pictures/leftOut")
+                .and_then(Value::as_array)
+                .is_some_and(Vec::is_empty)
+            {
+                v["pictures"].as_object_mut().unwrap().remove("leftOut");
+            }
+        }
+    }
+
     #[test]
     fn tables_are_checked() {
         let all: Value = serde_json::from_str(include_str!("../../testdata/check.json")).unwrap();
@@ -1104,6 +1210,7 @@ pub(super) mod tests {
                         }
                         drawn += 1;
                     }
+                    since_go(&mut got, &mut want);
                     settle(&mut got);
                     settle(&mut want);
                     if !same(&got, &want) {
@@ -1124,5 +1231,94 @@ pub(super) mod tests {
             cases.len(),
             bad.join("\n")
         );
+    }
+
+    fn notes_of(csv: &str, target: &str) -> (pb::DataCheck, Vec<String>) {
+        let none = HashMap::new();
+        let (_, check) = describe_table(csv.as_bytes(), target, None, &none, &[]).unwrap();
+        let titles = check.notes.iter().map(|n| n.title.clone()).collect();
+        (check, titles)
+    }
+
+    /// Orders: who sold and bought each, as codes that come back, the day, a
+    /// remark that is never the same, and a total that the answer is a part of.
+    #[test]
+    fn orders_are_read() {
+        let code = |kind: u64, i: u64| {
+            let n = (kind * 1_000 + i).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            format!("{:08x}-{:04x}-7659-959b-{:012x}", n >> 32, n & 0xffff, i)
+        };
+        let orders = |sellers: u64, buyers: u64, rows: u64| {
+            let mut csv =
+                "sales_person_id,customer_id,remark,ordered,pieces,total,amount\n".to_owned();
+            for i in 0..rows {
+                let n = i.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 20;
+                let (day, amount) = (n % 28 + 1, 20 + n % 977);
+                let _ = writeln!(
+                    csv,
+                    "{},{},please leave order {i} at the door,2026-{:02}-{day:02},{},{},{amount}",
+                    code(1, n % sellers),
+                    code(2, if i < buyers { i } else { n % buyers }),
+                    i % 12 + 1,
+                    n % 7 + 1,
+                    amount + amount / 10 + n % 150,
+                );
+            }
+            csv
+        };
+
+        let (check, notes) = notes_of(&orders(40, 400, 3_000), "amount");
+        let kind = |name: &str| {
+            let c = check.columns.iter().find(|c| c.found == name).unwrap();
+            (c.found_kind.as_str(), c.values, c.codes)
+        };
+        assert_eq!(kind("sales_person_id"), (schema::CATEGORY, 40, false));
+        assert_eq!(kind("customer_id"), (schema::TEXT, 400, true));
+        let has = |notes: &[String], title: &str| notes.iter().any(|n| n == title);
+        for title in [
+            "customer_id holds 400 codes that come back.",
+            "total nearly gives the answer away.",
+            "remark holds about 7 words per row.",
+        ] {
+            assert!(has(&notes, title), "no {title:?} in {notes:?}");
+        }
+        for not in ["looks like an ID", "pieces", "sales_person_id"] {
+            assert!(
+                !notes.iter().any(|n| n.contains(not)),
+                "{not:?} in {notes:?}"
+            );
+        }
+
+        // More than a thousand customers, in about three rows each.
+        let (check, notes) = notes_of(&orders(40, 2_000, 6_000), "amount");
+        let customers = check
+            .columns
+            .iter()
+            .find(|c| c.found == "customer_id")
+            .unwrap();
+        assert_eq!(customers.found_kind, schema::ID);
+        assert!(
+            (1_900..=2_100).contains(&customers.values),
+            "{}",
+            customers.values
+        );
+        assert!(
+            has(&notes, "customer_id is an ID that comes back."),
+            "{notes:?}"
+        );
+        let id = check
+            .notes
+            .iter()
+            .find(|n| n.title.starts_with("customer_id"))
+            .unwrap();
+        assert!(
+            id.body.starts_with("Each one is in about 3 rows."),
+            "{}",
+            id.body
+        );
+
+        // A customer who buys but once says nothing about the next one.
+        let (_, notes) = notes_of(&orders(40, 6_000, 6_000), "amount");
+        assert!(has(&notes, "customer_id looks like an ID."), "{notes:?}");
     }
 }

@@ -67,6 +67,11 @@ service DatasetService {
   // MoveMedia moves photos or sounds of such a dataset to the answer they
   // belong to, leaves them out, or puts them back where they came.
   rpc MoveMedia(MoveMediaRequest) returns (MoveMediaResponse);
+  // AddMedia adds photos or sounds to such a dataset: those in a folder with
+  // the name of an answer go under it, and the others are in no folder until
+  // MoveMedia puts them in one. Those that are there already aren't added
+  // again.
+  rpc AddMedia(AddMediaRequest) returns (AddMediaResponse);
   // FindAlike finds the photos of such a dataset that look almost the same as
   // another: saved twice, made smaller or brighter, or taken a moment later.
   rpc FindAlike(FindAlikeRequest) returns (FindAlikeResponse) {
@@ -79,6 +84,14 @@ service DatasetService {
   // two seconds: call again until looked is photos. What was seen is kept in
   // memory, so that calls after that, as when some were moved, are quick.
   rpc FindMisplaced(FindMisplacedRequest) returns (FindMisplacedResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // SortMedia guesses where the photos of such a dataset that are in no folder
+  // belong, going by those that are in one, and gives the ones it can tell
+  // least well first: what someone says about these teaches a model the most.
+  // It changes nothing, as MoveMedia does that. It looks at the photos as
+  // FindMisplaced does, so call again until looked is photos.
+  rpc SortMedia(SortMediaRequest) returns (SortMediaResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
   // TestBucket reads a file or folder from S3-compatible storage and says
@@ -646,6 +659,8 @@ message MoveMediaRequest {
     // stay notes that they belong where they are, so that FindMisplaced
     // doesn't ask about them again; put_back takes that back.
     bool stay = 8;
+    // no_folder takes them out of their folder, to be sorted (see SortMedia).
+    bool no_folder = 9;
   }
 }
 
@@ -724,6 +739,73 @@ message MisplacedMedia {
   Media media = 1;
   // like is the answer it looks like.
   string like = 2;
+}
+
+message AddMediaRequest {
+  // id is the dataset. One whose photos are read from storage takes no others.
+  string id = 1;
+  // archive is a ZIP of photos or sounds, in folders or not.
+  bytes archive = 2;
+  // new_folders makes an answer of each folder the dataset has none of yet.
+  // Otherwise what is in those is in no folder here.
+  bool new_folders = 3;
+}
+
+message AddMediaResponse {
+  Dataset dataset = 1;
+  // names are the names the added ones have, and folders how many of them each
+  // answer got.
+  repeated string names = 2;
+  repeated MediaFolder folders = 3;
+  // loose is how many of them are in no folder.
+  int64 loose = 4;
+  // same is how many were there already and weren't added again.
+  int64 same = 5;
+  // strange are the folders they came in that the dataset had none of.
+  repeated string strange = 6;
+}
+
+message SortMediaRequest {
+  // id is a dataset of photos with a folder for each answer.
+  string id = 1;
+  // sure asks for the photos that surely belong to this answer, those least
+  // like the ones in it first: when these are right, so are the others. Empty
+  // asks for the photos to ask someone about.
+  string sure = 2;
+  // skip are photos to leave aside, such as those someone couldn't tell
+  // either: they are in total alone.
+  repeated string skip = 3;
+  // limit is how many to give, at most 30; 0 is 12.
+  int32 limit = 4;
+}
+
+message SortMediaResponse {
+  // media is what was asked for. Empty until every photo is looked at.
+  repeated UnsortedMedia media = 1;
+  // total is how many photos are in no folder, and sure how many of these
+  // surely belong to each answer. The others are to be asked about.
+  int64 total = 2;
+  repeated MediaFolder sure = 3;
+  // guessed says that the folders hold enough to go by. Until then photos that
+  // look as different as they can are given first.
+  bool guessed = 4;
+  // looked is how many of the photos were looked at so far, of those that
+  // need it.
+  int64 looked = 5;
+  int64 photos = 6;
+  // fetching says the network that looks at them is being downloaded, which
+  // happens once.
+  bool fetching = 7;
+  // names are all the photos that surely belong to the answer asked for, those
+  // of media first.
+  repeated string names = 8;
+}
+
+// UnsortedMedia is a photo that is in no folder.
+message UnsortedMedia {
+  Media media = 1;
+  // likes are the answers it looks like, the likeliest first, at most 3.
+  repeated string likes = 2;
 }
 
 // DatasetUse is something that reads a dataset.

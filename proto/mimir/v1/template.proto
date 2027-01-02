@@ -324,6 +324,13 @@ message ColumnCheck {
   // tells_answer marks a column each of whose values goes with exactly one
   // answer: it gives the answer away.
   bool tells_answer = 12;
+  // values is about how many different values it holds however many these are,
+  // give or take 1 in 100 beyond a thousand. Checks saved before it was known
+  // have 0.
+  int64 values = 13;
+  // codes marks a text column of long codes that come back in many rows, such
+  // as the ID of who sold each: it is read word by word, but holds no words.
+  bool codes = 14;
 }
 
 message FolderCheck {

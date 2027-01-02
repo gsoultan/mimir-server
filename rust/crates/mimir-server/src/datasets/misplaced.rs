@@ -8,105 +8,26 @@
 //! answer (see [`mimir_training::misplaced`]), for someone to say which is
 //! right.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
 
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
-use mimir_arch::media::{floats, photo_of, MAX_BYTES, PICTURE_SIZE};
-use mimir_arch::starting::{self, Starting};
-use mimir_arch::Module;
-use mimir_cluster::Stop;
 use mimir_training::archive::Archive;
 use mimir_training::misplaced::{misplaced, Sight};
 
 use super::alike::turn;
 use super::archives::bad_table;
-use super::fixes::capital;
-use super::media::{at_once, count, pages, Kind};
+use super::media::{count, pages, Kind};
 use super::service::{caller, Datasets};
-use crate::auth::{failed_precondition, internal};
+use super::sights::{self, look, seen, Eyes, Looked};
+use crate::auth::internal;
 use crate::files;
 use crate::workers::starting as fetched;
 
 /// How many photos a page has, and may have.
 const PAGE: usize = 12;
 const MOST: usize = 30;
-
-/// How long one call looks at photos that weren't looked at before, and how
-/// many at a time in that.
-const LOOKS: Duration = Duration::from_secs(2);
-const TOGETHER: usize = 32;
-
-/// How many photos what was seen in is kept of, half a kilobyte each. They are
-/// asked for again after every move.
-const KEPT: usize = 40_000;
-
-/// The network that looks at them.
-const EYES: &Starting = &starting::ALL[0];
-
-/// What was seen in photos, by their size and checksum; None for one that
-/// can't be read.
-type Seen = HashMap<(u64, u32), Option<Sight>>;
-
-static SEEN: LazyLock<Mutex<Seen>> = LazyLock::new(Mutex::default);
-
-fn seen() -> MutexGuard<'static, Seen> {
-    // Every change under the lock is complete in itself.
-    SEEN.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// How the download of the network goes.
-enum Fetch {
-    /// Nobody has asked for it, or it is there.
-    Idle,
-    Running,
-    /// Why it isn't there, until someone is told.
-    Failed(String),
-}
-
-static FETCH: Mutex<Fetch> = Mutex::new(Fetch::Idle);
-
-fn fetch() -> MutexGuard<'static, Fetch> {
-    FETCH.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The file of the network in `folder`. None while it is downloaded, which
-/// this starts.
-fn file_of(folder: &Path) -> Result<Option<Vec<u8>>> {
-    if let Some(file) = fetched::file(folder, EYES) {
-        return Ok(Some(file));
-    }
-    let mut now = fetch();
-    match &*now {
-        Fetch::Running => return Ok(None),
-        Fetch::Failed(why) => {
-            let why = why.clone();
-            *now = Fetch::Idle;
-            return Err(Error::new(failed_precondition(), why));
-        }
-        Fetch::Idle => *now = Fetch::Running,
-    }
-    drop(now);
-    let folder = folder.to_owned();
-    // It may take minutes, and nothing waits for it.
-    let started = std::thread::Builder::new()
-        .name("fetch a network".into())
-        .spawn(move || {
-            let done = fetched::fetch(&folder, EYES, &Stop::new());
-            *fetch() = match done {
-                Ok(_) => Fetch::Idle,
-                Err(why) => Fetch::Failed(capital(&format!("{why}."))),
-            };
-        });
-    if let Err(e) = started {
-        *fetch() = Fetch::Idle;
-        return Err(internal("download a network", e));
-    }
-    Ok(None)
-}
 
 /// A photo of a dataset.
 struct Photo<'a> {
@@ -117,65 +38,11 @@ struct Photo<'a> {
     answer: usize,
 }
 
-/// How far looking at the photos of a dataset got.
-#[derive(Debug, PartialEq, Eq)]
-enum Looked {
-    All,
-    /// This many are left.
-    But(usize),
-    /// What looks at them is being downloaded.
-    Fetching,
-}
-
-/// Looks at the photos that weren't looked at yet, for as long as one call may.
-fn look(
-    zip: &Archive,
-    photos: &[Photo<'_>],
-    eyes: impl FnOnce() -> Result<Option<Arc<dyn Module>>>,
-) -> Result<Looked> {
-    let until = Instant::now() + LOOKS;
-    let unknown: BTreeMap<(u64, u32), &str> = {
-        let seen = seen();
-        let unknown = photos.iter().filter(|p| !seen.contains_key(&p.stamp));
-        unknown.map(|p| (p.stamp, p.name)).collect()
-    };
-    if unknown.is_empty() {
-        return Ok(Looked::All);
-    }
-    let Some(eyes) = eyes()? else {
-        return Ok(Looked::Fetching);
-    };
-    let unknown: Vec<((u64, u32), &str)> = unknown.into_iter().collect();
-    let mut left = unknown.len();
-    for some in unknown.chunks(TOGETHER) {
-        let new = at_once(some, |(stamp, name)| {
-            let file = zip.read(name, MAX_BYTES).ok();
-            let photo = file.and_then(|b| photo_of(&b, PICTURE_SIZE).ok());
-            let sees = photo.and_then(|photo| eyes.ask(&floats(&photo)).ok());
-            (*stamp, sees.and_then(|sees| Sight::of(&sees)))
-        })?;
-        let mut seen = seen();
-        if seen.len() + new.len() > KEPT {
-            let these: HashSet<(u64, u32)> = photos.iter().map(|p| p.stamp).collect();
-            seen.retain(|stamp, _| these.contains(stamp));
-        }
-        seen.extend(new);
-        left -= some.len();
-        if Instant::now() >= until {
-            break;
-        }
-    }
-    Ok(match left {
-        0 => Looked::All,
-        left => Looked::But(left),
-    })
-}
-
 /// The page of misplaced photos that `req` asks for, once all were looked at.
 fn found(
     zip: &Archive,
     req: &pb::FindMisplacedRequest,
-    eyes: impl FnOnce() -> Result<Option<Arc<dyn Module>>>,
+    eyes: Eyes<'_>,
 ) -> Result<pb::FindMisplacedResponse> {
     let (folders, _) = zip.folders();
     let answers: Vec<&String> = folders.keys().collect();
@@ -197,7 +64,8 @@ fn found(
         looked: count(photos.len()),
         ..pb::FindMisplacedResponse::default()
     };
-    match look(zip, &photos, eyes)? {
+    let all: Vec<(&str, (u64, u32))> = photos.iter().map(|p| (p.name, p.stamp)).collect();
+    match look(zip, &all, eyes)? {
         Looked::All => {}
         Looked::But(left) => {
             res.looked = count(photos.len().saturating_sub(left));
@@ -277,13 +145,7 @@ impl Datasets {
         files::aside(move || {
             let _turn = turn;
             let zip = Archive::open(&file).map_err(bad_table)?;
-            found(&zip, &req, || {
-                let Some(file) = file_of(&folder)? else {
-                    return Ok(None);
-                };
-                let eyes = starting::eyes(EYES, &file);
-                eyes.map(Some).map_err(|e| internal("open a network", e))
-            })
+            found(&zip, &req, &|| sights::open(&folder))
         })
         .await
     }
@@ -292,6 +154,10 @@ impl Datasets {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::sync::Arc;
+
+    use mimir_arch::media::PICTURE_SIZE;
+    use mimir_arch::Module;
     use mimir_training::archive::Place;
 
     use super::*;
@@ -348,12 +214,12 @@ mod tests {
         let all = pb::FindMisplacedRequest::default();
 
         // While what looks at them is on its way, and when that fails.
-        let res = found(&zip, &all, || Ok(None)).unwrap();
+        let res = found(&zip, &all, &|| Ok(None)).unwrap();
         assert_eq!((res.fetching, res.looked, res.photos), (true, 0, 21));
-        let why = found(&zip, &all, || Err(internal("x", "y"))).unwrap_err();
+        let why = found(&zip, &all, &|| Err(internal("x", "y"))).unwrap_err();
         assert_eq!(why.code, Code::INTERNAL);
 
-        let res = found(&zip, &all, || Ok(Some(Arc::new(Bright)))).unwrap();
+        let res = found(&zip, &all, &|| Ok(Some(Arc::new(Bright)))).unwrap();
         assert_eq!((res.looked, res.photos, res.total), (21, 21, 2));
         assert!(!res.fetching && !res.unclear);
         let told = |res: &pb::FindMisplacedResponse| -> Vec<(String, String)> {
@@ -378,25 +244,25 @@ mod tests {
             limit: 1,
             ..pb::FindMisplacedRequest::default()
         };
-        let res = found(&zip, &second, none).unwrap();
+        let res = found(&zip, &second, &none).unwrap();
         assert_eq!((res.misplaced.len(), res.total), (1, 2));
         let past = pb::FindMisplacedRequest {
             offset: 7,
             ..pb::FindMisplacedRequest::default()
         };
-        assert!(found(&zip, &past, none).unwrap().misplaced.is_empty());
+        assert!(found(&zip, &past, &none).unwrap().misplaced.is_empty());
 
         // One that is said to stay isn't asked about again, nor is one moved.
         let (zip, _) = zip
             .with_moved(&["lake/wrong.png".to_owned()], Place::Stay)
             .unwrap();
         let zip = Archive::open(&zip).unwrap();
-        let res = found(&zip, &all, none).unwrap();
+        let res = found(&zip, &all, &none).unwrap();
         assert_eq!(told(&res), [wrong("rose", "lake")]);
         let (zip, _) = zip
             .with_moved(&["rose/wrong.png".to_owned()], Place::Folder("lake"))
             .unwrap();
         let zip = Archive::open(&zip).unwrap();
-        assert_eq!(found(&zip, &all, none).unwrap().total, 0);
+        assert_eq!(found(&zip, &all, &none).unwrap().total, 0);
     }
 }

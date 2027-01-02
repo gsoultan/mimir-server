@@ -594,7 +594,8 @@ anything runs: which columns were found, the answer column and how its
 answers are spread, empty or unreadable cells, too few rows, missing
 photos. A column under another name can be matched to the template's
 from a list. Someone's own table also gets a list of how each column is
-read, and a note on any column that looks like an ID, never changes, or
+read, and a note on any column that looks like an ID (and whether it comes
+back, as a customer's does who orders again), never changes, or
 gives the answer away (every value of it goes with exactly one answer, so
 it is the answer under another name or only known once the answer is).
 The same check is in the API as `CheckDataset`, and the catalog as
@@ -648,6 +649,33 @@ The moves are kept in the dataset's own ZIP: a moved file gets its new name
 and a comment with the old one, and one left out goes under `.left-out/`,
 which nothing reads while teaching (`DatasetService.ListMedia` and
 `MoveMedia`).
+
+### Photos that are in no folder yet
+
+A heap of photos straight from a camera or a phone teaches nothing until each
+is in a folder. Save it under **Datasets** all the same, or add it to the
+photos that are there with **Add photos**: a ZIP or a folder from the
+computer. Photos in a folder of a name that is there go in that one, a new
+name makes a new folder, one that is there already isn't added twice, and the
+rest wait **To sort** (`DatasetService.AddMedia`). Sounds can be added too.
+
+Name the kinds there are, and mimir shows a few photos at a time and asks
+where each belongs, with its guesses first. It asks about those it knows least
+about, as these teach it the most. As soon as it is sure of some, it shows the
+ones of them that look least usual, and one tap puts all of them in once you
+have marked those that don't belong (`DatasetService.SortMedia`). Every step
+can be taken back. The photos are looked at on the server itself, as for
+**Check the folders**.
+
+| Photos in no folder at all | Kinds | Taps to sort them | In a wrong folder |
+| :--- | ---: | ---: | ---: |
+| 400 of flowers | 10 | 139 | 0 |
+| 1,020 of flowers | 102 | 889 | 0 |
+| 2,996 from a satellite | 10 | 941 | 4 |
+
+It helps most with few kinds and many photos of each. With 102 kinds and 10
+photos of each, the first are put in together only after 276 taps
+(`crates/mimir-training/examples/sorting.rs` plays these through).
 
 ### Too few rows, or a rare answer
 
@@ -1135,7 +1163,8 @@ alone sorts a yes-or-no answer right in 99.5% of rows (such as *days until close
 beside *closed*) or lies almost on a straight line with a number answer.
 Teaching waits until someone ticks that they checked such columns, and
 with *Stop teaching when the data has a serious problem* on, the server
-refuses the run.
+refuses the run. A number that goes along with the answer a little less
+closely, such as a total the answer is a part of, only gets a warning.
 
 ## Use it from your app
 

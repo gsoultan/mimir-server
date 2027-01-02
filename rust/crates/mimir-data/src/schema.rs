@@ -483,7 +483,7 @@ impl Detected {
             return false;
         }
         let mut distinct = 0.98;
-        if self.uuids * 10 >= self.id_cells * 9 {
+        if self.long_codes() {
             distinct = 0.5;
         }
         if (firsts.len() as f64) < distinct * self.id_cells as f64
@@ -501,6 +501,12 @@ impl Detected {
         self.uuids as f64 >= most || self.codes as f64 >= most
     }
 
+    /// Long codes such as 0191d2c5-ff2b-7659-959b-799f262dedb8, which aren't
+    /// words however often they come back.
+    fn long_codes(&self) -> bool {
+        self.id_cells > 0 && self.uuids * 10 >= self.id_cells * 9
+    }
+
     fn guess(&self) -> &'static str {
         if self.likely_id() {
             ID
@@ -513,7 +519,8 @@ impl Detected {
         } else if self.looked > 0 && self.dates * 10 >= self.looked * 9 {
             DATE
         } else if self.seen.len() <= MAX_VALUES * 4
-            && self.length / self.filled <= 30
+            && (self.length / self.filled <= 30
+                || self.long_codes() && self.seen.len() * 2 <= self.filled)
             && !(self.sentences > 0 && self.sentence_long * 2 > self.sentences)
         {
             CATEGORY
@@ -627,6 +634,11 @@ impl Detector {
                 c.sentence_long += 1;
             }
         }
+    }
+
+    /// Which columns hold long codes rather than words.
+    pub fn codes(&self) -> Vec<bool> {
+        self.cols.iter().map(Detected::long_codes).collect()
     }
 
     /// Replay adds every cell again, for a category column with too many

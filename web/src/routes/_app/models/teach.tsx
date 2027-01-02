@@ -39,7 +39,7 @@ import { bytes } from "../../../lib/format";
 import { categoryLabel, dataTypeOf, dataTypeOfKind, dataTypes, datasetKindOf, kindLabel, type DataType } from "../../../lib/templates";
 import { layersOf, type Size, type Step } from "../../../lib/shape";
 import { repeatChoices, repeatChoicesFor, timesOver } from "../../../lib/training";
-import { pathOf, zip } from "../../../lib/zip";
+import { MaxZip, pathOf, zip } from "../../../lib/zip";
 import { BoxMarker } from "../../../components/BoxMarker";
 import { t } from "../../../i18n";
 
@@ -69,7 +69,6 @@ export const Route = createFileRoute("/_app/models/teach")({
 });
 
 const MaxCSV = 64 * 1024 * 1024;
-const MaxZip = 200 * 1024 * 1024;
 
 // How long to teach for. Plain words up front, the numbers underneath.
 const presets = [
@@ -525,7 +524,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
     text: t("A .csv file with a header row. Each text sits in one cell, next to its answer."),
     photos: search.arch === "odd-photo"
       ? t("A ZIP file, or drop the folder of good photos. Bad ones in their own folders are optional; then name the good folder normal or good.")
-      : t("A ZIP file, or drop the top folder with one folder per answer inside."),
+      : t("A ZIP file, or drop the top folder with one folder per answer inside. Not in folders yet? mimir helps you sort them."),
     photo_table: t("The table as data.csv and a photos folder, zipped together. Or drop the folder that holds both."),
     sounds: t("A ZIP file of WAV recordings, or drop the top folder with one folder per answer inside."),
     boxes: search.arch === "outline-things"
@@ -677,6 +676,12 @@ function Wizard({ data: dataType }: { data: DataType }) {
             {dataset && check && (
               <div className="mt-6">
                 <DataCheck check={check} template={tpl?.id} photos={dataset.kind === DatasetKind.PHOTOS} sounds={dataset.kind === DatasetKind.SOUNDS} onMatch={match} onDate={tpl ? pickDate : undefined} busy={checkDataset.isPending} />
+                {dataset.kind === DatasetKind.PHOTOS && dataset.skipped > 0n && !dataset.storage && (
+                  <Group mt="md" justify="space-between" gap="sm" wrap="wrap">
+                    <Text size="sm" className="min-w-0 flex-1 basis-60">{check.verdict === "bad" ? t("Sort your photos into folders first. You can teach a model from there.") : t("Your photos in no folder aren't learned from. You can sort them first, and teach a model from there.")}</Text>
+                    <ButtonLink to="/datasets/$id" params={{ id: dataset.id }} variant={check.verdict === "bad" ? "filled" : "default"}>{t("Sort my photos")}</ButtonLink>
+                  </Group>
+                )}
               </div>
             )}
           </Stepper.Step>

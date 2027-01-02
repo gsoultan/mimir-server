@@ -192,6 +192,8 @@ fn fits(a: &Architecture, d: &Shape) -> bool {
         // folder named so beside bad ones.
         PHOTOS if a.name == ODD_PHOTO => oddphoto::good_folder(d.labels).is_some(),
         PHOTOS if labels == 1 => false,
+        // All of them are in no folder yet.
+        PHOTOS if labels == 0 && d.skipped > 0 => false,
         PHOTOS => {
             a.input == input::IMAGE && !a.fixed() || a.from_folders && a.input == "photos_words"
         }

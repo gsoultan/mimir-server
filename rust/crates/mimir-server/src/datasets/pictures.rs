@@ -200,6 +200,7 @@ fn pic_columns(tab: &Table, x: &[f32], n: usize, p: &mut pb::DataPictures) -> Ve
             found_kind: col.kind.clone(),
             empty: i64::try_from(prof.empty).unwrap_or(0),
             distinct: i64::try_from(prof.distinct).unwrap_or(0),
+            values: i64::try_from(prof.values).unwrap_or(0),
             ..pb::ColumnCheck::default()
         };
         if col.kind == schema::TEXT

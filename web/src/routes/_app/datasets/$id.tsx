@@ -50,7 +50,8 @@ function DatasetPage() {
   const facts = [kindText[d.kind], rowsText(d), d.sizeBytes > 0n ? bytes(d.sizeBytes) : ""].filter(Boolean).join(" · ");
   const table = d.kind === DatasetKind.TABLE && !d.versionOf;
   const text = d.kind === DatasetKind.TEXT && !d.versionOf;
-  const teach = d.versionOf ? undefined : d.kind === DatasetKind.PHOTOS ? "photos" : d.kind === DatasetKind.SOUNDS ? "sounds" : undefined;
+  // Photos that are all in no folder teach nothing yet.
+  const teach = d.versionOf || d.rows === 0n ? undefined : d.kind === DatasetKind.PHOTOS ? "photos" : d.kind === DatasetKind.SOUNDS ? "sounds" : undefined;
 
   return (
     <Page
@@ -389,6 +390,7 @@ function Inside({ d }: { d: Dataset }) {
           : table ? t("Its columns and rows, as saved. The answer column is the one models learn to answer.")
           : text ? t("The writing a language model learns from, and what's worth fixing in it first.")
           : folders && d.versionOf ? t("Each folder is an answer. They are kept as they were when the run learned from them.")
+          : d.kind === DatasetKind.PHOTOS && d.rows === 0n ? t("Each folder is an answer a model learns. Your photos aren't in any yet.")
           : d.kind === DatasetKind.PHOTOS ? t("Each folder is an answer. Is a photo in the wrong one? Tap it, then pick where it belongs.")
           : d.kind === DatasetKind.SOUNDS ? t("Each folder is an answer. Is a sound in the wrong one? Tick it, then pick where it belongs.")
           : t("Photos and sounds aren't shown here. These are the answers they are sorted into.")}
