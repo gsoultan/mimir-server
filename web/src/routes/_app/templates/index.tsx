@@ -1,8 +1,8 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { Alert, Badge, Button, CloseButton, Group, NativeSelect, Table, Text, TextInput } from "@mantine/core";
-import { IconAlertCircle, IconAlignLeft, IconArrowRight, IconDownload, IconLock, IconPhoto, IconPlus, IconSearch, IconTable, IconWaveSine } from "@tabler/icons-react";
+import { IconAlertCircle, IconAlignLeft, IconDownload, IconPhoto, IconPlus, IconSearch, IconTable, IconWaveSine } from "@tabler/icons-react";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { message } from "../../../api/client";
@@ -10,7 +10,7 @@ import { TemplateService, type Template } from "../../../api/gen/mimir/v1/templa
 import { listTemplates, whoAmI } from "../../../api/queries";
 import { ButtonLink } from "../../../components/links";
 import { Acts, Entry, Facts, Fold, Lines, Note, Page, Pane, Pills, Side, Small, Tag, Wide } from "../../../components/kit";
-import { count, dataTypeOf, dataTypes, download, kindColor, kindLabel, kinds, matches, teamCategory } from "../../../lib/templates";
+import { dataTypes, download, kindColor, kindLabel, kinds, matches, teamCategory } from "../../../lib/templates";
 import { t } from "../../../i18n";
 
 const search = z.object({
@@ -77,7 +77,7 @@ function Gallery() {
             <Lines label={t("Templates")}>
               {shown.map((tm) => <Entry key={tm.id} on={tm.id === open?.id} onPick={() => set({ open: tm.id })} icon={<KindIcon data={tm.data} />}
                 title={tm.name} text={`${kindLabel(tm.kind)} · ${label(tm.category)}`}
-                right={tm.team ? <Tag tone={tm.mine ? "good" : "plain"}>{tm.mine ? t("Made by you") : t("Made by your team")}</Tag> : undefined} />)}
+                right={tm.team ? <Tag tone={tm.mine ? "good" : "plain"}>{tm.private ? t("Only you can see it") : tm.mine ? t("Made by you") : tm.madeBy ? t("Made by {name}", { name: tm.madeBy }) : t("Made by your team")}</Tag> : undefined} />)}
             </Lines>
           )}
         </Pane>
@@ -141,33 +141,4 @@ function Summary({ tm }: { tm: Template }) {
 
 function KindIcon({ data }: { data: string }) {
   return data === "photos" || data === "photo_table" || data === "boxes" ? <IconPhoto size={20} /> : data === "text" ? <IconAlignLeft size={20} /> : data === "sounds" ? <IconWaveSine size={20} /> : <IconTable size={20} />;
-}
-
-export function TemplateCard({ t: tm }: { t: Template }) {
-  const photos = tm.data === "photos";
-  return (
-    <Link
-      to="/templates/$id"
-      params={{ id: tm.id }}
-      className="group flex flex-col gap-1.5 rounded-xl border border-[var(--mimir-line)] bg-[var(--mimir-surface)] p-5 text-left text-inherit no-underline shadow-[var(--mimir-shadow)] transition hover:-translate-y-0.5 hover:border-[var(--mantine-primary-color-filled)]"
-    >
-      <Group gap={8} wrap="nowrap">
-        <Text size="sm" fw={650} c={`var(--mantine-color-${kindColor(tm.kind)}-light-color)`}>{kindLabel(tm.kind)}</Text>
-        {tm.data !== "table" && <Badge variant="light" color="yellow" size="sm">{dataTypeOf(tm.data).chip}</Badge>}
-        {tm.team && (
-          <Badge ml="auto" size="sm" variant="light" color={tm.mine ? "teal" : "gray"} tt="none" className="shrink-0" leftSection={tm.private ? <IconLock size={12} /> : undefined}>
-            {tm.mine ? t("Made by you") : tm.madeBy ? t("Made by {name}", { name: tm.madeBy }) : t("Made by your team")}
-          </Badge>
-        )}
-      </Group>
-      <Text fw={700} fz="lg" lh={1.25}>{tm.name}</Text>
-      <Text size="sm" c="dimmed" className="flex-1">{tm.question}</Text>
-      <Group justify="space-between" wrap="nowrap" mt={6}>
-        <Text size="xs" c="dimmed">
-          {photos ? count(tm.folders.length, "answer") : count(tm.columns.length, "column")} · {photos ? t("{n1}+ photos each", { n1: tm.rowsMin.toLocaleString() }) : t("{n1}+ rows", { n1: tm.rowsMin.toLocaleString() })}{" "}{t("· From")}{" "}{tm.sourceShort}
-        </Text>
-        <IconArrowRight size={16} className="shrink-0 opacity-50 transition group-hover:translate-x-0.5 group-hover:opacity-100" />
-      </Group>
-    </Link>
-  );
 }

@@ -15,7 +15,6 @@ import { message } from "../api/client";
 import { ConnectionService, type SavedConnection, type TestConnectionResponse } from "../api/gen/mimir/v1/connection_pb";
 import { allConnectionQueries, listConnections, listWorkerChoices } from "../api/queries";
 import { filled, fieldsOf, noFields, settingsOf, suggestName, type Fields, type Kind } from "../lib/connections";
-import { ago } from "../lib/format";
 import { t } from "../i18n";
 
 export { filled, fieldsOf, noFields, settingsOf, suggestName, type Fields, type Kind };
@@ -241,11 +240,6 @@ export function StatusBadge({ c }: { c: SavedConnection }) {
   return c.checkOk
     ? <Badge variant="light" color="teal" leftSection={<IconCheck size={12} />}>{t("Works")}</Badge>
     : <Badge variant="light" color="red" leftSection={<IconAlertCircle size={12} />}>{t("Can't connect")}</Badge>;
-}
-
-export function checkedText(c: SavedConnection) {
-  if (!c.checkTime) return t("Not tried yet");
-  return c.checkOk ? t("Worked {when}", { when: ago(c.checkTime) }) : t("Failed {when}", { when: ago(c.checkTime) });
 }
 
 export function usesText(n: number) {

@@ -9,7 +9,7 @@ import { id } from "../src/i18n/id/index";
 
 const root = join(import.meta.dir, "..", "src");
 // Words looked up by count(), duration() and bytes(), not written as t("...").
-const dynamic = new Set(["answer", "answers", "thing", "things", "folder", "folders", "row", "rows", "column", "columns", "person", "people", "model", "models", "example", "examples", "number", "numbers", "day", "days", "salesperson", "salespeople", "set of examples", "sets of examples", "hour", "hours", "minute", "minutes", "photo", "photos", "sound", "sounds", "training run", "training runs", "solution", "solutions", "order forecast", "order forecasts", "visit plan", "visit plans", "scored list", "scored lists", "benchmark", "benchmarks", "suggestion", "suggestions", "bytes"]);
+const dynamic = new Set(["answer", "answers", "thing", "things", "folder", "folders", "row", "rows", "column", "columns", "person", "people", "model", "models", "example", "examples", "number", "numbers", "day", "days", "salesperson", "salespeople", "set of examples", "sets of examples", "hour", "hours", "minute", "minutes", "photo", "photos", "sound", "sounds", "training run", "training runs", "solution", "solutions", "order forecast", "order forecasts", "visit plan", "visit plans", "scored list", "scored lists", "benchmark", "benchmarks", "suggestion", "suggestions", "bytes", "box", "boxes", "group", "groups", "earlier message", "earlier messages", "list", "lists", "clue", "clues", "table", "tables"]);
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -28,7 +28,7 @@ for (const file of files(root)) {
   }
 }
 
-const missing = [...used].filter(([text]) => !(text in id));
+const missing = [...used, ...[...dynamic].map((text) => [text, "count()"] as const)].filter(([text]) => !(text in id));
 const unused = Object.keys(id).filter((text) => !used.has(text) && !dynamic.has(text));
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(",");
 const broken = Object.entries(id).filter(([en, tr]) => placeholders(en) !== placeholders(tr));

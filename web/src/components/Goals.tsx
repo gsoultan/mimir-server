@@ -1,7 +1,7 @@
 import { Badge, Card, Group, Text, ThemeIcon } from "@mantine/core";
 import {
-  IconArrowRight, IconBooks, IconBrandRust, IconCategory, IconChartDots3, IconChartLine, IconFileUpload, IconHeartHandshake, IconListNumbers,
-  IconMessageChatbot, IconRoute, IconScan, IconTable, IconToggleRight, IconTargetArrow, IconZoomExclamation, IconUserDollar, IconActivity, IconAdjustmentsHorizontal, IconSortDescending, IconMap2, IconMessages, IconTextScan2, IconPolygon, IconPhotoExclamation, type Icon,
+  IconCategory, IconChartDots3, IconChartLine, IconHeartHandshake, IconListNumbers,
+  IconMessageChatbot, IconRoute, IconScan, IconToggleRight, IconTargetArrow, IconZoomExclamation, IconUserDollar, IconActivity, IconAdjustmentsHorizontal, IconSortDescending, IconMap2, IconMessages, IconTextScan2, IconPolygon, IconPhotoExclamation, type Icon,
 } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 
@@ -53,31 +53,6 @@ export function GoalCard({ id, title, example, ready, how }: { id: GoalId; title
       <Text fw={700}>{title}</Text>
       <Text size="sm" c="dimmed">{example}</Text>
       <Text size="xs" c="teal.8" fw={600} mt="xs" className="hidden sm:block">{how}</Text>
-    </Card>
-  );
-}
-
-export type WayId = "template" | "data" | "file" | "code";
-
-export const ways: { id: WayId; icon: Icon; title: string; hint: string; who: string }[] = [
-  { id: "template", icon: IconBooks, title: t("Start from a template"), hint: t("A ready problem with example data. Bring a file shaped like it."), who: t("Easiest · no code") },
-  { id: "data", icon: IconTable, title: t("Start from your own data"), hint: t("Upload a table, text or photos and say which column is the answer."), who: t("No code · you choose") },
-  { id: "file", icon: IconFileUpload, title: t("Bring a trained model"), hint: t("A Mimir Model, ONNX or GGUF file, or a Hugging Face Whisper or CLIP folder, trained somewhere else."), who: t("Already trained") },
-  { id: "code", icon: IconBrandRust, title: t("Write your own model"), hint: t("Rust code on a worker, for anything the others can't do."), who: t("For developers") },
-];
-
-export function WayCard({ icon: Icon, title, hint, who }: { icon: Icon; title: string; hint: string; who: string }) {
-  return (
-    <Card withBorder radius="lg" padding="md" className="h-full transition-colors hover:border-[var(--mantine-color-teal-6)]">
-      <Group gap="sm" wrap="nowrap" align="flex-start">
-        <Icon size={26} stroke={1.6} color="var(--mantine-color-teal-7)" />
-        <div className="min-w-0 flex-1">
-          <Text fw={700}>{title}</Text>
-          <Text size="sm" c="dimmed">{hint}</Text>
-          <Text size="xs" fw={600} mt={6}>{who}</Text>
-        </div>
-        <IconArrowRight size={18} color="var(--mantine-color-gray-5)" />
-      </Group>
     </Card>
   );
 }

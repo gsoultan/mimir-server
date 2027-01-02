@@ -20,9 +20,6 @@ export const history: Record<string, string> = {
   "Start simple, and look at the answers": "Mulai dengan yang sederhana, lalu lihat jawabannya",
   "A yes or no is the simplest to start with and to check.": "Ya atau tidak paling mudah untuk memulai dan untuk diperiksa.",
   "List {n}": "Daftar {n}",
-  "list": "daftar",
-  "lists": "daftar",
-  "clues": "petunjuk",
   "That did not work.": "Itu tidak berhasil.",
   "No file yet": "Belum ada file",
   "A query on the database": "Kueri pada database",
@@ -170,4 +167,7 @@ export const history: Record<string, string> = {
   "What it found": "Yang ditemukan",
   "How well it works": "Seberapa baik hasilnya",
   "Where and when it learns": "Dari mana dan kapan belajar",
+  "list": "daftar",
+  "lists": "daftar",
+  "clues": "petunjuk",
 };
