@@ -107,4 +107,7 @@ export const use: Record<string, string> = {
   "Your collections": "Koleksi Anda",
   "Put together a solution": "Susun sebuah solusi",
   "Four small steps. You can try it at any time, and nothing runs until you save.": "Empat langkah kecil. Anda bisa mencobanya kapan saja, dan tidak ada yang berjalan sampai Anda menyimpan.",
+  "The answers come first here. The download has every row with its columns in the order they came.": "Di sini jawabannya ditaruh paling depan. Unduhannya berisi setiap baris dengan kolom sesuai urutan aslinya.",
+  "Last used {when}": "Terakhir dipakai {when}",
+  "Never used": "Belum pernah dipakai",
 };

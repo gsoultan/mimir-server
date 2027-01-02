@@ -104,16 +104,16 @@ function WebhookCard({ hook, onEdit, onRemove, onChange }: { hook: Webhook; onEd
   });
   return (
     <Card withBorder radius="lg" padding="md">
-      <Group justify="space-between" wrap="nowrap">
-        <div className="min-w-0">
-          <Group gap="xs" wrap="nowrap">
-            <Text fw={700} truncate>{hook.name}</Text>
+      <Group justify="space-between" align="flex-start" gap="sm">
+        <div className="min-w-0 flex-[1_1_240px]">
+          <Group gap="xs">
+            <Text fw={700} className="break-words">{hook.name}</Text>
             {!hook.enabled ? <Badge variant="light" color="gray">{t("Off")}</Badge> : statusBadge(hook.lastDelivery)}
           </Group>
-          <Text size="sm" c="dimmed" truncate>{hook.url}</Text>
+          <Text size="sm" c="dimmed" className="break-all">{hook.url}</Text>
           <Text size="xs" c="dimmed">{hook.events.length === 0 ? t("Every event") : hook.events.map((e) => eventWords[e] ?? e).join(" · ")}</Text>
         </div>
-        <Group gap="xs" wrap="nowrap">
+        <Group gap="xs">
           <Button size="xs" variant="default" leftSection={<IconSend size={14} />} loading={test.isPending} onClick={() => test.mutate({ id: hook.id })}>{t("Send a test")}</Button>
           <Button size="xs" variant="default" onClick={onEdit}>{t("Edit")}</Button>
           <Button size="xs" variant="subtle" onClick={toggle}>{open ? t("Hide history") : t("History")}</Button>

@@ -91,8 +91,7 @@ function SolutionPage() {
     >
       {error && <Note tone="look">{message(error)}</Note>}
       {latest?.error && !busy && <Note tone="look" title={t("The last run stopped")}>{latest.error}{older && " " + t("The result below is from the run before.")}</Note>}
-      <Side min={340}>
-        <Pane grow={1.7} title={shapeTitle(shape)}
+      <Pane title={shapeTitle(shape)}
           intro={data.sample.length > 0 && result && (BigInt(data.sample.length) < result.results
             ? t("The first {n} of {total} rows. Download them all, or look one up by its id.", { n: data.sample.length, total: result.results.toLocaleString() })
             : t("Made {when} from {source}.", { when: ago(result.endTime), source: result.source === "upload" ? t("a list sent to it") : t("its saved list") }))}
@@ -107,8 +106,8 @@ function SolutionPage() {
               <SolutionResultView result={s.steps?.result} data={{ columns: result.columns, rows: (allRows || !cut ? data.sample : data.sample.slice(0, 25)).map((r) => r.values), notes: result.notes }} steps={s.steps} />
               {cut && data.sample.length > 25 && <More onClick={() => setAllRows((v) => !v)}>{allRows ? t("Show fewer") : t("Show {n} rows", { n: data.sample.length })}</More>}
             </>}
-        </Pane>
-        <Pane title={t("Runs by itself")} intro={when || t("Only when someone asks for it.")}
+      </Pane>
+      <Pane title={t("Runs by itself")} intro={when || t("Only when someone asks for it.")}
           end={<Acts>
             {canChange && (busy
               ? <Button variant="default" leftSection={<IconPlayerStop size={18} />} loading={cancel.isPending} onClick={() => cancel.mutate({ id })}>{t("Stop")}</Button>
@@ -135,12 +134,11 @@ function SolutionPage() {
           )}
           {result && result.failed > 0n && <Note tone="look">{t("The problem column says why")}</Note>}
         </Pane>
-      </Side>
       <Pane title={t("Every time it ran")}>
         <SolutionRuns solutionId={s.id} shaped={shaped} latest={latest} />
       </Pane>
       <Side min={320}>
-        <Pane title={t("How it works")} end={canChange && <Acts>
+        <Pane grow={1.6} title={t("How it works")} end={canChange && <Acts>
           <ButtonLink variant="default" to="/solutions/build" search={{ id }} disabled={running}>{t("Change how it works")}</ButtonLink>
           <Button variant="light" color="red" leftSection={<IconTrash size={16} />} disabled={running}
             onClick={() => window.confirm(t("Delete {name} and its results?", { name: s.name })) && remove.mutate({ id })} loading={remove.isPending}>{t("Delete")}</Button>
@@ -150,13 +148,14 @@ function SolutionPage() {
               {steps.map((x) => <li key={x.title}><b>{x.title}.</b> <span className="k-says inline">{x.body}</span></li>)}
             </ol>
           )}
-          <Facts items={[[t("Made by"), s.createdBy], [t("Made"), ago(s.createTime)]]} />
+          <Facts min={220} items={[[t("Made by"), s.createdBy.includes("@") ? <>{s.createdBy.split("@")[0]}<wbr />@{s.createdBy.split("@").slice(1).join("@")}</> : s.createdBy], [t("Made"), ago(s.createTime)]]} />
         </Pane>
-        <Pane title={t("Use it in your app")} intro={t("Ask it about one row or a whole list, or read its newest result, from your own app.")}
-          end={<Acts>
+        <Pane title={t("Use it in your app")} intro={t("Ask it about one row or a whole list, or read its newest result, from your own app.")}>
+          <Acts>
             <Button variant="default" leftSection={<IconApi size={18} />} onClick={() => setTryAPI(true)}>{t("Try it here")}</Button>
             <ButtonLink variant="default" to="/apps" search={{ tab: "keys" }}>{t("Make a key")}</ButtonLink>
-          </Acts>} />
+          </Acts>
+        </Pane>
       </Side>
       <TrySolutionAPI solution={s} sample={data.sample[0]?.values} opened={tryAPI} onClose={() => setTryAPI(false)} />
     </Page>
