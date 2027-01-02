@@ -112,8 +112,8 @@ function Summary({ tm }: { tm: Template }) {
           <ButtonLink variant="default" to="/templates/$id" params={{ id: tm.id }}>{t("See all of it")}</ButtonLink>
         </Acts>
       </>}>
+      <Facts min={400} items={[[t("The model answers"), tm.predicts]]} />
       <Facts items={[
-        [t("The model answers"), tm.predicts],
         [photos ? t("One photo is") : t("One row is"), tm.rowMeans],
         [t("How much data?"), photos ? t("{n1}+ photos each", { n1: tm.rowsMin.toLocaleString() }) : t("{n1}+ rows", { n1: tm.rowsMin.toLocaleString() })],
       ]} />

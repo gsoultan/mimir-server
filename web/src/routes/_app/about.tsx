@@ -102,12 +102,7 @@ function About() {
             })}
           </Lines>
         </Pane>
-        <Pane title={t("Made by")} end={<Acts>
-          <FooterLink href={repo} icon={IconCode}>{t("Source code")}</FooterLink>
-          <FooterLink href={`${repo}/tree/main/docs`} icon={IconBook}>{t("Documentation")}</FooterLink>
-          <FooterLink href={`${repo}/blob/main/CHANGELOG.md`} icon={IconSparkles}>{t("What's new")}</FooterLink>
-          <FooterLink href={`${repo}/issues/new`} icon={IconBug}>{t("Report a problem")}</FooterLink>
-        </Acts>}>
+        <Pane title={t("Made by")}>
           <Group gap="sm" wrap="nowrap">
             <Avatar size={48} radius="xl" color="teal">GS</Avatar>
             <div className="min-w-0">
@@ -118,6 +113,12 @@ function About() {
           <Anchor href="https://github.com/gsoultan" target="_blank" rel="noreferrer" fw={650} className="inline-flex items-center gap-2">
             <IconBrandGithub size={18} />github.com/gsoultan</Anchor>
           <Text size="sm" c="dimmed">{t("Copyright © 2026")}{" "}{author}{t(". Free for noncommercial use and small companies. Large companies, and anyone selling it as a product or service, need written permission from the author.")}</Text>
+          <Acts>
+            <FooterLink href={repo} icon={IconCode}>{t("Source code")}</FooterLink>
+            <FooterLink href={`${repo}/tree/main/docs`} icon={IconBook}>{t("Documentation")}</FooterLink>
+            <FooterLink href={`${repo}/blob/main/CHANGELOG.md`} icon={IconSparkles}>{t("What's new")}</FooterLink>
+            <FooterLink href={`${repo}/issues/new`} icon={IconBug}>{t("Report a problem")}</FooterLink>
+          </Acts>
         </Pane>
       </Side>
       <Modal opened={listing} onClose={list.close} title={t("Other software it uses")} size="lg">

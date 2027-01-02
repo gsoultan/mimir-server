@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Button, Card, Code, CopyButton, Group, SegmentedControl, Stack, Text, Textarea } from "@mantine/core";
+import { Alert, Button, Card, Code, CopyButton, Group, SegmentedControl, Stack, Text, Textarea, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconCheck, IconCopy } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -30,7 +30,7 @@ export function LanguageDefaults({ model, canWrite }: { model: Model; canWrite: 
   return (
     <>
       <Card withBorder radius="lg" padding="lg">
-        <Text fw={700} mb={4}>{t("How it answers by default")}</Text>
+        <Title order={2} mb={4}>{t("How it answers by default")}</Title>
         <Text size="sm" c="dimmed" mb="sm">{t("Apps and new chats use these unless they send their own.")}</Text>
         <Stack>
           <Textarea
@@ -65,7 +65,7 @@ export function LanguageDefaults({ model, canWrite }: { model: Model; canWrite: 
         </Stack>
       </Card>
       <Card withBorder radius="lg" padding="lg">
-        <Text fw={700} mb={4}>{t("Use it like OpenAI")}</Text>
+        <Title order={2} mb={4}>{t("Use it like OpenAI")}</Title>
         <Text size="sm" c="dimmed" mb="sm">{t("Any app or library made for OpenAI works. Send this model name with a mimir key.")}</Text>
         <Group gap="xs" wrap="nowrap">
           <Code block className="flex-1">{l.apiName}</Code>

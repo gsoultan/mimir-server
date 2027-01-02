@@ -1,6 +1,6 @@
 import { Group, SimpleGrid, Stack, Table, Tabs, Text, Title } from "@mantine/core";
 import { IconChartDots3, IconListNumbers } from "@tabler/icons-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import type { RunReport as Report } from "../api/gen/mimir/v1/training_pb";
 import { bytes } from "../lib/format";
@@ -19,16 +19,21 @@ import { RowMap } from "./RowMap";
 // no answers to score, so it shows how its groups came out, where regroup
 // lets it be taught again with another number of groups. input is what its
 // kind of model reads.
-export function RunReport({ report: r, input, answering, regroup }: { report: Report; input?: string; answering?: Answering; regroup?: Regroup }) {
+//
+// brief shows only the headline in place of every score, for a page that
+// links to the whole test elsewhere; Look closer stays, so a cut-off can
+// still be chosen there.
+export function RunReport({ report: r, input, answering, regroup, brief }: { report: Report; input?: string; answering?: Answering; regroup?: Regroup; brief?: ReactNode }) {
   if (r.kind === "groups") return r.groups ? <Stack gap="md"><VerdictCard report={r} /><GroupPictures g={r.groups} regroup={regroup} /></Stack> : null;
-  if (!hasPictures(r)) return <Scores report={r} input={input} />;
+  const scores = brief ? <Stack gap="md"><VerdictCard report={r} />{brief}</Stack> : <Scores report={r} input={input} />;
+  if (!hasPictures(r)) return scores;
   return (
     <Tabs defaultValue="scores" keepMounted={false}>
       <Tabs.List mb="md">
         <Tabs.Tab value="scores" leftSection={<IconListNumbers size={16} />}>{t("Scores")}</Tabs.Tab>
         <Tabs.Tab value="closer" leftSection={<IconChartDots3 size={16} />}>{t("Look closer")}</Tabs.Tab>
       </Tabs.List>
-      <Tabs.Panel value="scores"><Scores report={r} input={input} /></Tabs.Panel>
+      <Tabs.Panel value="scores">{scores}</Tabs.Panel>
       <Tabs.Panel value="closer"><LookCloser report={r} answering={answering} /></Tabs.Panel>
     </Tabs>
   );

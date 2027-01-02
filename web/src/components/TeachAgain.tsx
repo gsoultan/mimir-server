@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Anchor, Button, Card, Checkbox, Group, Modal, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import { Alert, Anchor, Button, Card, Checkbox, Group, Modal, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconPencil, IconRefresh } from "@tabler/icons-react";
@@ -205,7 +205,7 @@ export function WhereItReads({ model: m, canWrite }: { model: Model; canWrite: b
   );
   if (data.source !== "database" && data.source !== "storage") return data.reason ? (
     <Card withBorder padding="lg">
-      <Text fw={700} mb={4}>{t("Where it learns from")}</Text>
+      <Title order={2} mb={4}>{t("Where it learns from")}</Title>
       <Text size="sm" c="dimmed">{data.reason}</Text>
     </Card>
   ) : null;

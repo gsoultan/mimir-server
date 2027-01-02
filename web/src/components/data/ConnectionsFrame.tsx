@@ -38,7 +38,7 @@ export function ConnectionTone(c: SavedConnection): { tone: "good" | "look" | "p
 export function ConnectionList({ connections, open }: { connections: SavedConnection[]; open?: string }) {
   const navigate = useNavigate();
   return (
-    <Pane title={t("Yours")} grow={1} end={<Note tone="tip">{t("Passwords and keys are stored encrypted on the server. Nobody can see them again, but anyone who may connect databases can use a connection.")}</Note>}>
+    <Pane title={t("Yours")} grow={1}>
       <Lines label={t("Yours")}>
         {connections.map((c) => {
           const k = kindOf(c.kind);
@@ -48,6 +48,7 @@ export function ConnectionList({ connections, open }: { connections: SavedConnec
         })}
       </Lines>
       <Acts><ButtonLink variant="default" to="/connections/new" leftSection={<IconPlus size={18} />}>{t("Add a connection")}</ButtonLink></Acts>
+      <Note tone="tip">{t("Passwords and keys are stored encrypted on the server. Nobody can see them again, but anyone who may connect databases can use a connection.")}</Note>
     </Pane>
   );
 }
