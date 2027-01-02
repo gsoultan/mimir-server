@@ -18,9 +18,10 @@ kinetio-http.workspace = true
 looma = "0.4"
 
 # What the standard library cannot do: free disk space, the machine's name,
-# asking another program to stop, and which CPUs a thread may run on.
+# asking another program to stop, taking an address without listening there, and
+# which CPUs a thread may run on.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", default-features = false, features = ["fs", "process", "std", "system", "thread"] }
+rustix = { version = "1", default-features = false, features = ["fs", "net", "process", "std", "system", "thread"] }
 
 # Having glibc give back the memory that has been freed.
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]

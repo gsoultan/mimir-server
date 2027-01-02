@@ -18,7 +18,7 @@ pub use kinetio_http::Server;
 pub use one_core::Server;
 
 use std::io;
-use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
+use std::net::{SocketAddr, ToSocketAddrs};
 
 use crate::cpus;
 
@@ -36,8 +36,30 @@ pub fn free(addr: &str) -> io::Result<SocketAddr> {
     let at = *at.ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "address resolved to nothing")
     })?;
-    TcpListener::bind(at)?;
+    take(at)?;
     Ok(at)
+}
+
+/// Takes an address and gives it back. Nothing listens there in between: a
+/// program that waits for this one would reach a socket that goes away, and be
+/// cut off.
+#[cfg(unix)]
+fn take(at: SocketAddr) -> io::Result<()> {
+    use rustix::net::{bind, socket, sockopt::set_socket_reuseaddr, AddressFamily, SocketType};
+    let family = match at {
+        SocketAddr::V4(_) => AddressFamily::INET,
+        SocketAddr::V6(_) => AddressFamily::INET6,
+    };
+    let taken = socket(family, SocketType::STREAM, None)?;
+    // One that was used a moment ago is free as well.
+    set_socket_reuseaddr(&taken, true)?;
+    Ok(bind(&taken, &at)?)
+}
+
+/// Here a program can't be cut off for longer than it takes to ask again.
+#[cfg(not(unix))]
+fn take(at: SocketAddr) -> io::Result<()> {
+    std::net::TcpListener::bind(at).map(drop)
 }
 
 /// How many cores a [`Server`] answers on.
@@ -160,5 +182,31 @@ mod tests {
         assert_eq!(why.kind(), io::ErrorKind::AddrInUse);
         drop(taken);
         assert_eq!(free(&at.to_string()).unwrap(), at);
+    }
+
+    /// A program that waits for the server would reach what goes away again,
+    /// and take it for the server.
+    #[test]
+    #[cfg(unix)]
+    fn nothing_listens_while_an_address_is_tried() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let taken = kinetio::net::TcpListener::bind_reuseport("127.0.0.1:0").unwrap();
+        let at = taken.local_addr().unwrap();
+        drop(taken);
+        let done = AtomicBool::new(false);
+        std::thread::scope(|all| {
+            let trying = all.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    free(&at.to_string()).unwrap();
+                }
+            });
+            let soon = std::time::Duration::from_millis(1);
+            let reached = (0..5000)
+                .filter(|_| std::net::TcpStream::connect_timeout(&at, soon).is_ok())
+                .count();
+            done.store(true, Ordering::Relaxed);
+            trying.join().unwrap();
+            assert_eq!(reached, 0);
+        });
     }
 }
