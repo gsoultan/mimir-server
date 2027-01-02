@@ -224,16 +224,18 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 .q-top { display: flex; align-items: center; gap: 10px; padding: 6px 6px 8px 10px; }
 .kbd { font-size: 11px; font-weight: 650; border: 1px solid var(--mantine-color-default-border); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; line-height: 17px; background: var(--mimir-surface); color: var(--mantine-color-dimmed); }
 .gauge { display: inline-flex; gap: 3px; } .gauge i { width: 14px; height: 6px; border-radius: 3px; background: var(--mantine-color-default-border); } .gauge i[data-on] { background: currentColor; }
-.q-start { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); border-radius: var(--mantine-radius-lg); overflow: hidden; background: var(--mimir-sunken); }
+.q-start { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); border-radius: var(--mantine-radius-lg); overflow: hidden; background: var(--mimir-sunken); }
 .q-start > :first-child { padding: 22px 24px; background: linear-gradient(135deg, var(--mantine-primary-color-light), transparent 75%); }
 .q-start > :last-child { padding: 22px 24px; }
 .q-ghost { border-radius: var(--mantine-radius-md); background: var(--mimir-surface); padding: 10px 14px; color: var(--mimir-faint); font-family: var(--mantine-font-family-monospace); font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; }
-@media (max-width: 40em) { .q-start { grid-template-columns: minmax(0, 1fr); } }
 
 /* Lists show their bullets and numbers; the reset above takes them away. */
 ul.mantine-List-root { list-style-type: disc; }
 ol.mantine-List-root { list-style-type: decimal; }
 .mantine-List-item::marker { color: var(--mimir-faint); }
+
+/* A hint or a picked name longer than its field ends in three dots. */
+input, select { text-overflow: ellipsis; }
 
 /* The query builder: numbered steps down a line. */
 .qb-picks { background: var(--mimir-sunken); border-radius: var(--mantine-radius-lg); padding: 16px 14px 20px; }

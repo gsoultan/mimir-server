@@ -139,13 +139,13 @@ export function TemplateForm({ initial, saving, error, onSave, onCancel, saveLab
             {(props) => <Button {...props} variant="default" leftSection={<IconUpload size={16} />}>{t("Fill in from a file")}</Button>}
           </FileButton>}>
         {fileNote && <Text size="sm" c="dimmed">{fileNote}</Text>}
-        <Table.ScrollContainer minWidth={760}>
+        <Table.ScrollContainer minWidth={800}>
           <Table verticalSpacing="xs">
             <Table.Thead>
               <Table.Tr>
                 <Table.Th w="20%">{t("Column")}</Table.Th>
                 <Table.Th>{t("What it means")}</Table.Th>
-                <Table.Th w={150}>{t("Kind of value")}</Table.Th>
+                <Table.Th w={176}>{t("Kind of value")}</Table.Th>
                 <Table.Th w="15%">{t("Example")}</Table.Th>
                 <Table.Th w={80} ta="center">{t("Optional")}</Table.Th>
                 <Table.Th w={110} />

@@ -431,7 +431,7 @@ function Build() {
                 <StepHead icon={IconListDetails} small={small} title={t("Your list")} hint={t("Bring the rows you want answers about, one row for each.")} />
                 <Stack gap="md" className="sized px-[var(--k-pad)] pb-[var(--k-pad)]">
                   <Two>
-                    <TextInput {...below} withAsterisk label={t("Each row is")} error={showProblems && !about.trim() ? t("Fill in Each row is to go on.") : undefined} placeholder={t("a machine, an invoice, a student…")} value={about} onChange={(e) => setAbout(e.currentTarget.value)} maxLength={80} />
+                    <TextInput {...below} withAsterisk label={t("Each row is")} error={showProblems && !about.trim() ? t("Fill in Each row is to go on.") : undefined} placeholder={t("a machine, an invoice…")} value={about} onChange={(e) => setAbout(e.currentTarget.value)} maxLength={80} />
                     <TextInput {...below} withAsterisk label={t("Solution name")} error={showProblems && !name.trim() ? t("Give the solution a name to go on.") : undefined} placeholder={t("Machine health")} value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={100} />
                   </Two>
                   <div>
@@ -520,7 +520,7 @@ function Build() {
                     </button>
                   </div>
                   {questions.length === 0 && (
-                    <Text size="sm" c="dimmed" px={20} pb={16}>{t("No model yet? Go on to step 4 and pick Recommendations: it can go by what similar ones have, with no question.")}</Text>
+                    <Text size="sm" c="dimmed" px={30} pb={16}>{t("No model yet? Go on to step 4 and pick Recommendations: it can go by what similar ones have, with no question.")}</Text>
                   )}
                 </div>
               </>}
@@ -600,8 +600,8 @@ function QuestionSection({ q, index, fits, candidates, listColumns, hasFit, colu
       start={!q.by} need={!!q.by && !!f && !f.fits || (showProblems && (!q.by || !q.label.trim() || !only))}>
       <Stack gap="md">
         <Two>
-          <TextInput label={t("Question")} placeholder={t("Will it fail in the next 7 days?")} value={q.label} maxLength={80} onChange={(e) => onChange({ ...q, label: e.currentTarget.value })} />
-          <Select label={t("Answered by")} placeholder={t("A model or solution")} searchable value={q.by || null} onChange={pick} data={groups} nothingFoundMessage={t("Nothing matches.")} leftSection={<I size={16} />} />
+          <TextInput label={t("Question")} placeholder={t("Will it fail soon?")} value={q.label} maxLength={80} onChange={(e) => onChange({ ...q, label: e.currentTarget.value })} />
+          <Select label={t("Answered by")} placeholder={t("Pick one")} searchable value={q.by || null} onChange={pick} data={groups} nothingFoundMessage={t("Nothing matches.")} leftSection={<I size={16} />} />
         </Two>
         {f && !f.fits && <Text size="sm" c="red">{f.why}</Text>}
         {f && f.fits && (f.found.length > 0 || missing.length > 0) && (

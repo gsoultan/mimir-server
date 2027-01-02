@@ -60,7 +60,7 @@ function Gallery() {
           <TextInput
             label={t("What do you want to know?")}
             leftSection={<IconSearch size={18} />}
-            placeholder={t("What do you want to know? For example \"who will cancel\" or \"spot bad parts\"")}
+            placeholder={t("For example \"who will cancel\"")}
             value={s.q ?? ""}
             onChange={(e) => set({ q: e.currentTarget.value || undefined, open: undefined })}
           />

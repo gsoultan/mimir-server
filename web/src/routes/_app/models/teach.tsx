@@ -709,7 +709,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
     return (
       <StepPage {...frame}
         title={peek && !tpl ? t("What should mimir learn to guess?") : t("Add your examples")}
-        intro={tpl ? t("Using the template {name}. We filled in what we could and will check your data against it.", { name: tpl.name }) : t("{title}. Bring them as they are. mimir reads them and checks them in the next step.", { title: dt.title })}
+        intro={tpl ? t("Using the template {name}. We filled in what we could and will check your data against it.", { name: tpl.name }) : peek ? t("Pick the column that holds the answer. mimir learns from the others.") : t("Bring them as they are. mimir reads them, and checks them in the next step.")}
         next={{ label: dataset ? t("Next: clean") : t("Check my data"), onClick: next, loading: busy, disabled: !ready0, why: ready0 ? t("You can change this later.") : t("Add your examples first.") }}>
         <Side min={300}>
           <Pane title={tpl ? t("Where is your data?") : t("Where are your examples?")} grow={1}>
@@ -779,11 +779,12 @@ function Wizard({ data: dataType }: { data: DataType }) {
                     <TextInput label={t("Path")} description={t("Added to the connection's address. The answer can be JSON or CSV; mimir finds the list of rows in it.")} placeholder="/orders?status=done" value={query} onChange={(e) => { setQuery(e.currentTarget.value); tested.reset(); reset(); }} classNames={{ input: "font-mono" }} />
                   ) : (
                     <QueryEditor connectionId={connId} query={query} onQuery={(q) => { setQuery(q); tested.reset(); reset(); }} target={target} keepLearning={repeat !== "0"}
+                      onTry={(q) => tested.mutate({ connection: { connectionId: connId }, query: q })} trying={tested.isPending}
                       names={tpl?.columns.map((c) => c.name)}
                       label={tpl ? t("Query, started from the template") : t("Query")} description={tpl ? t("Change the table and column names to match your database.") : t("One row per example: the columns to learn from, plus the answer column.")}
                       placeholder="SELECT weight_grams, height_cm, sweetness, fruit FROM harvest" />
                   ))}
-                  <Acts><Button variant="default" loading={tested.isPending} disabled={!connId || !query.trim()} onClick={() => tested.mutate({ connection: { connectionId: connId }, query })}>{connKind === "webapi" ? t("Read it") : t("Try the query")}</Button></Acts>
+                  {connId && connKind === "webapi" && <Acts><Button variant="default" loading={tested.isPending} disabled={!query.trim()} onClick={() => tested.mutate({ connection: { connectionId: connId }, query })}>{t("Read it")}</Button></Acts>}
                   {tested.error && <Alert color="red" icon={<IconAlertCircle />}>{message(tested.error)}</Alert>}
                   {tested.data && (
                     <>

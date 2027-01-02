@@ -71,6 +71,20 @@ const wrong = () => {
       const c = a.getBoundingClientRect(); if (c.width > 8 && (r.right > c.right + 2 || r.left < c.left - 2)) out.add(`words cut off: ${name(e)}`); break;
     }
   }
+  // Fields whose hint or picked words are longer than the field.
+  const pen = document.createElement("canvas").getContext("2d");
+  for (const e of root.querySelectorAll("input, select")) {
+    const text = e.tagName === "SELECT" ? e.selectedOptions[0]?.text : e.value ? (e.getAttribute("aria-haspopup") === "listbox" ? e.value : "") : e.placeholder;
+    if (!text || !seen(e) || e.closest("[data-may-cut]")) continue;
+    const s = getComputedStyle(e); pen.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+    if (pen.measureText(text).width > e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) + 2) out.add(`field too short for its words: ${text}`);
+  }
+  // A short button that still needs two lines, where there is room for one.
+  if (innerWidth >= 1024) for (const e of root.querySelectorAll(".mantine-Button-label")) {
+    if (!seen(e) || e.innerText.length > 32) continue;
+    range.selectNodeContents(e);
+    if (new Set([...range.getClientRects()].filter((r) => r.width > 1).map((r) => Math.round(r.top / 8))).size > 1 && e.scrollHeight > 1.7 * parseFloat(getComputedStyle(e).lineHeight)) out.add(`button on two lines: ${name(e)}`);
+  }
   // Buttons and fields lying on top of each other.
   const hits = [...root.querySelectorAll("button, a[href], input:not([type=hidden]), select, textarea")].filter((e) => seen(e) && !e.closest('.cm-editor, svg, .mantine-AppShell-footer, .mantine-AppShell-header, .mantine-AppShell-navbar, [role="slider"]') && !/Checkbox|Radio|Switch|Slider|Segmented|Chip/.test(e.className));
   for (let i = 0; i < hits.length && i < 400; i++) for (let j = i + 1; j < hits.length && j < i + 12; j++) {

@@ -217,7 +217,7 @@ function Schema({ tables, loading, names, onPick }: { tables: DbTable[]; loading
 // QueryCard is the query on the form: its first lines, with the
 // workspace a click away, so the form stays short however long the query
 // is. picks names what was picked when the builder wrote it.
-export function QueryCard({ query, kind, picks, onOpen, onTry, children }: { query: string; kind?: string; picks?: string[]; onOpen: () => void; onTry?: () => void; children?: ReactNode }) {
+export function QueryCard({ query, kind, picks, onOpen, onTry, trying, children }: { query: string; kind?: string; picks?: string[]; onOpen: () => void; onTry?: () => void; trying?: boolean; children?: ReactNode }) {
   const lines = query.trim().split("\n");
   return (
     <div className="q-box">
@@ -228,7 +228,7 @@ export function QueryCard({ query, kind, picks, onOpen, onTry, children }: { que
             : <><IconCode size={16} className="opacity-70" /><Text size="xs" fw={650} c="dimmed">{t("SQL · {dialect}", { dialect: dialectName(kind) })}</Text>
               <Text size="xs" c="dimmed">· {lines.length === 1 ? t("1 line") : t("{n} lines", { n: lines.length })}</Text></>}
         </Group>
-        {onTry && <Button size="compact-sm" variant="white" color="dark" leftSection={<IconPlayerPlay size={14} />} onClick={onTry}>{t("Try it")}</Button>}
+        {onTry && <Button size="compact-sm" variant="white" color="dark" leftSection={<IconPlayerPlay size={14} />} loading={trying} onClick={onTry}>{t("Try it")}</Button>}
         <Button size="compact-sm" leftSection={<IconMaximize size={14} />} onClick={onOpen}>{t("Open the query")}</Button>
       </div>
       <UnstyledButton className="q-peek" onClick={onOpen} aria-label={t("Open the query")}>
