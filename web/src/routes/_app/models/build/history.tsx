@@ -1,19 +1,20 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { ActionIcon, Anchor, Button, Chip, Group, MultiSelect, NumberInput, Paper, Select, Stack, Switch, Table, Text, TextInput } from "@mantine/core";
 import {
-  IconCalendarEvent, IconDatabase, IconDownload, IconFile, IconHash, IconLink, IconList, IconPlus, IconSparkles, IconSum, IconThumbUp, IconTrash,
+  IconApi, IconCalendarEvent, IconCloud, IconDatabase, IconDownload, IconFile, IconHash, IconLink, IconList, IconPlus, IconSparkles, IconSum, IconTable, IconThumbUp, IconTrash,
 } from "@tabler/icons-react";
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
 
 import { message } from "../../../../api/client";
 import { VisitService, type CheckHistoryResponse, type HistorySpec, type HistoryTable } from "../../../../api/gen/mimir/v1/visit_pb";
-import { allVisitQueries, whoAmI } from "../../../../api/queries";
+import { DatasetKind } from "../../../../api/gen/mimir/v1/training_pb";
+import { allVisitQueries, listDatasets, whoAmI } from "../../../../api/queries";
 import { ConnectionPicker } from "../../../../components/Connections";
 import { CsvDrop, type CsvFile } from "../../../../components/CsvDrop";
-import { Acts, Entry, Facts, Fold, Grid, Lines, Line, Note, Pane, Pick, Says, Side, Small, StepPage, Switcher, Tag, Wide } from "../../../../components/kit";
+import { Acts, Entry, Facts, Fold, Grid, Lines, Line, Note, Pane, Pick, Says, Side, Small, StepPage, Tag, Wide } from "../../../../components/kit";
 import { QueryEditor } from "../../../../components/QueryBuilder";
 import { percent } from "../../../../lib/format";
 import { handoffOf, stem } from "../../../../lib/handoff";
@@ -44,7 +45,12 @@ export const Route = createFileRoute("/_app/models/build/history")({
   component: FromHistory,
 });
 
-type Source = { name: string; file?: CsvFile; query: string };
+// Place is where one list comes from: a query on a database, a file on
+// this computer, a file in online storage, an app (a web API), or data
+// already in mimir.
+type Place = "database" | "upload" | "storage" | "webapi" | "dataset";
+type Source = { name: string; place: Place; file?: CsvFile; query: string; connId: string; datasetId: string };
+const onConnection = (p: Place) => p === "database" || p === "storage" || p === "webapi";
 type Cond = { column: string; value: string; not: boolean };
 // A measure with from counts the days from that date column to column.
 type Measure = { log: number; agg: string; column: string; from?: string; where?: Cond; name: string };
@@ -88,7 +94,7 @@ const cluesHint = (k: Kind, who: string) =>
   : t("For each {who}, mimir sums up their recent rows into clues, such as how many there were and their total. It learns how these clues lead to the count. We picked some for you; change them as you like.", { who });
 
 // maxLists is how many lists of things that happened a model can read.
-const maxLists = 3;
+const maxLists = 20;
 
 // aims are what people do with the answer. Each one leads to the question
 // that fits it best, which mimir then picks; people can still change it.
@@ -108,6 +114,18 @@ function FromHistory() {
   const queryClient = useQueryClient();
   const { data: me } = useSuspenseQuery(whoAmI);
   const canConnect = me.permissions.includes("databases.query");
+  const datasets = useQuery(listDatasets);
+  const tableSets = (datasets.data?.datasets ?? []).filter((d) => d.kind === DatasetKind.TABLE).map((d) => ({ value: d.id, label: t("{name} ({n2} rows)", { name: d.name, n2: Number(d.rows).toLocaleString() }) }));
+  // Reading from a connection needs people who may query databases.
+  const placesFor: { value: Place; title: string; text: string }[] = [
+    ...(canConnect ? [{ value: "database" as const, title: t("A database"), text: t("Each list can have its own database.") }] : []),
+    { value: "upload", title: t("A file on my computer"), text: t("A .csv file.") },
+    ...(canConnect ? [
+      { value: "storage" as const, title: t("Online storage"), text: t("A file you keep in the cloud.") },
+      { value: "webapi" as const, title: t("Another app"), text: t("From a web address (API).") },
+    ] : []),
+    { value: "dataset", title: t("Data that is in mimir"), text: t("You added it before.") },
+  ];
   const part: Part = search.part ?? "lists";
   const setPart = (p: Part) => void goTo({ search: (cur) => ({ ...cur, part: p === "lists" ? undefined : p }) });
 
@@ -115,9 +133,11 @@ function FromHistory() {
   // handed is the table brought from Start from your data, if any: it is
   // read straight away.
   const handed = handoffOf(search.handoff);
-  const [from, setFrom] = useState<"upload" | "database">(handed ? (handed.file ? "upload" : "database") : canConnect ? "database" : "upload");
-  const [connId, setConnId] = useState(handed?.connectionId ?? "");
-  const [sources, setSources] = useState<Source[]>([handed ? { name: handed.file ? stem(handed.file.name) : start.rows, file: handed.file, query: handed.query ?? "" } : { name: start.rows, query: "" }]);
+  const firstPlace: Place = handed ? (handed.file ? "upload" : "database") : canConnect ? "database" : "upload";
+  const blank = (name: string, like?: Source): Source => ({ name, place: like?.place ?? firstPlace, query: "", connId: like && onConnection(like.place) ? like.connId : "", datasetId: "" });
+  const [sources, setSources] = useState<Source[]>([handed
+    ? { name: handed.file ? stem(handed.file.name) : start.rows, place: firstPlace, file: handed.file, query: handed.query ?? "", connId: handed.connectionId ?? "", datasetId: "" }
+    : blank(start.rows)]);
   const [details, setDetails] = useState<Source | null>(null);
   // open is the list shown on the right: its number, or -1 for the details.
   const [open, setOpen] = useState(0);
@@ -142,25 +162,33 @@ function FromHistory() {
   // clueList is the list whose clues show on the Prepare step; -1 the details.
   const [clueList, setClueList] = useState(0);
 
+  // shared is the one database every list reads from, when they all do:
+  // then the lists are read as they always were. Otherwise each list says
+  // where it comes from itself.
+  const all = details ? [...sources, details] : sources;
+  const shared = all.every((s) => s.place === "database") && all.every((s) => s.connId === all[0]!.connId) ? all[0]!.connId : "";
+  const fromOf = useCallback((s: Source) => shared || s.place === "upload" ? undefined
+    : { $typeName: "mimir.v1.HistorySource" as const, connectionId: onConnection(s.place) ? s.connId : "", datasetId: s.place === "dataset" ? s.datasetId : "" }, [shared]);
   const columns = (i: number) => tables[i]?.columns ?? [];
   const rowsOf = (i: number) => (tables[i]?.rows ?? []).map((r) => r.cells);
   const detailsAt = sources.length;
 
   const spec: HistorySpec = useMemo(() => ({
     $typeName: "mimir.v1.HistorySpec",
-    logs: sources.map((s, i) => ({ $typeName: "mimir.v1.HistoryLog", name: slug(s.name || `rows ${i + 1}`), who: logs[i]?.who[0] ?? "", also: logs[i]?.who.slice(1) ?? [], when: logs[i]?.when ?? "", query: from === "database" ? s.query.trim() : "" })),
+    logs: sources.map((s, i) => ({ $typeName: "mimir.v1.HistoryLog", name: slug(s.name || `rows ${i + 1}`), who: logs[i]?.who[0] ?? "", also: logs[i]?.who.slice(1) ?? [], when: logs[i]?.when ?? "", query: onConnection(s.place) ? s.query.trim() : "", from: fromOf(s) })),
     measures: measures.map((m) => ({ $typeName: "mimir.v1.HistoryMeasure", log: m.log, agg: m.agg, column: m.agg === "count" ? "" : m.column, from: m.agg === "count" ? "" : m.from ?? "", name: m.name, where: m.where?.column ? { $typeName: "mimir.v1.HistoryCond", ...m.where } : undefined })),
     keep: keep.map((column) => ({ $typeName: "mimir.v1.HistoryKeep", log: 0, column })),
-    details: details && detailsCols.length > 0 ? { $typeName: "mimir.v1.HistoryDetails", who: detailsWho[0] ?? "", also: detailsWho.slice(1), columns: detailsCols, query: from === "database" ? details.query.trim() : "" } : undefined,
+    details: details && detailsCols.length > 0 ? { $typeName: "mimir.v1.HistoryDetails", who: detailsWho[0] ?? "", also: detailsWho.slice(1), columns: detailsCols, query: onConnection(details.place) ? details.query.trim() : "", from: fromOf(details) } : undefined,
     question: { $typeName: "mimir.v1.HistoryQuestion", kind: question.kind, log: question.log, column: question.kind === "number" ? question.column : "", none: question.kind === "yes_no" && question.none, aheadDays: question.ahead, name: "",
       period: question.period, count: question.period ? question.count : 0, skip: question.period && !question.rest ? question.skip : 0, rest: !!question.period && question.rest,
       where: question.where?.column ? { $typeName: "mimir.v1.HistoryCond", ...question.where } : undefined },
     recentDays: Number(recent) || 0, longerDays: Number(longer) || 0, usualDays: Number(usual) || 0,
-  }), [sources, logs, measures, keep, details, detailsWho, detailsCols, question, recent, longer, usual, from]);
+  }), [sources, logs, measures, keep, details, detailsWho, detailsCols, question, recent, longer, usual, fromOf]);
 
-  const tablesIn = () => from === "upload"
-    ? { logCsvs: sources.map((s) => s.file?.csv ?? new Uint8Array()), detailsCsv: details?.file?.csv }
-    : { connection: { connectionId: connId } };
+  const tablesIn = () => ({
+    logCsvs: sources.map((s) => (s.place === "upload" && s.file?.csv) || new Uint8Array()), detailsCsv: details?.place === "upload" ? details.file?.csv : undefined,
+    ...(shared ? { connection: { connectionId: shared } } : {}),
+  });
 
   const peek = useMutation(VisitService.method.peekHistory, {
     onSuccess: (res) => {
@@ -231,7 +259,8 @@ function FromHistory() {
   }, [part, tables.length]);
 
   // Changing where a list comes from means reading it again.
-  const sourceKey = [from, connId, ...sources.map((s) => `${s.file?.name ?? ""}:${s.file?.csv.length ?? 0}:${s.query}`), details ? `${details.file?.name ?? ""}:${details.file?.csv.length ?? 0}:${details.query}` : "-"].join("|");
+  const keyOf = (s: Source) => `${s.place}:${s.connId}:${s.datasetId}:${s.file?.name ?? ""}:${s.file?.csv.length ?? 0}:${s.query}`;
+  const sourceKey = [...sources.map(keyOf), details ? keyOf(details) : "-"].join("|");
   const firstKey = useRef(sourceKey);
   useEffect(() => {
     if (sourceKey === firstKey.current) return;
@@ -242,9 +271,8 @@ function FromHistory() {
   const fillExample = async () => {
     const res = await exampleData.mutateAsync({});
     const ex = res.spec!;
-    setFrom("upload");
-    setSources(res.logCsvs.map((csv, i) => ({ name: ex.logs[i]?.name ?? "", file: { name: res.logNames[i] ?? `rows-${i + 1}.csv`, csv }, query: "" })));
-    setDetails({ name: "companies", file: { name: res.detailsName, csv: res.detailsCsv }, query: "" });
+    setSources(res.logCsvs.map((csv, i) => ({ ...blank(ex.logs[i]?.name ?? ""), place: "upload", file: { name: res.logNames[i] ?? `rows-${i + 1}.csv`, csv } })));
+    setDetails({ ...blank("companies"), place: "upload", file: { name: res.detailsName, csv: res.detailsCsv } });
     setLogs(ex.logs.map((l) => ({ who: [l.who, ...l.also], when: l.when })));
     setMeasures(ex.measures.map((m) => ({ log: m.log, agg: m.agg, column: m.column, from: m.from || undefined, name: m.name, where: m.where ? { column: m.where.column, value: m.where.value, not: m.where.not } : undefined })));
     setDetailsWho(ex.details ? [ex.details.who, ...ex.details.also] : []);
@@ -267,13 +295,17 @@ function FromHistory() {
     res.logCsvs.forEach((csv, i) => download(res.logNames[i] ?? `rows-${i + 1}.csv`, "text/csv", csv));
     download(res.detailsName, "text/csv", res.detailsCsv);
   };
-  const clearExample = () => { setSources([{ name: start.rows, query: "" }]); setDetails(null); setExample(false); setLogs([]); setMeasures([]); setTables([]); setOpen(0); };
+  const clearExample = () => { setSources([blank(start.rows)]); setDetails(null); setExample(false); setLogs([]); setMeasures([]); setTables([]); setOpen(0); };
 
-  const sourceReady = (s: Source) => from === "upload" ? !!s.file : !!connId && s.query.trim() !== "";
+  const sourceReady = (s: Source) => s.place === "upload" ? !!s.file : s.place === "dataset" ? !!s.datasetId : !!s.connId && s.query.trim() !== "";
   const sourcesReady = sources.every(sourceReady) && (!details || sourceReady(details));
-  const lookAt = () => peek.mutate(from === "upload"
-    ? { csvs: [...sources.map((s) => s.file!.csv), ...(details ? [details.file!.csv] : [])] }
-    : { connection: { connectionId: connId }, queries: [...sources.map((s) => s.query), ...(details ? [details.query] : [])] });
+  // Each table is a file, a query on the shared database, or read from
+  // where it says; the lists are parallel, with nothing for the others.
+  const lookAt = () => peek.mutate({
+    csvs: all.map((s) => (s.place === "upload" && s.file?.csv) || new Uint8Array()),
+    queries: all.map((s) => (onConnection(s.place) ? s.query : "")),
+    ...(shared ? { connection: { connectionId: shared } } : { sources: all.map((s) => fromOf(s) ?? { connectionId: "", datasetId: "" }) }),
+  });
   // A handed table is read straight away.
   const readHanded = useRef(false);
   useEffect(() => {
@@ -302,7 +334,8 @@ function FromHistory() {
   };
   const found = checked?.findings;
   const teachable = !!found && !found.problem;
-  const fromDB = from === "database";
+  // fromDB says some list is read from a place again each time it learns.
+  const fromDB = all.some((s) => s.place !== "upload");
   const error = peek.error ?? check.error ?? create.error ?? exampleData.error;
   const rowsName = (i: number) => (sources[i]?.name || t("rows")).trim();
   const listName = (i: number) => sources[i]?.name.trim() || t("List {n}", { n: i + 1 });
@@ -365,7 +398,10 @@ function FromHistory() {
     const openSource = open < 0 ? details : sources[open];
     const setOpenSource = (f: (s: Source) => Source) => (open < 0 ? setDetails((d) => d && f(d)) : setSources((ss) => ss.map((x, j) => (j === open ? f(x) : x))));
     const tableAt = open < 0 ? detailsAt : open;
-    const sourceText = (s: Source) => from === "upload" ? (s.file ? s.file.name : t("No file yet")) : s.query.trim() ? t("A query on the database") : t("No query yet");
+    const sourceText = (s: Source) => s.place === "upload" ? (s.file ? s.file.name : t("No file yet"))
+      : s.place === "dataset" ? (tableSets.find((d) => d.value === s.datasetId)?.label ?? t("No data picked yet"))
+      : s.query.trim() ? (s.place === "database" ? t("A query on the database") : s.query.trim()) : t("No query yet");
+    const placeIcon = (p: Place) => p === "upload" ? <IconFile size={18} /> : p === "dataset" ? <IconTable size={18} /> : p === "storage" ? <IconCloud size={18} /> : p === "webapi" ? <IconApi size={18} /> : <IconDatabase size={18} />;
     const rowsText = (i: number) => tables[i] ? t("{n} rows read, {m} columns", { n: tables[i].rows.length.toLocaleString(), m: tables[i].columns.length.toLocaleString() }) : "";
     return (
       <StepPage step="collect" about={about} goTo={goStep} title={t("Put your data together")}
@@ -373,7 +409,7 @@ function FromHistory() {
         back={{ to: { to: "/models/build" } }}
         next={read
           ? { label: t("Next: what to know"), disabled: !listsReady, onClick: () => setPart("ask"), why: listsReady ? t("You can change or add lists later.") : t("Say who and when for every list first.") }
-          : { label: t("Read the lists"), disabled: !sourcesReady, loading: peek.isPending, onClick: lookAt, why: sourcesReady ? t("mimir reads the first rows of each list.") : from === "upload" ? t("Add a file for every list first.") : t("Pick the rows of every list first.") }}>
+          : { label: t("Read the lists"), disabled: !sourcesReady, loading: peek.isPending, onClick: lookAt, why: sourcesReady ? t("mimir reads the first rows of each list.") : t("Say where every list comes from first.") }}>
         {errorNote}
         {example ? (
           <Note tone="good" title={t("Using made-up example data.")}>
@@ -391,24 +427,20 @@ function FromHistory() {
                 <Button variant="light" leftSection={<IconSparkles size={18} />} loading={exampleData.isPending} onClick={() => void fillExample()}>{t("Use example data")}</Button>
               </Line>
             )}>
-            {canConnect && (
-              <Switcher label={t("Where your lists are")} value={from} onChange={(v) => { setFrom(v); setExample(false); }}
-                data={[{ value: "database", label: t("In a database") }, { value: "upload", label: t("In files") }]} />
-            )}
             <Lines label={t("Your lists")}>
               {sources.map((s, i) => (
-                <Entry key={i} on={open === i} onPick={() => setOpen(i)} icon={fromDB ? <IconDatabase size={18} /> : <IconFile size={18} />}
+                <Entry key={i} on={open === i} onPick={() => setOpen(i)} icon={placeIcon(s.place)}
                   title={listName(i)} text={rowsText(i) || sourceText(s)}
                   right={read && !logReady(i) ? <Tag tone="look">{t("Needs a look")}</Tag> : !sourceReady(s) ? <Tag>{t("Not ready")}</Tag> : undefined} />
               ))}
               {details && (
-                <Entry on={open < 0} onPick={() => setOpen(-1)} icon={<IconList size={18} />} title={t("Details about each one")} text={rowsText(detailsAt) || sourceText(details)}
+                <Entry on={open < 0} onPick={() => setOpen(-1)} icon={placeIcon(details.place)} title={t("Details about each one")} text={rowsText(detailsAt) || sourceText(details)}
                   right={!sourceReady(details) ? <Tag>{t("Not ready")}</Tag> : undefined} />
               )}
             </Lines>
             <Acts>
-              {sources.length < maxLists && <Button variant="default" leftSection={<IconPlus size={16} />} onClick={() => { setSources((ss) => [...ss, { name: "", query: "" }]); setOpen(sources.length); }}>{t("Add another list")}</Button>}
-              {!details && <Button variant="default" leftSection={<IconLink size={16} />} onClick={() => { setDetails({ name: "details", query: "" }); setOpen(-1); }}>{t("Add details")}</Button>}
+              {sources.length < maxLists && <Button variant="default" leftSection={<IconPlus size={16} />} onClick={() => { setSources((ss) => [...ss, blank("", ss[ss.length - 1])]); setOpen(sources.length); }}>{t("Add another list")}</Button>}
+              {!details && <Button variant="default" leftSection={<IconLink size={16} />} onClick={() => { setDetails(blank("details", sources[0])); setOpen(-1); }}>{t("Add details")}</Button>}
             </Acts>
             <Says>{sources.length < maxLists
               ? t("Another list that helps? Such as visits next to orders, or tickets next to invoices. It must name the same ids. Details are one row per id, such as its category or branch.")
@@ -422,14 +454,33 @@ function FromHistory() {
                 <TextInput label={open === 0 ? t("What is one row?") : t("What is one row of this history?")} description={t("In the plural, such as invoices, visits or readings. It names the columns mimir makes.")}
                   value={openSource.name} onChange={(e) => { const v = e.currentTarget.value; setOpenSource((x) => ({ ...x, name: v })); }} />
               )}
-              {fromDB && <ConnectionPicker only={["database"]} value={connId} onChange={setConnId} />}
-              {fromDB
-                ? connId
-                  ? <QueryEditor connectionId={connId} label={open < 0 ? t("Where the details come from") : t("Where its rows come from")} minRows={open < 0 ? 2 : 3} query={openSource.query}
-                      onQuery={(q) => setOpenSource((x) => ({ ...x, query: q }))} keepLearning={open >= 0 && weekly} stacked
-                      description={open < 0 ? undefined : t("Pick the table, and keep only the rows that count, such as not cancelled. No adding up: mimir does that.")} />
-                  : <Says>{t("Pick a connection above first.")}</Says>
-                : <CsvDrop file={openSource.file} onFile={(f) => { setOpenSource((x) => ({ ...x, file: f })); setExample(false); }} hint={open < 0 ? t("One row per id, with its details") : t("A CSV with one row per thing that happened")} />}
+              <div role="radiogroup" aria-label={t("Where is it?")}>
+                <Small>{t("Where is it?")}</Small>
+                <Grid min={170}>
+                  {placesFor.map((pl) => <Pick key={pl.value} on={openSource.place === pl.value} onPick={() => { setOpenSource((x) => ({ ...x, place: pl.value, connId: pl.value === x.place ? x.connId : "", query: onConnection(pl.value) && onConnection(x.place) && pl.value === x.place ? x.query : "" })); setExample(false); }}
+                    icon={placeIcon(pl.value)} title={pl.title} text={pl.text} />)}
+                </Grid>
+              </div>
+              {onConnection(openSource.place) && (
+                <ConnectionPicker only={[openSource.place as "database" | "storage" | "webapi"]} value={openSource.connId} onChange={(id) => setOpenSource((x) => ({ ...x, connId: id }))} />
+              )}
+              {openSource.place === "database" && (openSource.connId
+                ? <QueryEditor connectionId={openSource.connId} label={open < 0 ? t("Where the details come from") : t("Where its rows come from")} minRows={open < 0 ? 2 : 3} query={openSource.query}
+                    onQuery={(q) => setOpenSource((x) => ({ ...x, query: q }))} keepLearning={open >= 0 && weekly} stacked
+                    description={open < 0 ? undefined : t("Pick the table, and keep only the rows that count, such as not cancelled. No adding up: mimir does that.")} />
+                : <Says>{t("Pick a connection above first.")}</Says>)}
+              {(openSource.place === "storage" || openSource.place === "webapi") && openSource.connId && (
+                <TextInput label={openSource.place === "storage" ? t("Which file?") : t("Which address?")}
+                  description={openSource.place === "storage" ? t("The path of a .csv file in the storage, such as exports/visits.csv. mimir reads it again each time it learns.") : t("The part after the app's address that answers with the rows, such as /v1/visits.")}
+                  value={openSource.query} onChange={(e) => { const v = e.currentTarget.value; setOpenSource((x) => ({ ...x, query: v })); }} />
+              )}
+              {openSource.place === "dataset" && (tableSets.length === 0
+                ? <Says>{t("No tables of examples yet.")}</Says>
+                : <Select label={t("Which data?")} description={t("Data you added to mimir before. It is read as it is each time the model learns.")} data={tableSets} value={openSource.datasetId || null} allowDeselect={false}
+                    onChange={(v) => setOpenSource((x) => ({ ...x, datasetId: v ?? "" }))} searchable />)}
+              {openSource.place === "upload" && (
+                <CsvDrop file={openSource.file} onFile={(f) => { setOpenSource((x) => ({ ...x, file: f })); setExample(false); }} hint={open < 0 ? t("One row per id, with its details") : t("A CSV with one row per thing that happened")} />
+              )}
             </Pane>
           )}
         </Side>
