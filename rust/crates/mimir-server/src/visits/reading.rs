@@ -1094,7 +1094,7 @@ mod tests {
         let (invoices, visits, details) = example::history(today);
         let mut logs = Vec::new();
         let mut csvs = Vec::new();
-        for i in 0..6 {
+        for i in 0..6_u32 {
             let (name, when, b) = if i.is_multiple_of(2) {
                 ("invoices", "date", &invoices)
             } else {
