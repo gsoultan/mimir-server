@@ -39,7 +39,7 @@ export function Teams() {
       <Group justify="space-between" align="flex-end">
         <div>
           <Title order={3} fz="lg">{t("Teams")}</Title>
-          <Text c="dimmed" size="sm" maw={620}>{t("Each person belongs to one team and sees only that team's models, examples, training runs and webhooks. Add people to a team from Users.")}</Text>
+          <Text c="dimmed" size="sm" maw={620}>{t("Each person belongs to one team and sees only that team's models, examples, training runs and webhooks. Add people to a team from People.")}</Text>
         </div>
         <Button leftSection={<IconUsersPlus size={18} />} onClick={() => setNaming("new")}>{t("Add a team")}</Button>
       </Group>
@@ -100,7 +100,7 @@ function NameModal({ team, onClose, onDone }: { team?: Team | "new"; onClose: ()
   const existing = team && team !== "new" ? team : undefined;
   const [name, setName] = useState(existing?.name ?? "");
   const finish = async (what: string) => { await onDone(); notifications.show({ color: "teal", message: what }); onClose(); };
-  const create = useMutation(TeamService.method.createTeam, { onSuccess: () => finish(t("{n1} is ready. Add people to it from Users.", { n1: name.trim() })) });
+  const create = useMutation(TeamService.method.createTeam, { onSuccess: () => finish(t("{n1} is ready. Add people to it from People.", { n1: name.trim() })) });
   const update = useMutation(TeamService.method.updateTeam, { onSuccess: () => finish(t("Saved.")) });
   const error = create.error ?? update.error;
   return (

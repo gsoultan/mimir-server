@@ -85,7 +85,7 @@ function CodeGuide() {
         {goal && <AnchorLink to="/models/build/$goal" params={{ goal: goal.id }} size="sm" c="teal.8" className="inline-flex items-center gap-1 self-start"><IconArrowLeft size={16} /> {goal.title}</AnchorLink>}
         <Side min={300}>
           <Pane grow={2} label={t("Steps")}>
-            <Stepper active={step} orientation="vertical" size="sm" iconSize={30}>
+            <Stepper active={step} orientation="vertical" size="sm" iconSize={30} styles={{ step: { overflow: "visible" } }}>
               <Stepper.Step label={t("Describe it")} description={t("{arch} · reads {n2} · answers {n3}", { arch, n2: inputs.find((i) => i.value === input)!.label.toLowerCase(), n3: outputs.find((o) => o.value === output)!.label.toLowerCase() })}>
                 <Stack gap="sm" mt="md">
                   <Text fw={700} size="sm">{t("Now: describe it")}</Text>

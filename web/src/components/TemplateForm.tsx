@@ -1,5 +1,5 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import { ActionIcon, Alert, Button, Checkbox, FileButton, Group, NumberInput, SegmentedControl, Select, Stack, Table, Text, Textarea, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Button, Checkbox, FileButton, Group, NumberInput, Radio, Select, Stack, Table, Text, Textarea, TextInput } from "@mantine/core";
 import { Grid, Pane } from "./kit";
 import { IconAlertCircle, IconArrowDown, IconArrowUp, IconPlus, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useState } from "react";
@@ -120,11 +120,12 @@ export function TemplateForm({ initial, saving, error, onSave, onCancel, saveLab
           <TextInput label={t("What it answers, in one sentence")} placeholder={t("Will this delivery arrive after the promised day?")} maxLength={300} value={d.question} onChange={(e) => set({ question: e.currentTarget.value })} required />
           <div>
             <Text size="sm" fw={500} mb={4}>{t("The answer is")}</Text>
-            <SegmentedControl
-              value={d.kind}
+            <Radio.Group
+              value={d.kind} aria-label={t("The answer is")}
               onChange={(k) => setD((cur) => ({ ...cur, kind: k, columns: cur.columns.map((c, i) => (i === cur.columns.length - 1 ? { ...c, kind: answerKind[k]!, optional: false } : c)) }))}
-              data={[{ value: "yes_no", label: t("Yes or no") }, { value: "group", label: t("A group") }, { value: "number", label: t("A number") }]}
-            />
+            >
+              <Group gap="lg"><Radio value="yes_no" label={t("Yes or no")} /><Radio value="group" label={t("A group")} /><Radio value="number" label={t("A number")} /></Group>
+            </Radio.Group>
           </div>
           <Grid min={220} gap={12}>
             <TextInput label={t("One row is")} placeholder={t("One delivery")} maxLength={300} value={d.rowMeans} onChange={(e) => set({ rowMeans: e.currentTarget.value })} />
@@ -196,8 +197,9 @@ export function TemplateForm({ initial, saving, error, onSave, onCancel, saveLab
             />
             <div>
               <Text size="sm" fw={500} mb={4}>{t("Who can use it")}</Text>
-              <SegmentedControl value={d.private ? "me" : "team"} onChange={(v) => set({ private: v === "me" })}
-                data={[{ value: "team", label: t("Everyone in my team") }, { value: "me", label: t("Only me") }]} />
+              <Radio.Group value={d.private ? "me" : "team"} onChange={(v) => set({ private: v === "me" })} aria-label={t("Who can use it")}>
+                <Group gap="lg"><Radio value="team" label={t("Everyone in my team")} /><Radio value="me" label={t("Only me")} /></Group>
+              </Radio.Group>
             </div>
           </Grid>
           <Textarea label={t("Tips for people using it")} description={t("One tip per line. Optional.")} autosize minRows={2} maxRows={8} value={d.tips} onChange={(e) => set({ tips: e.currentTarget.value })} />
