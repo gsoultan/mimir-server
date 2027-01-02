@@ -25,7 +25,7 @@ export const dataTypes: { id: DataType; title: string; chip: string; hint: strin
     id: "text", title: t("Text"), chip: t("Text"),
     hint: t("Reviews, messages, notes or comments. Put each text in one cell of a table, next to its answer."),
     examples: t("reviews, tickets, survey comments"),
-    pic: "review               mood\n“Fast, works great”   pos\n“Box was crushed”     neg",
+    pic: "review           mood\n“Fast, works”    pos\n“Box crushed”    neg",
     scratch: t("Upload my own table with text"),
   },
   {
@@ -39,7 +39,7 @@ export const dataTypes: { id: DataType; title: string; chip: string; hint: strin
     id: "photo_table", title: t("Photos with details"), chip: t("Photos with details"),
     hint: t("A table where every row also has a photo, plus text or numbers. Upload one ZIP with both."),
     examples: t("listings, claims, inspections"),
-    pic: "photo      title     price\n□ L-1001   iPhone..  0.35\n□ L-1002   Table..   1.02",
+    pic: "photo   title   price\n□ L-1   Phone   0.35\n□ L-2   Table   1.02",
     scratch: t("Upload my own ZIP of a table and photos"),
   },
   {
@@ -53,7 +53,7 @@ export const dataTypes: { id: DataType; title: string; chip: string; hint: strin
     id: "boxes", title: t("Photos with boxes"), chip: t("Photos with boxes"),
     hint: t("Photos and a boxes.csv saying where each thing in them is: the photo, what it is, and its box in pixels."),
     examples: t("scratches, packages on a shelf, people in a doorway"),
-    pic: "photo     what     left top\n0001.jpg  scratch  112  40\n0002.jpg  dent     300  210",
+    pic: "photo   what     left\n01.jpg  scratch  112\n02.jpg  dent     300",
     scratch: t("Upload my own photos and boxes"),
   },
 ];
