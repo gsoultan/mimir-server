@@ -116,7 +116,7 @@ function Apps() {
                         </Table.Td>
                         <Table.Td miw={160} c="dimmed">{describe(k.access, names)}</Table.Td>
                         <Table.Td c="dimmed" className="whitespace-nowrap">{k.lastUsedTime ? ago(k.lastUsedTime) : t("Never")}</Table.Td>
-                        <Table.Td><ToneTag tone={recent ? "ok" : "idle"}>{recent ? t("Working") : k.lastUsedTime ? t("Not used lately") : t("Not used yet")}</ToneTag></Table.Td>
+                        <Table.Td miw={140}><ToneTag tone={recent ? "ok" : "idle"}>{recent ? t("Working") : k.lastUsedTime ? t("Not used lately") : t("Not used yet")}</ToneTag></Table.Td>
                         <Table.Td>
                           <Tooltip label={t("Revoke")}>
                             <ActionIcon variant="subtle" color="red" aria-label={t("Revoke {name}", { name: k.name })} onClick={() => setRevoking(k)}><IconTrash size={16} /></ActionIcon>

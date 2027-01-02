@@ -239,8 +239,15 @@ function FromHistory() {
       if (details) {
         const dt = res.tables[sources.length];
         if (dt) {
-          setDetailsWho((w) => lined(w, dt.columns));
-          setDetailsCols((cs) => cs.filter((c) => dt.columns.includes(c)));
+          const who = lined(detailsWho, dt.columns);
+          setDetailsWho(who);
+          // Fresh details start with the columns that look like kinds, such
+          // as a category or branch: their values repeat across the rows.
+          setDetailsCols((cs) => {
+            const kept = cs.filter((c) => dt.columns.includes(c));
+            if (kept.length > 0 || dt.rows.length < 3) return kept;
+            return dt.columns.filter((c, i) => !who.includes(c) && new Set(dt.rows.map((r) => r.cells[i] ?? "")).size <= dt.rows.length * 0.7);
+          });
         }
       }
     },

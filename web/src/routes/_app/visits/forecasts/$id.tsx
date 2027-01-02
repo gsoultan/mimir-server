@@ -15,6 +15,7 @@ import { CsvDrop, type CsvFile } from "../../../../components/CsvDrop";
 import { andList, DaysOffPreview } from "../../../../components/DaysOff";
 import { ForecastProof } from "../../../../components/ForecastProof";
 import { ForecastQueries } from "../../../../components/ForecastQueries";
+import { ListsBehind, ListsHelped } from "../../../../components/HistoryLists";
 import { HowItWorks } from "../../../../components/HowItWorks";
 import { AnchorLink, ButtonLink } from "../../../../components/links";
 import { Acts, Pane, Pills } from "../../../../components/kit";
@@ -120,12 +121,14 @@ function ForecastPage() {
       <Pills label={t("Parts of this page")} value={view} onChange={(v) => void goTo({ search: (cur) => ({ ...cur, view: v === "found" ? undefined : v }), replace: true })}
         data={shown.map((v) => ({ value: v, label: viewNames[v] }))} />
       {view === "found" && <>
+        {general && <ListsBehind forecast={f} />}
         {general ? <HistoryFound f={f} /> : <Found f={f} />}
         <Teaching f={f} busy={busy} />
       </>}
       {view === "check" && <>
         {general && f.ready && canChange && <TryIt f={f} />}
         {f.ready && !one && <ForecastProof key={f.chanceModelId} id={f.id} />}
+        {general && f.ready && <ListsHelped modelId={f.chanceModelId || f.amountModelId} />}
       </>}
       {view === "source" && <ForecastQueries f={f} canWrite={canChange} />}
       {view === "source" && canChange && (

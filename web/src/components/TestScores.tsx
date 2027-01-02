@@ -48,7 +48,7 @@ export function VerdictCard({ report: r }: { report: RunReport }) {
         <Badge size="xl" radius="md" color={color} variant="filled" className="whitespace-nowrap" leftSection={g >= 3 ? <IconCircleCheck size={18} /> : g === 2 ? <IconAlertCircle size={18} /> : <IconAlertTriangle size={18} />}>
           {gradeWord(g)}
         </Badge>
-        <Title order={3} fz="lg" className="min-w-0 flex-1">{v && g < 3 && v.level !== "good" ? v.title : head}</Title>
+        <Title order={3} fz="lg" className="min-w-0" style={{ flex: "1 1 200px" }}>{v && g < 3 && v.level !== "good" ? v.title : head}</Title>
       </Group>
       <Gauge grade={g} />
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl" mt="md">

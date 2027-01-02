@@ -39,6 +39,7 @@ import { ColumnsThatMatter } from "../../../components/Why";
 import { t } from "../../../i18n";
 import { explains } from "../../../lib/explain";
 import { forecastModels } from "../../../lib/forecasts";
+import { ListsHelped, ModelListsBehind } from "../../../components/HistoryLists";
 import { ago, bytes } from "../../../lib/format";
 import { overall } from "../../../lib/grade";
 import { answerWord } from "../../../lib/models";
@@ -309,6 +310,7 @@ function Evaluate({ m, s, job, canWrite }: { m: Model; s: Shape; job?: Job; canW
           <RunReport report={report} input={s.arch?.input} answering={answering} />
         </Pane>
       )}
+      <ListsHelped modelId={m.id} />
       {job && job.status === JobStatus.SUCCEEDED && report?.kind !== "groups" && <StudyCard job={job} canWrite={canWrite} number={s.number} run={job.accuracy} />}
       {explains(m, s.arch) && m.jobId !== "" && <FairAcrossGroups model={m} />}
       {yesNo(m, s.arch) && <CutoffCard model={m} canWrite={canWrite} />}
@@ -384,6 +386,7 @@ function Monitor({ m, s, canWrite }: { m: Model; s: Shape; canWrite: boolean }) 
       next={{ label: t("Back to the model"), to: linkOptions({ to: "/models/$id", params: { id: m.id } }) }}
       hint={look ? t("Teach it again with newer rows. The old model keeps working meanwhile.") : undefined}>
       {look && canWrite && m.jobId !== "" && !s.plain && <Pane title={t("Teach it again")} intro={t("Newer rows go in, and the model you have keeps answering until the new one is ready.")} end={<TeachAgain model={m} />} />}
+      <ModelListsBehind modelId={m.id} />
       {!s.plain && <InUse model={m} number={s.number} canWrite={canWrite} />}
       <Pane title={t("Is anybody using it?")} intro={t("{n} answers this week.", { n: Number(quality?.weekAnswers ?? 0n).toLocaleString() })}>
         <DayBars quality={quality} days={14} />

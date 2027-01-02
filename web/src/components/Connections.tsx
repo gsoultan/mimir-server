@@ -46,7 +46,7 @@ export function kindOf(kind: string): KindInfo {
 const defaultPort: Partial<Record<Kind, number>> = { postgres: 5432, mysql: 3306 };
 
 const sslChoices = [
-  { value: "prefer", label: t("Use it if the server has it") },
+  { value: "prefer", label: t("When it can") },
   { value: "require", label: t("Always use it") },
   { value: "disable", label: t("Never") },
 ];

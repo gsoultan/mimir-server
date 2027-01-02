@@ -33,7 +33,7 @@ export function WorkerSelect({ workers, value, onChange, label, description, for
   workers: Worker[]; value: string; onChange: (id: string) => void; label: string; description: string; forTraining?: boolean; disabled?: boolean;
 }) {
   const data = [
-    { value: "", label: t("Automatic: any worker with room") },
+    { value: "", label: t("Any worker with room") },
     ...workers.map((w) => ({
       value: w.id,
       label: w.name,

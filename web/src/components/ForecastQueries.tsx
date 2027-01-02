@@ -51,7 +51,9 @@ export function ForecastQueries({ f, canWrite, modelId = "" }: { f: VisitForecas
             : t("Files you uploaded. Newer or corrected ones are uploaded on its own page.")
           : f.queries.length === 0
             ? t("A database. Only admins can see and change the queries.")
-            : f.queries.length === 1
+            : fromHistory(f) && (f.history?.logs.length ?? 0) + (f.history?.details ? 1 : 0) > f.queries.length
+            ? t("Its lists come from more than one place. The database queries below are run again each time it learns; files stay as they were uploaded, and data in mimir is read as it is then.")
+          : f.queries.length === 1
               ? t("A database query. It is run again each time it learns.")
               : t("{n} database queries. They are run again each time it learns.", { n: f.queries.length })}{" "}
         {link}

@@ -311,3 +311,6 @@ input, select { text-overflow: ellipsis; }
 
 /* The buttons beside a page's title: an even gap, and they wrap. */
 .page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+/* Choices in a row go on to a second line on a phone. */
+@media (max-width: 30em) { .mantine-SegmentedControl-root { flex-wrap: wrap; max-width: 100%; } .mantine-SegmentedControl-control { flex: 1 1 auto; } }

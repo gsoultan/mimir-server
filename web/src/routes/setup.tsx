@@ -193,7 +193,7 @@ function DatabaseFields({ value, onChange, check, pending, error, ok }: {
       <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="sm">
         <TextInput label={t("Database name")} required autoComplete="off" spellCheck={false} value={value.database} onChange={(e) => set("database", e.currentTarget.value)} />
         <Select label={t("Encryption (SSL)")} allowDeselect={false} value={value.ssl} onChange={(v) => v && set("ssl", v as Postgres["ssl"])} data={[
-          { value: "prefer", label: t("Use it if the server has it") },
+          { value: "prefer", label: t("When it can") },
           { value: "require", label: t("Always (a server elsewhere)") },
           { value: "disable", label: t("Off (same machine)") },
         ]} />
