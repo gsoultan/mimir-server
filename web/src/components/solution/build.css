@@ -8,19 +8,27 @@
   .halves-in > .half-preview { position: sticky; top: 16px; max-height: calc(100dvh - 32px); overflow-y: auto; scrollbar-width: thin; }
 }
 .half { background: var(--mimir-surface); border-radius: var(--mantine-radius-lg); box-shadow: var(--mimir-shadow); min-width: 0; }
+.step-head { display: flex; flex-direction: column; gap: 6px; padding: var(--k-pad) var(--k-pad) 16px; }
+.step-track { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.step-track .k-pick { height: 100%; }
+.step-track .k-pick[data-on] { box-shadow: 0 0 0 3px var(--k-go); }
+.step-track .k-pick:disabled { opacity: .6; }
+.step-dot { flex: none; width: 28px; height: 28px; border-radius: 99px; display: grid; place-items: center; font-size: 14px; font-weight: 700; background: var(--k-track); color: var(--k-text-2); }
+.k-pick[data-on] .step-dot { background: var(--k-ink); color: var(--k-ink-text); }
+.k-pick[data-warn] .step-dot { background: var(--k-look); color: var(--k-look-text); }
 .half-form { overflow: hidden; }
-.half-preview { padding: 20px; }
+.half-preview { padding: var(--k-pad); }
 
 /* A setting is one line that says what it is set to, and opens. */
 .sec + .sec { border-top: 1px solid var(--mimir-line); }
-.sec-head { width: 100%; display: flex; align-items: center; gap: 14px; padding: 13px 20px; text-align: left; }
+.sec-head { width: 100%; display: flex; align-items: center; gap: 14px; padding: 14px var(--k-pad); min-height: 60px; text-align: left; }
 .sec-head:hover { background: color-mix(in srgb, var(--mimir-sunken) 45%, transparent); }
 .sec[data-open] > .sec-head:hover { background: none; }
 .sec-head:focus-visible { outline: 2px solid var(--mantine-primary-color-filled); outline-offset: -2px; }
 .sec-ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex: none; background: var(--mimir-sunken); color: var(--mantine-color-dimmed); }
-.sec[data-open] .sec-ic { background: var(--mantine-primary-color-light); color: var(--mantine-primary-color-light-color); }
+.sec[data-open] .sec-ic { background: var(--k-tint-2); color: var(--k-tint-text); }
 .sec-body, .sized { container-type: inline-size; }
-.sec-body { padding: 4px 20px 20px; }
+.sec-body { padding: 4px var(--k-pad) var(--k-pad); }
 
 /* Fields two to a row, or one when it is narrow; never three. */
 .two { display: grid; gap: 16px; align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(190px, 45%)), 1fr)); }

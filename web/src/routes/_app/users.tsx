@@ -1,21 +1,23 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { ActionIcon, Alert, Badge, Button, Card, Group, Menu, Modal, PasswordInput, Select, Stack, Text, TextInput } from "@mantine/core";
-import { useDisclosure } from "@mantine/hooks";
+import { Alert, Button, Group, Modal, PasswordInput, Select, Stack, Table, Text, TextInput } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconDots, IconShieldCheck, IconUserPlus } from "@tabler/icons-react";
+import { IconAlertCircle, IconSearch, IconUser } from "@tabler/icons-react";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { z } from "zod";
 import { useState } from "react";
 
 import { message } from "../../api/client";
 import { Role, UserService, type User } from "../../api/gen/mimir/v1/access_pb";
 import { allUserQueries, listModels, listTeams, listUsers, whoAmI } from "../../api/queries";
 import { AccessPicker, defaultAccess, describe, fromProto, type AccessValue } from "../../components/AccessPicker";
-import { Page } from "../../components/Page";
+import { Acts, Entry, Lines, Note, Page, Pane, Pills, Side, Tag, Wide } from "../../components/kit";
+import { roles } from "../../lib/roles";
 import { ago } from "../../lib/format";
 import { t } from "../../i18n";
 
 export const Route = createFileRoute("/_app/users")({
+  validateSearch: z.object({ person: z.string().optional(), add: z.boolean().optional() }),
   loader: async ({ context }) => {
     const me = await context.queryClient.ensureQueryData(whoAmI);
     return Promise.all([
@@ -32,62 +34,77 @@ function Users() {
   const { data: models } = useSuspenseQuery(listModels);
   const { data: me } = useSuspenseQuery(whoAmI);
   const { queryClient } = Route.useRouteContext();
-  const [adding, add] = useDisclosure();
-  const [editing, setEditing] = useState<User>();
+  const navigate = useNavigate();
+  const search = Route.useSearch();
+  const [q, setQ] = useState("");
   const [removing, setRemoving] = useState<User>();
   const names = new Map(models.models.map((m) => [m.id, m.name]));
   const canManageAdmins = me.permissions.includes("users.admin");
   const maxRole = canManageAdmins ? Role.OWNER : Role.EDITOR;
   const manyTeams = me.permissions.includes("teams.manage");
   const refresh = () => queryClient.invalidateQueries({ queryKey: allUserQueries });
+  const found = data.users.filter((u) => `${u.name} ${u.email}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const open = data.users.find((u) => u.id === search.person) ?? data.users.find((u) => u.id === me.user?.id) ?? data.users[0];
+  const adding = search.add === true;
+  const go = (p: { person?: string; add?: boolean }) => navigate({ to: "/users", search: p, replace: true });
+  const roleName = (r?: Role) => roles.find((x) => x.value === r)?.label ?? t("Unknown");
 
   const remove = useMutation(UserService.method.deleteUser, {
-    onSuccess: async () => { await refresh(); notifications.show({ message: t("{name} was removed.", { name: removing?.name }) }); setRemoving(undefined); },
+    onSuccess: async () => { await refresh(); notifications.show({ message: t("{name} was removed.", { name: removing?.name }) }); setRemoving(undefined); go({}); },
   });
+  const locked = (u: User) => (u.access?.role ?? 0) >= Role.ADMIN && !canManageAdmins;
 
   return (
     <Page
       title={t("People")}
       crumbs={[{ label: t("Settings"), to: "/settings" }, { label: t("People") }]}
       intro={manyTeams ? t("Who can sign in, which team they're in, and which models each person can reach.") : t("Who in {n1} can sign in, and which models each person can reach.", { n1: me.user?.teamName ?? t("your team") })}
-      actions={<Button leftSection={<IconUserPlus size={18} />} onClick={add.open}>{t("Add a person")}</Button>}
     >
-      <Stack gap="sm">
-        {data.users.map((u) => {
-          const mine = u.id === me.user?.id;
-          const locked = (u.access?.role ?? 0) >= Role.ADMIN && !canManageAdmins;
-          return (
-            <Card key={u.id} withBorder radius="lg" padding="md">
-              <Group justify="space-between" wrap="nowrap">
-                <div className="min-w-0">
-                  <Group gap="xs" wrap="nowrap">
-                    <Text fw={700} truncate>{u.name}</Text>
-                    {mine && <Badge variant="light" color="gray">{t("You")}</Badge>}
-                    {u.disabled && <Badge variant="light" color="red">{t("Disabled")}</Badge>}
-                    {u.twoFactor && <Badge variant="light" color="teal" leftSection={<IconShieldCheck size={12} />}>{t("2-step")}</Badge>}
-                    {manyTeams && <Badge variant="outline" color="gray">{u.teamName}</Badge>}
-                  </Group>
-                  <Text size="sm" c="dimmed" truncate>{u.email}</Text>
-                  <Text size="sm" mt={4}>{u.teamId === me.user?.teamId ? describe(u.access, names) : describe(u.access)}</Text>
-                  <Text size="xs" c="dimmed">{u.lastSignInTime ? t("Last signed in {lastSignInTime}", { lastSignInTime: ago(u.lastSignInTime) }) : t("Never signed in")}</Text>
+      <Side min={340}>
+        <Pane grow={1} label={t("People")}>
+          <TextInput label={t("Find someone")} leftSection={<IconSearch size={16} />} value={q} onChange={(e) => setQ(e.currentTarget.value)} />
+          {found.length === 0 ? <Text size="sm" c="dimmed">{t("Nobody here has that in their name or email.")}</Text> : (
+            <Lines label={t("People")}>
+              {found.map((u) => (
+                <Entry key={u.id} on={!adding && u.id === open?.id} onPick={() => go({ person: u.id })} icon={<IconUser size={20} />}
+                  title={u.id === me.user?.id ? t("{name} (you)", { name: u.name }) : u.name}
+                  text={<><span className="block truncate" title={u.email}>{u.email}</span>{u.lastSignInTime ? t("Last signed in {lastSignInTime}", { lastSignInTime: ago(u.lastSignInTime) }) : t("Never signed in")}</>}
+                  right={<Group gap={4} justify="flex-end">{u.disabled ? <Tag tone="look">{t("Disabled")}</Tag> : <Tag>{roleName(u.access?.role)}</Tag>}</Group>} />
+              ))}
+            </Lines>
+          )}
+        </Pane>
+        <Pane grow={1.2} label={t("This person")}>
+          <Pills label={t("This person or someone new")} value={adding ? "add" : "person"} onChange={(v) => go(v === "add" ? { add: true } : { person: open?.id })}
+            data={[{ value: "person", label: t("This person") }, { value: "add", label: t("Add someone") }]} />
+          {adding ? (
+            <PersonForm key="add" maxRole={maxRole} teams={manyTeams} myTeam={me.user?.teamId ?? ""} onDone={refresh} onSaved={() => go({})} />
+          ) : open && (
+            <>
+              <div>
+                <div className="flex flex-wrap items-center gap-2"><b className="k-name">{open.name}</b>
+                  {open.twoFactor && <Tag tone="good">{t("2-step")}</Tag>}
+                  {manyTeams && <Tag>{open.teamName}</Tag>}
                 </div>
-                {!locked && (
-                  <Menu position="bottom-end">
-                    <Menu.Target><ActionIcon variant="subtle" color="gray" aria-label={t("Options for {name}", { name: u.name })}><IconDots /></ActionIcon></Menu.Target>
-                    <Menu.Dropdown>
-                      <Menu.Item onClick={() => setEditing(u)}>{t("Edit")}</Menu.Item>
-                      {!mine && <Menu.Item color="red" onClick={() => setRemoving(u)}>{t("Remove")}</Menu.Item>}
-                    </Menu.Dropdown>
-                  </Menu>
-                )}
-              </Group>
-            </Card>
-          );
-        })}
-      </Stack>
-
-      <UserModal key={adding ? "add" : "closed"} opened={adding} onClose={add.close} maxRole={maxRole} teams={manyTeams} myTeam={me.user?.teamId ?? ""} onDone={refresh} />
-      <UserModal key={editing?.id ?? "none"} opened={!!editing} onClose={() => setEditing(undefined)} maxRole={maxRole} teams={manyTeams} myTeam={me.user?.teamId ?? ""} user={editing} onDone={refresh} />
+                <Text size="sm" c="dimmed" className="break-all">{open.email}</Text>
+                <Text size="sm" mt={4}>{open.teamId === me.user?.teamId ? describe(open.access, names) : describe(open.access)}</Text>
+              </div>
+              {locked(open) ? <Note>{t("Only an owner can change an admin or an owner.")}</Note> : (
+                <PersonForm key={open.id} user={open} maxRole={maxRole} teams={manyTeams} myTeam={me.user?.teamId ?? ""} onDone={refresh}
+                  onRemove={open.id === me.user?.id ? undefined : () => setRemoving(open)} />
+              )}
+            </>
+          )}
+        </Pane>
+      </Side>
+      <Pane title={t("What each one can do")}>
+        <Wide label={t("What each one can do")}>
+          <Table verticalSpacing={8} fz="sm">
+            <Table.Thead><Table.Tr><Table.Th>{t("Role")}</Table.Th><Table.Th>{t("What they can do")}</Table.Th></Table.Tr></Table.Thead>
+            <Table.Tbody>{roles.map((r) => <Table.Tr key={r.value}><Table.Td fw={650}>{r.label}</Table.Td><Table.Td>{r.blurb}</Table.Td></Table.Tr>)}</Table.Tbody>
+          </Table>
+        </Wide>
+      </Pane>
 
       <Modal opened={!!removing} onClose={() => setRemoving(undefined)} title={t("Remove {name}?", { name: removing?.name })} centered>
         <Text mb="lg">{t("They won't be able to sign in, and their API keys stop working.")}</Text>
@@ -101,7 +118,8 @@ function Users() {
   );
 }
 
-function UserModal({ opened, onClose, maxRole, teams, myTeam, user, onDone }: { opened: boolean; onClose: () => void; maxRole: Role; teams: boolean; myTeam: string; user?: User; onDone: () => Promise<unknown> }) {
+// PersonForm changes one person, or adds someone new.
+function PersonForm({ maxRole, teams, myTeam, user, onDone, onSaved, onRemove }: { maxRole: Role; teams: boolean; myTeam: string; user?: User; onDone: () => Promise<unknown>; onSaved?: () => void; onRemove?: () => void }) {
   const [team, setTeam] = useState(user?.teamId ?? myTeam);
   const [name, setName] = useState(user?.name ?? "");
   const [email, setEmail] = useState(user?.email ?? "");
@@ -109,7 +127,7 @@ function UserModal({ opened, onClose, maxRole, teams, myTeam, user, onDone }: { 
   const [disabled, setDisabled] = useState(user?.disabled ?? false);
   const [resetTwoFactor, setResetTwoFactor] = useState(false);
   const [access, setAccess] = useState<AccessValue>(user ? fromProto(user.access) : defaultAccess);
-  const finish = async (what: string) => { await onDone(); notifications.show({ color: "teal", message: what }); onClose(); };
+  const finish = async (what: string) => { await onDone(); notifications.show({ color: "teal", message: what }); setPassword(""); setResetTwoFactor(false); onSaved?.(); };
   const create = useMutation(UserService.method.createUser, { onSuccess: () => finish(t("{name} can now sign in.", { name })) });
   const update = useMutation(UserService.method.updateUser, { onSuccess: () => finish(t("Saved.")) });
   const pending = create.isPending || update.isPending;
@@ -126,10 +144,9 @@ function UserModal({ opened, onClose, maxRole, teams, myTeam, user, onDone }: { 
   }
 
   return (
-    <Modal opened={opened} onClose={onClose} title={user ? t("Edit {name}", { name: user.name }) : t("Add a person")} centered size="lg">
-      <form onSubmit={(e) => { e.preventDefault(); submit(); }}>
+          <form onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <Stack>
-          <TextInput label={t("Name")} required maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)} data-autofocus />
+          <TextInput label={t("Name")} required maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)} />
           <TextInput label={t("Email")} type="email" required disabled={!!user} value={email} onChange={(e) => setEmail(e.currentTarget.value)} />
           <PasswordInput
             label={user ? t("New password") : t("First password")}
@@ -157,13 +174,12 @@ function UserModal({ opened, onClose, maxRole, teams, myTeam, user, onDone }: { 
           )}
           {resetTwoFactor && <Text size="xs" c="dimmed">{t("For when they lost their phone. They'll sign in with their password alone and can set it up again.")}</Text>}
           {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
-          <Group justify="flex-end">
-            <Button variant="default" onClick={onClose}>{t("Cancel")}</Button>
+          <Acts>
             <Button type="submit" loading={pending}>{user ? t("Save") : t("Add person")}</Button>
-          </Group>
+            {onRemove && <Button color="red" variant="light" onClick={onRemove}>{t("Remove")}</Button>}
+          </Acts>
         </Stack>
       </form>
-    </Modal>
   );
 }
 
