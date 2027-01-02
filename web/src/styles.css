@@ -7,6 +7,7 @@
 @import "@mantine/dropzone/styles.layer.css";
 @import "@mantine/notifications/styles.layer.css";
 @import "@mantine/spotlight/styles.layer.css";
+@import "./kit.css";
 
 /* Mantine owns colors and components; Tailwind is for layout. */
 @theme {
@@ -31,11 +32,20 @@ h1, h2, h3 { letter-spacing: -0.01em; }
   }
   /* A box inside a panel is a soft fill, never a second outline. */
   .m-paper[data-with-border] { border-color: transparent; background: var(--mimir-sunken); }
-  /* Filled fields: a quiet fill on the panel, the brand edge on focus. */
-  .m-input[data-variant="filled"] { background: var(--mimir-sunken); border-color: transparent; }
-  .m-input[data-variant="filled"]:focus, .m-input[data-variant="filled"]:focus-within { border-color: var(--mantine-primary-color-filled); background: var(--mimir-surface); }
-  .m-input[data-variant="filled"][data-error] { border-color: var(--mantine-color-error); }
-  .m-card .m-paper[data-with-border] .m-input[data-variant="filled"] { background: var(--mimir-surface); }
+  /* Fields: white with a clear edge, the brand edge on focus. */
+  .m-input[data-variant="default"] { background: var(--mimir-surface); border-color: var(--k-edge-strong); }
+  .m-input[data-variant="default"]:focus, .m-input[data-variant="default"]:focus-within { border-color: var(--mantine-primary-color-filled); box-shadow: 0 0 0 1px var(--mantine-primary-color-filled); }
+  .m-input[data-variant="default"][data-error] { border-color: var(--mantine-color-error); }
+  .m-input[data-variant="default"]:disabled, .m-input[data-variant="default"][data-disabled] { border-color: var(--k-edge); background: var(--mimir-sunken); }
+  .m-label { font-weight: 700; margin-bottom: 4px; }
+  .m-desc { font-size: 15px; margin-bottom: 4px; }
+  .m-modal-title { font-family: var(--font-display); font-size: 1.25rem; font-weight: 700; line-height: 1.3; }
+
+  /* Buttons grow with their words. */
+  .m-btn { font-weight: 700; height: auto; min-height: var(--button-height); padding-block: 6px; }
+  .m-btn-label { white-space: normal; line-height: 1.25; height: auto; overflow: visible; }
+  .m-btn[data-variant="default"] { border-color: var(--k-edge); }
+  .m-btn[data-variant="light"] { --button-bg: var(--k-tint-2); --button-color: var(--k-tint-text); }
 
   /* Tabs: a quiet underline, the brand on the open tab. */
   .m-tabs-list { --tab-border-color: var(--mimir-line); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
@@ -75,33 +85,41 @@ h1, h2, h3 { letter-spacing: -0.01em; }
   .app-shell > .mantine-AppShell-main { flex: 1 1 0; min-width: 0; border-inline-start: 1px solid var(--mimir-line); }
 }
 
-/* The sidebar's search button. */
-.side-search {
-  display: flex; align-items: center; gap: 8px; width: 100%;
-  border: 1px solid var(--mimir-line); background: var(--mimir-surface);
-  border-radius: var(--mantine-radius-md); padding: 7px 10px; font-size: 13px; color: var(--mimir-faint);
-}
-.side-search kbd { margin-left: auto; font: inherit; font-size: 11px; border: 1px solid var(--mimir-line); border-radius: 5px; padding: 0 5px; }
+/* The menu: what people came for on top, then the places. */
+.side-new { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; border-radius: 12px; font-weight: 700; text-decoration: none; background: var(--mantine-primary-color-filled); color: var(--mantine-primary-color-contrast); }
+.side-new:hover { background: var(--mantine-primary-color-filled-hover); }
+.side-new[data-slim] { flex-direction: column; gap: 3px; min-height: 54px; font-size: 13px; font-weight: 650; line-height: 1.15; }
+.side-search { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 10px; background: var(--mimir-surface); box-shadow: 0 0 0 1px var(--k-edge); color: var(--k-text-2); font-size: 15px; text-decoration: none; }
+.side-search:hover { box-shadow: 0 0 0 1px var(--k-edge-strong); }
+.side-search kbd { margin-left: auto; font: inherit; font-size: 12px; border: 1px solid var(--k-edge); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+.side-toggle { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: var(--k-text-2); flex: none; }
+.side-toggle:hover { background: var(--k-track); }
 
 /* Menu entries: the open page is a raised white pill. */
-.side-link { border-radius: var(--mantine-radius-md); font-weight: 550; color: var(--mantine-color-dimmed); }
-.side-link[data-active] { background: var(--mimir-surface); color: var(--mantine-color-text); box-shadow: var(--mimir-shadow); outline: 1px solid var(--mimir-line); }
+.side-link { border-radius: 10px; min-height: 44px; font-weight: 600; color: var(--k-text-2); }
+.side-link .mantine-NavLink-label { font-size: 15px; line-height: 1.25; }
+.side-link[data-active] { background: var(--mimir-surface); color: var(--mantine-color-text); box-shadow: var(--mimir-shadow); }
 .side-link[data-active] svg { color: var(--mantine-primary-color-filled); }
-.side-kbd { font: inherit; font-size: 11px; border: 1px solid var(--mimir-line); border-radius: 5px; padding: 0 5px; color: var(--mimir-faint); }
-.side-rule { height: 1px; background: var(--mimir-line); margin: 10px 12px; }
+.side-rule { height: 1px; background: var(--k-edge); margin: 6px 10px; }
+.side-group { font-size: 14px; font-weight: 650; color: var(--k-text-2); padding: 14px 12px 4px; }
+.side-pin .mantine-NavLink-label { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 
-/* The slim sidebar: icons only, each centred, names in a tooltip. */
+/* Narrow: a picture over one short word. */
 @media (min-width: 48em) {
   .app-shell > .mantine-AppShell-navbar { transition: flex-basis 160ms ease, width 160ms ease; }
 }
-.side-slim .side-search { justify-content: center; padding: 8px 0; }
-.side-slim .side-link { justify-content: center; padding-inline: 0; }
+.side-slim { padding-inline: 6px; }
+.side-slim .side-link { flex-direction: column; justify-content: center; gap: 3px; min-height: 54px; padding: 6px 2px; text-align: center; }
 .side-slim .side-link .mantine-NavLink-section { margin-inline: 0; }
-.side-slim .side-link .mantine-NavLink-body { display: none; }
-.side-group { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--mimir-faint); padding: 14px 12px 4px; }
+.side-slim .side-link .mantine-NavLink-body { flex: none; max-width: 100%; }
+.side-slim .side-link .mantine-NavLink-label, .side-you { font-size: 13px; font-weight: 650; line-height: 1.15; }
+@media (prefers-reduced-motion: reduce) { .app-shell > .mantine-AppShell-navbar { transition: none; } }
+
+/* The room around every page. */
+.k-main > * { padding: clamp(20px, 2.8vw, 36px) clamp(16px, 4.4vw, 56px) 56px; }
 
 /* Phone bottom bar. */
-.tab-bar a, .tab-bar button { color: var(--mimir-faint); }
+.tab-bar a, .tab-bar button { color: var(--k-text-2); }
 .tab-bar [aria-current="page"] { color: var(--mantine-primary-color-filled); }
 .tab-bar .plus { background: var(--mantine-primary-color-filled); color: var(--mantine-primary-color-contrast); border-radius: 12px; width: 40px; height: 30px; display: grid; place-items: center; }
 

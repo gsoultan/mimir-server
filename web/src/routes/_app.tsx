@@ -98,12 +98,13 @@ function Layout() {
   const signOut = useMutation(AuthService.method.signOut, {
     onSuccess: () => { queryClient.clear(); location.assign("/sign-in"); },
   });
-  // The sidebar can shrink to icons to give the page more room. The choice
+  // The menu starts as a narrow strip, a picture and one word for each
+  // place, so the page has the room. It can open to whole names; the choice
   // stays on this device. Phones keep their own bottom bar and menu.
-  const [narrow, setNarrow] = useLocalStorage({ key: "mimir.sidebar.narrow", defaultValue: false, getInitialValueInEffect: false });
-  // Building a solution needs the room, so the sidebar starts as icons
-  // there. Opening it there holds until the page is left, and what is
-  // saved for the other pages stays as it is.
+  const [narrow, setNarrow] = useLocalStorage({ key: "mimir.menu.narrow", defaultValue: true, getInitialValueInEffect: false });
+  // Building a solution needs the room, so the menu starts narrow there
+  // too. Opening it there holds until the page is left, and what is saved
+  // for the other pages stays as it is.
   const roomy = path.startsWith("/solutions/build");
   const [opened, setOpened] = useState(false);
   useEffect(() => { if (!roomy) setOpened(false); }, [roomy]);
@@ -155,10 +156,10 @@ function Layout() {
   return (
     <AppShell
       header={{ height: 56, collapsed: !phone }}
-      navbar={{ width: slim ? 72 : 248, breakpoint: "sm", collapsed: { mobile: true } }}
+      navbar={{ width: slim ? 92 : 232, breakpoint: "sm", collapsed: { mobile: true } }}
       footer={{ height: 72, collapsed: !phone }}
-      padding={{ base: "md", sm: "xl" }}
-      styles={{ header: { background: "var(--mantine-color-body)" }, navbar: { background: "var(--mantine-color-body)" } }}
+      padding={0}
+      styles={{ header: { background: "var(--mantine-color-body)" }, navbar: { background: "var(--mimir-side)" } }}
       className="app-shell"
       classNames={{ header: "app-header", footer: "app-footer" }}
     >
@@ -170,7 +171,7 @@ function Layout() {
             <Text fw={750} ff="var(--font-display)" fz={20}>mimir</Text>
           </Link>
           <Group gap="xs">
-            <UnstyledButton onClick={() => spotlight.open()} aria-label={t("Search")} p={6} c="dimmed"><IconSearch size={22} stroke={1.8} /></UnstyledButton>
+            <UnstyledButton component={Link} to="/find" aria-label={t("Find anything")} p={11} c="dimmed"><IconSearch size={22} stroke={1.8} /></UnstyledButton>
             <Menu position="bottom-end" width={240}>
               <Menu.Target>
                 <UnstyledButton aria-label={t("Account menu")}><Avatar size={32} radius="xl" color="teal">{initial(me.user?.name)}</Avatar></UnstyledButton>
@@ -183,31 +184,26 @@ function Layout() {
 
       <AppShell.Navbar p="sm" aria-label={t("Main menu")} className={slim ? "side-slim" : undefined}>
         <AppShell.Section>
-          <Link to="/" className={"flex items-center gap-2 pb-4 pt-1 no-underline " + (slim ? "justify-center" : "px-2")} style={{ color: "inherit" }} aria-label={t("mimir home")}>
-            <img src="/icon.svg" alt="" width={28} height={28} />
-            {!slim && <Text fw={750} ff="var(--font-display)" fz={21}>mimir</Text>}
-          </Link>
-          {slim ? (
-            <Tooltip label={t("Search or jump to…")} position="right" withArrow>
-              <button type="button" className="side-search" onClick={() => spotlight.open()} aria-label={t("Search")}>
-                <IconSearch size={18} />
-              </button>
-            </Tooltip>
-          ) : (
-            <button type="button" className="side-search" onClick={() => spotlight.open()}>
-              <IconSearch size={16} />{" "}{t("Search or jump to…")}{" "}<kbd>{isMac() ? "⌘" : "Ctrl"} K</kbd>
-            </button>
-          )}
+          <div className={"flex items-center gap-1 " + (slim ? "flex-col" : "justify-between pl-2")}>
+            <Link to="/" className="flex min-h-11 items-center gap-2 no-underline" style={{ color: "inherit" }} aria-label={t("mimir home")}>
+              <img src="/icon.svg" alt="" width={30} height={30} />
+              {!slim && <Text fw={750} ff="var(--font-display)" fz={21}>mimir</Text>}
+            </Link>
+            <SideToggle slim={slim} onToggle={toggleSide} />
+          </div>
+          <Stack gap={slim ? 3 : 8} mt={6}>
+            {canBuild && <Link to="/models/build" className="side-new" data-slim={slim || undefined} aria-label={t("New model")}><IconPlus size={slim ? 22 : 18} stroke={2.4} /><span>{slim ? t("New") : t("New model")}</span></Link>}
+            <FindLink slim={slim} active={path === "/find"} />
+          </Stack>
         </AppShell.Section>
-        <AppShell.Section grow component={ScrollArea} mt="sm" scrollbars="y">{links(undefined, slim)}</AppShell.Section>
-        <AppShell.Section pt="sm" style={{ borderTop: "1px solid var(--mimir-line)" }}>
+        <AppShell.Section grow component={ScrollArea} mt={slim ? 3 : 4} scrollbars="y" type="scroll">{links(undefined, slim)}</AppShell.Section>
+        <AppShell.Section pt={8} style={{ borderTop: "1px solid var(--k-edge)" }}>
           {settings && <SideLink item={settings} active={isActive(path, settings)} icons={slim} />}
-          <SideToggle slim={slim} onToggle={toggleSide} />
           {account}
         </AppShell.Section>
       </AppShell.Navbar>
 
-      <AppShell.Main>
+      <AppShell.Main className="k-main">
         <Outlet />
       </AppShell.Main>
 
@@ -215,15 +211,15 @@ function Layout() {
         <nav className="grid h-full" style={{ gridTemplateColumns: `repeat(${bar.length + 1}, 1fr)` }}>
           {bar.map((n) => n === "build" ? (
             <UnstyledButton key="build" component={Link} to="/models/build" aria-current={path.startsWith("/models/build") || path.startsWith("/templates") ? "page" : undefined}
-              className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold">
-              <span className="plus"><IconPlus size={20} /></span>{t("Build")}</UnstyledButton>
+              className="flex flex-col items-center justify-center gap-0.5 text-[13px] font-semibold">
+              <span className="plus"><IconPlus size={20} /></span>{t("New")}</UnstyledButton>
           ) : (
             <UnstyledButton key={n.to} component={Link} to={n.to} aria-current={isActive(path, n) ? "page" : undefined}
-              className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold">
+              className="flex flex-col items-center justify-center gap-0.5 text-[13px] font-semibold">
               <n.icon size={23} stroke={1.8} />{n.short}
             </UnstyledButton>
           ))}
-          <UnstyledButton onClick={menu.toggle} className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold"
+          <UnstyledButton onClick={menu.toggle} className="flex flex-col items-center justify-center gap-0.5 text-[13px] font-semibold"
             aria-current={!bar.some((n) => n !== "build" && isActive(path, n)) && !path.startsWith("/models/build") ? "page" : undefined}>
             <IconMenu2 size={23} stroke={1.8} />{t("More")}</UnstyledButton>
         </nav>
@@ -233,7 +229,7 @@ function Layout() {
         styles={{ content: { borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }, body: { paddingBottom: 24 } }}>
         {links(menu.close)}
         <Stack gap={2} mt="sm" pt="sm" style={{ borderTop: "1px solid var(--mimir-line)" }}>
-          {canBuild && <SideLink item={{ to: "/models/build", label: t("Build a model"), short: t("Build"), icon: IconPlus }} active={false} onClick={menu.close} />}
+          {canBuild && <SideLink item={{ to: "/models/build", label: t("New model"), short: t("New"), icon: IconPlus }} active={false} onClick={menu.close} />}
           {settings && <SideLink item={settings} active={isActive(path, settings)} onClick={menu.close} />}
           <SideLink item={deviceItem} active={isActive(path, deviceItem)} onClick={menu.close} />
         </Stack>
@@ -261,18 +257,27 @@ function IconTip({ label, icons, children }: { label: string; icons?: boolean; c
   return <Tooltip label={label} position="right" withArrow openDelay={150}>{children}</Tooltip>;
 }
 
+// SideLink is one place of the menu: a whole name, or a picture over one
+// short word while the menu is narrow.
 function SideLink({ item: n, active, onClick, icons }: { item: NavItem; active: boolean; onClick?: () => void; icons?: boolean }) {
   return (
-    <IconTip label={n.label} icons={icons}>
-      <NavLink component={Link} to={n.to} label={icons ? undefined : n.label} aria-label={icons ? n.label : undefined} leftSection={<n.icon size={20} stroke={1.8} />}
-        active={active} onClick={onClick} className="side-link" py={8} variant="subtle" color="gray" />
+    <IconTip label={n.label} icons={icons && n.label !== n.short}>
+      <NavLink component={Link} to={n.to} label={icons ? n.short : n.label} aria-label={icons ? n.label : undefined} leftSection={<n.icon size={icons ? 22 : 20} stroke={icons ? 2 : 1.8} />}
+        active={active} onClick={onClick} className="side-link" variant="subtle" color="gray" />
     </IconTip>
   );
 }
 
+// FindLink opens the page that finds anything; the keys open the same search
+// over the page people are on.
+function FindLink({ slim, active }: { slim: boolean; active: boolean }) {
+  if (slim) return <SideLink item={{ to: "/find", label: t("Find anything"), short: t("Find"), icon: IconSearch }} active={active} icons />;
+  return <Link to="/find" className="side-search" aria-current={active ? "page" : undefined}><IconSearch size={18} />{t("Find anything")}<kbd>{isMac() ? "⌘" : "Ctrl"} K</kbd></Link>;
+}
+
 // PinLink is a pinned solution in the menu.
 function PinLink({ solution: p, active, onClick, icons }: { solution: Solution; active: boolean; onClick?: () => void; icons?: boolean }) {
-  const look = { label: icons ? undefined : p.name, "aria-label": icons ? p.name : undefined, leftSection: <p.icon size={20} stroke={1.8} />, active, onClick, className: "side-link", py: 8, variant: "subtle", color: "gray" } as const;
+  const look = { label: p.name, title: p.name, leftSection: <p.icon size={icons ? 22 : 20} stroke={icons ? 2 : 1.8} />, active, onClick, className: "side-link side-pin", variant: "subtle", color: "gray" } as const;
   const l = p.link;
   const link = l.to === "/solutions/$id" ? <NavItemLink to="/solutions/$id" params={l.params} {...look} />
     : l.to === "/visits/$id" ? <NavItemLink to="/visits/$id" params={l.params} {...look} />
@@ -281,16 +286,13 @@ function PinLink({ solution: p, active, onClick, icons }: { solution: Solution; 
   return <IconTip label={p.name} icons={icons}>{link}</IconTip>;
 }
 
-// SideToggle shrinks the sidebar to icons, or opens it out again.
+// SideToggle opens the narrow menu to whole names, or folds it again.
 function SideToggle({ slim, onToggle }: { slim: boolean; onToggle: () => void }) {
-  const label = slim ? t("Show menu names") : t("Show icons only");
+  const label = slim ? t("Open the menu") : t("Fold the menu");
   const Icon = slim ? IconLayoutSidebarLeftExpand : IconLayoutSidebarLeftCollapse;
-  const keys = (isMac() ? "⌘" : "Ctrl") + " B";
   return (
-    <Tooltip label={label + " · " + keys} position="right" withArrow openDelay={150} disabled={!slim}>
-      <NavLink component="button" onClick={onToggle} label={slim ? undefined : label} aria-label={label} aria-expanded={!slim}
-        leftSection={<Icon size={20} stroke={1.8} />} rightSection={slim ? undefined : <kbd className="side-kbd">{keys}</kbd>}
-        className="side-link" py={8} variant="subtle" color="gray" />
+    <Tooltip label={label + " · " + (isMac() ? "⌘" : "Ctrl") + " B"} position="right" withArrow openDelay={150}>
+      <UnstyledButton onClick={onToggle} aria-label={label} aria-expanded={!slim} className="side-toggle"><Icon size={22} stroke={1.8} /></UnstyledButton>
     </Tooltip>
   );
 }
@@ -309,9 +311,9 @@ function AccountMenu({ name, email, team, role, onPassword, onSignOut, slim }: {
   return (
     <Menu position={slim ? "right-end" : "top-start"} width={240}>
       <Menu.Target>
-        <UnstyledButton className={"flex w-full items-center gap-3 rounded-md p-2 hover:bg-[var(--mantine-color-default-hover)] " + (slim ? "justify-center" : "")} aria-label={t("Account menu")}>
+        <UnstyledButton className={"flex w-full items-center gap-3 rounded-md p-2 hover:bg-[var(--mantine-color-default-hover)] " + (slim ? "flex-col !gap-1" : "")} aria-label={t("Account menu")}>
           <Avatar size={32} radius="xl" color="teal">{initial(name)}</Avatar>
-          {!slim && (
+          {slim ? <span className="side-you">{t("You")}</span> : (
             <>
               <div className="min-w-0 flex-1">
                 <Text size="sm" fw={650} truncate>{name}</Text>

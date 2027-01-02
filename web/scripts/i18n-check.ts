@@ -5,7 +5,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import { id } from "../src/i18n/id";
+import { id } from "../src/i18n/id/index";
 
 const root = join(import.meta.dir, "..", "src");
 // Words looked up by count(), duration() and bytes(), not written as t("...").
