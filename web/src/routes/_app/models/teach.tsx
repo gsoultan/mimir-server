@@ -1,11 +1,11 @@
 import { useMutation, useQuery as useRPC } from "@connectrpc/connect-query";
-import { Alert, Button, Checkbox, Title, Modal, MultiSelect, NumberInput, SegmentedControl, Select, Stack, Switch, Table, Text, Textarea, TextInput } from "@mantine/core";
+import { Alert, Anchor, Button, Checkbox, Title, Modal, MultiSelect, NumberInput, SegmentedControl, Select, Stack, Switch, Table, Text, Textarea, TextInput } from "@mantine/core";
 import { Dropzone, type FileWithPath } from "@mantine/dropzone";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconBoxMultiple, IconBucket, IconCheck, IconDatabase, IconFileSpreadsheet, IconFileZip, IconFolder, IconNumbers, IconSparkles, IconTable } from "@tabler/icons-react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, linkOptions, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, linkOptions, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
 
@@ -39,7 +39,7 @@ import { answer, guess, parse, profile, roleOf, type Role, type Shape } from "..
 import { lopsided } from "../../../lib/folders";
 import { goalOf, goals } from "../../../lib/goals";
 import { handoffOf } from "../../../lib/handoff";
-import { bytes } from "../../../lib/format";
+import { ago, bytes } from "../../../lib/format";
 import { categoryLabel, count, dataTypeOf, dataTypeOfKind, dataTypes, datasetKindOf, kindLabel, type DataType } from "../../../lib/templates";
 import { layersOf, type Size, type Step } from "../../../lib/shape";
 import { steps, type StepId } from "../../../lib/steps";
@@ -108,9 +108,14 @@ function Teach() {
   const search = Route.useSearch();
   const { data: templates } = useSuspenseQuery(listTemplates);
   const tpl = templates.templates.find((tm) => tm.id === search.template);
-  const data = (tpl?.data ?? search.data) as DataType | undefined;
+  const { data: sets } = useSuspenseQuery(listDatasets);
+  // Examples named in the address say what they look like themselves.
+  const named = sets.datasets.find((d) => d.id === search.dataset);
+  const data = (tpl?.data ?? search.data ?? (named ? dataTypeOfKind(named.kind)[0] : undefined)) as DataType | undefined;
   if (!data) return <PickData />;
-  return <Wizard key={`${tpl?.id}-${data}`} data={data} />;
+  // A model type picked later, such as from an idea on Clean, reads the
+  // examples again for it.
+  return <Wizard key={`${tpl?.id}-${data}-${search.arch ?? ""}`} data={data} />;
 }
 
 // PickData asks what the examples look like before anything else.
@@ -124,29 +129,29 @@ function PickData() {
     <StepPage step="collect" title={t("What do your examples look like?")} intro={t("Pick the closest one. You can change it later.")}
       back={{ to: linkOptions({ to: "/models/build" }) }}
       next={{ label: d.scratch, to: linkOptions({ to: "/models/teach", search: { data: picked } }) }}>
-      <Side min={300}>
-        <Pane grow={2} title={t("Your examples")}>
+      <>
+        <Pane title={t("Your examples")}>
           <div role="radiogroup" aria-label={t("What do your examples look like?")}>
             <Grid min={240}>
               {dataTypes.map((kind) => (
                 <Pick key={kind.id} on={picked === kind.id} onPick={() => setPicked(kind.id)} title={kind.title}
                   text={<>{kind.hint}{" "}{t("For example:")}{" "}{kind.examples}</>}>
-                  <pre aria-hidden="true" className="m-0 bg-[var(--mimir-sunken)] mt-2 overflow-hidden whitespace-pre-wrap break-words rounded-lg p-2.5 font-mono text-xs leading-relaxed">{kind.pic}</pre>
+                  <pre aria-hidden="true" className="m-0 bg-[var(--mimir-sunken)] mt-2 overflow-x-auto whitespace-pre rounded-lg p-2.5 font-mono text-xs leading-relaxed">{kind.pic}</pre>
                 </Pick>
               ))}
             </Grid>
           </div>
         </Pane>
-        <Pane grow={1} title={t("Start from a template for {kind}", { kind: d.title.toLowerCase() })}
+        <Pane title={t("Start from a template for {kind}", { kind: d.title.toLowerCase() })}
           end={<ButtonLink to="/templates" search={{ data: picked }} variant="default">{t("See all {n} templates for this", { n: fits.length })}</ButtonLink>}>
-          <Lines>
+          <Grid min={260}>
             {fits.slice(0, 6).map((tm) => (
               <GoLine key={tm.id} to={linkOptions({ to: "/templates/$id", params: { id: tm.id } })} title={tm.name} text={`${label(tm.category)} · ${kindLabel(tm.kind)}`} />
             ))}
-          </Lines>
+          </Grid>
           {fits.length === 0 && <Says>{t("No template for this yet. Start from your own examples.")}</Says>}
         </Pane>
-      </Side>
+      </>
     </StepPage>
   );
 }
@@ -196,7 +201,9 @@ function Wizard({ data: dataType }: { data: DataType }) {
   // goal is what matters most when picking a kind for a table; touched
   // says the person picked a kind, so the recommendation no longer moves it.
   const [goal, setGoal] = useState<Goal>("best");
-  const [touched, setTouched] = useState(false);
+  // A model type named in the address counts as picked, so the advice
+  // does not swap it for its own.
+  const [touched, setTouched] = useState(!!search.arch);
   const [startFrom, setStartFrom] = useState("");
   const [size, setSize] = useState<Size>("medium");
   const [shapeSteps, setShapeSteps] = useState<Step[]>([]);
@@ -280,6 +287,17 @@ function Wizard({ data: dataType }: { data: DataType }) {
     // Only once, for the examples named in the address when the page opened.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // A model type the check says these examples can answer opens on Train
+  // with the same examples; one they can't teach as they are opens its goal.
+  const kindLink = (title: string) => {
+    const a = archs.architectures.find((x) => x.title === title);
+    if (!a) return undefined;
+    if (dataset?.architectures.includes(a.name)) {
+      return <Anchor fw={650} renderRoot={(props) => <Link {...props} to="/models/teach" search={{ data: dataType, dataset: dataset.id, arch: a.name, step: "train" }} />}>{title}</Anchor>;
+    }
+    const g = goals.find((x) => x.arch === a.name);
+    return g ? <Anchor fw={650} renderRoot={(props) => <Link {...props} to="/models/build/$goal" params={{ goal: g.id }} />}>{title}</Anchor> : undefined;
+  };
   // A fix from the profile changes the table; it is checked again after.
   const fix = useMutation(DatasetService.method.fixDataset, {
     onSuccess: async (res, req) => {
@@ -498,6 +516,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
     if (advised && !touched) setArch(advised.architecture);
   }, [advised?.architecture, touched]); // eslint-disable-line react-hooks/exhaustive-deps
   const suggested = advised?.architecture ?? usual(dataset, allowed);
+
   const ordered = [...allowed].sort((a, b) => Number(b.name === suggested) - Number(a.name === suggested));
   const why = (a: typeof allowed[number]) => a.name !== suggested ? undefined
     : advised && advised.reasons[0] ? reasonText(advised.reasons[0], !!dataset?.numberTarget)
@@ -650,7 +669,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   };
   const about = (
     <>
-      {tpl ? t("From the template {name}", { name: tpl.name }) : asked ? asked.title : dt.title}
+      {tpl ? t("From the template {name}", { name: tpl.name }) : asked ? asked.title : now === "collect" && !dataset ? "" : dt.title}
       {dataset && <>{tpl && dataset.name.startsWith(tpl.name) ? "" : <>{" · "}{dataset.name}</>}{" · "}{count(Number(dataset.rows), unit)}{isTable && dataset.columns.length > 0 ? <>{" · "}{count(dataset.columns.length, "column")}</> : null}</>}
     </>
   );
@@ -686,6 +705,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
       { value: "digits", icon: <IconNumbers size={22} />, title: t("Handwritten digits"), text: t("70,000 pictures of the numbers 0 to 9, built in. Downloaded once on first use."), show: photos && !tpl },
     ];
     const pickedSource = sources.find((s) => s.value === source);
+    const pickedSet = source === "existing" ? fitting.find((d) => d.id === existing) : undefined;
     return (
       <StepPage {...frame}
         title={peek && !tpl ? t("What should mimir learn to guess?") : t("Add your examples")}
@@ -704,7 +724,18 @@ function Wizard({ data: dataType }: { data: DataType }) {
           <Pane title={pickedSource?.title} grow={1} label={t("Your examples")}>
             <Stack gap="sm">
               {source === "existing" && (
-                <Select data={fitting.map((d) => ({ value: d.id, label: `${d.name} · ${d.rows.toLocaleString()} ${d.kind === DatasetKind.SOUNDS ? t("sounds") : archiveKind(d.kind) ? t("photos") : t("rows")}${d.query ? t(" · from a database") : d.storage ? t(" · from storage") : d.madeFrom && !/made up/i.test(d.name) ? t(" · made up") : ""}` }))} value={existing} onChange={(v) => { if (v) { setExisting(v); reset(); } }} allowDeselect={false} label={t("Examples")} />
+                <>
+                  <Select data={fitting.map((d) => ({ value: d.id, label: d.name }))} value={existing} onChange={(v) => { if (v) { setExisting(v); reset(); } }} allowDeselect={false} label={t("Examples")} searchable={fitting.length > 8} />
+                  {pickedSet && (
+                    <Facts min={120} items={[
+                      [pickedSet.kind === DatasetKind.SOUNDS ? t("Sounds") : archiveKind(pickedSet.kind) ? t("Photos") : t("Rows"), pickedSet.rows.toLocaleString()],
+                      pickedSet.columns.length > 0 && !archiveKind(pickedSet.kind) && [t("Columns"), pickedSet.columns.length.toLocaleString()],
+                      pickedSet.labels.length > 0 && !pickedSet.numberTarget && [t("Answers"), pickedSet.labels.length.toLocaleString()],
+                      [t("From"), pickedSet.query ? t("A database") : pickedSet.storage ? t("Online storage") : pickedSet.madeFrom && !/made up/i.test(pickedSet.name) ? t("Made up") : t("A file")],
+                      [pickedSet.refreshTime ? t("Last read") : t("Added"), ago(pickedSet.refreshTime ?? pickedSet.createTime)],
+                    ]} />
+                  )}
+                </>
               )}
               {source === "upload" && (
                 <>
@@ -820,7 +851,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
         title={check?.verdict === "bad" ? t("Fix these first") : t("What mimir found")}
         intro={looked1}
         next={{ label: t("Next: split"), onClick: () => go("split"), loading: busy, disabled: !dataset || check?.verdict === "bad", why: check?.verdict === "bad" ? t("Fix the data first.") : t("You can also skip this. mimir will still learn.") }}>
-        {dataset && (
+        {dataset && !check && (
           <Note tone="good">
             {dataset.name}: {dataset.rows.toLocaleString()} {role ? t("rows") : t("examples")}{dataset.labels.length > 0 && !dataset.numberTarget && !role ? t(", {length} possible answers", { length: dataset.labels.length }) : ""}.
           </Note>
@@ -843,7 +874,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
         {fix.error && <Alert color="red" icon={<IconAlertCircle />} withCloseButton onClose={() => fix.reset()}>{message(fix.error)}</Alert>}
         {checkDataset.error && <Alert color="red" icon={<IconAlertCircle />}>{message(checkDataset.error)}</Alert>}
         {dataset && check && (
-          <DataCheck check={check} template={tpl?.id} photos={dataset.kind === DatasetKind.PHOTOS} sounds={dataset.kind === DatasetKind.SOUNDS} onMatch={match} onDate={tpl ? pickDate : undefined} busy={checkDataset.isPending} />
+          <DataCheck check={check} template={tpl?.id} photos={dataset.kind === DatasetKind.PHOTOS} sounds={dataset.kind === DatasetKind.SOUNDS} onMatch={match} onDate={tpl ? pickDate : undefined} busy={checkDataset.isPending} kindLink={kindLink} />
         )}
         {dataset?.kind === DatasetKind.PHOTOS && dataset.skipped > 0n && !dataset.storage && check && (
           <Pane>
@@ -907,8 +938,10 @@ function Wizard({ data: dataType }: { data: DataType }) {
             </Pane>
           ) : null}
           <Pane grow={1} title={t("Study and test")} intro={unit === "row" ? t("mimir learns from the study rows. The test rows stay locked away until the end.") : t("mimir learns from the study examples. The test examples stay locked away until the end.")}>
-            <Facts items={[[t("Study"), `${100 - testShare}%`], [t("Test"), `${testShare}%`], dataset && [unit === "row" ? t("Test rows") : t("Kept for the test"), Math.round(Number(dataset.rows) * testShare / 100).toLocaleString()]]} />
-            <Bars rows={[{ name: t("Study"), value: 100 - testShare, shown: `${100 - testShare}%`, tone: "soft" }, { name: t("Test"), value: testShare, shown: `${testShare}%` }]} top={100} />
+            <Bars top={100} rows={[
+              { name: t("Study"), value: 100 - testShare, shown: dataset ? t("{pct}%, {n}", { pct: 100 - testShare, n: count(Number(dataset.rows) - Math.round(Number(dataset.rows) * testShare / 100), unit) }) : `${100 - testShare}%`, tone: "soft" },
+              { name: t("Test"), value: testShare, shown: dataset ? t("{pct}%, {n}", { pct: testShare, n: count(Math.round(Number(dataset.rows) * testShare / 100), unit) }) : `${testShare}%` },
+            ]} />
             {testShare > 0 ? <Note tone="good" title={t("A fair test.")}>{together ? t("The ones in the test are all new to mimir.") : unit === "row" ? t("The rows in the test are new to mimir.") : t("The examples in the test are new to mimir.")}</Note>
               : <Note tone="look">{t("Nothing is kept for the test, so mimir can't say how good the model is.")}</Note>}
           </Pane>
@@ -1080,6 +1113,9 @@ function Wizard({ data: dataType }: { data: DataType }) {
   }
 
   // Train: how long, which algorithm, and the rest.
+  // The recommended kind, picked and explained by the advice, is shown once;
+  // the others open on "Choose another kind".
+  const oneShown = advisable && !!dataset && !!advised && arch === suggested && !moreKinds;
   const shownKinds = ordered.filter((a) => moreKinds || allowed.length <= 2 || a.name === suggested || a.name === arch || a.startsFrom);
   return (
     <StepPage {...frame}
@@ -1126,9 +1162,9 @@ function Wizard({ data: dataType }: { data: DataType }) {
               <KindAdvice datasetId={dataset.id} number={!!dataset.numberTarget} goal={goal} onGoal={(g) => { setGoal(g); setTouched(false); }} advice={advice} chosen={arch}
                 onUse={(a) => { setArch(a); setTouched(true); }} />
             )}
-            {advisable && <Says>{t("Change it here if you like. Best of several tries every kind while it teaches, and takes longer.")}</Says>}
+            {advisable && !oneShown && <Says>{t("Change it here if you like. Best of several tries every kind while it teaches, and takes longer.")}</Says>}
             {!advisable && allowed.length > 1 && <Says>{dataset?.kind === DatasetKind.PHOTOS ? t("The recommended one is a good first choice for your photos. The others are for when you know what you want.") : t("The recommended one suits most tables. The others are for when you know what you want, or want to see why it answers as it does.")}</Says>}
-            <div role="radiogroup" aria-label={t("Which algorithm should learn it?")}>
+            {!oneShown && <div role="radiogroup" aria-label={t("Which algorithm should learn it?")}>
               <Lines>
                 {shownKinds.map((a) => (
                   <Pick key={a.name} on={arch === a.name} onPick={() => { setArch(a.name); setTouched(true); }} title={a.title}
@@ -1145,9 +1181,9 @@ function Wizard({ data: dataType }: { data: DataType }) {
                     </>} />
                 ))}
               </Lines>
-            </div>
+            </div>}
             <Acts>
-              {allowed.length > 2 && <More onClick={toggleKinds}>{moreKinds ? t("Show fewer kinds") : t("Choose another kind ({n1} more)", { n1: allowed.length - 1 })}</More>}
+              {(allowed.length > 2 || (oneShown && allowed.length > 1)) && <More onClick={toggleKinds}>{moreKinds ? t("Show fewer kinds") : t("Choose another kind ({n1} more)", { n1: allowed.length - 1 })}</More>}
               {advisable && chosenArch && <More onClick={() => setGuide(chosenArch.name)}>{chosenArch.name === suggested ? t("How it works, and why it's recommended") : t("How it works")}</More>}
             </Acts>
             <ModelGuide arch={allowed.find((a) => a.name === guide)} opened={guide !== ""} onClose={() => setGuide("")}

@@ -138,4 +138,9 @@ export const teach: Record<string, string> = {
   "Find patterns": "Menemukan pola",
   "What to do next": "Apa yang dilakukan berikutnya",
   "The coming days": "Hari-hari mendatang",
+  "The model learns from {columns}.": "Model belajar dari {columns}.",
+  "What each column holds and how full it is": "Isi tiap kolom dan seberapa penuh",
+  "This data can answer:": "Data ini bisa menjawab:",
+  "Made up": "Buatan",
+  "{pct}%, {n}": "{pct}%, {n}",
 };
