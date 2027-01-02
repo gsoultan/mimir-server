@@ -288,9 +288,13 @@ order:
    1,024 dots, or 640 or 448 when they don't fit otherwise. A model looks at
    48×48 to 224×224 dots. 550 phone photos of 1,047 MB became 72 MB in 48
    seconds on 4 cores, with Chromium.
-2. **Uploads in parts of 8 MB** that go on after a dropped connection, saved to
-   the data folder as they arrive. They follow [tus](https://tus.io), an open
-   protocol for this, so other programs can send files too.
+2. **Done: uploads in parts of 8 MB** that go on after a dropped connection, and
+   after a restart of the server. They follow [tus](https://tus.io), an open
+   protocol for this, so other programs can send files too. The parts go to
+   one file in the data folder as they arrive (`downloads/parts.rs`). Its name
+   holds how large it is going to be and whose it is, and its length is how
+   much came, so nothing else has to be kept. A dataset takes that file as
+   its own, without copying it.
 3. **The server reads large files from the disk**: a ZIP is mapped in place of
    read, so that it takes no memory of its own, and the limit of 200 MB goes
    up. What a model learns from is decoded once and stays on the disk as dots.

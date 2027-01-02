@@ -179,6 +179,9 @@ pub fn change(path: &str) -> Change {
     }
     if path.starts_with("/auth/sso/") {
         Change::Access
+    } else if path.starts_with("/api/uploads/") {
+        // A part of a file, which is nothing yet.
+        Change::Nothing
     } else if path.starts_with("/api/") {
         Change::Data
     } else {
@@ -408,6 +411,7 @@ mod tests {
         assert_eq!(change("/mimir.v1.ModelService/CreateModel"), Change::Data);
         assert_eq!(change("/mimir.v1.NewService/Unknown"), Change::Data);
         assert_eq!(change("/api/uploads"), Change::Data);
+        assert_eq!(change("/api/uploads/u1"), Change::Nothing);
         assert_eq!(change("/mimir.v1.AuthService/WhoAmI"), Change::Nothing);
         assert_eq!(change("/mimir.v1.PredictService/Predict"), Change::Nothing);
         assert_eq!(change("/healthz"), Change::Nothing);

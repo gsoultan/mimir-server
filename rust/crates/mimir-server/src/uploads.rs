@@ -75,8 +75,12 @@ pub const LOW_MEMORY: Refusal = Refusal {
     retry: Some("30"),
 };
 
-/// The upload that goes to the disk as it comes.
-const TO_DISK: &str = "/api/uploads";
+/// The uploads that go to the disk as they come: whole ones, and each part of
+/// one that comes in parts.
+fn to_disk(path: &str) -> bool {
+    let rest = path.strip_prefix("/api/uploads");
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
 
 /// The API's calls that can carry a whole file: those whose request has
 /// bytes in it, by proto/, but for a worker's link, which lasts as long as
@@ -117,10 +121,9 @@ pub fn carries_file(path: &str) -> bool {
         return CALLS.contains(&call);
     }
     let within = |of: &str, what: &str| path.starts_with(of) && path.ends_with(what);
-    matches!(
-        path,
-        TO_DISK | "/v1/audio/transcriptions" | "/v1/audio/translations"
-    ) || within("/api/models/", "/examples")
+    to_disk(path)
+        || matches!(path, "/v1/audio/transcriptions" | "/v1/audio/translations")
+        || within("/api/models/", "/examples")
         || within("/api/solutions/", "/runs")
 }
 
@@ -199,7 +202,7 @@ impl Gate {
         path: &str,
         size: Option<u64>,
     ) -> Result<Slot, &'static Refusal> {
-        if path == TO_DISK {
+        if to_disk(path) {
             return self.take_mib(PASSING, true).ok_or(&BUSY);
         }
         if self.is_short() {
@@ -362,6 +365,7 @@ mod tests {
         assert!(!carries_file("/mimir.v1.DatasetService/GetDataset"));
         assert!(!carries_file("/mimir.v1.WorkerService/Link"));
         assert!(carries_file("/api/uploads"));
+        assert!(carries_file("/api/uploads/u1") && !carries_file("/api/uploadsx"));
         assert!(carries_file("/v1/audio/transcriptions"));
         assert!(carries_file("/api/models/m1/examples"));
         assert!(!carries_file("/api/models/m1/other"));

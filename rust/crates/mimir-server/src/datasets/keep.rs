@@ -17,6 +17,7 @@ use std::sync::LazyLock;
 
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use kakarot::{Code, Error};
+use mimir_runtime::Map;
 use mimir_store as tables;
 use serde_json::json;
 use stormbreaker::aio::{AsyncCrud, AsyncDatabase, AsyncTransaction};
@@ -55,10 +56,13 @@ pub async fn turn(id: &str) -> Result<Turn, Error> {
 }
 
 /// A dataset's examples as they are to be kept.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Rows {
     /// With its fixes made.
-    pub file: Vec<u8>,
+    pub file: Map,
+    /// The file on the disk that holds just those, to be moved into place in
+    /// place of writing another: one that was sent ahead.
+    pub sent: Option<Spare>,
     /// As they came. None without fixes, or when they are kept already
     /// ([`super::service::Datasets::keep_raw`]).
     pub raw: Option<Vec<u8>>,
@@ -68,18 +72,35 @@ impl Rows {
     /// The rows that `fixes` made of `raw`, which are kept beside them only
     /// where there are any.
     pub fn fixed(file: Vec<u8>, raw: Vec<u8>, fixes: &[Fix]) -> Rows {
-        let raw = (!fixes.is_empty()).then_some(raw);
-        Rows { file, raw }
+        Rows {
+            raw: (!fixes.is_empty()).then_some(raw),
+            ..Rows::from(file)
+        }
     }
 
+    /// What they take in memory. What is on the disk already takes none.
     fn bytes(&self) -> usize {
-        self.file.len() + self.raw.as_ref().map_or(0, Vec::len)
+        let file = match self.sent {
+            Some(_) => 0,
+            None => self.file.len(),
+        };
+        file + self.raw.as_ref().map_or(0, Vec::len)
+    }
+}
+
+impl From<Map> for Rows {
+    fn from(file: Map) -> Rows {
+        Rows {
+            file,
+            sent: None,
+            raw: None,
+        }
     }
 }
 
 impl From<Vec<u8>> for Rows {
     fn from(file: Vec<u8>) -> Rows {
-        Rows { file, raw: None }
+        Rows::from(Map::keep(file))
     }
 }
 
@@ -141,7 +162,7 @@ pub fn blank(kind: i32) -> Dataset {
     }
 }
 
-fn size(file: &[u8]) -> i64 {
+fn size(file: &Map) -> i64 {
     i64::try_from(file.len()).unwrap_or(i64::MAX)
 }
 
@@ -208,7 +229,13 @@ async fn write_new([raw, file]: [PathBuf; 2], rows: Rows) -> Result<(), Error> {
         if let Some(b) = &rows.raw {
             write_file_atomic(&raw, b)?;
         }
-        write_file_atomic(&file, &rows.file)
+        match &rows.sent {
+            Some(sent) => {
+                mimir_os::files::sync(sent.path())?;
+                std::fs::rename(sent.path(), &file)
+            }
+            None => write_file_atomic(&file, rows.file.bytes()),
+        }
     });
     written.await.map_err(|e| internal("write dataset", e))
 }
@@ -304,7 +331,7 @@ impl Fresh {
     fn write(rows: Rows, fixed: bool, raw: PathBuf, file: PathBuf) -> io::Result<Fresh> {
         folder_of(&file)?;
         let before = match (&rows.raw, raw.try_exists()?) {
-            (Some(b), _) if fixed => Some(b),
+            (Some(b), _) if fixed => Some(b.as_slice()),
             // Someone took the fixes back since the rows as they came were
             // kept, and these alone would be left.
             (None, false) if fixed => {
@@ -312,14 +339,14 @@ impl Fresh {
             }
             // A change that was broken off left it. Without fixes these are
             // the rows as they came, and it says so until it goes.
-            (_, true) if !fixed => Some(&rows.file),
+            (_, true) if !fixed => Some(rows.file.bytes()),
             _ => None,
         };
         let mut all = Vec::with_capacity(2);
         if let Some(b) = before {
             all.push((write_beside(&raw, b)?, raw));
         }
-        all.push((write_beside(&file, &rows.file)?, file));
+        all.push((write_beside(&file, rows.file.bytes())?, file));
         Ok(Fresh(all))
     }
 

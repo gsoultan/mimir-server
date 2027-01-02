@@ -210,6 +210,7 @@ fn route(path: &str) -> &'static str {
         "/api/uploads" => "/api/uploads",
         "/mcp" => "mcp",
         "/api/ask-data" => "ask-data",
+        p if p.starts_with("/api/uploads/") => "/api/uploads",
         p if p.starts_with("/mimir.v1.") || p.starts_with("/grpc.health.v1.") => "rpc",
         p if p.starts_with("/v1/") => "openai",
         p if p.starts_with(redirects::PATH) => "sso",

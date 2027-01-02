@@ -595,7 +595,6 @@ export const id: Record<string, string> = {
   "Working": "Berjalan",
   "Failing": "Gagal",
   "Retrying": "Mencoba lagi",
-  "Sending": "Mengirim",
   "Test event sent. Check the history in a moment.": "Event uji terkirim. Periksa riwayatnya sebentar lagi.",
   "Every event": "Setiap event",
   "Send a test": "Kirim uji",
@@ -7088,4 +7087,10 @@ export const id: Record<string, string> = {
   "That .zip file needs a password. Pack the photos again without one.": "File .zip itu memakai kata sandi. Kemas ulang fotonya tanpa kata sandi.",
   "{count} photos, made smaller from {before} to {now}": "{count} foto, dikecilkan dari {before} menjadi {now}",
   "The longer side of each photo is now at most {side} dots, which is plenty for most models. If you look for tiny defects, pick photos that come to at most {MaxZip}, and mimir sends them as they are.": "Sisi terpanjang setiap foto kini paling banyak {side} titik, lebih dari cukup untuk kebanyakan model. Jika yang Anda cari adalah cacat yang sangat kecil, pilih foto yang totalnya paling besar {MaxZip}, maka mimir mengirimnya apa adanya.",
+  "Sending": "Mengirim",
+  "Sending: {percent}%": "Mengirim: {percent}%",
+  "The connection was lost at {percent}%. mimir tries again by itself and goes on from there.": "Koneksi terputus di {percent}%. mimir mencoba lagi sendiri dan melanjutkan dari sana.",
+  "mimir can't read that file any more. It may have changed or moved since you picked it. Pick it again.": "mimir tidak bisa lagi membaca file itu. Mungkin file itu berubah atau dipindahkan sejak Anda memilihnya. Pilih lagi.",
+  "You're signed out. Sign in, and send the file again.": "Anda sudah keluar. Masuk, lalu kirim lagi filenya.",
+  "That upload isn't here any more. Send the file again.": "Unggahan itu sudah tidak ada di sini. Kirim lagi filenya.",
 };

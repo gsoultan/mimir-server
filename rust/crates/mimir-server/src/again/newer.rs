@@ -14,6 +14,7 @@ use std::collections::HashMap;
 
 use kakarot::{Code, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_runtime::Map;
 use mimir_store as tables;
 use mimir_training::archive::Archive;
 use mimir_training::renew::{add_rows, compare_tables, Added, TableChange};
@@ -61,7 +62,7 @@ pub struct Checked {
     /// The examples as they will be.
     pub data: tables::Dataset,
     /// What their file will hold.
-    pub file: Vec<u8>,
+    pub file: Map,
     /// `file` before the examples' fixes; none without any.
     pub raw: Option<Vec<u8>>,
     pub added: i64,
@@ -150,10 +151,8 @@ impl Newer {
             ));
         }
         let mut upload = Upload {
-            kind: self.data.kind,
-            file: self.file,
             target: self.data.target.clone(),
-            ..Upload::default()
+            ..Upload::of(self.data.kind, Map::keep(self.file))
         };
         // A table read before its cells were put in plain form stays so.
         if was.iter().any(|c| !c.reads.is_empty()) {
@@ -161,11 +160,11 @@ impl Newer {
             upload.tidy()?;
         }
         let moved = self.old.as_deref().map_or(Ok(None), |old| {
-            moved_as_before(&upload.file, old).map_err(bad_table)
+            moved_as_before(upload.file.bytes(), old).map_err(bad_table)
         })?;
         let mut kept = 0;
         if let Some((file, n)) = moved {
-            (upload.file, kept) = (file, n);
+            (upload.file, kept) = (Map::keep(file), n);
         }
         let (d, mut looked) = upload.describe()?;
         if kept > 0 {
@@ -280,7 +279,7 @@ impl Newer {
             check: c,
             how,
             data,
-            file: learn,
+            file: Map::keep(learn),
             raw,
             added,
             sum,

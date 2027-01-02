@@ -190,7 +190,7 @@ impl Datasets {
         let file = self.media_of(&d).await?;
         files::aside(move || {
             let _turn = turn;
-            let zip = Archive::open(&file).map_err(bad_table)?;
+            let zip = Archive::open(file.bytes()).map_err(bad_table)?;
             page(&zip, &alike(&zip)?, &req)
         })
         .await

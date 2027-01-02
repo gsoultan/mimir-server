@@ -30,6 +30,7 @@ import { useWorkerChoices, WorkerSelect } from "../../../components/Placement";
 import { RunEstimate } from "../../../components/RunEstimate";
 import { RunWorkers } from "../../../components/RunWorkers";
 import { ScoredOn } from "../../../components/ScoredOn";
+import { Sending, useSending } from "../../../components/Sending";
 import { Shrinking, useSmaller } from "../../../components/Shrinking";
 import { StartsFrom } from "../../../components/StartsFrom";
 import { fewPhotos, usual } from "../../../lib/algorithms";
@@ -41,6 +42,7 @@ import { bytes } from "../../../lib/format";
 import { categoryLabel, dataTypeOf, dataTypeOfKind, dataTypes, datasetKindOf, kindLabel, type DataType } from "../../../lib/templates";
 import { layersOf, type Size, type Step } from "../../../lib/shape";
 import { repeatChoices, repeatChoicesFor, timesOver } from "../../../lib/training";
+import { discard } from "../../../lib/upload";
 import { MaxZip, pathOf, zip } from "../../../lib/zip";
 import { BoxMarker } from "../../../components/BoxMarker";
 import { t } from "../../../i18n";
@@ -83,7 +85,7 @@ type Source = "existing" | "upload" | "database" | "storage" | "digits" | "examp
 
 // rows are the first rows of a table, enough to say what each column
 // holds; total is how many the file has when all of it was read.
-type Upload = { name: string; size: number; bytes: Uint8Array; columns: string[]; rows: string[][]; total?: number; summary: string; zip: boolean; side?: number };
+type Upload = { name: string; size: number; file: Blob; columns: string[]; rows: string[][]; total?: number; summary: string; zip: boolean; side?: number };
 
 // How much of a table is read in the browser to look at its columns.
 const PeekBytes = 512 * 1024;
@@ -182,6 +184,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const [target, setTarget] = useState("");
   const [fileError, setFileError] = useState<string>();
   const small = useSmaller();
+  const send = useSending();
   const [dataset, setDataset] = useState<Dataset>();
   const [check, setCheck] = useState<Check>();
   const [arch, setArch] = useState("");
@@ -255,6 +258,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
       await queryClient.invalidateQueries({ queryKey: allDatasetQueries });
       if (res.dataset) chose(res.dataset, res.check);
     },
+    onError: (_, sent) => { if (sent.upload) discard(sent.upload); },
   });
   const checkDataset = useMutation(DatasetService.method.checkDataset, {
     onSuccess: async (res) => {
@@ -314,6 +318,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   });
 
   function reset() {
+    send.stop();
     setDataset(undefined);
     setCheck(undefined);
     createDataset.reset();
@@ -327,12 +332,11 @@ function Wizard({ data: dataType }: { data: DataType }) {
     if (!archive) {
       const file = files[0]!;
       if (file.size > MaxCSV) return setFileError(t("That file is {size}. The limit is {MaxCSV}.", { size: bytes(file.size), MaxCSV: bytes(MaxCSV) }));
-      const buf = new Uint8Array(await file.arrayBuffer());
-      const whole = buf.length <= PeekBytes;
-      const p = parse(new TextDecoder().decode(buf.subarray(0, PeekBytes)), { maxRows: PeekRows, cut: !whole });
+      const whole = file.size <= PeekBytes;
+      const p = parse(new TextDecoder().decode(await file.slice(0, PeekBytes).arrayBuffer()), { maxRows: PeekRows, cut: !whole });
       if (p.columns.length < 2) return setFileError(t("The first row should name at least two columns, separated by commas."));
       if (p.rows.length === 0) return setFileError(t("There are no rows under the header. Each row is one example."));
-      setUpload({ name: file.name, size: file.size, bytes: buf, columns: p.columns, rows: p.rows, total: whole ? p.rows.length : undefined, summary: t("{size} · {length} columns{n3}", { size: bytes(file.size), length: p.columns.length, n3: whole ? t(" · {n1} rows", { n1: p.rows.length.toLocaleString() }) : "" }), zip: false });
+      setUpload({ name: file.name, size: file.size, file, columns: p.columns, rows: p.rows, total: whole ? p.rows.length : undefined, summary: t("{size} · {length} columns{n3}", { size: bytes(file.size), length: p.columns.length, n3: whole ? t(" · {n1} rows", { n1: p.rows.length.toLocaleString() }) : "" }), zip: false });
       setTarget(guessTarget(p.columns, p.rows, role, want));
       return;
     }
@@ -345,13 +349,13 @@ function Wizard({ data: dataType }: { data: DataType }) {
     if (one) {
       const f = files[0]!;
       if (f.size > MaxZip) return setFileError(t("That file is {size}. The limit is {MaxZip}.", { size: bytes(f.size), MaxZip: bytes(MaxZip) }));
-      setUpload({ name: f.name, size: f.size, bytes: new Uint8Array(await f.arrayBuffer()), columns: [], rows: [], summary: bytes(f.size), zip: true });
+      setUpload({ name: f.name, size: f.size, file: f, columns: [], rows: [], summary: bytes(f.size), zip: true });
       return;
     }
     if (total > MaxZip) return setFileError(t("Those files come to {total}. The limit is {MaxZip}.", { total: bytes(total), MaxZip: bytes(MaxZip) }));
     const entries = await Promise.all(files.map(async (f) => ({ path: pathOf(f), data: new Uint8Array(await f.arrayBuffer()) })));
     const folders = new Set(entries.map((e) => e.path.split("/").slice(0, -1).join("/")).filter(Boolean));
-    setUpload({ name: `${top}.zip`, size: total, bytes: zip(entries), columns: [], rows: [], summary: t("{n1} files in {n2} folders", { n1: files.length.toLocaleString(), n2: folders.size.toLocaleString() }), zip: true });
+    setUpload({ name: `${top}.zip`, size: total, file: new Blob([zip(entries) as BlobPart]), columns: [], rows: [], summary: t("{n1} files in {n2} folders", { n1: files.length.toLocaleString(), n2: folders.size.toLocaleString() }), zip: true });
   }
 
   // makeSmaller makes photos that are too large together small enough to send.
@@ -361,7 +365,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
       const made = await small.run(files);
       if (!made) return;
       const now = made.bytes.length;
-      setUpload({ name, size: now, bytes: made.bytes, columns: [], rows: [], summary: t("{count} photos, made smaller from {before} to {now}", { count: made.count.toLocaleString(), before: bytes(before), now: bytes(now) }), zip: true, side: made.side });
+      setUpload({ name, size: now, file: new Blob([made.bytes as BlobPart]), columns: [], rows: [], summary: t("{count} photos, made smaller from {before} to {now}", { count: made.count.toLocaleString(), before: bytes(before), now: bytes(now) }), zip: true, side: made.side });
     } catch (err) {
       setFileError(message(err));
     }
@@ -388,6 +392,18 @@ function Wizard({ data: dataType }: { data: DataType }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // sendIt sends the picked file, then makes a dataset of it.
+  async function sendIt(u: Upload) {
+    setFileError(undefined);
+    createDataset.reset();
+    try {
+      const id = await send.run(u.file);
+      if (id) createDataset.mutate({ name: u.name, kind: kindToMake, upload: id, target: tpl || archive ? "" : target, templateId: tpl?.id ?? "" });
+    } catch (err) {
+      setFileError(message(err));
+    }
+  }
+
   function next() {
     if (dataset) return setStep(1);
     const templateId = tpl?.id ?? "";
@@ -401,10 +417,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
       const where = `${bucketConn?.settings?.bucket ?? ""}/${bucketPath.trim().replace(/^\/+/, "")}`.replace(/\/+$/, "");
       createDataset.mutate({ name: examplesName.trim() || where, kind: kindToMake, bucket: { connectionId: bucketConn?.id ?? "" }, path: bucketPath.trim(), target: tpl || archive ? "" : target, templateId });
     } else if (source === "upload" && upload) {
-      const kind = kindToMake;
-      createDataset.mutate(archive
-        ? { name: upload.name, kind, archive: upload.bytes, templateId }
-        : { name: upload.name, kind, csv: upload.bytes, target: tpl ? "" : target, templateId });
+      void sendIt(upload);
     } else if (source === "digits") {
       const have = sets.datasets.find((d) => d.kind === DatasetKind.MNIST);
       if (have) chose(have);
@@ -464,7 +477,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const rate = typedRate ?? (chosenArch?.learningRate ? chosenArch.learningRate : dataset?.kind === DatasetKind.MNIST ? 0.001 : dataset?.kind === DatasetKind.TABLE ? 0.005 : 0.003);
   const earlier = models.models.filter((m) => m.architecture === arch);
   const picked = !!dataset && !!ownKind(dataset);
-  const busy = createDataset.isPending || checkDataset.isPending;
+  const busy = !!send.sending || createDataset.isPending || checkDataset.isPending;
   const ready0 = !!dataset
     ? check?.verdict !== "bad"
     : source === "digits" || source === "example" || (source === "existing" && !!existing) || (source === "upload" && !!upload && (archive || !!tpl || canAnswer(upload.columns, upload.rows, target, role))) || (source === "database" && !!connId && !!query.trim() && (!!tpl || (!!tested.data && canAnswer(tested.data.columns, tested.data.sample.map((r) => r.values), target, role))))
@@ -614,7 +627,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
                               <Button variant="light" leftSection={<IconBoxMultiple size={18} />} className="self-start" onClick={openMarker}>{t("Draw the boxes here")}</Button>
                               <Text size="xs" c="dimmed">{t("No boxes.csv? Pick your photos and drag a box over each defect, right here.")}</Text>
                               <Modal opened={marking} onClose={closeMarker} title={t("Draw a box over each defect")} size="xl" keepMounted>
-                                <BoxMarker onDone={(bytesOf, summary) => { reset(); setFileError(undefined); setUpload({ name: "boxes.zip", size: bytesOf.length, bytes: bytesOf, columns: [], rows: [], summary, zip: true }); closeMarker(); }} />
+                                <BoxMarker onDone={(bytesOf, summary) => { reset(); setFileError(undefined); setUpload({ name: "boxes.zip", size: bytesOf.length, file: new Blob([bytesOf as BlobPart]), columns: [], rows: [], summary, zip: true }); closeMarker(); }} />
                               </Modal>
                             </>
                           )}
@@ -700,7 +713,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
                 {photos && !tpl && <Choice value="digits" icon={<IconNumbers size={22} />} title={t("Handwritten digits")} hint={t("70,000 pictures of the numbers 0 to 9, built in. Downloaded once on first use.")}>{null}</Choice>}
               </Stack>
             </Radio.Group>
-            {busy && !dataset && <Text size="sm" c="dimmed" mt="md">{t("Reading and checking your data…")}</Text>}
+            {send.sending && <div className="mt-4"><Sending sending={send.sending} onStop={send.stop} /></div>}
+            {busy && !send.sending && !dataset && <Text size="sm" c="dimmed" mt="md">{t("Reading and checking your data…")}</Text>}
             {createDataset.error && <Alert mt="md" color="red" icon={<IconAlertCircle />}>{message(createDataset.error)}</Alert>}
             {checkDataset.error && <Alert mt="md" color="red" icon={<IconAlertCircle />}>{message(checkDataset.error)}</Alert>}
             {dataset && check && (

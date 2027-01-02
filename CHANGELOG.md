@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### A lost connection no longer starts an upload over
+
+- **Models, photos, sounds and tables are sent in parts of 8 MB.** When the
+  connection drops, mimir waits for it, tries again by itself and goes on from
+  the last part that came. It does so after a restart of the server too.
+- **You see how far it is**, also for photos and tables, and can stop it.
+- **From an app**, send files with any client for [tus](https://tus.io), and
+  name the upload in `CreateModel`, `CreateDataset` or `AddMedia`.
+- The server writes each part to the disk as it comes, and a dataset takes that
+  file as its own, so a large one is never in the server's memory whole to
+  be saved.
+
 ### A gigabyte of photos works
 
 - **Pick a folder or a ZIP of photos of any size up to 30,000 of them.** When

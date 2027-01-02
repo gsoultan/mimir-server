@@ -9,6 +9,7 @@
 pub mod examples;
 pub mod excel;
 pub mod fields;
+mod parts;
 pub mod pdf;
 pub mod reply;
 pub mod report;
@@ -63,6 +64,8 @@ enum Page {
     RunResults2,
     /// /api/uploads, sent to
     Upload,
+    /// /api/uploads/{id}, one that comes in parts
+    Part,
     /// /api/models/{id}/standalone
     Standalone,
     /// /api/solutions/{id}/runs, sent a list
@@ -84,7 +87,7 @@ impl Page {
             }
             Page::Key | Page::Key2 | Page::Fields => "/mimir.v1.SolutionService/LookupSolution",
             Page::SetFields => "/mimir.v1.SolutionService/UpdateSolution",
-            Page::Upload => "/mimir.v1.ModelService/CreateModel",
+            Page::Upload | Page::Part => "/mimir.v1.ModelService/CreateModel",
             Page::Standalone => "/mimir.v1.ModelService/UpdateModel",
             Page::Runs => "/mimir.v1.SolutionService/StartSolutionRun",
             Page::Answers => "/mimir.v1.SolutionService/AnswerSolution",
@@ -116,6 +119,7 @@ fn find(method: Method, path: &str) -> Option<(Page, String, String)> {
         "models" => (Page::Examples, next()?, (next()?, next(), next())),
         "visit-plans" => (Page::VisitPlan, next()?, (next()?, next(), next())),
         "solutions" => (Page::Results, next()?, (next()?, next(), next())),
+        "uploads" => (Page::Part, next()?, ("", next(), None)),
         "v2" if next()? == "solutions" => (Page::Results2, next()?, (next()?, next(), next())),
         _ => return None,
     };
@@ -125,6 +129,11 @@ fn find(method: Method, path: &str) -> Option<(Page, String, String)> {
     let page = match (page, more) {
         (Page::Scoring, ("results", None, _)) if read => Page::Scoring,
         (Page::VisitPlan, ("visits.csv", None, _)) if read => Page::VisitPlan,
+        (Page::Part, (_, None, _))
+            if matches!(method, Method::Head | Method::Patch | Method::Delete) =>
+        {
+            Page::Part
+        }
         (Page::Examples, ("examples", None, _)) if method == Method::Post => Page::Examples,
         (Page::Results, ("results", None, _)) if read => Page::Results,
         (Page::Results, ("results", Some(_), None)) if read => Page::Key,
@@ -216,6 +225,7 @@ impl Downloads {
             Page::Key2 => solutions::key2(&self.solutions, p, id, of).await,
             Page::RunResults2 => solutions::run_results2(&self.solutions, req, p, id, of).await,
             Page::Upload => self.uploads.receive(req, body, p).await,
+            Page::Part => Ok(self.uploads.part(req, body, p, id).await),
             Page::Examples => {
                 let most = self.uploads.most();
                 examples::take(&self.again, req, body, most, p, id).await

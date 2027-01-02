@@ -19,6 +19,7 @@ use std::time::Duration;
 use kakarot::{Code, Error};
 use kinetio::time::timeout;
 use mimir_os::cpus;
+use mimir_runtime::{open_weights, Map};
 
 use crate::auth::internal;
 use crate::memguard;
@@ -55,6 +56,20 @@ pub async fn start(path: impl AsRef<Path>, most: usize) -> io::Result<Vec<u8>> {
         out.extend_from_slice(&piece);
     }
     Ok(out)
+}
+
+/// A file of examples: a large one is mapped, so that it takes no memory of
+/// its own, and a small one read. It is never written to again, as
+/// [`open_weights`] asks: new examples are another file, which takes its
+/// place.
+pub async fn examples(path: impl AsRef<Path>) -> io::Result<Map> {
+    let path = path.as_ref().to_owned();
+    aside(move || {
+        // Says that there is none in the words of the system.
+        std::fs::metadata(&path)?;
+        open_weights(&path).map_err(io::Error::other)
+    })
+    .await
 }
 
 /// A table's CSV, else a photo ZIP.

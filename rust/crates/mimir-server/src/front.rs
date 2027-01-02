@@ -380,6 +380,7 @@ fn needs_setup(path: &str) -> bool {
     path.starts_with("/v1/")
         || path.starts_with("/mimir.v1.")
         || path.starts_with("/grpc.")
+        || path.starts_with("/api/uploads/")
         || matches!(
             path,
             "/readyz" | "/metrics" | "/api/backup" | "/api/uploads"

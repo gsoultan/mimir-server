@@ -268,6 +268,24 @@ curl localhost:8080/mimir.v1.ModelService/CreateModel \
 An upload needs a key or person that may add models, can be used once, by
 whoever sent it, and is removed if it isn't used within an hour.
 
+A file can also come in parts, and go on where it stopped after a dropped
+connection or a restart of the server. That is how the web app sends every
+file, 8 MB at a time. `/api/uploads` speaks [tus 1.0](https://tus.io) for
+this, so any tus client can send to it, such as tus-js-client:
+
+```js
+const file = new tus.Upload(createReadStream("photos.zip"), {
+  endpoint: "http://localhost:8080/api/uploads", chunkSize: 8 * 1024 * 1024,
+  uploadSize: statSync("photos.zip").size, headers: { Authorization: "Bearer mimir_..." },
+  onSuccess: () => console.log(file.url.split("/").pop()), // the upload
+});
+file.start();
+```
+
+What came of a file stays for six hours after its last part. Tables, photo ZIPs
+and sound ZIPs can be sent ahead in both ways too: `CreateDataset` and
+`AddMedia` take an `upload` in place of the file's bytes.
+
 ### On a server
 
 [docs/deploy.md](docs/deploy.md) runs the console under systemd behind an

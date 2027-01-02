@@ -213,7 +213,9 @@ with a certificate from certbot or elsewhere. Either way the proxy must:
   Caddy's config: some versions then let the console write on.
 - **Take uploads** at least as large as `-max-model-mb` (256 MB by
   default), at `/api/uploads` as well as the RPCs, and pass them on as
-  they arrive rather than buffering them first. Both configs do.
+  they arrive rather than buffering them first. Both configs do. The web
+  app sends files in parts of 8 MB, and in parts of 1 MB where larger ones
+  are refused, so it also works behind a proxy with a lower limit.
 - **Keep `/metrics` private**, or set `MIMIR_METRICS_TOKEN`.
 
 Both configs were tried with a worker linking through the proxy; the

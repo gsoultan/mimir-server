@@ -371,6 +371,7 @@ fn routes_are_a_fixed_set() {
     for (path, name) in [
         ("/healthz", "/healthz"),
         ("/api/uploads", "/api/uploads"),
+        ("/api/uploads/0123-4", "/api/uploads"),
         ("/mimir.v1.AuthService/Login", "rpc"),
         ("/grpc.health.v1.Health/Check", "rpc"),
         ("/v1/models", "openai"),

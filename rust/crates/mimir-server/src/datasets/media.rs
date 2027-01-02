@@ -13,6 +13,7 @@ use std::collections::HashSet;
 
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_runtime::Map;
 use mimir_store as tables;
 use mimir_training::archive::{folder, folder_name, Archive, Place};
 use pb::move_media_request::To;
@@ -133,8 +134,8 @@ fn wav(samples: &[i16]) -> Vec<u8> {
 
 impl Datasets {
     /// A dataset's ZIP.
-    pub(super) async fn media_of(&self, d: &tables::Dataset) -> Result<Vec<u8>> {
-        files::read(self.file_path(d)).await.map_err(|e| {
+    pub(super) async fn media_of(&self, d: &tables::Dataset) -> Result<Map> {
+        files::examples(self.file_path(d)).await.map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 let why = format!("The files of {} are missing from the server.", d.name);
                 return Error::new(Code::NOT_FOUND, why);
@@ -154,7 +155,7 @@ impl Datasets {
         let d = self.owned(&self.db().await?, p, &req.id).await?;
         let kind = Kind::of(&d)?;
         let file = self.media_of(&d).await?;
-        files::aside(move || shown(&file, kind, &req)).await
+        files::aside(move || shown(file.bytes(), kind, &req)).await
     }
 
     /// Photos or sounds moved to the answer they belong to, left out, or put
@@ -297,7 +298,7 @@ fn one_of(zip: &Archive, kind: Kind, name: &str) -> pb::Media {
 /// What a move comes to.
 struct Moved {
     /// The ZIP after it, and what it teaches; None when nothing changes.
-    new: Option<(Vec<u8>, Described)>,
+    new: Option<(Map, Described)>,
     /// The names of those asked for after it, in order.
     names: Vec<String>,
     /// The answers they were under before, in the same order.
@@ -307,8 +308,8 @@ struct Moved {
 }
 
 /// The ZIP with what `req` names moved.
-fn moved(file: Vec<u8>, kind: Kind, req: pb::MoveMediaRequest) -> Result<Moved> {
-    let zip = Archive::open(&file).map_err(bad_table)?;
+fn moved(file: Map, kind: Kind, req: pb::MoveMediaRequest) -> Result<Moved> {
+    let zip = Archive::open(file.bytes()).map_err(bad_table)?;
     let (folders, _) = zip.folders_of(|name| kind.is(name));
     let mut names = req.names;
     let there: HashSet<&str> = zip
@@ -359,7 +360,7 @@ fn moved(file: Vec<u8>, kind: Kind, req: pb::MoveMediaRequest) -> Result<Moved> 
     let before: Vec<String> = before.collect();
     let (new, now) = zip.with_moved(&names, to).map_err(bad_move)?;
     // What is the same ZIP has nothing to keep.
-    if new == file {
+    if new == file.bytes() {
         return Ok(Moved {
             new: None,
             names,
@@ -396,12 +397,8 @@ fn moved(file: Vec<u8>, kind: Kind, req: pb::MoveMediaRequest) -> Result<Moved> 
 }
 
 /// A ZIP with what it teaches.
-pub(super) fn described(kind: Kind, file: Vec<u8>) -> Result<(Vec<u8>, Described)> {
-    let upload = Upload {
-        kind: kind.dataset(),
-        file,
-        ..Upload::default()
-    };
+pub(super) fn described(kind: Kind, file: Vec<u8>) -> Result<(Map, Described)> {
+    let upload = Upload::of(kind.dataset(), Map::keep(file));
     let (described, _) = upload
         .describe()
         .map_err(|e| Error::new(e.code, format!("{}.", capital(&e.message))))?;
