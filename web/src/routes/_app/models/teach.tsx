@@ -625,6 +625,12 @@ function Wizard({ data: dataType }: { data: DataType }) {
     : undefined;
   const unit = dataset?.kind === DatasetKind.SOUNDS ? "sound" : dataset && archiveKind(dataset.kind) ? "photo" : "row";
   const isTable = dataset?.kind === DatasetKind.TABLE;
+  // Words for the examples: rows of a table, photos or sounds.
+  const looked1 = unit === "photo" ? t("mimir looked at every photo for you. Fix what it found here, or go on: mimir will still learn.")
+    : unit === "sound" ? t("mimir looked at every sound for you. Fix what it found here, or go on: mimir will still learn.")
+    : t("mimir looked at every row for you. Fix what it found here, or go on: mimir will still learn.");
+  const keptAway = unit === "row" ? t("mimir keeps some rows away for a test. A test is only fair if the questions were not in the homework.") : t("mimir keeps some examples away for a test. A test is only fair if the questions were not in the homework.");
+  const prepIntro = unit === "row" ? t("It can only read numbers, so it turns everything into numbers first. mimir does this for you, with the study rows only, so the test stays a secret.") : t("It can only read numbers, so it turns everything into numbers first. mimir does this for you.");
   const profiled = useQuery({ ...profileDataset(dataset?.id ?? ""), enabled: !!isTable && now === "clean" });
   const canStart = !!dataset && !!arch && !!name.trim() && !needsAlso && !(givesAway.length > 0 && !giveawayChecked);
   const whyNot = !dataset ? t("Add your examples first.")
@@ -645,7 +651,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const about = (
     <>
       {tpl ? t("From the template {name}", { name: tpl.name }) : asked ? asked.title : dt.title}
-      {dataset && <>{" · "}{dataset.name}{" · "}{count(Number(dataset.rows), unit)}{isTable && dataset.columns.length > 0 ? <>{" · "}{count(dataset.columns.length, "column")}</> : null}</>}
+      {dataset && <>{tpl && dataset.name.startsWith(tpl.name) ? "" : <>{" · "}{dataset.name}</>}{" · "}{count(Number(dataset.rows), unit)}{isTable && dataset.columns.length > 0 ? <>{" · "}{count(dataset.columns.length, "column")}</> : null}</>}
     </>
   );
   // The kinds of data, to switch between before the examples are picked.
@@ -812,7 +818,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
     return (
       <StepPage {...frame}
         title={check?.verdict === "bad" ? t("Fix these first") : t("What mimir found")}
-        intro={t("mimir looked at every row for you. Fix what it found here, or go on: mimir will still learn.")}
+        intro={looked1}
         next={{ label: t("Next: split"), onClick: () => go("split"), loading: busy, disabled: !dataset || check?.verdict === "bad", why: check?.verdict === "bad" ? t("Fix the data first.") : t("You can also skip this. mimir will still learn.") }}>
         {dataset && (
           <Note tone="good">
@@ -846,6 +852,13 @@ function Wizard({ data: dataType }: { data: DataType }) {
             </Line>
           </Pane>
         )}
+        {dataset && (dataset.kind === DatasetKind.PHOTOS || dataset.kind === DatasetKind.SOUNDS) && !(dataset.skipped > 0n && !dataset.storage) && (
+          <Pane>
+            <Line title={t("Look inside the folders")} text={dataset.kind === DatasetKind.SOUNDS ? t("Listen to the sounds, and move one that is in the wrong folder.") : t("Look at the photos, and move one that is in the wrong folder.")}>
+              <ButtonLink to="/datasets/$id" params={{ id: dataset.id }} variant="default">{t("Open the folders")}</ButtonLink>
+            </Line>
+          </Pane>
+        )}
         {isTable && dataset && (
           <section aria-label={t("Look inside your table")} className="flex flex-col gap-3">
             <Title order={2}>{t("Look inside your table")}</Title>
@@ -876,7 +889,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
     return (
       <StepPage {...frame}
         title={withTogether ? t("Does the same one show up more than once?") : t("How much is kept away for the test?")}
-        intro={t("mimir keeps some rows away for a test. A test is only fair if the questions were not in the homework.")}
+        intro={keptAway}
         next={{ label: t("Next: prepare"), onClick: () => go("prepare"), why: t("You can change this later.") }}>
         <Side min={300}>
           {withTogether ? (
@@ -893,10 +906,10 @@ function Wizard({ data: dataType }: { data: DataType }) {
               <Note tone="tip">{t("When the same customer, patient or machine has several rows, pick the column that says which. The model is then scored only on ones it never saw, so the score says how it does on new ones. Without it, the model can remember them, and the score comes out too high.")}</Note>
             </Pane>
           ) : null}
-          <Pane grow={1} title={t("Study and test")} intro={t("mimir learns from the study rows. The test rows stay locked away until the end.")}>
-            <Facts items={[[t("Study"), `${100 - testShare}%`], [t("Test"), `${testShare}%`], dataset && [t("Test rows"), Math.round(Number(dataset.rows) * testShare / 100).toLocaleString()]]} />
+          <Pane grow={1} title={t("Study and test")} intro={unit === "row" ? t("mimir learns from the study rows. The test rows stay locked away until the end.") : t("mimir learns from the study examples. The test examples stay locked away until the end.")}>
+            <Facts items={[[t("Study"), `${100 - testShare}%`], [t("Test"), `${testShare}%`], dataset && [unit === "row" ? t("Test rows") : t("Kept for the test"), Math.round(Number(dataset.rows) * testShare / 100).toLocaleString()]]} />
             <Bars rows={[{ name: t("Study"), value: 100 - testShare, shown: `${100 - testShare}%`, tone: "soft" }, { name: t("Test"), value: testShare, shown: `${testShare}%` }]} top={100} />
-            {testShare > 0 ? <Note tone="good" title={t("A fair test.")}>{together ? t("The ones in the test are all new to mimir.") : t("The rows in the test are new to mimir.")}</Note>
+            {testShare > 0 ? <Note tone="good" title={t("A fair test.")}>{together ? t("The ones in the test are all new to mimir.") : unit === "row" ? t("The rows in the test are new to mimir.") : t("The examples in the test are new to mimir.")}</Note>
               : <Note tone="look">{t("Nothing is kept for the test, so mimir can't say how good the model is.")}</Note>}
           </Pane>
         </Side>
@@ -927,7 +940,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
     return (
       <StepPage {...frame}
         title={isTable || dataset?.kind === DatasetKind.TEXT ? t("How does mimir read your table?") : t("How does mimir look at your examples?")}
-        intro={t("It can only read numbers, so it turns everything into numbers first. mimir does this for you, with the study rows only, so the test stays a secret.")}
+        intro={prepIntro}
         next={{ label: t("Next: train"), onClick: () => go("train"), why: needsAlso ? t("Pick the other numbers to answer first.") : t("Nothing to do here. mimir has done it.") }}>
         {cols.length > 0 && (
           <Pane title={t("How each column is read")} intro={chosenArch ? t("For {kind}, the algorithm mimir picked. You can pick another in the next step.", { kind: chosenArch.title }) : undefined}>
@@ -1074,10 +1087,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
       intro={t("You can leave this page. mimir keeps studying and tells you when it is done.")}
       next={{ label: t("Teach it now"), onClick: start, loading: createJob.isPending, disabled: !canStart, why: whyNot }}>
       <Side min={300}>
-        <Pane grow={1} title={t("How hard should it study?")}>
-          {chosenArch?.learned ? (
-            <Says>{chosenArch.title}{" "}{t("learns from the whole table in one go")}{chosenArch.target ? "" : t(", and stops on its own once more would not help")}{t(", so there is nothing to choose here.")}</Says>
-          ) : (
+        {!chosenArch?.learned && <Pane grow={1} title={t("How hard should it study?")}>
+          {(
             <div role="radiogroup" aria-label={t("How hard should it study?")}>
               <Lines>
                 {presets.map((p) => (
@@ -1088,9 +1099,10 @@ function Wizard({ data: dataType }: { data: DataType }) {
             </div>
           )}
           {expert && !chosenArch?.learned && <Note tone="info">{t("You set the numbers yourself under More settings.")}</Note>}
-          <Note tone="tip">{t("The rows kept for the test stay locked until the end.")}</Note>
-        </Pane>
+          <Note tone="tip">{unit === "row" ? t("The rows kept for the test stay locked until the end.") : t("The examples kept for the test stay locked until the end.")}</Note>
+        </Pane>}
         <Pane grow={1} title={t("What it will do")}>
+          {chosenArch?.learned && <Says>{chosenArch.title}{" "}{t("learns from the whole table in one go")}{chosenArch.target ? "" : t(", and stops on its own once more would not help")}{t(", so there is nothing to choose here.")}</Says>}
           <Says>
             {t("{name} will learn from {rows} examples {how}{repeat}.", {
               name: name || t("The model"),
