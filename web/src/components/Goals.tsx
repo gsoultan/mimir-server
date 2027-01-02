@@ -6,7 +6,7 @@ import {
 import type { ReactNode } from "react";
 
 import type { GoalId, Ready } from "../lib/goals";
-import { Box, Pane, Tag } from "./kit";
+import { Facts, Pane, Tag } from "./kit";
 import { t } from "../i18n";
 
 export const goalIcons: Record<GoalId, Icon> = {
@@ -93,5 +93,5 @@ export function PathOption({ best, title, hint, action, children }: { best?: boo
 
 // Stat is one fact about a way to build it, such as how long it takes.
 export function Stat({ k, v }: { k: string; v: string }) {
-  return <Box title={v} text={k} />;
+  return <Facts items={[[k, v]]} min={120} />;
 }

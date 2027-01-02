@@ -141,7 +141,7 @@ export function KindAdvice({ datasetId, number: num, goal, onGoal, advice, onUse
       {result ? <QuickResult r={result} num={num} onUse={onUse} chosen={chosen} /> : (
         <Paper withBorder p="md" radius="md">
           <Group justify="space-between" wrap="wrap" gap="sm">
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-[1_1_16rem]">
               <Group gap={6}><IconFlask size={18} /><Text fw={600}>{t("Not sure? Run a quick test")}</Text></Group>
               <Text size="sm" c="dimmed">{t("It teaches each kind on up to 2,000 of your rows and ranks them on rows they didn't learn from. About a minute. If it disagrees with the recommendation, the test wins.")}</Text>
             </div>
