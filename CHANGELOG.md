@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### The ResNet that starts from nothing learns much better
+
+- **More photos come out right.** `photo-resnet` now takes steps a tenth the
+  size. Taught as before it knew 60% of 500 satellite photos it never saw, and
+  now 71%; of 400 flowers it knew 52%, and now 66%. Teaching takes as long as
+  it did.
+- It was the only one to gain. Other steps and batch sizes were tried on the
+  other photo networks and on those for tables, and none did better on examples
+  they never saw than the usual ones, which stay.
+- A rate typed in under *Expert settings* counts as before.
+- The API: `learning_rate` in `Architecture`.
+
 ### Photo models take a quarter of the room
 
 - **A photo model of 45 MB is now 11 MB.** A network whose file comes to a

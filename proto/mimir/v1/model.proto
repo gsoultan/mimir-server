@@ -892,6 +892,10 @@ message Architecture {
   // photos or sounds as well as those with many, as each of them then counts
   // for more (TrainingSettings.balance).
   bool counts_rarer = 24;
+  // learning_rate is the usual learning rate of a run of this shape
+  // (TrainingSettings.learning_rate), for one that learns best with other
+  // steps than its data usually takes. 0 for the others.
+  double learning_rate = 25;
 }
 
 // ReadyMade is a network someone else taught on a great many examples. It

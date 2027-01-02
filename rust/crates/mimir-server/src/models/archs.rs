@@ -15,6 +15,7 @@ pub use mimir_arch::registry::output::{BOXES, CLASS, DETAILS, NUMBER, OUTLINE, R
 use mimir_arch::starting::{self, Starting};
 use mimir_arch::Architecture;
 use mimir_store as tables;
+use mimir_training::Settings;
 
 /// The shape built into a type, as rows and messages keep one.
 fn shape_of(a: &Architecture) -> Vec<i64> {
@@ -61,6 +62,7 @@ pub fn proto(a: &Architecture) -> pb::Architecture {
         keeps_together: mimir_training::holdout::keeps_together(a),
         starts_from: starting::of(&a.name).map(ready_made),
         counts_rarer: mimir_training::counts_rarer(a),
+        learning_rate: Settings::own_rate(a).unwrap_or_default(),
     }
 }
 

@@ -442,8 +442,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
     : a.startsFrom ? t("You have few photos of each answer. This one already knows how things look, so it needs far fewer than the others.")
     : allowed.length > 1 ? t("The usual choice for this kind of data.") : undefined;
   const chosenArch = archs.architectures.find((a) => a.name === arch);
-  // A network that starts from a ready-made one forgets it in big steps.
-  const rate = typedRate ?? (chosenArch?.startsFrom ? 0.0003 : dataset?.kind === DatasetKind.MNIST ? 0.001 : dataset?.kind === DatasetKind.TABLE ? 0.005 : 0.003);
+  // Some kinds learn best with steps of their own.
+  const rate = typedRate ?? (chosenArch?.learningRate ? chosenArch.learningRate : dataset?.kind === DatasetKind.MNIST ? 0.001 : dataset?.kind === DatasetKind.TABLE ? 0.005 : 0.003);
   const earlier = models.models.filter((m) => m.architecture === arch);
   const picked = !!dataset && !!ownKind(dataset);
   const busy = createDataset.isPending || checkDataset.isPending;
@@ -937,7 +937,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
                   <>
                     <NumberInput label={t("Passes over the examples")} description={t("Epochs")} min={1} max={1000} value={epochs} onChange={setEpochs} />
                     <NumberInput label={t("Examples per step")} description={t("Batch size")} min={1} max={4096} value={batch} onChange={setBatch} />
-                    <NumberInput label={t("Learning rate")} description={t("How big each adjustment is")} min={0.000001} max={1} step={chosenArch?.startsFrom ? 0.0001 : 0.0005} decimalScale={6} value={rate} onChange={setRate} />
+                    <NumberInput label={t("Learning rate")} description={t("How big each adjustment is")} min={0.000001} max={1} step={chosenArch?.learningRate ? 0.0001 : 0.0005} decimalScale={6} value={rate} onChange={setRate} />
                   </>
                 )}
                 <NumberInput label={t("Kept aside for scoring")} description={t("Percent of examples the model never learns from, used to measure it honestly")} min={0} max={50} suffix="%" value={holdOut} onChange={setHoldOut} />

@@ -438,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn a_network_that_starts_from_a_ready_made_one_takes_small_steps() {
+    fn a_ready_made_network_and_a_deep_one_take_small_steps() {
         let photos = blank(PHOTOS);
         let of = |kind, closely| {
             let asked = pb::TrainingSettings {
@@ -447,9 +447,13 @@ mod tests {
             };
             settings(&arch(kind), &photos, &asked)
         };
-        let (ready, resnet) = (of("photo-pretrained", 0), of("photo-resnet", 0));
-        assert_eq!(ready.unwrap().learning_rate, 3e-4);
-        assert_eq!(resnet.unwrap().learning_rate, 3e-3);
+        for (kind, rate) in [
+            ("photo-pretrained", 3e-4),
+            ("photo-resnet", 3e-4),
+            ("photo-cnn", 3e-3),
+        ] {
+            assert_eq!(of(kind, 0).unwrap().learning_rate, rate, "{kind}");
+        }
         // It reads photos larger than the pieces others look closely at.
         assert!(of("photo-resnet", 64).is_ok());
         let why = of("photo-pretrained", 64).unwrap_err().message;

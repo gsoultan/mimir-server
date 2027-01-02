@@ -184,9 +184,22 @@ impl Settings {
 
     /// The defaults for a model of kind a on such a dataset.
     pub fn for_kind(a: &Architecture, k: DatasetKind, rows: i64) -> Settings {
-        match starting::of(&a.name) {
+        let usual = match starting::of(&a.name) {
             Some(_) => READY_DEFAULTS,
             None => Settings::for_rows(k, rows),
+        };
+        Settings {
+            learning_rate: Settings::own_rate(a).unwrap_or(usual.learning_rate),
+            ..usual
+        }
+    }
+
+    /// The learning rate of a kind that learns best with other steps than its
+    /// data usually takes. The teach page shows it as the usual one.
+    pub fn own_rate(a: &Architecture) -> Option<f64> {
+        match starting::of(&a.name) {
+            Some(_) => Some(READY_DEFAULTS.learning_rate),
+            None => (a.name == "photo-resnet").then_some(DEEP_RATE),
         }
     }
 
@@ -232,6 +245,11 @@ pub const PHOTO_DEFAULTS: Settings = Settings::usual(10, 32, 3e-3, 0.2);
 /// These suit a network that already knows how things look: with steps as
 /// large as [`PHOTO_DEFAULTS`]' it forgets that again.
 pub const READY_DEFAULTS: Settings = Settings::usual(8, 32, 3e-4, 0.2);
+/// The steps an 18-layer network takes from nothing. With those of
+/// [`PHOTO_DEFAULTS`] it knew 60% of 500 satellite photos it never saw and 52%
+/// of 400 flowers, and with these 71% and 66%. Steps three times as large or as
+/// small did worse or no better. The smaller photo networks don't gain by them.
+const DEEP_RATE: f64 = 3e-4;
 /// These suit fine-tuning a language model with LoRA: a few passes of
 /// small batches at the usual rate.
 pub const TEXT_DEFAULTS: Settings = Settings::usual(3, 4, 2e-4, 0.1);
@@ -302,6 +320,22 @@ mod tests {
         let a = mimir_arch::lookup("photo-pretrained").unwrap();
         let s = Settings::for_kind(a, DatasetKind::Photos, 100);
         assert_eq!(s, READY_DEFAULTS);
+    }
+
+    #[test]
+    fn a_deep_network_takes_smaller_steps() {
+        let of = |kind, k| Settings::for_kind(mimir_arch::lookup(kind).unwrap(), k, 1000);
+        let deep = of("photo-resnet", DatasetKind::Photos);
+        assert_eq!(deep.learning_rate, 3e-4);
+        assert_eq!((deep.epochs, deep.batch_size), (10, 32));
+        for (kind, k) in [
+            ("photo-cnn", DatasetKind::Photos),
+            ("photo-mobilenet", DatasetKind::Photos),
+            ("sound", DatasetKind::Sounds),
+            ("photo-table", DatasetKind::PhotoTable),
+        ] {
+            assert_eq!(of(kind, k), Settings::for_rows(k, 1000), "{kind}");
+        }
     }
 
     #[test]
