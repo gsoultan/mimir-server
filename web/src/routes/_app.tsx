@@ -6,7 +6,7 @@ import { Spotlight, spotlight, type SpotlightActionData } from "@mantine/spotlig
 import { IconBox, IconDeviceDesktop, IconKey, IconLanguage, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLogout, IconMenu2, IconMoon, IconPlus, IconSearch, IconSelector, IconShieldLock, IconSun } from "@tabler/icons-react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from "react";
 
 import { message } from "../api/client";
 import { AuthService } from "../api/gen/mimir/v1/access_pb";
@@ -164,9 +164,10 @@ function Layout() {
         </Group>
       </AppShell.Header>
 
-      <AppShell.Navbar py="sm" px={slim ? 6 : "sm"} aria-label={t("Main menu")} className={slim ? "side-slim" : undefined}>
+      <AppShell.Navbar py="sm" px={slim ? 6 : "sm"} aria-label={t("Main menu")} className={slim ? "side-slim" : undefined}
+        style={{ "--side-n": shown.reduce((n, g) => n + g.items.length, 0) + pinned.length * 1.3 + (canBuild ? 1 : 0) + (settings ? 1 : 0) + 1 } as CSSProperties}>
         <AppShell.Section>
-          <div className={"flex items-center gap-1 " + (slim ? "flex-col" : "justify-between pl-2")}>
+          <div className={"side-top flex items-center gap-1 " + (slim ? "flex-col" : "justify-between pl-2")}>
             <Link to="/" className="flex min-h-11 items-center gap-2 no-underline" style={{ color: "inherit" }} aria-label={t("mimir home")}>
               <img src="/icon.svg" alt="" width={30} height={30} />
               {!slim && <Text fw={750} ff="var(--font-display)" fz={21}>mimir</Text>}
@@ -178,7 +179,7 @@ function Layout() {
             <FindLink slim={slim} active={path === "/find"} />
           </Stack>
         </AppShell.Section>
-        <AppShell.Section grow component={ScrollArea} mt={slim ? 3 : 4} scrollbars="y" type="scroll">{links(undefined, slim)}</AppShell.Section>
+        <AppShell.Section grow component={ScrollArea} mt={slim ? 3 : 4} scrollbars="y" type="auto" scrollbarSize={5}>{links(undefined, slim)}</AppShell.Section>
         <AppShell.Section pt={8} style={{ borderTop: "1px solid var(--k-edge)" }}>
           {settings && <SideLink item={settings} active={isActive(path, settings)} icons={slim} />}
           {account}

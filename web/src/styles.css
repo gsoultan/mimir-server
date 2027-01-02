@@ -282,11 +282,24 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 .q-peek-code { white-space: pre-wrap; word-break: break-word; }
 @media (max-width: 40em) { .q-top { flex-wrap: wrap; } .q-top > :first-child { flex-basis: 100%; } }
 
-/* On a low window the narrow menu stands closer, so all of it fits. */
-@media (min-width: 48em) and (max-height: 860px) {
-  .side-slim .side-link, .side-new[data-slim] { min-height: 44px; padding-block: 2px; gap: 1px; }
-  .side-slim .side-link svg { width: 19px; height: 19px; }
+/* The narrow menu shares the height of the window between its entries
+   (--side-n of them), so all of it fits; below 39px each it scrolls. */
+@media (min-width: 48em) {
+  .side-slim { --side-h: clamp(39px, (100dvh - 222px) / var(--side-n, 12), 57px); }
+  .side-slim .side-link, .side-new[data-slim] { min-height: var(--side-h); padding-block: 1px; }
+  .side-slim .mantine-Stack-root { gap: 0; }
   .side-slim .side-rule { margin-block: 2px; }
+}
+@media (min-width: 48em) and (max-height: 860px) {
+  .side-slim .side-link, .side-new[data-slim] { gap: 1px; }
+  .side-slim .side-link svg { width: 19px; height: 19px; }
+  .side-slim .mantine-NavLink-body, .side-slim .mantine-NavLink-section { font-size: 12.5px; line-height: 1.15; }
+  .side-new[data-slim] svg { width: 18px; height: 18px; }
+}
+/* Lower still: the brand and the button that opens the menu share a line. */
+@media (min-width: 48em) and (max-height: 760px) {
+  .side-slim .side-top { flex-direction: row; justify-content: space-between; gap: 0; padding-inline: 3px 0; }
+  .side-slim { --side-h: clamp(39px, (100dvh - 178px) / var(--side-n, 12), 57px); }
 }
 
 /* The buttons beside a page's title: an even gap, and they wrap. */
