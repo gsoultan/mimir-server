@@ -1,0 +1,13 @@
+/* The query window's own layout, on top of .ws in styles.css: the header
+   never squeezes its buttons, and from a tablet to a small laptop the
+   header takes two rows and both sides of the window share the width. */
+@media (min-width: 48em) {
+  .ws .ws-head { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .ws .ws-actions { white-space: nowrap; }
+}
+@media (min-width: 48em) and (max-width: 63.99em) {
+  .ws .ws-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .ws .ws-head > .ws-actions { grid-column: 1 / -1; justify-self: end; }
+  .ws .ws-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .ws .ws-body[data-mode="pick"] { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+}

@@ -1,5 +1,6 @@
 import { ActionIcon, Anchor, Badge, Button, Code, Group, Modal, ScrollArea, SegmentedControl, Stack, Text, TextInput, Tooltip, UnstyledButton } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
+import "./QueryWorkspace.css";
 import type { EditorView } from "@codemirror/view";
 import { IconChevronDown, IconChevronRight, IconCode, IconKey, IconLink, IconLock, IconPlayerPlay, IconSearch, IconTable, IconWand, IconCheck, IconMaximize } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
@@ -112,7 +113,7 @@ export function QueryWorkspace({ connectionId, title, names, current, start, mod
       </div>
       <SegmentedControl value={mode} onChange={(v) => v === "sql" ? toSql() : setMode("pick")} className="ws-mode" onKeyDown={keepArrows} onClick={backToEditor}
         data={[{ value: "pick", label: <Group gap={6} wrap="nowrap" justify="center"><IconWand size={15} />{t("Pick")}</Group> }, { value: "sql", label: <Group gap={6} wrap="nowrap" justify="center"><IconCode size={15} />{t("SQL")}</Group> }]} />
-      <Group gap="xs" wrap="nowrap" className="ws-actions">
+      <Group gap="xs" wrap="nowrap" className="ws-actions" style={{ whiteSpace: "nowrap" }}>
         <Button variant="default" leftSection={<IconPlayerPlay size={15} />} disabled={!query.trim()} onClick={tryIt}
           rightSection={<span className="kbd" style={{ marginLeft: 2 }}>Ctrl ↵</span>} visibleFrom="sm">{tries > 0 ? t("Try it again") : t("Try it")}</Button>
         <Button variant="white" color="dark" onClick={onClose} visibleFrom="sm">{t("Cancel")}</Button>
