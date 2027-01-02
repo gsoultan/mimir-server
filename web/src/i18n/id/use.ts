@@ -92,6 +92,9 @@ export const use: Record<string, string> = {
   "It can ask a model about one case, or about up to 1,000 rows at once.": "Asisten bisa bertanya ke model tentang satu kasus, atau sampai 1.000 baris sekaligus.",
   "It can find passages in your documents, and answer from them with the sources.": "Asisten bisa menemukan bagian di dokumen Anda, lalu menjawab dari situ beserta sumbernya.",
   "For Claude Code": "Untuk Claude Code",
+  // lib/places.ts
+  "For Claude, ChatGPT and Cursor": "Untuk Claude, ChatGPT, dan Cursor",
+  "Solutions and plans in your app": "Solusi dan rencana di aplikasi Anda",
   "Run this once on the computer where you use it.": "Jalankan sekali di komputer tempat Anda memakainya.",
 
   // routes/_app/ask.tsx and documents
@@ -102,4 +105,6 @@ export const use: Record<string, string> = {
   "It picks the model and the data to use and shows you each step, so you can check how it got there.": "Ia memilih model dan data yang dipakai lalu menunjukkan setiap langkahnya, jadi Anda bisa memeriksa cara ia sampai ke jawaban.",
   "Ask your tables in normal words, and see how mimir found the answer.": "Tanya tabel Anda dengan kata-kata biasa, dan lihat cara mimir menemukan jawabannya.",
   "Your collections": "Koleksi Anda",
+  "Put together a solution": "Susun sebuah solusi",
+  "Four small steps. You can try it at any time, and nothing runs until you save.": "Empat langkah kecil. Anda bisa mencobanya kapan saja, dan tidak ada yang berjalan sampai Anda menyimpan.",
 };

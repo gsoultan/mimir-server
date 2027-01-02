@@ -43,7 +43,7 @@ function AskData() {
   const { data } = useSuspenseQuery(listModels);
   const { data: me } = useSuspenseQuery(whoAmI);
   const { data: sets } = useQuery({ ...listDatasets, enabled: me.permissions.includes("models.write") });
-  const phone = useMediaQuery("(max-width: 48em)") ?? false;
+  const phone = useMediaQuery("(max-width: 47.99em)") ?? false;
   const language = data.models.filter((m) => m.language);
   const model = language.find((m) => m.id === selected) ?? language[0];
   const [turns, setTurns] = useState<Turn[]>([]);

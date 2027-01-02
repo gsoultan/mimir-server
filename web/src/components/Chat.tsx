@@ -21,7 +21,7 @@ const newID = () => crypto.randomUUID();
 // Chat talks with a language model, answer by answer as it writes. Chats
 // are kept in this browser.
 export function Chat({ model, canWrite, header }: { model: Model; canWrite: boolean; header: ReactNode }) {
-  const phone = useMediaQuery("(max-width: 48em)") ?? false;
+  const phone = useMediaQuery("(max-width: 47.99em)") ?? false;
   const queryClient = useQueryClient();
   const defaults = {
     instructions: model.language?.instructions ?? "",
