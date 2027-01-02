@@ -281,6 +281,8 @@ function AboutPart({ m, s, job }: { m: Model; s: Shape; job?: Job }) {
         {!canWrite && m.description && <Says>{m.description}</Says>}
       </Pane>
       {s.arch && s.arch.output !== "transcript" && s.arch.output !== "matches" && <HowItLearns arch={s.arch} report={job?.report} />}
+      {!canWrite && s.writes && m.language && <LanguageDefaults model={m} canWrite={false} />}
+      {!canWrite && !s.plain && <RenewalSettings model={m} canWrite={false} />}
     </>
   );
 }
