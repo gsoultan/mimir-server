@@ -170,4 +170,20 @@ export const history: Record<string, string> = {
   "What it found": "Yang ditemukan",
   "How well it works": "Seberapa baik hasilnya",
   "Where and when it learns": "Dari mana dan kapan belajar",
+
+  // components/HistoryLists.tsx
+  "The calendar": "Kalender",
+  "Some lists fell behind": "Beberapa daftar tertinggal",
+  "Are all the lists still filled?": "Apakah semua daftar masih terisi?",
+  "Their newest rows are much older than the others'. They may have stopped being filled, so the answers lean on old rows. Check where they come from, then teach it again.": "Baris terbarunya jauh lebih lama daripada daftar lain. Mungkin daftarnya sudah tidak diisi, jadi jawabannya bersandar pada baris lama. Periksa asalnya, lalu ajari lagi.",
+  "As of the last teaching, every list had new rows.": "Saat terakhir diajari, setiap daftar punya baris baru.",
+  "A list did not answer.": "Ada daftar yang tidak menjawab.",
+  "Lists": "Daftar",
+  "Newest row {date}": "Baris terbaru {date}",
+  "No rows read": "Tidak ada baris yang dibaca",
+  "Fell behind": "Tertinggal",
+  "How much each list helps": "Seberapa besar bantuan tiap daftar",
+  "Each clue's part in the answers, added up by the list it comes from.": "Peran tiap petunjuk dalam jawaban, dijumlahkan menurut daftar asalnya.",
+  "A list that helps very little can be taken out next time, which makes teaching faster.": "Daftar yang hanya sedikit membantu bisa dikeluarkan lain kali, supaya mengajarinya lebih cepat.",
+  "Its lists come from more than one place. The database queries below are run again each time it learns; files stay as they were uploaded, and data in mimir is read as it is then.": "Daftarnya berasal dari lebih dari satu tempat. Query database di bawah dijalankan lagi setiap kali belajar; file tetap seperti saat diunggah, dan data di mimir dibaca apa adanya saat itu.",
 };
