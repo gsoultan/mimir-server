@@ -31,7 +31,7 @@ h1, h2, h3 { letter-spacing: -0.01em; }
     box-shadow: var(--mimir-shadow);
   }
   /* A box inside a panel is a soft fill, never a second outline. */
-  .m-paper[data-with-border] { border-color: transparent; background: var(--mimir-sunken); }
+  .m-paper[data-with-border]:not(.m-card) { border-color: transparent; background: var(--mimir-sunken); }
   /* Fields: white with a clear edge, the brand edge on focus. */
   .m-input[data-variant="default"] { background: var(--mimir-surface); border-color: var(--k-edge-strong); }
   .m-input[data-variant="default"]:focus, .m-input[data-variant="default"]:focus-within { border-color: var(--mantine-primary-color-filled); box-shadow: 0 0 0 1px var(--mantine-primary-color-filled); }
@@ -42,7 +42,8 @@ h1, h2, h3 { letter-spacing: -0.01em; }
   .m-modal-title { font-family: var(--font-display); font-size: 1.25rem; font-weight: 700; line-height: 1.3; }
 
   /* Buttons grow with their words. */
-  .m-btn { font-weight: 700; height: auto; min-height: var(--button-height); padding-block: 6px; }
+  .m-btn { font-weight: 700; display: inline-flex; align-items: center; justify-content: center; height: auto; min-height: var(--button-height); padding-block: 6px; }
+  .m-btn > .mantine-Button-inner { height: auto; width: 100%; }
   .m-btn-label { white-space: normal; line-height: 1.25; height: auto; overflow: visible; }
   .m-btn[data-variant="default"] { border-color: var(--k-edge); }
   .m-btn[data-variant="light"] { --button-bg: var(--k-tint-2); --button-color: var(--k-tint-text); }
@@ -68,7 +69,8 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 @media (max-width: 30em) { .conn-row { flex-wrap: wrap; } .conn-row > .mantine-Button-root, .conn-row > button { width: 100%; } }
 
 /* Status pill: a dot and a word, never a color alone. */
-.status-pill { display: inline-flex; align-items: center; gap: 6px; }
+.status-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; height: auto; min-height: 26px; }
+.status-pill .mantine-Badge-label { white-space: normal; overflow: visible; }
 .status-pill::before { content: ""; width: 6px; height: 6px; border-radius: 99px; background: currentColor; flex: none; }
 
 /* Lists of rows inside one panel. */
@@ -88,7 +90,7 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 /* The menu: what people came for on top, then the places. */
 .side-new { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; border-radius: 12px; font-weight: 700; text-decoration: none; background: var(--mantine-primary-color-filled); color: var(--mantine-primary-color-contrast); }
 .side-new:hover { background: var(--mantine-primary-color-filled-hover); }
-.side-new[data-slim] { flex-direction: column; gap: 3px; min-height: 54px; font-size: 13px; font-weight: 650; line-height: 1.15; }
+.side-new[data-slim] { flex-direction: column; gap: 3px; min-height: 50px; font-size: 12.5px; font-weight: 650; line-height: 1.15; }
 .side-search { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 10px; background: var(--mimir-surface); box-shadow: 0 0 0 1px var(--k-edge); color: var(--k-text-2); font-size: 15px; text-decoration: none; }
 .side-search:hover { box-shadow: 0 0 0 1px var(--k-edge-strong); }
 .side-search kbd { margin-left: auto; font: inherit; font-size: 12px; border: 1px solid var(--k-edge); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
@@ -109,10 +111,10 @@ h1, h2, h3 { letter-spacing: -0.01em; }
   .app-shell > .mantine-AppShell-navbar { transition: flex-basis 160ms ease, width 160ms ease; }
 }
 .side-slim { padding-inline: 6px; }
-.side-slim .side-link { flex-direction: column; justify-content: center; gap: 3px; min-height: 54px; padding: 6px 2px; text-align: center; }
+.side-slim .side-link { flex-direction: column; justify-content: center; gap: 3px; min-height: 50px; padding: 4px 1px; text-align: center; }
 .side-slim .side-link .mantine-NavLink-section { margin-inline: 0; }
 .side-slim .side-link .mantine-NavLink-body { flex: none; max-width: 100%; }
-.side-slim .side-link .mantine-NavLink-label, .side-you { font-size: 13px; font-weight: 650; line-height: 1.15; }
+.side-slim .side-link .mantine-NavLink-label, .side-you { font-size: 12.5px; white-space: normal; overflow: visible; font-weight: 650; line-height: 1.15; }
 @media (prefers-reduced-motion: reduce) { .app-shell > .mantine-AppShell-navbar { transition: none; } }
 
 /* The room around every page. */
