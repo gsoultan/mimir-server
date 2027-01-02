@@ -14,7 +14,9 @@ mod common;
 use base64::prelude::{Engine, BASE64_STANDARD};
 use common::Upload;
 use ferrostat::vision::{BBox, Detection};
+use mimir_arch::media::SCENE_SIZE;
 use mimir_arch::Unwatched;
+use mimir_teach::boxes::Sees;
 use mimir_teach::writing::{Example, Message};
 use mimir_teach::{boxes, boxreport, masks, writing, Error};
 use serde_json::Value;
@@ -218,7 +220,11 @@ fn too_many_colours_are_refused_at_once() {
 #[test]
 fn masks_are_read() {
     for (i, case) in go("masks").iter().enumerate() {
-        let got = masks::read_mask(&bytes(&case["File"]), &[[255, 0, 0], [0, 200, 10]]);
+        let got = masks::read_mask(
+            &bytes(&case["File"]),
+            &[[255, 0, 0], [0, 200, 10]],
+            SCENE_SIZE,
+        );
         match got {
             Ok(classes) => {
                 assert_eq!(case["Error"], "", "mask {i}");
@@ -255,10 +261,15 @@ fn zips_are_loaded() {
         }));
         let of_masks = case["Masks"].as_bool().unwrap();
         assert_eq!(masks::has_masks(&files), of_masks);
+        // Go's read them with fewer dots.
+        let sees = Sees {
+            side: SCENE_SIZE,
+            ..Sees::default()
+        };
         let got = if of_masks {
-            masks::load(&files, 0.25, 42, &Unwatched)
+            masks::load(&files, 0.25, 42, sees, &Unwatched)
         } else {
-            boxes::load(&files, 0.25, 42, &Unwatched)
+            boxes::load(&files, 0.25, 42, sees, &Unwatched)
         };
         let Some(l) = outcome(got, &case) else {
             continue;

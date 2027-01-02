@@ -39,7 +39,7 @@ import { lopsided } from "../../../lib/folders";
 import { goalOf, goals } from "../../../lib/goals";
 import { handoffOf } from "../../../lib/handoff";
 import { bytes } from "../../../lib/format";
-import { categoryLabel, dataTypeOf, dataTypeOfKind, dataTypes, datasetKindOf, kindLabel, type DataType } from "../../../lib/templates";
+import { categoryLabel, count, dataTypeOf, dataTypeOfKind, dataTypes, datasetKindOf, kindLabel, type DataType } from "../../../lib/templates";
 import { layersOf, type Size, type Step } from "../../../lib/shape";
 import { repeatChoices, repeatChoicesFor, timesOver } from "../../../lib/training";
 import { discard } from "../../../lib/upload";
@@ -169,6 +169,9 @@ function Wizard({ data: dataType }: { data: DataType }) {
   // asked is what was picked on Build a model, shown all along.
   const asked = tpl ? undefined : search.arch ? goals.find((g) => g.arch === search.arch) : search.answer ? goalOf(search.answer) : undefined;
   const role = roleOf(presetArch);
+  // Finding and outlining things can start from nothing or from a ready-made
+  // network; asked for on Build a model, the photos say which suits them.
+  const looksFor = asked && presetArch?.input === "scene" ? presetArch.output : undefined;
   const photos = dataType === "photos";
   const archive = dataType === "photos" || dataType === "photo_table" || dataType === "sounds" || dataType === "boxes";
   const canStore = me.permissions.includes("databases.query");
@@ -296,7 +299,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
     setArch((cur) => {
       const own = ownKind(d);
       if (own) return own;
-      if (search.arch && d.architectures.includes(search.arch)) return search.arch;
+      if (search.arch && d.architectures.includes(search.arch)) return looksFor ? usual(d, allowed.filter((a) => a.output === looksFor)) : search.arch;
       if (allowed.some((a) => a.name === cur) && (touched || d.kind !== DatasetKind.PHOTOS)) return cur;
       return usual(d, allowed);
     });
@@ -470,6 +473,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const why = (a: typeof allowed[number]) => a.name !== suggested ? undefined
     : advised && advised.reasons[0] ? reasonText(advised.reasons[0], !!dataset?.numberTarget)
     : a.name.endsWith("-auto") ? t("Tries several kinds on your rows and keeps the one that scores best. The safe choice when you're not sure; it takes a little longer.")
+    : a.startsFrom && dataset?.kind === DatasetKind.BOXES ? t("This one already knows how things look, so it needs fewer of your photos than one that starts from nothing. It takes a little longer to answer.")
     : a.startsFrom ? t("You have few photos of each answer. This one already knows how things look, so it needs far fewer than the others.")
     : allowed.length > 1 ? t("The usual choice for this kind of data.") : undefined;
   const chosenArch = archs.architectures.find((a) => a.name === arch);
@@ -559,7 +563,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   });
   const steps = tpl ? [t("Your data"), t("Name it"), t("How long")] : [t("The examples"), t("What kind"), t("How long")];
   const dt = dataTypeOf(dataType);
-  const uploadTitle = { table: t("Upload a table"), text: t("Upload a table with text"), photos: t("Upload your photos"), photo_table: t("Upload a ZIP"), sounds: t("Upload your sounds"), boxes: search.arch === "outline-things" ? t("Upload your photos and masks") : t("Upload your photos and boxes") }[dataType];
+  const uploadTitle = { table: t("Upload a table"), text: t("Upload a table with text"), photos: t("Upload your photos"), photo_table: t("Upload a ZIP"), sounds: t("Upload your sounds"), boxes: presetArch?.output === "outline" ? t("Upload your photos and masks") : t("Upload your photos and boxes") }[dataType];
   const uploadHint = {
     table: t("A .csv file with a header row, exported from Excel, Google Sheets or your app. One column holds the answer."),
     text: t("A .csv file with a header row. Each text sits in one cell, next to its answer."),
@@ -568,7 +572,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
       : t("A ZIP file, or drop the top folder with one folder per answer inside. Not in folders yet? mimir helps you sort them."),
     photo_table: t("The table as data.csv and a photos folder, zipped together. Or drop the folder that holds both."),
     sounds: t("A ZIP file of WAV recordings, or drop the top folder with one folder per answer inside."),
-    boxes: search.arch === "outline-things"
+    boxes: presetArch?.output === "outline"
       ? t("The photos, a masks folder with a mask of the same name for each, and a labels.csv (colour, what), zipped together. Or drop the folder that holds them.")
       : t("The photos and a boxes.csv (photo, what, left, top, width, height), zipped together. Or drop the folder that holds both. To outline things instead, add a masks folder and a labels.csv."),
   }[dataType];
@@ -733,7 +737,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
           <Stepper.Step label={steps[1]} description={tpl ? t("And what it's for") : t("Pick the model type")}>
             {dataset && (
               <Alert mt="md" color="teal" icon={<IconCheck />}>
-                {dataset.name}: {dataset.rows.toLocaleString()} {role ? t("rows") : t("examples")}{dataset.labels.length > 0 && !dataset.numberTarget && !role ? t(", {length} possible answers", { length: dataset.labels.length }) : ""}.
+                {dataset.name}: {dataset.rows.toLocaleString()} {role ? t("rows") : t("examples")}{dataset.labels.length > 0 && !dataset.numberTarget && !role ? `, ${dataset.kind === DatasetKind.BOXES ? count(dataset.labels.length, "kind of thing to look for", "kinds of thing to look for") : count(dataset.labels.length, "possible answer")}` : ""}.
               </Alert>
             )}
             {dataset && presetArch && !dataset.architectures.includes(presetArch.name) && (
@@ -759,7 +763,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
                 <KindAdvice datasetId={dataset.id} number={!!dataset.numberTarget} goal={goal} onGoal={(g) => { setGoal(g); setTouched(false); }} advice={advice} chosen={arch}
                   onUse={(a) => { setArch(a); setTouched(true); }} />
               )}
-              <Radio.Group value={arch} onChange={(v) => { setArch(v); setTouched(true); }} label={advisable ? t("The kind it will learn with") : t("What kind of model?")} description={advisable ? t("Change it here if you like. Best of several tries every kind while it teaches, and takes longer.") : allowed.length > 1 && dataset?.kind === DatasetKind.PHOTOS ? t("The recommended one is a good first choice for your photos. The others are for when you know what you want.") : allowed.length > 1 ? t("The recommended one suits most tables. The others are for when you know what you want, or want to see why it answers as it does.") : undefined} mt="md">
+              <Radio.Group value={arch} onChange={(v) => { setArch(v); setTouched(true); }} label={advisable ? t("The kind it will learn with") : t("What kind of model?")} description={advisable ? t("Change it here if you like. Best of several tries every kind while it teaches, and takes longer.") : allowed.length > 1 && (dataset?.kind === DatasetKind.PHOTOS || dataset?.kind === DatasetKind.BOXES) ? t("The recommended one is a good first choice for your photos. The others are for when you know what you want.") : allowed.length > 1 ? t("The recommended one suits most tables. The others are for when you know what you want, or want to see why it answers as it does.") : undefined} mt="md">
                 <Stack gap="sm" mt="sm">
                   {ordered.filter((a) => moreKinds || allowed.length <= 2 || a.name === suggested || a.name === arch || a.startsFrom).map((a) => (
                     <Radio.Card key={a.name} value={a.name} radius="md" p="md">

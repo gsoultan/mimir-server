@@ -13,7 +13,8 @@ use ferrostat::vision::{BBox, Detection};
 use mimir_arch::kinds::find::{takes, FINDER};
 use mimir_arch::kinds::scenes::{Boxed, Scored};
 use mimir_arch::learner::go_on;
-use mimir_arch::media::{scene, SCENE_PIXELS, SCENE_SIZE};
+use mimir_arch::media::{scene, WIDE_SCENE_SIZE};
+use mimir_arch::tensors::Tensors;
 use mimir_arch::{How, Learner, Watch};
 use mimir_data::csv::{Read, Reader};
 use mimir_data::dates::Style;
@@ -253,22 +254,61 @@ pub(crate) fn fit(photos: usize, bytes: usize, takes: usize, watch: &dyn Watch) 
     photos.min(room.saturating_sub(takes).max(FEW) / bytes)
 }
 
+/// What a model that looks for things in photos is taught as.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sees {
+    /// How many dots each way the photos have that it reads.
+    pub side: usize,
+    /// What the ready-made network it starts from knows; None to start from
+    /// nothing.
+    pub start: Option<Tensors>,
+}
+
+impl Default for Sees {
+    fn default() -> Self {
+        Sees {
+            side: WIDE_SCENE_SIZE,
+            start: None,
+        }
+    }
+}
+
+impl Sees {
+    /// About how many photos a run looks at in all, and how often it goes over
+    /// them at least; fewer photos are gone over more often. One that starts
+    /// from a ready-made network needs fewer.
+    pub(crate) fn seen(&self, new: (usize, usize), ready: (usize, usize)) -> (usize, usize) {
+        match self.start {
+            Some(_) => ready,
+            None => new,
+        }
+    }
+}
+
 /// Reads the photos of a ZIP and their boxes, shuffled the same way for the
 /// same seed, with the hold_out share of them kept aside. The last of them are
 /// left out where there isn't room for all.
-pub fn load(files: &dyn Files, hold_out: f64, seed: u64, watch: &dyn Watch) -> Result<Loaded> {
+pub fn load(
+    files: &dyn Files,
+    hold_out: f64,
+    seed: u64,
+    sees: Sees,
+    watch: &dyn Watch,
+) -> Result<Loaded> {
     let t = read_boxes(files)?;
     let mut photos: Vec<(&String, &Vec<RawBox>)> = t.photos.iter().zip(&t.boxes).collect();
     Rand::new(Pcg::new(seed, 0x62_6f78)).shuffle(&mut photos);
     let all = photos.len();
-    photos.truncate(fit(all, SCENE_PIXELS, takes(t.labels.len()), watch));
+    let mut b = Boxed::new(sees.side);
+    b.start = sees.start;
+    let takes = takes(t.labels.len(), b.start.is_some());
+    photos.truncate(fit(all, 3 * b.dots(), takes, watch));
     let count = photos.len();
-    let mut b = Boxed::default();
     let mut skipped = 0;
     for (photo, boxes) in photos {
         go_on(watch)?;
         let read = files.read(photo, MAX_PHOTO_BYTES).ok();
-        let Some(photo) = read.and_then(|b| scene(&b).ok()) else {
+        let Some(photo) = read.and_then(|photo| scene(&photo, b.side).ok()) else {
             skipped += 1;
             continue;
         };
@@ -276,8 +316,8 @@ pub fn load(files: &dyn Files, hold_out: f64, seed: u64, watch: &dyn Watch) -> R
             skipped += 1;
             continue;
         }
-        let across = SCENE_SIZE as f64 / photo.width as f64;
-        let down = SCENE_SIZE as f64 / photo.height as f64;
+        let across = b.side as f64 / photo.width as f64;
+        let down = b.side as f64 / photo.height as f64;
         let truth = boxes.iter().filter_map(|r| {
             Some(Detection {
                 bbox: BBox {
@@ -313,21 +353,22 @@ pub fn load(files: &dyn Files, hold_out: f64, seed: u64, watch: &dyn Watch) -> R
     })
 }
 
-/// About how many photos a run looks at in all; fewer photos are
-/// gone over more often.
-const SEEN: usize = 6000;
+/// See [`Sees::seen`].
+const SEEN: (usize, usize) = (6000, 10);
+const READY_SEEN: (usize, usize) = (3000, 3);
 
 /// How many times to go over n photos, so that a run sees about seen of
 /// them in all, but each from least to 60 times.
-pub(crate) fn epochs(n: usize, seen: usize, least: usize) -> usize {
+pub(crate) fn epochs(n: usize, (seen, least): (usize, usize)) -> usize {
     seen.div_ceil(n.max(1)).clamp(least, 60)
 }
 
 /// Teaches a model that finds things, keeping the hold_out share of the
 /// photos aside to score it on.
-pub fn find(files: &dyn Files, hold_out: f64, watch: &dyn Watch) -> Result<Scenes> {
-    let l = load(files, hold_out, SEED, watch)?;
-    let epochs = epochs(l.photos.photos() - l.photos.held, SEEN, 10);
+pub fn find(files: &dyn Files, hold_out: f64, sees: Sees, watch: &dyn Watch) -> Result<Scenes> {
+    let seen = sees.seen(SEEN, READY_SEEN);
+    let l = load(files, hold_out, SEED, sees, watch)?;
+    let epochs = epochs(l.photos.photos() - l.photos.held, seen);
     let scored = learn(&FINDER, &l.photos, epochs, watch)?;
     let report = box_report(&scored.found, &scored.truth, &scored.learned.labels);
     finish(scored, report, &l)
@@ -377,9 +418,9 @@ mod tests {
 
     #[test]
     fn as_many_photos_are_learned_from_as_fit() {
-        let of = |room, photos| fit(photos, 1000, takes(3), &Room(room));
+        let of = |room, photos| fit(photos, 1000, takes(3, false), &Room(room));
         assert_eq!(of(None, 1_000_000), 1_000_000);
-        let room = takes(3) + 50_000_000;
+        let room = takes(3, false) + 50_000_000;
         assert_eq!(of(Some(room), 1_000_000), 50_000);
         assert_eq!(of(Some(room), 40_000), 40_000);
         // A few are however little there is.

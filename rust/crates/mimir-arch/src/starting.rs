@@ -30,8 +30,8 @@ pub const SPREAD: [f32; 3] = [0.229, 0.224, 0.225];
 /// A network to start from, and where it comes from.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Starting {
-    /// The kind of model that starts from it.
-    pub kind: &'static str,
+    /// The kinds of model that start from it.
+    pub kinds: &'static [&'static str],
     /// Its file's name, where it is kept.
     pub file: &'static str,
     /// The SHA-256 of the file.
@@ -52,9 +52,12 @@ pub struct Starting {
     pub terms_page: &'static str,
 }
 
+/// The kind that tells photos apart with it, for which its weights were made.
+pub const PHOTOS: &str = "photo-pretrained";
+
 /// All of them.
 pub const ALL: [Starting; 1] = [Starting {
-    kind: "photo-pretrained",
+    kinds: &[PHOTOS, "find-pretrained", "outline-pretrained"],
     file: "resnet18.tv_in1k.safetensors",
     sum: "694f673df6520a3158624e8a89af086f59923ee4cd7436fe5bc3bc71d295ad81",
     bytes: 46_807_446,
@@ -71,7 +74,7 @@ pub const ALL: [Starting; 1] = [Starting {
 
 /// The network this kind starts from, if it starts from one.
 pub fn of(kind: &str) -> Option<&'static Starting> {
-    ALL.iter().find(|s| s.kind == kind)
+    ALL.iter().find(|s| s.kinds.contains(&kind))
 }
 
 /// The weights in the file of a [`Starting`], under the names this crate's
@@ -100,13 +103,13 @@ pub fn read(file: &[u8]) -> Result<Tensors> {
 /// How many numbers [`eyes`] answers with.
 pub const SEES: usize = 512;
 
-/// The network in the file of `known` as it came, answering with what it sees
+/// The network in such a file as it came, answering with what it sees
 /// in a question rather than with names: how much there is of each of the
 /// [`SEES`] things it learned to look for. Two photos it sees about the same
 /// in are of about the same.
-pub fn eyes(known: &Starting, file: &[u8]) -> Result<Arc<dyn Module>> {
-    let arch = crate::lookup(known.kind)
-        .ok_or_else(|| Error::Weights(format!("there is no kind called {}", known.kind)))?;
+pub fn eyes(file: &[u8]) -> Result<Arc<dyn Module>> {
+    let arch = crate::lookup(PHOTOS)
+        .ok_or_else(|| Error::Weights(format!("there is no kind called {PHOTOS}")))?;
     let mut weights = read(file)?;
     // A last layer that hands on what it is given.
     let same = (0..SEES * SEES).map(|i| if i % (SEES + 1) == 0 { 1.0 } else { 0.0 });
@@ -201,8 +204,10 @@ mod tests {
     #[test]
     fn each_is_of_a_kind_and_told_apart() {
         for s in &ALL {
-            let a = crate::lookup(s.kind).unwrap();
-            assert_eq!(a.photo_size(), crate::media::PICTURE_SIZE);
+            for kind in s.kinds {
+                assert!(crate::lookup(kind).is_some(), "{kind}");
+                assert_eq!(of(kind), Some(s));
+            }
             assert!(s.sum.len() == 64 && s.bytes > 0 && !s.mirrors.is_empty());
         }
         assert_eq!(of("photo-resnet"), None);

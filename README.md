@@ -472,10 +472,13 @@ of 32 when it answers as well so, which the run tries on the examples it held
 back: 11 MB for that ResNet in place of 45. Sounds are read
 by `sound`, a small convolutional network over each second's log mel
 spectrogram; a sound is asked about as a WAV
-file in Predict's `sound` field. `find-things` finds things in photos, as
-CenterNet does on a ResNet-18 of a quarter the usual width: each photo is
-read whole at 128 by 128, and Predict answers with `boxes`, each a label,
-a score and where it is as shares of the photo. It scores itself by its
+file in Predict's `sound` field. `find-things` finds things in photos, read
+whole at 192 by 192, and Predict answers with `boxes`, each a label, a score
+and where it is as shares of the photo. `outline-things` says what is at
+every dot of one. Both start from nothing and are small; models from before
+read photos at 128 by 128 and still answer. `find-pretrained` and
+`outline-pretrained` start from the ready-made ResNet of `photo-pretrained`
+instead. A finder scores itself by its
 mean average precision at an overlap of 0.5 on the photos held out. Five more
 read a table's cells themselves and answer questions that aren't its rows:
 `find-groups` sorts rows into groups by k-means with no answer column,

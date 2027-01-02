@@ -184,9 +184,9 @@ impl Settings {
 
     /// The defaults for a model of kind a on such a dataset.
     pub fn for_kind(a: &Architecture, k: DatasetKind, rows: i64) -> Settings {
-        let usual = match starting::of(&a.name) {
-            Some(_) => READY_DEFAULTS,
-            None => Settings::for_rows(k, rows),
+        let usual = match a.name == starting::PHOTOS {
+            true => READY_DEFAULTS,
+            false => Settings::for_rows(k, rows),
         };
         Settings {
             learning_rate: Settings::own_rate(a).unwrap_or(usual.learning_rate),
@@ -197,9 +197,9 @@ impl Settings {
     /// The learning rate of a kind that learns best with other steps than its
     /// data usually takes. The teach page shows it as the usual one.
     pub fn own_rate(a: &Architecture) -> Option<f64> {
-        match starting::of(&a.name) {
-            Some(_) => Some(READY_DEFAULTS.learning_rate),
-            None => (a.name == "photo-resnet").then_some(DEEP_RATE),
+        match a.name == starting::PHOTOS {
+            true => Some(READY_DEFAULTS.learning_rate),
+            false => (a.name == "photo-resnet").then_some(DEEP_RATE),
         }
     }
 

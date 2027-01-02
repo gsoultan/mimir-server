@@ -8,6 +8,7 @@
 
 pub mod advice;
 mod alike;
+mod around;
 pub mod auto;
 mod cells;
 mod chain;
@@ -31,6 +32,7 @@ pub mod outline;
 pub mod plan;
 mod range;
 pub mod rating;
+mod ready;
 pub mod recommend;
 mod rows;
 pub mod scenes;
@@ -42,6 +44,7 @@ pub mod topics;
 pub mod trees;
 pub mod unusual;
 mod uplift;
+mod views;
 
 use crate::learner::Learner;
 
@@ -83,8 +86,8 @@ pub fn learner(name: &str) -> Option<&'static Learner> {
         "plan-ahead" => &plan::PLANNER,
         "recommend" => &recommend::RECOMMENDER,
         "recommend-nearby" => &nearby::NEARBY,
-        "find-things" => &find::FINDER,
-        "outline-things" => &outline::OUTLINER,
+        "find-things" | "find-pretrained" => &find::FINDER,
+        "outline-things" | "outline-pretrained" => &outline::OUTLINER,
         _ => return None,
     })
 }

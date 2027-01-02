@@ -19,7 +19,7 @@ use crate::log;
 use std::path::Path;
 
 use kakarot::Error;
-use mimir_arch::registry::output;
+use mimir_arch::registry::{input, output};
 use mimir_arch::{Architecture, Spec};
 use mimir_runtime::convert::{self, Format};
 use mimir_runtime::{
@@ -148,7 +148,7 @@ fn parameters(
     kind: &Architecture,
     source: Source,
 ) -> Result<Taken, Refused> {
-    let check = |b: &[u8]| -> Result<String, Refused> {
+    let check = |b: &[u8]| -> Result<(String, Spec), Refused> {
         let mut detail = kind.title.clone();
         if rules.any() {
             let signed = rules.check(b, convert::detect(b)).map_err(Refused::Say)?;
@@ -157,25 +157,31 @@ fn parameters(
                 detail.push_str(&signed);
             }
         }
+        let mut spec = Spec::default();
         if !kind.custom {
-            mimir_runtime::build(kind, &built_in(kind), b).map_err(|e| {
+            let model = mimir_runtime::build(kind, &built_in(kind), b).map_err(|e| {
                 log::info(
                     "weights rejected",
                     &[("architecture", (&kind.name).into()), ("error", e.to_string().into())],
                 );
                 Refused::Say(format!("This file doesn't fit the \"{}\" model type. Check that you picked the kind of model the file was saved from.", kind.title))
             })?;
+            if kind.input == input::SCENE {
+                // The file says how large it reads a photo.
+                let side = (model.width() / 3).isqrt();
+                spec.input_shape = vec![3, side, side];
+            }
         }
-        Ok(detail)
+        Ok((detail, spec))
     };
-    let (weights, detail) = match source {
+    let (weights, (detail, spec)) = match source {
         Source::Sent(b) => {
             let detail = check(&b)?;
             (weights::spill(data, &b)?, detail)
         }
         Source::Ahead(file) if kind.custom && !rules.any() => {
             let sum = weights::sum(file.path())?;
-            (Weights { file, sum }, kind.title.clone())
+            (Weights { file, sum }, (kind.title.clone(), Spec::default()))
         }
         Source::Ahead(file) => {
             let map = open(file.path())?;
@@ -187,7 +193,7 @@ fn parameters(
     Ok(Taken {
         weights,
         kind: kind.clone(),
-        spec: Spec::default(),
+        spec,
         detail,
     })
 }
@@ -382,6 +388,30 @@ mod tests {
             refusal("language-model", b"GGUF").starts_with("This GGUF model can't be used here: ")
         );
         assert!(refusal("mim", b"PK\x03\x04").starts_with("This ZIP can't be used here: "));
+    }
+
+    /// Models that find things read photos of the size their file says.
+    #[test]
+    fn a_finder_says_how_large_it_reads_a_photo() {
+        let b = mimir_arch::kinds::scenes::Boxed {
+            pixels: vec![90; 2 * 3 * 64 * 64],
+            truth: vec![Vec::new(); 2],
+            labels: vec!["scratch".into()],
+            ..mimir_arch::kinds::scenes::Boxed::new(64)
+        };
+        let kind = mimir_arch::lookup("find-things").unwrap();
+        let Some(mimir_arch::How::Boxes(fit)) =
+            mimir_arch::kinds::learner(&kind.name).map(|l| &l.how)
+        else {
+            panic!("it learns from photos");
+        };
+        let made = fit(&b, 1, &mimir_arch::Unwatched).unwrap().learned.model;
+        let dir = std::env::temp_dir().join(format!("mimir-rs-finder-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        let source = Source::Sent(made.write().unwrap());
+        let taken = take(dir.to_str().unwrap(), &Intake::default(), kind, source).unwrap();
+        assert_eq!(taken.spec.input_shape, [3, 64, 64]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

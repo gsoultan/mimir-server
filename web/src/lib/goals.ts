@@ -116,7 +116,7 @@ export const goals: Goal[] = [
   {
     id: "find_in_photo", title: t("Find it in a photo"), example: t("Where is the scratch?"), ready: "ready", arch: "find-things", data: "boxes",
     intro: t("The model finds things in a photo and says where each one is, with a box around it."),
-    learn: { amount: t("300 photos or more, 50 boxes of each kind"), time: t("5 to 15 minutes to teach"), answer: t("“Scratch, 0.91, here” with a box"), data: t("Upload one ZIP of the photos and a boxes.csv with one row per thing: the photo, what it is, and its box in pixels (left, top, width, height). A photo with nothing in it gets a row with what left empty.") },
+    learn: { amount: t("100 photos or more, 50 boxes of each kind"), time: t("5 to 15 minutes to teach"), answer: t("“Scratch, 0.91, here” with a box"), data: t("Upload one ZIP of the photos and a boxes.csv with one row per thing: the photo, what it is, and its box in pixels (left, top, width, height). A photo with nothing in it gets a row with what left empty.") },
     sample: { name: "boxes.csv", columns: ["photo", "what", "left", "top", "width", "height"], rows: [["photos/0001.jpg", "scratch", "112", "40", "64", "18"], ["photos/0002.jpg", "dent", "300", "210", "48", "44"], ["photos/0002.jpg", "scratch", "20", "88", "90", "12"]] },
   },
   {
@@ -128,7 +128,7 @@ export const goals: Goal[] = [
   {
     id: "outline_photo", title: t("Outline it in a photo"), example: t("How much of the wall is damp?"), ready: "ready", arch: "outline-things", data: "boxes",
     intro: t("The model outlines each kind of thing in a photo pixel by pixel, like a crack, rust or a damp patch, and says how much of the photo each one covers."),
-    learn: { amount: t("200 photos or more, each kind in 30 of them"), time: t("2 to 10 minutes to teach"), answer: t("“rust: 14% of the photo” with its outline"), data: t("Upload one ZIP of the photos, a masks folder with a picture for each photo, of its name and shape, with each kind of thing painted in its own colour and black for nothing, and a labels.csv naming each colour. Drawing tools like CVAT and Label Studio export masks like this.") },
+    learn: { amount: t("100 photos or more, each kind in 30 of them"), time: t("2 to 10 minutes to teach"), answer: t("“rust: 14% of the photo” with its outline"), data: t("Upload one ZIP of the photos, a masks folder with a picture for each photo, of its name and shape, with each kind of thing painted in its own colour and black for nothing, and a labels.csv naming each colour. Drawing tools like CVAT and Label Studio export masks like this.") },
     sample: { name: "labels.csv", columns: ["colour", "what"], rows: [["#000000", "nothing"], ["#ff0000", "rust"], ["#0000ff", "crack"]] },
   },
 ];

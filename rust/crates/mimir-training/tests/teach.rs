@@ -180,7 +180,7 @@ fn a_bad_rule_or_table_says_so() {
     let e = fit(&task("number-boost", &src, learned()), &Nobody).unwrap_err();
     assert!(table_error(e).contains("a number model needs a number in every row"));
     // A table is nothing these can read.
-    for name in ["reranker", "find-things", "photo-search"] {
+    for name in ["reranker", "find-things", "find-pretrained", "photo-search"] {
         let e = fit(&task(name, &src, learned()), &Nobody).unwrap_err();
         println!("{name}: {e}");
         assert!(!matches!(e, Error::Broke(_)), "{name}: {e}");

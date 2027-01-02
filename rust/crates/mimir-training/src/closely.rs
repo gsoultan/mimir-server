@@ -397,7 +397,7 @@ impl Cut {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use image::codecs::png::PngEncoder;
     use image::{ImageEncoder, Rgb, RgbImage};
     use mimir_arch::lookup;
@@ -480,7 +480,7 @@ mod tests {
         b
     }
 
-    fn with_boxes() -> Source {
+    pub(crate) fn with_boxes() -> Source {
         let mut csv = String::from("photo,what,left,top,width,height\n");
         let mut files = Vec::new();
         for i in 0..12u32 {

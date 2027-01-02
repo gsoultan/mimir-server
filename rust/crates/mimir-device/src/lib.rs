@@ -289,6 +289,7 @@ impl Loaded {
                 photo: &q.photo,
                 sound: &q.sound,
                 shown: self.shown,
+                side: self.spec.input_shape.last().copied(),
             };
             let m = &self.model;
             encoded = encode(self.kind, &m.columns, &m.features, &q.fields, files)
@@ -336,7 +337,7 @@ impl Loaded {
     }
 }
 
-/// The most numbers a question may have: a photo has 49,152 at most, and a
+/// The most numbers a question may have: a photo has 110,592 at most, and a
 /// second of sound 16,000.
 const MOST: usize = 1 << 24;
 

@@ -33,9 +33,8 @@ use mimir_training::misplaced::{misplaced, Sight};
 fn main() {
     let mut args = std::env::args().skip(1);
     let ready = std::fs::read(args.next().unwrap()).unwrap();
-    let known = &starting::ALL[0];
-    let eyes = starting::eyes(known, &ready).unwrap();
-    let arch = mimir_arch::lookup(known.kind).unwrap();
+    let eyes = starting::eyes(&ready).unwrap();
+    let arch = mimir_arch::lookup(starting::PHOTOS).unwrap();
     for file in args {
         let zip = std::fs::read(&file).unwrap();
         let zip = Archive::open(&zip).unwrap();
