@@ -86,6 +86,11 @@ export function whyFailed(error: string) {
 // 50 of 100 is guessing, rather than by right answers.
 export const rankScored = new Set(["look-alike", "multi-label", "discount-response", "time-to-event", "who-to-target"]);
 
+// plainScore says a model type's score is a plain share of right (or close)
+// answers, so "95 of 100" under "Gets right" says it all.
+export const plainScore = (arch: string) =>
+  !rankScored.has(arch) && !["outline-things", "outline-pretrained", "pull-details", "text-topics", "map-rows", "put-in-order", "number-range"].includes(arch);
+
 export function score(accuracy: number, number = false, arch = "") {
   const n = Math.round(accuracy * 100);
   if (rankScored.has(arch)) return t("ranks {n} of 100 pairs the right way round", { n });

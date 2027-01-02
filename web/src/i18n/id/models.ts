@@ -174,4 +174,8 @@ export const models: Record<string, string> = {
   "{n} runs ticked.": "{n} latihan dicentang.",
   "{n} times.": "{n} kali.",
   "{step}: needs a look": "{step}: perlu dilihat",
+  "Gets close": "Mendekati",
+  "No app sends the right answers back yet, so how it does this week is unknown.": "Belum ada aplikasi yang mengirim balik jawaban yang benar, jadi hasilnya minggu ini belum diketahui.",
+  "Only {n} of 100 answers are close, so don't trust it yet. More rows or other choices may help.": "Hanya {n} dari 100 jawaban yang mendekati, jadi jangan percaya dulu. Lebih banyak baris atau pilihan lain bisa membantu.",
+  "Only {n} of 100 answers are right, so don't trust it yet. More rows or other choices may help.": "Hanya {n} dari 100 jawaban yang benar, jadi jangan percaya dulu. Lebih banyak baris atau pilihan lain bisa membantu.",
 };

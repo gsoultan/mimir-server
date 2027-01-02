@@ -107,6 +107,10 @@ function Run() {
     : j.status === JobStatus.CANCELLED ? t("You stopped it.")
     : t("It has finished studying.");
   const ready = j.status === JobStatus.SUCCEEDED && j.modelId !== "";
+  // While its model is still there, the model's Evaluate step shows the
+  // whole test, so this page keeps only the headline and Look closer.
+  const { data: made } = useQuery({ ...getModel(j.modelId), enabled: ready });
+  const brief = ready && !!made?.model && j.report?.kind !== "groups";
   const seeModel = ready ? <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link> : null;
   const phase = j.status === JobStatus.QUEUED ? 0 : j.status === JobStatus.RUNNING ? 1 : j.status === JobStatus.SUCCEEDED ? 4 : 1;
   const phases = [
@@ -250,7 +254,8 @@ function Run() {
 
       {j.report && (
         <Pane title={j.report.kind === "groups" ? t("How the groups came out") : t("How it did")}>
-          <RunReport report={j.report} input={arch?.input} answering={answering} regroup={regroup} />
+          <RunReport report={j.report} input={arch?.input} answering={answering} regroup={regroup}
+            brief={brief ? <Acts><ButtonLink variant="light" to="/models/$id" params={{ id: j.modelId }} search={{ step: "evaluate" }}>{t("See the whole test")}</ButtonLink></Acts> : undefined} />
         </Pane>
       )}
 
