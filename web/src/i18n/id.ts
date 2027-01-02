@@ -1706,7 +1706,6 @@ export const id: Record<string, string> = {
   "Name these examples": "Beri nama contoh ini",
   "Harvest from the shop database": "Panen dari database toko",
   "From storage": "Dari penyimpanan",
-  "Read a .zip, or a folder of sounds, from Cloudflare R2, AWS S3 or other S3-compatible storage.": "Baca .zip, atau folder suara, dari Cloudflare R2, AWS S3, atau penyimpanan S3-compatible lainnya.",
   "Read a .zip, or a folder of photos, from Cloudflare R2, AWS S3 or other S3-compatible storage.": "Baca .zip, atau folder foto, dari Cloudflare R2, AWS S3, atau penyimpanan S3-compatible lainnya.",
   "Read a .csv, or a folder of them, from Cloudflare R2, AWS S3 or other S3-compatible storage. The model can keep learning as new files land.": "Baca .csv, atau folder berisi file .csv, dari Cloudflare R2, AWS S3, atau penyimpanan S3-compatible lainnya. Model bisa terus belajar saat file baru masuk.",
   "Account ID": "Account ID",

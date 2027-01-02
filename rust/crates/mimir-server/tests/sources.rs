@@ -12,92 +12,12 @@
 mod common;
 mod stub;
 
-use std::collections::BTreeMap;
-use std::sync::Mutex;
-
 use common::*;
 use mimir_server::connections::conns::Storage;
 use mimir_server::storage;
 use serde_json::{json, Value};
-use stub::{serve, Got as Asked, Say};
-
-type Shelf = Arc<Mutex<BTreeMap<String, String>>>;
-
-fn shelf(files: &[(&str, &str)]) -> Shelf {
-    let files = files
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()));
-    Arc::new(Mutex::new(files.collect()))
-}
-
-/// A tiny S3: one bucket in the path, lists of `page` files at a time, and
-/// downloads.
-fn bucket(name: &'static str, files: Shelf, page: usize) -> SocketAddr {
-    serve(move |got: Asked| {
-        let signed = got.headers.get("authorization").map_or("", String::as_str);
-        if !signed.starts_with("AWS4-HMAC-SHA256 Credential=key/")
-            || !signed.contains("SignedHeaders=host;x-amz-content-sha256;x-amz-date, ")
-        {
-            return Say::status(
-                "403 Forbidden",
-                "<Error><Code>InvalidAccessKeyId</Code></Error>",
-            );
-        }
-        let (path, query) = got.path.split_once('?').unwrap_or((&got.path, ""));
-        let Some(key) = path.strip_prefix(&format!("/{name}/")) else {
-            return Say::status("404 Not Found", "<Error><Code>NoSuchBucket</Code></Error>");
-        };
-        let files = files.lock().unwrap();
-        if key.is_empty() {
-            return Say::ok(list(&files, query, page));
-        }
-        let key = mimir_server::gourl::path_unescape(key).unwrap();
-        match files.get(&key) {
-            Some(body) => Say::ok(body.clone()),
-            None => Say::status("404 Not Found", "<Error><Code>NoSuchKey</Code></Error>"),
-        }
-    })
-}
-
-fn list(files: &BTreeMap<String, String>, query: &str, page: usize) -> String {
-    let asked = mimir_server::gourl::parse_query(query);
-    let get = |name: &str| {
-        let found = asked.iter().find(|(n, _)| n == name);
-        found.map_or("", |(_, v)| v.as_str())
-    };
-    assert_eq!(get("list-type"), "2");
-    let page = get("max-keys").parse().unwrap_or(1000).min(page);
-    let after = get("continuation-token");
-    let mut found = files
-        .iter()
-        .filter(|(k, _)| k.starts_with(get("prefix")) && k.as_str() > after);
-    let mut out = String::from("<ListBucketResult>");
-    let mut last = "";
-    for (k, v) in found.by_ref().take(page) {
-        last = k;
-        out.push_str(&format!(
-            "<Contents><Key>{k}</Key><Size>{}</Size></Contents>",
-            v.len()
-        ));
-    }
-    if found.next().is_some() {
-        out.push_str(&format!(
-            "<IsTruncated>true</IsTruncated><NextContinuationToken>{last}</NextContinuationToken>"
-        ));
-    }
-    out + "</ListBucketResult>"
-}
-
-fn conn(at: SocketAddr, bucket: &str) -> Storage {
-    Storage {
-        provider: "other".into(),
-        endpoint: format!("http://{at}"),
-        bucket: bucket.into(),
-        access_key_id: "key".into(),
-        secret_access_key: "secret".into(),
-        ..Storage::default()
-    }
-}
+use stub::s3::{bucket, conn, shelf};
+use stub::{serve, Say};
 
 #[test]
 fn a_folder_s_tables_are_read_as_one() {
@@ -317,7 +237,7 @@ fn a_dataset_from_storage_is_read_and_read_again() {
     let _one = serial();
     let Some(h) = Home::new("Stored") else { return };
     let files = shelf(&[
-        ("sales/1.csv", &format!("n,won\n{}", rows(30))),
+        ("sales/1.csv", &*format!("n,won\n{}", rows(30))),
         ("sales/2.csv", "n,won\n77,yes\n"),
         ("pets/a.jpg", "x"),
     ]);

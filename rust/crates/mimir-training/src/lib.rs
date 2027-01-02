@@ -88,3 +88,4 @@ pub use report::Report;
 pub use runner::{Places, Runner};
 pub use settings::{DatasetKind, Epoch, Settings};
 pub use task::{fit, Base, Follow, Nobody, Outcome, Task};
+pub use zip::{listed, Bad as BadZip, Entry as ZipEntry, Listed};

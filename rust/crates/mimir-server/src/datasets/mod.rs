@@ -12,6 +12,7 @@ pub mod archives;
 pub mod archs;
 pub mod check;
 mod create;
+pub mod fetching;
 pub mod fixes;
 mod framing;
 pub mod keep;

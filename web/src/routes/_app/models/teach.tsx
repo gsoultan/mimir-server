@@ -12,7 +12,7 @@ import { z } from "zod";
 import { message } from "../../../api/client";
 import type { SavedConnection } from "../../../api/gen/mimir/v1/connection_pb";
 import type { DataCheck as Check } from "../../../api/gen/mimir/v1/template_pb";
-import { DatasetKind, DatasetService, MediaView, TrainingService, type Dataset, type RowMatch } from "../../../api/gen/mimir/v1/training_pb";
+import { DatasetKind, DatasetService, MediaView, TrainingService, type Dataset, type Fetch, type RowMatch } from "../../../api/gen/mimir/v1/training_pb";
 import { adviseKind, allDatasetQueries, allTrainingQueries, datasetRows, listArchitectures, listDatasets, listMedia, listModels, listTemplates, profileDataset, whoAmI } from "../../../api/queries";
 import { ColumnPicker } from "../../../components/ColumnPicker";
 import { ConnectionPicker } from "../../../components/Connections";
@@ -28,6 +28,7 @@ import { ModelGuide } from "../../../components/ModelGuide";
 import { ModelShape } from "../../../components/ModelShape";
 import { ButtonLink } from "../../../components/links";
 import { useWorkerChoices, WorkerSelect } from "../../../components/Placement";
+import { Fetched, Fetching, useFetching } from "../../../components/Fetching";
 import { RunEstimate } from "../../../components/RunEstimate";
 import { RunWorkers } from "../../../components/RunWorkers";
 import { ScoredOn } from "../../../components/ScoredOn";
@@ -277,6 +278,13 @@ function Wizard({ data: dataType }: { data: DataType }) {
       if (res.dataset) chose(res.dataset, res.check);
     },
   });
+  // What came of photos or sounds that the server read from storage by itself.
+  const [fetched, setFetched] = useState<Fetch>();
+  const fetching = useFetching(kindToMake, archive && canStore, (f) => {
+    setFetched(f);
+    checkDataset.mutate({ datasetId: f.datasetId, templateId: tpl?.id ?? "" });
+  });
+  useEffect(() => { if (fetching.fetching) setSource("storage"); }, [!!fetching.fetching]); // eslint-disable-line react-hooks/exhaustive-deps
   // restoring says the examples are being read again for a page opened at a
   // later step, such as after a reload, so the step stays as it is.
   const restoring = useRef(false);
@@ -369,6 +377,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
 
   function reset() {
     send.stop();
+    fetching.clear();
+    setFetched(undefined);
     setDataset(undefined);
     setCheck(undefined);
     createDataset.reset();
@@ -456,7 +466,9 @@ function Wizard({ data: dataType }: { data: DataType }) {
       createDataset.mutate({ name: examplesName.trim() || (tpl ? t("{name} data", { name: tpl.name }) : t("Examples from a query")), kind: DatasetKind.TABLE, connection: { connectionId: connId }, query, target: tpl ? "" : target, templateId });
     } else if (source === "storage") {
       const where = `${bucketConn?.settings?.bucket ?? ""}/${bucketPath.trim().replace(/^\/+/, "")}`.replace(/\/+$/, "");
-      createDataset.mutate({ name: examplesName.trim() || where, kind: kindToMake, bucket: { connectionId: bucketConn?.id ?? "" }, path: bucketPath.trim(), target: tpl || archive ? "" : target, templateId });
+      const from = { name: examplesName.trim() || where, kind: kindToMake, bucket: { connectionId: bucketConn?.id ?? "" }, path: bucketPath.trim(), templateId };
+      if (archive) void fetching.start(from);
+      else createDataset.mutate({ ...from, target: tpl ? "" : target });
     } else if (source === "upload" && upload) {
       void sendIt(upload);
     } else if (source === "digits") {
@@ -520,7 +532,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const rate = typedRate ?? (chosenArch?.learningRate ? chosenArch.learningRate : dataset?.kind === DatasetKind.MNIST ? 0.001 : dataset?.kind === DatasetKind.TABLE ? 0.005 : 0.003);
   const earlier = models.models.filter((m) => m.architecture === arch);
   const picked = !!dataset && !!ownKind(dataset);
-  const busy = !!send.sending || createDataset.isPending || checkDataset.isPending;
+  const busy = !!send.sending || fetching.busy || createDataset.isPending || checkDataset.isPending;
   const ready0 = !!dataset
     ? check?.verdict !== "bad"
     : source === "digits" || source === "example" || (source === "existing" && !!existing) || (source === "upload" && !!upload && (archive || !!tpl || canAnswer(upload.columns, upload.rows, target, role))) || (source === "database" && !!connId && !!query.trim() && (!!tpl || (!!tested.data && canAnswer(tested.data.columns, tested.data.sample.map((r) => r.values), target, role))))
@@ -690,7 +702,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
     const sources: { value: Source; icon: ReactNode; title: string; text: string; show: boolean }[] = [
       { value: "database", icon: <IconDatabase size={22} />, title: t("A database or another app"), text: tpl ? t("We start the query for you. It can keep learning as rows change.") : t("Pick the rows from a saved connection. The model can keep learning as they change."), show: canConnect },
       { value: "upload", icon: archive ? <IconFileZip size={22} /> : <IconFileSpreadsheet size={22} />, title: uploadTitle, text: uploadHint, show: true },
-      { value: "storage", icon: <IconBucket size={22} />, title: t("Online storage"), text: archive ? (dataType === "sounds" ? t("Read a .zip, or a folder of sounds, from Cloudflare R2, AWS S3 or other S3-compatible storage.") : t("Read a .zip, or a folder of photos, from Cloudflare R2, AWS S3 or other S3-compatible storage.")) : t("Read a .csv, or a folder of them, from Cloudflare R2, AWS S3 or other S3-compatible storage. The model can keep learning as new files land."), show: canStore },
+      { value: "storage", icon: <IconBucket size={22} />, title: t("Online storage"), text: archive ? (dataType === "sounds" ? t("Read a .zip, or a folder of sounds, of any size from Cloudflare R2, AWS S3 or other S3-compatible storage.") : dataType === "boxes" ? t("Read a .zip, or a folder of photos, from Cloudflare R2, AWS S3 or other S3-compatible storage.") : t("Read a .zip, or a folder of photos, of any size from Cloudflare R2, AWS S3 or other S3-compatible storage.")) : t("Read a .csv, or a folder of them, from Cloudflare R2, AWS S3 or other S3-compatible storage. The model can keep learning as new files land."), show: canStore },
       { value: "existing", icon: <IconTable size={22} />, title: t("Data that is in mimir"), text: t("Reuse examples you added before."), show: fitting.length > 0 },
       { value: "example", icon: <IconSparkles size={22} />, title: photos ? t("The example photos") : t("The example data"), text: t("{n1}, made up. Good for a first look.", { n1: photos ? t("{n1} photos", { n1: tpl ? tpl.folders.length * 60 : 0 }) : tpl?.data === "photo_table" ? t("600 rows with photos") : t("2,000 rows") }), show: !!tpl && !tpl.team },
       { value: "digits", icon: <IconNumbers size={22} />, title: t("Handwritten digits"), text: t("70,000 pictures of the numbers 0 to 9, built in. Downloaded once on first use."), show: photos && !tpl },
@@ -702,6 +714,11 @@ function Wizard({ data: dataType }: { data: DataType }) {
         title={peek && !tpl ? t("What should mimir learn to guess?") : t("Add your examples")}
         intro={tpl ? t("Using the template {name}. We filled in what we could and will check your data against it.", { name: tpl.name }) : peek ? t("Pick the column that holds the answer. mimir learns from the others.") : t("Bring them as they are. mimir reads them, and checks them in the next step.")}
         next={{ label: dataset ? t("Next: clean") : t("Check my data"), onClick: next, loading: busy, disabled: !ready0, why: ready0 ? t("You can change this later.") : t("Add your examples first.") }}>
+        {fetching.ready && !dataset && (
+          <Note tone="good" title={t("{name} is here.", { name: fetching.ready.name })}>
+            {t("mimir read it from your storage while you were away.")}{" "}<Button variant="subtle" size="compact-md" disabled={busy} onClick={fetching.take}>{t("Go on with it")}</Button>
+          </Note>
+        )}
         <Side min={300}>
           <Pane title={tpl ? t("Where is your data?") : t("Where are your examples?")} grow={1}>
             <div role="radiogroup" aria-label={tpl ? t("Where is your data?") : t("Where are your examples?")}>
@@ -821,7 +838,9 @@ function Wizard({ data: dataType }: { data: DataType }) {
               {source === "example" && <Note tone="tip">{t("mimir fills in the example data for you. Press Check my data.")}</Note>}
               {source === "digits" && <Note tone="tip">{t("mimir has these built in. Press Check my data.")}</Note>}
               {send.sending && <Sending sending={send.sending} onStop={send.stop} />}
-              {busy && !send.sending && !dataset && <Says>{t("Reading and checking your data…")}</Says>}
+              {fetching.busy && <Fetching fetching={fetching.fetching} onStop={fetching.stop} />}
+              {fetching.error && <Alert color="red" icon={<IconAlertCircle />}>{fetching.error}</Alert>}
+              {busy && !send.sending && !fetching.busy && !dataset && <Says>{t("Reading and checking your data…")}</Says>}
               {createDataset.error && <Alert color="red" icon={<IconAlertCircle />}>{message(createDataset.error)}</Alert>}
               {checkDataset.error && <Alert color="red" icon={<IconAlertCircle />}>{message(checkDataset.error)}</Alert>}
               {dataset && <Note tone="good">{t("{name} is read. Go on to see what mimir found in it.", { name: dataset.name })}</Note>}
@@ -855,6 +874,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
             {dataset.name}: {dataset.rows.toLocaleString()} {role ? t("rows") : t("examples")}{dataset.labels.length > 0 && !dataset.numberTarget && !role ? t(", {length} possible answers", { length: dataset.labels.length }) : ""}.
           </Note>
         )}
+        {fetched && dataset?.id === fetched.datasetId && <Fetched fetch={fetched} />}
         {dataset && presetArch && !dataset.architectures.includes(presetArch.name) && (
           <Note tone="look" title={t("These examples can't teach {title}", { title: asked?.title ?? presetArch.title })}>
             {asked?.learn?.data ?? presetArch.description}{" "}{t("Go back and pick other examples or another answer column, or choose what fits them on Build a model.")}

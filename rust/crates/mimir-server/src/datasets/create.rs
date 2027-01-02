@@ -65,7 +65,7 @@ pub fn with_date(cols: &[Column], date: &str) -> Vec<Column> {
 }
 
 /// The kind of dataset a template learns from.
-fn template_kind(t: &Template) -> i32 {
+pub(super) fn template_kind(t: &Template) -> i32 {
     match t.data.as_str() {
         "photos" => archs::PHOTOS,
         "photo_table" => archs::PHOTO_TABLE,
@@ -214,9 +214,17 @@ impl Datasets {
     pub(super) async fn create_dataset(
         &self,
         ctx: Ctx,
+        req: pb::CreateDatasetRequest,
+    ) -> Result<pb::CreateDatasetResponse> {
+        self.make_dataset(caller(&ctx)?, req).await
+    }
+
+    /// The same for `p`, who may have asked for it a while ago.
+    pub(super) async fn make_dataset(
+        &self,
+        p: &Principal,
         mut req: pb::CreateDatasetRequest,
     ) -> Result<pb::CreateDatasetResponse> {
-        let p = caller(&ctx)?;
         let name = clean_name("dataset", &req.name)?;
         let db = self.db().await?;
         let tpl = self.template(&db, p, &req.template_id).await?;

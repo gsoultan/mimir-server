@@ -85,10 +85,11 @@ fn to_disk(path: &str) -> bool {
 /// The API's calls that can carry a whole file: those whose request has
 /// bytes in it, by proto/, but for a worker's link, which lasts as long as
 /// the worker does.
-const CALLS: [&str; 24] = [
+const CALLS: [&str; 25] = [
     "BenchmarkService/CreateBenchmark",
     "DatasetService/AddMedia",
     "DatasetService/CreateDataset",
+    "DatasetService/FetchExamples",
     "DatasetService/ProfileData",
     "DatasetService/RenewExamples",
     "DocumentService/AddDocument",

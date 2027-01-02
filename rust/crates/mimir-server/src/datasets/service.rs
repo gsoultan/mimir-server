@@ -92,9 +92,9 @@ impl Datasets {
         }
     }
 
-    fn uploads(&self) -> Result<&Uploads> {
+    pub(super) fn uploads(&self) -> Result<&Arc<Uploads>> {
         let none = || Error::new(Code::INVALID, "Send the file with the call itself here.");
-        self.uploads.as_deref().ok_or_else(none)
+        self.uploads.as_ref().ok_or_else(none)
     }
 
     /// The file that the caller sent ahead as `id`.
@@ -148,6 +148,9 @@ impl Datasets {
         svc.unary("DeleteDatasets", endpoint(&s, Datasets::delete_datasets));
         svc.unary("TestQuery", endpoint(&s, Datasets::test_query));
         svc.unary("TestBucket", endpoint(&s, Datasets::test_bucket));
+        svc.unary("FetchExamples", endpoint(&s, Datasets::fetch_examples));
+        svc.unary("GetFetch", endpoint(&s, Datasets::get_fetch));
+        svc.unary("StopFetch", endpoint(&s, Datasets::stop_fetch));
         svc.unary("ListModelData", endpoint(&s, Datasets::list_model_data));
         svc.unary("FixDataset", endpoint(&s, Datasets::fix_dataset));
         svc.unary("ListMedia", endpoint(&s, Datasets::list_media));

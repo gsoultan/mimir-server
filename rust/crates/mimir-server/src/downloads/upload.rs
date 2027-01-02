@@ -23,6 +23,7 @@ use kinetio_http::stream::BodyReader;
 use kinetio_http::{Request, StatusCode};
 use mimir_training::archive::MAX_ARCHIVE_BYTES;
 
+use super::fetches::Fetches;
 use super::parts::{self, Parts};
 use super::reply::Reply;
 use crate::auth::{internal, rate_limited, Principal};
@@ -172,6 +173,19 @@ impl Uploads {
             Some(path) => Ok(path),
             None => self.parts.find(id, owner).await,
         }
+    }
+
+    /// The files the server fetches by itself for `owner`.
+    pub fn fetches(&self, owner: &str) -> Fetches {
+        Fetches::new(&self.dir, owner)
+    }
+
+    /// Keeps the file at `path` for `owner`, as if they had sent it: its id.
+    ///
+    /// # Errors
+    /// When the disk can't.
+    pub async fn keep(&self, path: PathBuf, owner: &str) -> Result<String> {
+        self.parts.keep(path, owner).await
     }
 
     /// The same for one that came in one piece.

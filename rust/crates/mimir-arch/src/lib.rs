@@ -34,6 +34,7 @@ pub mod registry;
 pub mod room;
 pub mod rules;
 pub mod sheet;
+pub mod shrink;
 pub mod starting;
 pub mod sureness;
 pub mod tensors;

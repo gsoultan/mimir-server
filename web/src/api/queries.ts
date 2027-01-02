@@ -55,6 +55,7 @@ export const settings = createQueryOptions(SettingsService.method.getSettings, {
 export const databaseInfo = createQueryOptions(SettingsService.method.getDatabaseInfo, {}, { transport });
 
 export const listDatasets = createQueryOptions(DatasetService.method.listDatasets, {}, { transport });
+export const getFetch = (id: string) => createQueryOptions(DatasetService.method.getFetch, { id }, { transport });
 export const getDataset = (id: string) => createQueryOptions(DatasetService.method.getDataset, { id }, { transport });
 export const datasetRows = (id: string, offset: number, limit: number, match?: { finding: string; column: string; values: string[] }) =>
   createQueryOptions(DatasetService.method.listDatasetRows, { id, offset: BigInt(offset), limit: BigInt(limit), match }, { transport });

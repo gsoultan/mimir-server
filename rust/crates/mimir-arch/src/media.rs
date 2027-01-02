@@ -453,7 +453,7 @@ fn dot(img: &DynamicImage, x: u32, y: u32) -> [u64; 3] {
 
 /// The red, green and blue of every dot of img, row by row, dimmed by how
 /// see-through each is, as Go's image package gives them.
-fn rgb_of(img: &DynamicImage) -> Vec<u8> {
+pub(crate) fn rgb_of(img: &DynamicImage) -> Vec<u8> {
     if !img.color().has_alpha() {
         return img.to_rgb8().into_raw();
     }

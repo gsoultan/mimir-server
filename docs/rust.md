@@ -317,8 +317,8 @@ order:
    its own, and the limit went from 200 MB to 1 GB. Moving, adding and sorting
    photos write the new ZIP straight to the disk, with what stays the same
    copied from the old one (`NewZip`), and a run reads its photos from there
-   too. A ZIP read from storage, or sent by an app in one request to
-   `/api/models/{id}/examples`, is still held in memory and may have 200 MB.
+   too. A ZIP sent by an app in one request to `/api/models/{id}/examples` is
+   still held in memory and may have 200 MB.
    The dots a model learns from are decoded once. Where they don't fit in
    memory they go to a file in the data folder (`held.rs`, `room.rs`) in place of
    being left out, unless that takes more than half of what the disk has free.
@@ -332,8 +332,20 @@ order:
    kinds that find and outline things keep their photos in memory as before. On
    a server with 2 GB about 10,000 photos with boxes fit, or 7,000 with masks,
    and a run says so when there are more.
-4. **Many gigabytes are read from cloud storage**, such as S3, rather than sent
-   through a browser.
+4. **Done: many gigabytes are read from cloud storage**, such as S3, rather than
+   sent through a browser (`FetchExamples`, `datasets/fetching/`). The server
+   lists the folder, or reads only the list of files at the end of a ZIP, and
+   then fetches the photos one by one. They need no more of the disk than the
+   dataset that comes of them, and memory for a few photos at a time. When
+   they come to more than 1 GB they are made smaller on the way, as in the
+   browser, to 1,024, 640 or 448 dots. Where there are more than 30,000, each
+   folder keeps its share. It goes on when the page is closed. When the
+   server is stopped meanwhile, the page says so and it is started again from
+   the beginning. One core stays free for everything else.
+   3,000 phone photos of 5.4 GB became a dataset of 499 MB in 5.5 minutes on 2
+   cores, with at most 129 MB of memory. One ZIP of the same photos took 6
+   minutes and 167 MB. Nearly all of that time goes into decoding photos of 12
+   million dots and making them smaller.
 
 Newer photos are added to a dataset without sending the old ones again, which
 works today for up to 1 GB in all.

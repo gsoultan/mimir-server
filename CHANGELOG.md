@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Many gigabytes of photos from storage
+
+- **The server reads photos and sounds from S3-compatible storage in the
+  background.** A folder, or one ZIP of any size, becomes a dataset without
+  passing through your computer, and you can close the page meanwhile. Before, it
+  took up to 200 MB, and the request had to last until all of it was there.
+- **Photos that come to more than 1 GB are made smaller on the way**, as your
+  browser does, so that as many as a dataset holds fit. Of more than 30,000 each
+  folder keeps its share.
+- **You see how far it is, and can stop it.** When the storage is away or busy
+  for a moment, mimir asks again by itself.
+- In the API: `FetchExamples`, `GetFetch` and `StopFetch`.
+
 ### ZIPs of photos and sounds of up to 1 GB
 
 - **The limit is 1 GB, up from 200 MB**, for photos, photos with a table or
