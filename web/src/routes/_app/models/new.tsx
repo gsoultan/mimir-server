@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Group, Progress, Radio, Stack, Stepper, Text, Textarea, TextInput } from "@mantine/core";
+import { Alert, Badge, Button, Card, Group, Radio, Stack, Stepper, Text, Textarea, TextInput } from "@mantine/core";
 import { Dropzone } from "@mantine/dropzone";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconCheck, IconFileUpload } from "@tabler/icons-react";
@@ -12,10 +12,11 @@ import { message } from "../../../api/client";
 import { ModelService } from "../../../api/gen/mimir/v1/model_pb";
 import { allModelQueries, listArchitectures } from "../../../api/queries";
 import { Page } from "../../../components/Page";
+import { Sending, useSending } from "../../../components/Sending";
 import { bytes } from "../../../lib/format";
 import type { Format } from "../../../lib/inspect";
 import { readFile } from "../../../lib/read-file";
-import { upload } from "../../../lib/upload";
+import { discard } from "../../../lib/upload";
 import { t } from "../../../i18n";
 
 export const Route = createFileRoute("/_app/models/new")({
@@ -58,8 +59,7 @@ function AddModel() {
   const [picked, setPicked] = useState<Picked>();
   const [fileError, setFileError] = useState<string>();
   const [reading, setReading] = useState(false);
-  // sent is the fraction of the file sent while it is being sent.
-  const [sent, setSent] = useState<number>();
+  const send = useSending();
   const [sendError, setSendError] = useState<string>();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -77,6 +77,7 @@ function AddModel() {
       notifications.show({ color: "teal", icon: <IconCheck size={18} />, message: t("{name} is ready.", { name: res.model?.name }) });
       await navigate({ to: "/try", search: { model: res.model?.id } });
     },
+    onError: (_, sent) => { if (sent.upload) discard(sent.upload); },
   });
 
   async function pick(file: File) {
@@ -101,19 +102,16 @@ function AddModel() {
   // add sends the file, then adds the model from it.
   async function add(p: Picked) {
     setSendError(undefined);
-    setSent(0);
-    let id: string;
+    let id: string | undefined;
     try {
-      id = await upload(p.file, setSent);
+      id = await send.run(p.file);
     } catch (err) {
       setSendError(message(err));
-      return;
-    } finally {
-      setSent(undefined);
     }
+    if (!id) return;
     create.mutate({ name, description, architecture: arch, upload: id, ...(custom ? { inputShape: shapeOf(shape), labels: labelList } : {}) });
   }
-  const busy = sent !== undefined || create.isPending;
+  const busy = !!send.sending || create.isPending;
 
   return (
     <Page title={t("Add a model")} crumbs={[{ label: t("Models"), to: "/models" }, { label: t("Upload a file") }]} intro={t("Three short steps. Nothing is saved until the end.")}>
@@ -182,12 +180,7 @@ function AddModel() {
                   )}
                 </>
               )}
-              {sent !== undefined && (
-                <div>
-                  <Text size="sm" c="dimmed" mb={4}>{t("Sending")}{" "}{picked?.file.name}… {Math.floor(sent * 100)}%</Text>
-                  <Progress value={sent * 100} size="sm" radius="xl" aria-label={t("Sent")} />
-                </div>
-              )}
+              {send.sending && <Sending sending={send.sending} onStop={send.stop} />}
               {create.isPending && <Text size="sm" c="dimmed">{picked && picked.format !== "mim" && picked.format !== "own" ? t("Converting and checking the model…") : t("Checking the model…")}</Text>}
               {(sendError ?? create.error) && <Alert color="red" icon={<IconAlertCircle />}>{sendError ?? message(create.error)}</Alert>}
             </Stack>

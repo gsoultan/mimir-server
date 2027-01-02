@@ -288,7 +288,7 @@ pub fn file_name(name: &str) -> String {
     safe
 }
 
-const HTTP_DATE: &str = "%a, %d %b %Y %H:%M:%S GMT";
+pub(super) const HTTP_DATE: &str = "%a, %d %b %Y %H:%M:%S GMT";
 
 fn http_date(s: &str) -> Option<DateTime<Utc>> {
     NaiveDateTime::parse_from_str(s.trim(), HTTP_DATE)

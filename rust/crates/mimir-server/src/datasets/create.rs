@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_runtime::Map;
 use mimir_store as tables;
 use mimir_training::archive::MAX_ARCHIVE_BYTES;
 use stormbreaker::driver::postgres::AsyncPgDb;
@@ -147,7 +148,7 @@ impl Datasets {
         if is_archive(d.kind) {
             let upload = Upload {
                 kind: d.kind,
-                file: b,
+                file: Map::keep(b),
                 target,
                 template: tpl,
                 given: req.r#match,
@@ -231,14 +232,16 @@ impl Datasets {
         let mut d = blank(kind);
         let mut dsn = String::new();
         let mut from_query = false;
-        let file;
+        // The file that was sent ahead, where there is one.
+        let mut sent = None;
+        let file: Map;
         if req.example {
             let Some(tpl) = tpl.clone() else {
                 return Err(invalid("Pick a template to use its example data."));
             };
             kind = template_kind(&tpl);
             d.kind = kind;
-            file = files::aside(move || example::example(&tpl).data).await;
+            file = Map::keep(files::aside(move || example::example(&tpl).data).await);
         } else if conn.is_some() || !query.is_empty() {
             if !p.can(auth::DATABASE_QUERY) {
                 return Err(Error::new(
@@ -255,7 +258,7 @@ impl Datasets {
                 ..By::default()
             };
             let read = self.fetch_to_learn(&conn, &query, by, None).await?;
-            file = read.csv;
+            file = Map::keep(read.csv);
             from_query = !query.is_empty();
             if from_query {
                 d.sample = sample_json(&read.report);
@@ -277,10 +280,8 @@ impl Datasets {
             let path = req.path.trim();
             match kind {
                 archs::TABLE => {
-                    file = from
-                        .table(path, MAX_TABLE_BYTES)
-                        .await
-                        .map_err(|why| bad_bucket(&why))?;
+                    let table = from.table(path, MAX_TABLE_BYTES).await;
+                    file = Map::keep(table.map_err(|why| bad_bucket(&why))?);
                     // Kept so the tables can be fetched again.
                     storage::DRIVER.clone_into(&mut d.driver);
                     (d.source_query, d.connection_id) = (path.to_owned(), id);
@@ -288,10 +289,8 @@ impl Datasets {
                 }
                 // Read once: photos aren't fetched again.
                 _ if is_archive(kind) => {
-                    file = from
-                        .archive(path, MAX_ARCHIVE_BYTES)
-                        .await
-                        .map_err(|why| bad_bucket(&why))?;
+                    let zip = from.archive(path, MAX_ARCHIVE_BYTES).await;
+                    file = Map::keep(zip.map_err(|why| bad_bucket(&why))?);
                 }
                 _ => {
                     return Err(invalid(
@@ -299,15 +298,18 @@ impl Datasets {
                     ))
                 }
             }
+        } else if !req.upload.is_empty() {
+            let (map, spare) = self.sent(p, &req.upload).await?;
+            (file, sent) = (map, Some(spare));
         } else if is_archive(kind) {
-            file = std::mem::take(&mut req.archive);
+            file = Map::keep(std::mem::take(&mut req.archive));
         } else if kind == archs::TEXT {
-            file = std::mem::take(&mut req.text);
+            file = Map::keep(std::mem::take(&mut req.text));
         } else {
-            file = std::mem::take(&mut req.csv);
+            file = Map::keep(std::mem::take(&mut req.csv));
         }
         let mut check = None;
-        let file = match kind {
+        let rows = match kind {
             archs::TABLE => {
                 if file.is_empty() {
                     return Err(invalid(
@@ -320,7 +322,7 @@ impl Datasets {
                     ));
                 }
                 let (nd, c, csv) = files::work(file.len(), move || {
-                    let t = tidy::read(&file, from_query, &[]);
+                    let t = tidy::read(file.bytes(), from_query, &[]);
                     let known = t.known();
                     describe_table(
                         &t.csv,
@@ -335,28 +337,32 @@ impl Datasets {
                 .map_err(invalid)?;
                 describe(&mut d, &nd);
                 check = Some(c);
-                Some(csv)
+                Some(Rows::from(csv))
             }
             _ if is_archive(kind) => {
                 let upload = Upload {
-                    kind,
-                    file,
                     target: req.target.trim().to_owned(),
                     template: tpl,
-                    ..Upload::default()
+                    ..Upload::of(kind, file)
                 };
-                let (file, nd, c) = upload.taken().await?;
+                let (file, as_it_came, nd, c) = upload.taken().await?;
                 describe(&mut d, &nd);
                 check = Some(c);
-                Some(file)
+                Some(Rows {
+                    sent: sent.filter(|_| as_it_came),
+                    ..Rows::from(file)
+                })
             }
             archs::TEXT => {
                 let (nd, file) = files::work(file.len(), move || {
-                    scenes::text(&file).map(|nd| (nd, file))
+                    scenes::text(file.bytes()).map(|nd| (nd, file))
                 })
                 .await?;
                 describe(&mut d, &nd);
-                Some(file)
+                Some(Rows {
+                    sent,
+                    ..Rows::from(file)
+                })
             }
             archs::MNIST => {
                 d.rows = 60000;
@@ -372,7 +378,7 @@ impl Datasets {
         };
         d.name = name;
         d.team_id = Some(p.team().to_owned());
-        self.insert(&db, &mut d, &dsn, file.map(Rows::from)).await?;
+        self.insert(&db, &mut d, &dsn, rows).await?;
         self.record
             .audit(p, "dataset.create", &d.name, &format!("{} rows", d.rows))
             .await;

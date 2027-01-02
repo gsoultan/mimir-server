@@ -17,6 +17,7 @@ use std::cell::Cell;
 
 use common::leaving::{answered, leave_everywhere};
 use common::*;
+use kinetio_http::Method;
 
 use mimir_server::datasets::keep;
 use serde_json::{json, Value};
@@ -1464,14 +1465,15 @@ fn photos_are_added_and_wait_to_be_sorted() {
     };
     use base64::Engine;
     let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
-    let zipped = |files: &[(String, [u8; 3])]| {
+    let raw = |files: &[(String, [u8; 3])]| {
         let mut zip = mimir_server::templates::zip::Writer::new();
         for (name, rgb) in files {
             let body = photo(*rgb);
             zip.add(name, 0, &body, &body);
         }
-        b64(&zip.finish())
+        zip.finish()
     };
+    let zipped = |files: &[(String, [u8; 3])]| b64(&raw(files));
 
     // A heap of photos in no folder can be kept, and teaches nothing yet.
     let heap: Vec<(String, [u8; 3])> = (0..6).map(|i| (format!("{i}.png"), [i, 50, 9])).collect();
@@ -1572,6 +1574,41 @@ fn photos_are_added_and_wait_to_be_sorted() {
         json!(["bird", "cat"]),
         "{added}"
     );
+
+    // Files sent ahead are taken by their ids, once. A new dataset keeps the
+    // file as it came.
+    let ahead = |b: &[u8]| {
+        let got = http(rust.addr, Method::Post, "/api/uploads", b, &as_admin);
+        assert_eq!(got.status, 200, "{}", got.text());
+        let said: Value = serde_json::from_str(got.text()).unwrap();
+        said["upload"].as_str().unwrap().to_owned()
+    };
+    let owls: Vec<(String, [u8; 3])> = (0..3)
+        .map(|i| (format!("owl/{i}.png"), [i, 9, 90]))
+        .collect();
+    let owls = raw(&owls);
+    let upload = ahead(&owls);
+    let made = json!({ "name": "owls", "kind": "DATASET_KIND_PHOTOS", "upload": upload });
+    let owl = ask("CreateDataset", made.clone());
+    assert_eq!(owl["dataset"]["rows"], "3", "{owl}");
+    assert_eq!(owl["dataset"]["sizeBytes"], owls.len().to_string());
+    let kept = format!("datasets/{}.zip", owl["dataset"]["id"].as_str().unwrap());
+    assert!(std::fs::read(test_data().join(kept)).unwrap() == owls);
+    let (status, body) = send("DatasetService/CreateDataset", made);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let why = body["message"].as_str().unwrap();
+    assert!(why.starts_with("That upload isn't here any more"), "{why}");
+    let added = ask(
+        "AddMedia",
+        json!({ "id": owl["dataset"]["id"], "upload": ahead(&raw(&birds)), "newFolders": true }),
+    );
+    assert_eq!(added["names"], json!(["bird/1.png"]), "{added}");
+    let table = ahead(b"size,sold\n1,2\n3,4\n5,6\n7,8\n9,10\n11,12\n13,14\n15,16\n17,18\n19,20\n");
+    let table = ask(
+        "CreateDataset",
+        json!({ "name": "sizes", "kind": "DATASET_KIND_TABLE", "upload": table }),
+    );
+    assert_eq!(table["dataset"]["rows"], "10", "{table}");
 
     // A whole folder is taken apart to be sorted, and isn't said to be moved.
     ask(
@@ -2327,8 +2364,8 @@ fn rows_of_a_dataset_that_is_gone_are_let_go() {
         let delete = "DatasetService/DeleteDataset";
         answered(&t.front(), &t.cookie, delete, &gone).await;
         let rows = keep::Rows {
-            file: FIXED.into(),
             raw: Some(CAME.into()),
+            ..keep::Rows::from(Vec::from(FIXED))
         };
         keep::refresh(&db, &t.data, &mut d, rows).await.unwrap();
     });
@@ -2353,8 +2390,8 @@ fn rows_that_cant_be_kept_change_nothing() {
         let db = AsyncPgDb::connect(&url_of_test()).await.unwrap();
         let refresh = async |d: &tables::Dataset, raw: Option<&str>| {
             let rows = keep::Rows {
-                file: FIXED.into(),
                 raw: raw.map(Into::into),
+                ..keep::Rows::from(Vec::from(FIXED))
             };
             keep::refresh(&db, &t.data, &mut d.clone(), rows).await
         };

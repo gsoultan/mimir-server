@@ -104,8 +104,8 @@ export function MediaFolders({ d }: { d: Dataset }) {
   useEffect(() => { if (heap) setFinds((f) => f ?? "sort"); }, [heap]);
 
   // add puts more of them in, and says where these went.
-  const add = async (archive: Uint8Array) => {
-    const res = await datasets.addMedia({ id: d.id, archive, newFolders: true });
+  const add = async (upload: string) => {
+    const res = await datasets.addMedia({ id: d.id, upload, newFolders: true });
     await queryClient.invalidateQueries({ queryKey: allDatasetQueries });
     move.reset();
     clear();
