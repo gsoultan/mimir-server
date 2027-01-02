@@ -117,7 +117,7 @@ export function TemplateForm({ initial, saving, error, onSave, onCancel, saveLab
       <Pane title={t("The question")}>
         <Stack gap="sm">
           <TextInput label={t("Name")} placeholder={t("For example: Late delivery risk")} maxLength={100} value={d.name} onChange={(e) => set({ name: e.currentTarget.value })} required />
-          <TextInput label={t("What it answers, in one sentence")} placeholder={t("Will this delivery arrive after the promised day?")} maxLength={300} value={d.question} onChange={(e) => set({ question: e.currentTarget.value })} required />
+          <TextInput label={t("What it answers, in one sentence")} placeholder={t("Will this delivery be late?")} maxLength={300} value={d.question} onChange={(e) => set({ question: e.currentTarget.value })} required />
           <div>
             <Text size="sm" fw={500} mb={4}>{t("The answer is")}</Text>
             <Radio.Group

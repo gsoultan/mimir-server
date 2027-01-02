@@ -473,7 +473,7 @@ function FromHistory() {
               actions={(open > 0 || open < 0) && <Button variant="subtle" color="red" size="sm" leftSection={<IconTrash size={16} />} onClick={() => (open < 0 ? removeDetails() : removeList(open))}>{t("Take this list out")}</Button>}>
               {open >= 0 && (
                 <TextInput label={open === 0 ? t("What is one row?") : t("What is one row of this history?")} description={t("In the plural, such as readings, tickets, visits or invoices. It names the columns mimir makes.")}
-                  value={openSource.name} placeholder={guessName(openSource) || t("Taken from the table or file you pick")} onChange={(e) => { const v = e.currentTarget.value; setOpenSource((x) => ({ ...x, name: v })); }} />
+                  value={openSource.name} placeholder={guessName(openSource) || t("Named after what you pick")} onChange={(e) => { const v = e.currentTarget.value; setOpenSource((x) => ({ ...x, name: v })); }} />
               )}
               <Select label={t("Where is it?")} description={placesFor.find((pl) => pl.value === openSource.place)?.text} allowDeselect={false}
                 data={placesFor.map((pl) => ({ value: pl.value, label: pl.title }))} value={openSource.place} leftSection={placeIcon(openSource.place)}

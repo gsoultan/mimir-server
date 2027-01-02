@@ -240,7 +240,7 @@ function Gauge({ label, pct, detail, off, center }: { label: string; pct: number
   const color = off ? "gray" : loadColor(pct);
   return (
     <Card withBorder padding="md">
-      <div className="flex flex-col items-center gap-2 text-center lg:flex-row lg:gap-3 lg:text-left">
+      <div className="flex flex-col items-center gap-2 text-center xl:flex-row xl:gap-3 xl:text-left">
         <RingProgress
           size={84} thickness={9} roundCaps className="shrink-0"
           sections={off ? [] : [{ value: Math.min(pct, 100), color }]}

@@ -374,7 +374,8 @@ function RunLine({ j, first, group, numbers, compare, onStop, onResume, onDelete
 // SideBySide picks two runs (or the ones ticked) and opens them side by side.
 function SideBySide({ jobs, numbers, ticked }: { jobs: Job[]; numbers: Set<string>; ticked: string[] }) {
   const done = jobs.filter((j) => j.status === JobStatus.SUCCEEDED || j.history.length > 0);
-  const label = (j: Job) => `${j.name}, ${j.createTime ? dateTime.format(timestampDate(j.createTime)) : ""}${j.status === JobStatus.SUCCEEDED ? ` · ${score(j.accuracy, numbers.has(j.architecture), j.architecture)}` : ""}`;
+  // The name and the score come first, since a narrow field cuts the end.
+  const label = (j: Job) => [j.name, j.status === JobStatus.SUCCEEDED && score(j.accuracy, numbers.has(j.architecture), j.architecture), j.createTime && dateTime.format(timestampDate(j.createTime))].filter(Boolean).join(" · ");
   const [first, setFirst] = useState(ticked[0] ?? done[1]?.id ?? "");
   const [second, setSecond] = useState(ticked[1] ?? done[0]?.id ?? "");
   const choices = done.map((j) => ({ value: j.id, label: label(j) }));
@@ -390,8 +391,8 @@ function SideBySide({ jobs, numbers, ticked }: { jobs: Job[]; numbers: Set<strin
       }>
       {choices.length < 2 ? <Says>{t("Teach at least two models first. Then you can put them side by side.")}</Says> : (
         <Side min={260}>
-          <NativeSelect label={t("First")} value={first} onChange={(e) => setFirst(e.currentTarget.value)} data={choices} />
-          <NativeSelect label={t("Second")} value={second} onChange={(e) => setSecond(e.currentTarget.value)} data={choices} />
+          <NativeSelect data-may-cut label={t("First")} value={first} onChange={(e) => setFirst(e.currentTarget.value)} data={choices} />
+          <NativeSelect data-may-cut label={t("Second")} value={second} onChange={(e) => setSecond(e.currentTarget.value)} data={choices} />
         </Side>
       )}
       {ticked.length > 2 && <Says>{t("The runs you ticked come along too, up to {n} at once.", { n: maxCompare })}</Says>}

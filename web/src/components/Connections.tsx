@@ -371,8 +371,8 @@ export function ConnectionPicker({ only, value, onChange, label }: { only: Group
   }
   return (
     <Stack gap={4}>
-      <Group align="flex-end" wrap="nowrap" gap="xs">
-        <Select className="flex-1" label={label ?? t("Connection")} placeholder={list.isPending ? t("Loading…") : fits.length === 0 ? t("None yet. Add one with New.") : t("Pick a connection")}
+      <Group align="flex-end" gap="xs">
+        <Select style={{ flex: "1 1 230px" }} label={label ?? t("Connection")} placeholder={list.isPending ? t("Loading…") : fits.length === 0 ? t("None yet. Add one with New.") : t("Pick a connection")}
           data={fits.map((c) => ({ value: c.id, label: `${c.name} · ${kindOf(c.kind).label}` }))} value={null}
           onChange={(v) => v && onChange(v, fits.find((c) => c.id === v))} allowDeselect={false} searchable={fits.length > 8}
           leftSection={<Ico size={16} />} />

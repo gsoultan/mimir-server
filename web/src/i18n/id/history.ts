@@ -149,7 +149,7 @@ export const history: Record<string, string> = {
 
   // list names and neutral examples
   "Your first list": "Daftar pertama Anda",
-  "Taken from the table or file you pick": "Diambil dari tabel atau file yang Anda pilih",
+  "Named after what you pick": "Sesuai yang Anda pilih",
   "Another list that helps? Such as repairs next to readings, or visits next to invoices. It must name the same ids. Details are one row per id, such as its category or branch.": "Ada daftar lain yang membantu? Misalnya perbaikan di samping pembacaan, atau kunjungan di samping faktur. Daftarnya harus memakai id yang sama. Detail adalah satu baris per id, seperti kategori atau cabangnya.",
   "One row per thing that happened, as it is in your system: a reading, a ticket, a visit, an invoice. There's no need to add up or rename anything.": "Satu baris untuk tiap kejadian, seperti di sistem Anda: pembacaan, tiket, kunjungan, faktur. Tidak perlu menjumlahkan atau mengganti nama apa pun.",
   "In the plural, such as readings, tickets, visits or invoices. It names the columns mimir makes.": "Dalam bentuk jamak, seperti readings, tickets, visits, atau invoices. Ini menjadi nama kolom yang dibuat mimir.",

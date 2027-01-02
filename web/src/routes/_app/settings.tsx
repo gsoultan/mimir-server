@@ -1,6 +1,6 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Group, NumberInput, PasswordInput, Radio, Stack, Switch, Table, TagsInput, Text, TextInput, Title } from "@mantine/core";
+import { SimpleGrid, Alert, Badge, Button, Group, NumberInput, PasswordInput, Radio, Stack, Switch, Table, TagsInput, Text, TextInput, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconDownload, IconUsers } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
@@ -148,10 +148,10 @@ function Alerts() {
               <Switch label={t("On")} checked={email.enabled} onChange={(e) => setEmail({ ...email, enabled: e.currentTarget.checked })} />
             </Group>
             <Stack gap="sm">
-              <Group grow align="flex-start">
+              <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="md">
                 <TextInput label={t("Mail server")} placeholder="smtp.example.com" value={email.host} onChange={(e) => setEmail({ ...email, host: e.currentTarget.value })} />
                 <NumberInput label={t("Port")} min={1} max={65535} value={email.port} onChange={(v) => setEmail({ ...email, port: Number(v) || 587 })} />
-              </Group>
+              </SimpleGrid>
               <TextInput label={t("Username")} autoComplete="off" value={email.username} onChange={(e) => setEmail({ ...email, username: e.currentTarget.value })} />
               <PasswordInput label={t("Password")} autoComplete="new-password" placeholder={data.email?.passwordSet ? t("Saved; leave empty to keep it") : ""} value={email.password} onChange={(e) => setEmail({ ...email, password: e.currentTarget.value })} />
               <TextInput label={t("From")} type="email" placeholder="mimir@example.com" value={email.from} onChange={(e) => setEmail({ ...email, from: e.currentTarget.value })} />
