@@ -1,6 +1,6 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { useMediaQuery } from "@mantine/hooks";
-import { Alert, Badge, Button, Card, Group, Paper, Progress, SegmentedControl, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Badge, Button, Group, Paper, Progress, SegmentedControl, Stack, Table, Text, Title } from "@mantine/core";
 import { IconAlertTriangle, IconBolt, IconCheck, IconFlask, IconInfoCircle, IconSparkles } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -113,7 +113,7 @@ export function KindAdvice({ datasetId, number: num, goal, onGoal, advice, onUse
         </Text>
       </div>
       {top && k && (
-        <Card withBorder radius="md" padding="lg" style={{ borderColor: "var(--mantine-color-teal-6)", borderWidth: 2 }}>
+        <div className="k-box">
           <Group justify="space-between" wrap="wrap" gap="xs">
             <Group gap="xs"><Badge leftSection={<IconSparkles size={12} />}>{t("Recommended for your data")}</Badge></Group>
             {chosen === top.architecture
@@ -136,7 +136,7 @@ export function KindAdvice({ datasetId, number: num, goal, onGoal, advice, onUse
               </Group>
             ))}
           </Stack>
-        </Card>
+        </div>
       )}
       {result ? <QuickResult r={result} num={num} onUse={onUse} chosen={chosen} /> : (
         <Paper withBorder p="md" radius="md">
