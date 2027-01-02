@@ -9,7 +9,8 @@ import { ButtonLink } from "./links";
 
 // The sign-in and setup screens: mimir's name on top, the form in a card,
 // and what mimir is in a card beside it (under it on a phone).
-export function AuthCard({ title, intro, wide, children }: { title: string; intro?: string; wide?: boolean; children: ReactNode }) {
+// owner is for setting up a new server, where the reader becomes its owner.
+export function AuthCard({ title, intro, wide, owner, children }: { title: string; intro?: string; wide?: boolean; owner?: boolean; children: ReactNode }) {
   return (
     <div className="min-h-dvh bg-[var(--mantine-color-body)]">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 sm:px-8 sm:py-10">
@@ -26,7 +27,7 @@ export function AuthCard({ title, intro, wide, children }: { title: string; intr
             <div className="auth-in">{children}</div>
             <Languages />
           </Pane>
-          <Story />
+          <Story owner={owner} />
         </Side>
       </div>
     </div>
@@ -34,7 +35,7 @@ export function AuthCard({ title, intro, wide, children }: { title: string; intr
 }
 
 // Story says what mimir is, for someone who hasn't used it before.
-function Story() {
+function Story({ owner }: { owner?: boolean }) {
   return (
     <Pane grow={1} title={t("What is mimir?")} intro={t("It learns from your examples and answers new questions. It runs on your own server, so your data stays with you.")}
       end={<ButtonLink variant="default" to="/device">{t("Use a saved model, without internet")}</ButtonLink>}>
@@ -43,7 +44,7 @@ function Story() {
         <Line icon={<IconLayoutGrid size={20} />} title={t("mimir learns from them")} text={t("In 8 small steps")} />
         <Line icon={<IconMessageQuestion size={20} />} title={t("You ask for a new one")} text={t("And see why it says so")} />
       </Lines>
-      <Note tone="tip">{t("No account yet? Ask the person who looks after mimir in your team.")}</Note>
+      <Note tone="tip">{owner ? t("You become this server's owner. You can add your team afterwards, under People.") : t("No account yet? Ask the person who looks after mimir in your team.")}</Note>
     </Pane>
   );
 }
