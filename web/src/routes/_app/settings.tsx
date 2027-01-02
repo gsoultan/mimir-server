@@ -4,7 +4,7 @@ import { Alert, Badge, Button, Card, Group, NumberInput, PasswordInput, Radio, S
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconDownload, IconUsers } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useState } from "react";
 import { z } from "zod";
 
@@ -13,16 +13,17 @@ import { SettingsService, TwoFactorPolicy } from "../../api/gen/mimir/v1/setting
 import { allSettingsQueries, auditLog, companyDaysOff, databaseInfo, listTeams, settings, signInProviders, whoAmI } from "../../api/queries";
 import { CompanyDaysOff } from "../../components/CompanyDaysOff";
 import { AnchorLink, ButtonLink } from "../../components/links";
-import { Page, Pills, Side } from "../../components/kit";
+import { Acts, Page, Pane, Pills, Side } from "../../components/kit";
 import { SignInProviders } from "../../components/SignInProviders";
 import { Teams } from "../../components/Teams";
 import { Limits, Usage } from "../../components/Usage";
-import { Workers } from "../../components/Workers";
 import { ago, bytes } from "../../lib/format";
 import { t } from "../../i18n";
 
 export const Route = createFileRoute("/_app/settings")({
   validateSearch: z.object({ tab: z.enum(["people", "server", "audit", "teams", "database", "alerts", "retention", "security", "signin", "workers", "limits", "usage", "daysoff", "data"]).optional() }),
+  // The list of workers has its own page now.
+  beforeLoad: ({ search }) => { if (search.tab === "workers") throw redirect({ to: "/workers" }); },
   loader: async ({ context }) => {
     const me = await context.queryClient.ensureQueryData(whoAmI);
     // Admins run their team; the server-wide tabs are the owners'.
@@ -77,7 +78,11 @@ function Settings() {
       {owner && shown === "people" && <Stack gap="lg"><Teams /><SignInProviders /><SecurityPolicy /></Stack>}
       {owner && shown === "data" && <Stack gap="lg"><Database /><Side min={340}><Retention /><DataChecks /></Side><CompanyDaysOff /></Stack>}
       {owner && shown === "alerts" && <Alerts />}
-      {owner && shown === "server" && <Stack gap="lg"><Workers /><Limits /></Stack>}
+      {owner && shown === "server" && <Stack gap="lg">
+        <Pane title={t("Workers")} intro={t("Other computers that teach models or answer questions. You do not need one to start.")}
+          end={<Acts><ButtonLink to="/workers">{t("See your workers")}</ButtonLink><ButtonLink variant="default" to="/workers" search={{ tab: "add" }}>{t("Add a worker")}</ButtonLink><ButtonLink variant="default" to="/workers" search={{ tab: "rent" }}>{t("Rent a fast one")}</ButtonLink></Acts>} />
+        <Limits />
+      </Stack>}
       {shown === "usage" && <Usage />}
     </Page>
   );

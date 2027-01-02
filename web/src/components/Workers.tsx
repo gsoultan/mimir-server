@@ -1,6 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { Alert, Badge, Button, Card, Code, CopyButton, Group, Modal, Progress, Radio, Select, SimpleGrid, Stack, Switch, Text, TextInput, Title } from "@mantine/core";
-import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconAlertTriangle, IconArrowsExchange, IconCheck, IconChevronRight, IconCopy, IconLock, IconLockOpen, IconMessageCheck, IconSchool } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
@@ -14,6 +13,7 @@ import { allSettingsQueries, allWorkerQueries, cloudGpu, listWorkers, settings }
 import { ago, bytes, duration, loadColor, share } from "../lib/format";
 import { CloudGpu } from "./CloudGpu";
 import { StatusDot } from "./Placement";
+import { Grid } from "./kit";
 import { t } from "../i18n";
 
 // plainConsole says workers on other machines can't join this page's
@@ -22,7 +22,7 @@ const plainConsole = () => location.protocol !== "https:" && !["localhost", "127
 
 // Workers is the overview of the machines that run models for this
 // console. It refreshes while open so the numbers stay live.
-export function Workers() {
+export function Workers({ part = "yours" }: { part?: "yours" | "add" | "rent" }) {
   const { data } = useSuspenseQuery({ ...listWorkers, refetchInterval: 5000 });
   const { data: gpu } = useSuspenseQuery({ ...cloudGpu, refetchInterval: 5000 });
   // rented is the worker of the rented GPU, offline until a run
@@ -30,13 +30,12 @@ export function Workers() {
   const rented = gpu.cloudGpu?.enabled ? gpu.cloudGpu.workerId : "";
   const gpuProvider = gpu.providers.find((p) => p.id === gpu.cloudGpu?.provider)?.name ?? "";
   const queryClient = useQueryClient();
-  const [adding, add] = useDisclosure(false);
   const [name, setName] = useState("");
   const [tasks, setTasks] = useState("");
   const [token, setToken] = useState<string>();
   const [madeTasks, setMadeTasks] = useState("");
   const create = useMutation(WorkerService.method.createWorker, {
-    onSuccess: async (res) => { await queryClient.invalidateQueries({ queryKey: allWorkerQueries }); add.close(); setName(""); setMadeTasks(tasks); setTasks(""); setToken(res.token); },
+    onSuccess: async (res) => { await queryClient.invalidateQueries({ queryKey: allWorkerQueries }); setName(""); setMadeTasks(tasks); setTasks(""); setToken(res.token); },
   });
   const ws = data.workers;
   const online = ws.filter((w) => w.online);
@@ -49,13 +48,8 @@ export function Workers() {
 
   return (
     <Stack>
-      <Group justify="space-between" align="flex-start">
-        <div>
-          <Title order={3} fz="lg">{t("Workers")}</Title>
-          <Text c="dimmed" size="sm" maw={560}>{t("The console is this web app. Workers are the machines that run and teach the models. Add one to get its token and the command to run there.")}</Text>
-        </div>
-        <Button onClick={add.open}>{t("Add a worker")}</Button>
-      </Group>
+      {part === "rent" && <CloudGpu />}
+      {part !== "rent" && <>
 
       {plainConsole() ? (
         <Alert color="yellow" icon={<IconLockOpen />} title={t("Workers on other machines can't join yet")}>{t("This console isn't served over https, so a worker elsewhere would send its token unencrypted. Start the console with")}{" "}<Code>-tls-auto</Code>{t(", give it a certificate with")}{" "}<Code>-tls-cert</Code>{" "}{t("and")}{" "}<Code>-tls-key</Code>{t(", or put it behind an https proxy.")}</Alert>
@@ -84,24 +78,27 @@ export function Workers() {
           })).join(" ")}{" "}{t("Start it again, or move them to another worker.")}</Alert>
       )}
 
+      {part === "yours" && <>
       {ws.length === 0 ? (
-        <Card withBorder radius="lg" padding="xl" className="text-center">
+        <Card withBorder radius="lg" padding="xl">
           <Text fw={600}>{t("No workers yet")}</Text>
           <Text c="dimmed" size="sm">{t("Without workers this server runs models itself. Add a worker to use a bigger machine, or several.")}</Text>
         </Card>
       ) : (
-        <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
+        <Grid min={300}>
           {ws.map((w) => <WorkerCard key={w.id} w={w} rented={w.id === rented} gpuProvider={gpuProvider} />)}
-        </SimpleGrid>
+        </Grid>
       )}
-
       <TrainHere />
       <TrainTogether />
-      <CloudGpu />
+      </>}
+      </>}
 
-      <Modal opened={adding} onClose={add.close} title={t("Add a worker")} centered>
+      {part === "add" && (
+        <Card withBorder radius="lg" padding="lg">
         <Stack>
-          <TextInput label={t("Name")} description={t("Where it runs, for example gpu-box or Mac mini.")} value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={100} data-autofocus />
+          <Text c="dimmed" size="sm">{t("The console is this web app. Workers are the machines that run and teach the models. Add one to get its token and the command to run there.")}</Text>
+          <TextInput label={t("Name")} description={t("Where it runs, for example gpu-box or Mac mini.")} value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={100} />
           <Radio.Group label={t("What should it do?")} description={t("You can change this any time on the worker's page.")} value={tasks} onChange={setTasks}>
             <Stack gap="xs" mt="xs">
               {roleChoices().map((c) => (
@@ -119,12 +116,12 @@ export function Workers() {
             </Stack>
           </Radio.Group>
           {create.error && <Alert color="red" icon={<IconAlertCircle />}>{message(create.error)}</Alert>}
-          <Group justify="flex-end">
-            <Button variant="default" onClick={add.close}>{t("Cancel")}</Button>
+          <Group>
             <Button loading={create.isPending} disabled={!name.trim()} onClick={() => create.mutate({ name, tasks })}>{t("Make a token")}</Button>
           </Group>
         </Stack>
-      </Modal>
+        </Card>
+      )}
       <TokenModal token={token} tasks={madeTasks} onClose={() => setToken(undefined)} />
     </Stack>
   );
