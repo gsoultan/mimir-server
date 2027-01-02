@@ -18,6 +18,7 @@ import { learnsWith } from "../../../lib/algorithms";
 import { ago, bytes } from "../../../lib/format";
 import { fromOrders } from "../../../lib/forecasts";
 import { answerWord, rightWord } from "../../../lib/models";
+import { shapeOf, weak } from "../../../components/ModelSteps";
 import { usedBySummary, useUsedBy } from "../../../lib/usedby";
 
 const filters = ["all", "fine", "look"] as const;
@@ -55,7 +56,7 @@ function Models() {
   const partOf = new Map(fdata.forecasts.flatMap((f) => [[f.chanceModelId, f], [f.amountModelId, f]] as const).filter(([id]) => id !== ""));
   const models = data.models;
   const quality = useQueries({ queries: models.map((m) => ({ ...modelQuality(m.id), staleTime: 60_000 })) });
-  const dropped = (i: number) => !!(quality[i]?.data?.dropped || quality[i]?.data?.dataChanged);
+  const dropped = (i: number) => !!(quality[i]?.data?.dropped || quality[i]?.data?.dataChanged) || weak(models[i]!, shapeOf(models[i]!, archOf(models[i]!)));
   const looks = models.filter((_, i) => dropped(i)).length;
   const total = models.length;
   const shown = models
@@ -87,7 +88,7 @@ function Models() {
                 {shown.map(({ m, i }) => (
                   <Entry key={m.id} on={m.id === picked?.m.id} onPick={() => go({ pick: m.id })} icon={<KindMark arch={archOf(m)} />}
                     title={m.name} text={answerWord(archOf(m), m)}
-                    right={dropped(i) ? <Tag tone="look">{t("Look")}</Tag> : <Tag tone="good">{t("Good")}</Tag>} />
+                    right={dropped(i) ? <Tag tone="look">{t("Needs a look")}</Tag> : <Tag tone="good">{t("Ready")}</Tag>} />
                 ))}
               </Lines>
             )}
@@ -121,7 +122,7 @@ function ModelPane({ m, arch, look, forecast, used, canWrite }: { m: Model; arch
   const plain = arch?.output === "text" || arch?.output === "transcript" || arch?.output === "matches" || arch?.output === "embeddings" || arch?.output === "relevance";
   return (
     <Pane grow={1.2} title={<AnchorLink c="inherit" fz="inherit" fw="inherit" to="/models/$id" params={{ id: m.id }} className="break-words">{m.name}</AnchorLink>} intro={answerWord(arch, m)}
-      actions={look ? <Tag tone="look">{t("Look")}</Tag> : <Tag tone="good">{t("Good")}</Tag>}
+      actions={look ? <Tag tone="look">{t("Needs a look")}</Tag> : <Tag tone="good">{t("Ready")}</Tag>}
       end={
         <Acts>
           <ButtonLink variant="light" to="/models/$id" params={{ id: m.id }}>{t("Open")}</ButtonLink>
@@ -139,6 +140,7 @@ function ModelPane({ m, arch, look, forecast, used, canWrite }: { m: Model; arch
         <Note tone="look">{t("It got {then} right when you taught it, and {now} this week. Teach it again with newer rows.", { then: Math.round(m.accuracy * 100), now: Math.round((quality.weekAccuracy ?? 0) * 100) })}</Note>
       )}
       {look && !quality?.dropped && quality?.dataChanged && <Note tone="look">{t("The questions it gets now look different from the rows it learned from. Teach it again with newer rows.")}</Note>}
+      {weak(m, shapeOf(m, arch)) && <Note tone="look">{arch?.output === "number" ? t("Only {n} of 100 answers are close, so don't trust it yet. More rows or other choices may help.", { n: Math.round(m.accuracy * 100) }) : t("Only {n} of 100 answers are right, so don't trust it yet. More rows or other choices may help.", { n: Math.round(m.accuracy * 100) })}</Note>}
       {m.description && <Says>{m.description}</Says>}
       {forecast && (
         <Says>

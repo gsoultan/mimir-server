@@ -22,7 +22,7 @@ import { maxCompare, parseIds } from "../../../lib/compare";
 import { ago, percent } from "../../../lib/format";
 import { forecastState, forecastTone, fromOrders } from "../../../lib/forecasts";
 import { busy, groupRuns, latestDone, repeats, sameNames, type RunGroup } from "../../../lib/runGroups";
-import { active, jobTone, progress, repeatChoicesFor, repeatWord, rightOf, score, statusWord, whyFailed } from "../../../lib/training";
+import { active, jobTone, progress, repeatChoicesFor, plainScore, repeatWord, rightOf, score, statusWord, whyFailed } from "../../../lib/training";
 import { forecastKey, useKind, useUsedBy, type Use } from "../../../lib/usedby";
 import { repeatText } from "../../../lib/visits";
 
@@ -223,7 +223,9 @@ function GroupPane({ g, uses, twin, numbers, canChange, compare, onStop, onResum
       {latest && g.kind !== "plan" && (
         <Facts min={130} items={[
           epochs > 0 && [t("Round"), t("{n} of {total}", { n: Math.min(latest.epoch + (active(latest) ? 1 : 0), epochs), total: epochs })],
-          right > 0 && [active(latest) ? t("Right so far") : t("Score"), score(right, number, latest.architecture)],
+          right > 0 && (plainScore(latest.architecture)
+            ? [active(latest) ? t("Right so far") : number ? t("Gets close") : t("Gets right"), t("{n} of 100", { n: Math.round(right * 100) })]
+            : [active(latest) ? t("Right so far") : t("Score"), score(right, number, latest.architecture)]),
           latest.createTime && [t("Started"), ago(latest.createTime)],
         ]} />
       )}

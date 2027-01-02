@@ -21,7 +21,7 @@ import { InUse } from "../../../components/InUse";
 import { Acts, Facts, Fold, GoLine, Lines, Note, Pane, Pick, Pills, Says, Side, StepPage, Tag } from "../../../components/kit";
 import { LanguageDefaults } from "../../../components/LanguageDefaults";
 import { ButtonLink } from "../../../components/links";
-import { ApiUse, headline, liveGap, monitorTitle, serveIcons, shapeOf, StepTiles, type Shape } from "../../../components/ModelSteps";
+import { ApiUse, headline, liveGap, monitorTitle, serveIcons, shapeOf, StepTiles, weak, type Shape } from "../../../components/ModelSteps";
 import { RenewalPill, RenewalSettings, WhereItLearns } from "../../../components/NewerFile";
 import { OnDevice } from "../../../components/OnDevice";
 import { Page } from "../../../components/Page";
@@ -88,6 +88,7 @@ function ModelDetails() {
   const { data: reviews } = useQuery({ ...modelReviews(m.id), enabled: s.picks && canAnswer && m.reviewBelow > 0 });
   const waiting = Number(reviews?.waiting ?? 0n);
   const look = !!(quality?.dropped || quality?.dataChanged);
+  const low = weak(m, s);
 
   const step: Step | undefined = search.step ?? (search.tab === "scores" && report ? "evaluate" : search.tab === "use" ? "serve" : undefined);
   const tab: Tab = search.tab && search.tab !== "scores" && search.tab !== "use" ? search.tab : "overview";
@@ -114,7 +115,7 @@ function ModelDetails() {
     <Page
       title={m.name}
       crumbs={[{ label: t("Your models"), to: "/models" }, { label: m.name }]}
-      badge={<Group gap={6} wrap="wrap">{look ? <Tag tone="look">{t("Needs a look")}</Tag> : <Tag tone="good">{t("Ready")}</Tag>}{!s.plain && <RenewalPill modelId={m.id} />}</Group>}
+      badge={<Group gap={6} wrap="wrap">{look || low ? <Tag tone="look">{t("Needs a look")}</Tag> : <Tag tone="good">{t("Ready")}</Tag>}{!s.plain && <RenewalPill modelId={m.id} />}</Group>}
       intro={right > 0 && !s.plain ? t("{kind}. {score}", { kind: answerWord(arch, m), score: headline(m, report, s.number) }) : answerWord(arch, m)}
       actions={
         <Group gap="xs">
@@ -136,7 +137,8 @@ function ModelDetails() {
                   right > 0 && [t("It gets"), t("{n} of 100", { n: right })],
                   [t("This week"), checked > 0 ? t("{n} of 100", { n: Math.round((quality?.weekAccuracy ?? 0) * 100) }) : "–"],
                 ]} />
-                <Says>{checked > 0 ? liveGap(quality?.weekAccuracy ?? 0, m.accuracy, checked) : t("unknown: no app sends answers back")}</Says>
+                <Says>{checked > 0 ? liveGap(quality?.weekAccuracy ?? 0, m.accuracy, checked) : t("No app sends the right answers back yet, so how it does this week is unknown.")}</Says>
+                {low && <Note tone="look">{s.number ? t("Only {n} of 100 answers are close, so don't trust it yet. More rows or other choices may help.", { n: right }) : t("Only {n} of 100 answers are right, so don't trust it yet. More rows or other choices may help.", { n: right })}</Note>}
                 {quality?.dropped && <Note tone="look">{t("It gets fewer right than before. Newer rows would help.")}</Note>}
                 {!quality?.dropped && quality?.dataChanged && <Note tone="look">{t("The questions it gets now look different from the rows it learned from.")}</Note>}
               </Pane>

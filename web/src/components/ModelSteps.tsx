@@ -47,6 +47,10 @@ export function shapeOf(m: Model, arch?: Architecture): Shape {
   return { arch, number, writes, media, searchApi, plain, picks, named, columns, wantsPhoto, wantsSound, input };
 }
 
+// weak says a taught model gets fewer than 3 in 10 right (or close), so it
+// shows "Needs a look" like one that got worse, and nobody trusts it.
+export const weak = (m: Model, s: Shape) => !s.plain && m.jobId !== "" && m.accuracy > 0 && m.accuracy < 0.3;
+
 // StepTiles is the line of the eight steps on a model's own page. The first
 // five lead to the run that taught it, the last three to their part of this
 // page. A step that needs a look is orange.
