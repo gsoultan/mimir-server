@@ -83,7 +83,7 @@ function ErrorPage({ error, reset }: { error: unknown; reset: () => void }) {
 function Layout() {
   const [menuOpen, menu] = useDisclosure();
   const [changing, change] = useDisclosure();
-  const phone = useMediaQuery("(max-width: 48em)", false, { getInitialValueInEffect: false });
+  const phone = useMediaQuery("(max-width: 47.99em)", false, { getInitialValueInEffect: false });
   const path = useRouterState({ select: (s) => s.location.pathname });
   const navigate = useNavigate();
   const { data: me } = useSuspenseQuery(whoAmI);
@@ -182,7 +182,7 @@ function Layout() {
         </Group>
       </AppShell.Header>
 
-      <AppShell.Navbar p="sm" aria-label={t("Main menu")} className={slim ? "side-slim" : undefined}>
+      <AppShell.Navbar py="sm" px={slim ? 6 : "sm"} aria-label={t("Main menu")} className={slim ? "side-slim" : undefined}>
         <AppShell.Section>
           <div className={"flex items-center gap-1 " + (slim ? "flex-col" : "justify-between pl-2")}>
             <Link to="/" className="flex min-h-11 items-center gap-2 no-underline" style={{ color: "inherit" }} aria-label={t("mimir home")}>
@@ -210,17 +210,17 @@ function Layout() {
       <AppShell.Footer aria-label={t("Quick menu")} hiddenFrom="sm" className="tab-bar">
         <nav className="grid h-full" style={{ gridTemplateColumns: `repeat(${bar.length + 1}, 1fr)` }}>
           {bar.map((n) => n === "build" ? (
-            <UnstyledButton key="build" component={Link} to="/models/build" aria-current={path.startsWith("/models/build") || path.startsWith("/templates") ? "page" : undefined}
+            <UnstyledButton key="build" component={Link} to="/models/build" activeOptions={{ exact: true }} aria-current={making(path) ? "page" : undefined}
               className="flex flex-col items-center justify-center gap-0.5 text-[13px] font-semibold">
               <span className="plus"><IconPlus size={20} /></span>{t("New")}</UnstyledButton>
           ) : (
-            <UnstyledButton key={n.to} component={Link} to={n.to} aria-current={isActive(path, n) ? "page" : undefined}
+            <UnstyledButton key={n.to} component={Link} to={n.to} activeOptions={{ exact: true }} aria-current={isActive(path, n) ? "page" : undefined}
               className="flex flex-col items-center justify-center gap-0.5 text-[13px] font-semibold">
               <n.icon size={23} stroke={1.8} />{n.short}
             </UnstyledButton>
           ))}
           <UnstyledButton onClick={menu.toggle} className="flex flex-col items-center justify-center gap-0.5 text-[13px] font-semibold"
-            aria-current={!bar.some((n) => n !== "build" && isActive(path, n)) && !path.startsWith("/models/build") ? "page" : undefined}>
+            aria-current={!bar.some((n) => n !== "build" && isActive(path, n)) && !making(path) ? "page" : undefined}>
             <IconMenu2 size={23} stroke={1.8} />{t("More")}</UnstyledButton>
         </nav>
       </AppShell.Footer>
@@ -250,6 +250,9 @@ function Layout() {
   );
 }
 
+// making says whether someone is on the way to a new model.
+const making = (path: string) => ["/models/build", "/models/teach", "/models/new", "/models/finetune", "/templates"].some((p) => path.startsWith(p));
+
 // IconTip names an icon-only menu entry beside it, so the slim sidebar still
 // says where each icon goes.
 function IconTip({ label, icons, children }: { label: string; icons?: boolean; children: ReactElement }) {
@@ -263,7 +266,7 @@ function SideLink({ item: n, active, onClick, icons }: { item: NavItem; active: 
   return (
     <IconTip label={n.label} icons={icons && n.label !== n.short}>
       <NavLink component={Link} to={n.to} label={icons ? n.short : n.label} aria-label={icons ? n.label : undefined} leftSection={<n.icon size={icons ? 22 : 20} stroke={icons ? 2 : 1.8} />}
-        active={active} onClick={onClick} className="side-link" variant="subtle" color="gray" />
+        activeOptions={{ exact: true }} aria-current={active ? "page" : undefined} active={active} onClick={onClick} className="side-link" variant="subtle" color="gray" />
     </IconTip>
   );
 }
