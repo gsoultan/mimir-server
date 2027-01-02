@@ -319,7 +319,6 @@ function NewVisitPlan() {
           ]} />
           {tab === "where" && (
         <Stack gap="md">
-          <Title order={3}>{t("Where to go")}</Title>
           <Stack gap={4}>
             <Text size="sm" c="dimmed">{t("One row per customer, with customer_id, latitude and longitude. Add salesperson_id when there is more than one salesperson; it must match a salesperson's id.")}</Text>
             <Text size="sm" c="dimmed">{t("Without a model, add a priority column: higher is visited first. With an order_value column, such as the average order amount, customers rank by their chance times that value.")}</Text>
@@ -378,7 +377,6 @@ function NewVisitPlan() {
           )}
           {tab === "who" && (
         <Stack gap="md">
-          <Title order={3}>{t("Who goes")}</Title>
           <Stack gap={4}>
             <Text size="sm" c="dimmed">{t("Who visits, and where each one starts and ends the day. Each salesperson's id is what the customers' salesperson_id points to.")}</Text>
             {peopleSource !== "typed" && <Text size="sm" c="dimmed">{t("One row per salesperson, with id, start_latitude and start_longitude. Optional: name, area, day_start_minute and day_end_minute (such as 08:00 and 17:00), max_visits, and monthly_target with an order forecast.")}</Text>}
