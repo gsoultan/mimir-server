@@ -1,7 +1,16 @@
 import { Alert, Button, Loader, Select, Stack, Text, Textarea } from "@mantine/core";
 import { Dropzone, type FileWithPath } from "@mantine/dropzone";
-import { IconAlertCircle, IconFile, IconFolder, IconPencil, IconPlus, IconSparkles, IconUpload } from "@tabler/icons-react";
+import { IconAlertCircle, IconDatabase, IconFile, IconFolder, IconPencil, IconPlus, IconSparkles, IconUpload } from "@tabler/icons-react";
+import { useMutation } from "@connectrpc/connect-query";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+
+import { message } from "../../api/client";
+import { ConnectionService } from "../../api/gen/mimir/v1/connection_pb";
+import { DatasetKind, DatasetService } from "../../api/gen/mimir/v1/training_pb";
+import { whoAmI } from "../../api/queries";
+import { ConnectionPicker } from "../Connections";
+import { QueryEditor } from "../QueryBuilder";
 
 import type { Dataset } from "../../api/gen/mimir/v1/training_pb";
 import { locale, t } from "../../i18n";
@@ -12,8 +21,9 @@ import { Acts, Lines, Note, Pane, Pick, Side } from "../kit";
 
 const MaxText = 64 * 1024 * 1024;
 
-// Where the writing comes from: a file, typed here, or saved earlier.
-export type From = "file" | "type" | "saved" | "try";
+// Where the writing comes from: a file, a database, typed here, or saved
+// earlier.
+export type From = "file" | "type" | "saved" | "try" | "database";
 // Writing is what was added: its name and the bytes the server reads.
 export type Writing = { name: string; bytes: Uint8Array; n: number; chats: boolean };
 
@@ -39,16 +49,20 @@ const samples = (): Pair[] => [
 export function AddWriting({ saved, from, onFrom, existing, onExisting, writing, onWriting }: {
   saved: Dataset[]; from: From; onFrom: (f: From) => void; existing: string; onExisting: (id: string) => void; writing?: Writing; onWriting: (w?: Writing) => void;
 }) {
+  const { data: me } = useQuery(whoAmI);
+  const canConnect = !!me?.permissions.includes("databases.query");
   const pick = (f: From) => { onFrom(f); if (f === "try") onWriting(made(t("Example questions"), samples())); else onWriting(undefined); };
   return (
     <Side>
       <div role="radiogroup" aria-label={t("Where is your text now?")} className="k-lines" style={{ "--k-grow": 0.85 } as React.CSSProperties}>
         <Pick on={from === "file"} onPick={() => pick("file")} icon={<IconFile />} title={t("A file on my computer")} text={t("A table as CSV, plain text, or chats as JSON Lines")} />
+        {canConnect && <Pick on={from === "database"} onPick={() => pick("database")} icon={<IconDatabase />} title={t("A database")} text={t("Questions and answers from a table")} />}
         <Pick on={from === "type"} onPick={() => pick("type")} icon={<IconPencil />} title={t("I will type it here")} text={t("A good way to begin with a few")} />
         <Pick on={from === "saved"} onPick={() => pick("saved")} disabled={saved.length === 0} icon={<IconFolder />} title={t("Text I used before")} text={saved.length ? t("It is still in mimir") : t("There is none in mimir yet")} />
         <Pick on={from === "try"} onPick={() => pick("try")} icon={<IconSparkles />} title={t("I just want to try")} text={t("With a few example questions")} />
       </div>
       {from === "file" ? <FromFile writing={writing} onWriting={onWriting} />
+        : from === "database" ? <FromDatabase writing={writing} onWriting={onWriting} />
         : from === "type" ? <Typed onWriting={onWriting} />
         : from === "saved" ? (
           <Pane title={t("Text I used before")} grow={1.15}>
@@ -137,6 +151,67 @@ function Typed({ onWriting }: { onWriting: (w?: Writing) => void }) {
       </Lines>
       <Acts><Button variant="default" leftSection={<IconPlus size={18} />} onClick={() => set([...pairs, { ask: "", answer: "" }])}>{t("Add one more")}</Button></Acts>
       <Note tone={full >= 10 ? "good" : "tip"}>{full >= 10 ? t("{n} examples. That is a start; more make it better.", { n: full }) : t("{n} ready. Write at least 10, so mimir can keep some for the test.", { n: full })}</Note>
+    </Pane>
+  );
+}
+
+// MaxRows is how many rows of a query are read as examples.
+const MaxRows = 200_000;
+
+// FromDatabase takes questions and answers from the rows of a query, made
+// in the same query window as everywhere else. mimir keeps the rows as
+// data of its own, then reads them here in pages.
+function FromDatabase({ writing, onWriting }: { writing?: Writing; onWriting: (w?: Writing) => void }) {
+  const [connId, setConnId] = useState("");
+  const [query, setQuery] = useState("");
+  const [cols, setCols] = useState<{ columns: string[]; ask: string; answer: string }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const preview = useMutation(ConnectionService.method.previewQuery);
+  const create = useMutation(DatasetService.method.createDataset);
+  const rows = useMutation(DatasetService.method.listDatasetRows);
+  const look = async (q: string) => {
+    setQuery(q); setCols(undefined); onWriting(undefined); setError("");
+    if (!q.trim()) return;
+    try {
+      const res = await preview.mutateAsync({ connectionId: connId, query: q });
+      const data: Parsed = { columns: res.columns.map((c) => c.name), rows: res.sample.map((r) => r.values) };
+      setCols({ columns: data.columns, ...guess(data) });
+    } catch (e) { setError(message(e)); }
+  };
+  const read = async () => {
+    if (!cols) return;
+    setBusy(true); setError("");
+    try {
+      const made1 = await create.mutateAsync({ name: t("Questions from the database"), kind: DatasetKind.TABLE, connection: { connectionId: connId }, query, target: cols.answer });
+      const id = made1.dataset?.id ?? "";
+      const all: string[][] = [];
+      let columns: string[] = [];
+      for (let offset = 0; offset < MaxRows; offset += 200) {
+        const page = await rows.mutateAsync({ id, offset: BigInt(offset), limit: 200n });
+        columns = page.columns;
+        all.push(...page.rows.map((r) => r.values));
+        if (page.rows.length < 200) break;
+      }
+      onWriting(made(t("Questions from the database"), pairsOf({ columns, rows: all }, cols.ask, cols.answer)));
+    } catch (e) { setError(message(e)); } finally { setBusy(false); }
+  };
+  return (
+    <Pane title={t("A database")} intro={t("Pick the table with the questions and the answers. mimir only reads it.")} grow={1.15}>
+      <ConnectionPicker only={["database"]} value={connId} onChange={(id) => { setConnId(id); setQuery(""); setCols(undefined); onWriting(undefined); }} />
+      {connId && <QueryEditor connectionId={connId} label={t("Where the questions come from")} query={query} onQuery={(q) => void look(q)} stacked />}
+      {cols && (
+        <div className="k-grid" style={{ "--k-min": "180px" } as React.CSSProperties}>
+          <Select label={t("The column with the question")} data={cols.columns.filter((c) => c)} value={cols.ask || null} allowDeselect={false} onChange={(v) => { if (v) { setCols({ ...cols, ask: v }); onWriting(undefined); } }} />
+          <Select label={t("The column with the answer")} data={cols.columns.filter((c) => c)} value={cols.answer || null} allowDeselect={false} onChange={(v) => { if (v) { setCols({ ...cols, answer: v }); onWriting(undefined); } }} />
+        </div>
+      )}
+      {cols && !writing && <Acts><Button loading={busy} disabled={!cols.ask || cols.ask === cols.answer} onClick={() => void read()}>{t("Read the rows")}</Button></Acts>}
+      {error ? <Alert color="red" icon={<IconAlertCircle />}>{error}</Alert>
+        : cols && cols.ask === cols.answer ? <Note tone="look">{t("Pick two different columns.")}</Note>
+        : writing ? <Note tone="good" title={writing.n === 1 ? t("1 example found.") : t("{n} examples found.", { n: writing.n.toLocaleString(locale) })}>{t("mimir looks at all of it in the next step.")}</Note>
+        : preview.isPending ? <Note>{t("Reading the first rows…")}</Note>
+        : !cols ? <Note title={t("Nothing added yet.")}>{t("Pick the rows to go on.")}</Note> : null}
     </Pane>
   );
 }
