@@ -137,8 +137,18 @@ function FromHistory() {
   const blank = (name: string, like?: Source): Source => ({ name, place: like?.place ?? firstPlace, query: "", connId: like && onConnection(like.place) ? like.connId : "", datasetId: "" });
   const [sources, setSources] = useState<Source[]>([handed
     ? { name: handed.file ? stem(handed.file.name) : start.rows, place: firstPlace, file: handed.file, query: handed.query ?? "", connId: handed.connectionId ?? "", datasetId: "" }
-    : blank(start.rows)]);
+    : blank(search.start ? start.rows : "")]);
   const [details, setDetails] = useState<Source | null>(null);
+  // A list without a name takes one from what it reads: the file, the saved
+  // data, or the table its query reads.
+  const guessName = (s?: Source) => {
+    if (!s) return "";
+    if (s.place === "upload" && s.file) return stem(s.file.name);
+    if (s.place === "dataset") return (datasets.data?.datasets ?? []).find((d) => d.id === s.datasetId)?.name ?? "";
+    if (s.place === "database") return /\bfrom\s+["`\[]?([\w.]+)/i.exec(s.query)?.[1]?.split(".").pop() ?? "";
+    return (s.query.split(/[/?#]/).filter(Boolean).pop() ?? "").replace(/\.[a-z0-9]+$/i, "");
+  };
+  const nameOf = (s?: Source) => (s?.name.trim() || guessName(s)).trim();
   // open is the list shown on the right: its number, or -1 for the details.
   const [open, setOpen] = useState(0);
   const [example, setExample] = useState(false);
@@ -175,7 +185,7 @@ function FromHistory() {
 
   const spec: HistorySpec = useMemo(() => ({
     $typeName: "mimir.v1.HistorySpec",
-    logs: sources.map((s, i) => ({ $typeName: "mimir.v1.HistoryLog", name: slug(s.name || `rows ${i + 1}`), who: logs[i]?.who[0] ?? "", also: logs[i]?.who.slice(1) ?? [], when: logs[i]?.when ?? "", query: onConnection(s.place) ? s.query.trim() : "", from: fromOf(s) })),
+    logs: sources.map((s, i) => ({ $typeName: "mimir.v1.HistoryLog", name: slug(nameOf(s) || `rows ${i + 1}`), who: logs[i]?.who[0] ?? "", also: logs[i]?.who.slice(1) ?? [], when: logs[i]?.when ?? "", query: onConnection(s.place) ? s.query.trim() : "", from: fromOf(s) })),
     measures: measures.map((m) => ({ $typeName: "mimir.v1.HistoryMeasure", log: m.log, agg: m.agg, column: m.agg === "count" ? "" : m.column, from: m.agg === "count" ? "" : m.from ?? "", name: m.name, where: m.where?.column ? { $typeName: "mimir.v1.HistoryCond", ...m.where } : undefined })),
     keep: keep.map((column) => ({ $typeName: "mimir.v1.HistoryKeep", log: 0, column })),
     details: details && detailsCols.length > 0 ? { $typeName: "mimir.v1.HistoryDetails", who: detailsWho[0] ?? "", also: detailsWho.slice(1), columns: detailsCols, query: onConnection(details.place) ? details.query.trim() : "", from: fromOf(details) } : undefined,
@@ -297,7 +307,7 @@ function FromHistory() {
     res.logCsvs.forEach((csv, i) => download(res.logNames[i] ?? `rows-${i + 1}.csv`, "text/csv", csv));
     download(res.detailsName, "text/csv", res.detailsCsv);
   };
-  const clearExample = () => { setSources([blank(start.rows)]); setDetails(null); setExample(false); setLogs([]); setMeasures([]); setTables([]); setOpen(0); };
+  const clearExample = () => { setSources([blank(search.start ? start.rows : "")]); setDetails(null); setExample(false); setLogs([]); setMeasures([]); setTables([]); setOpen(0); };
 
   const sourceReady = (s: Source) => s.place === "upload" ? !!s.file : s.place === "dataset" ? !!s.datasetId : !!s.connId && s.query.trim() !== "";
   const sourcesReady = sources.every(sourceReady) && (!details || sourceReady(details));
@@ -341,8 +351,8 @@ function FromHistory() {
   // fromDB says some list is read from a place again each time it learns.
   const fromDB = all.some((s) => s.place !== "upload");
   const error = peek.error ?? check.error ?? create.error ?? exampleData.error;
-  const rowsName = (i: number) => (sources[i]?.name || t("rows")).trim();
-  const listName = (i: number) => sources[i]?.name.trim() || t("List {n}", { n: i + 1 });
+  const rowsName = (i: number) => nameOf(sources[i]) || t("rows");
+  const listName = (i: number) => nameOf(sources[i]) || (i === 0 ? t("Your first list") : t("List {n}", { n: i + 1 }));
   const main = logs[0]?.who ?? [];
   const who = joined(main) || t("id");
   // pickMain changes what each answer is about; the other tables' columns
@@ -447,16 +457,16 @@ function FromHistory() {
               {!details && <Button variant="default" leftSection={<IconLink size={16} />} onClick={() => { setDetails(blank("details", sources[0])); setOpen(-1); }}>{t("Add details")}</Button>}
             </Acts>
             <Says>{sources.length < maxLists
-              ? t("Another list that helps? Such as visits next to orders, or tickets next to invoices. It must name the same ids. Details are one row per id, such as its category or branch.")
+              ? t("Another list that helps? Such as repairs next to readings, or visits next to invoices. It must name the same ids. Details are one row per id, such as its category or branch.")
               : t("Details are one row per id, such as its category or branch.")}</Says>
           </Pane>
           {openSource && (
             <Pane title={open < 0 ? t("Details about each one") : listName(open)}
-              intro={open < 0 ? t("A list with one row per id, such as its category or branch.") : t("One row per thing that happened, as it is in your system: an invoice, an order, a visit, a reading. There's no need to add up or rename anything.")}
+              intro={open < 0 ? t("A list with one row per id, such as its category or branch.") : t("One row per thing that happened, as it is in your system: a reading, a ticket, a visit, an invoice. There's no need to add up or rename anything.")}
               actions={(open > 0 || open < 0) && <Button variant="subtle" color="red" size="sm" leftSection={<IconTrash size={16} />} onClick={() => (open < 0 ? removeDetails() : removeList(open))}>{t("Take this list out")}</Button>}>
               {open >= 0 && (
-                <TextInput label={open === 0 ? t("What is one row?") : t("What is one row of this history?")} description={t("In the plural, such as invoices, visits or readings. It names the columns mimir makes.")}
-                  value={openSource.name} onChange={(e) => { const v = e.currentTarget.value; setOpenSource((x) => ({ ...x, name: v })); }} />
+                <TextInput label={open === 0 ? t("What is one row?") : t("What is one row of this history?")} description={t("In the plural, such as readings, tickets, visits or invoices. It names the columns mimir makes.")}
+                  value={openSource.name} placeholder={guessName(openSource) || t("Taken from the table or file you pick")} onChange={(e) => { const v = e.currentTarget.value; setOpenSource((x) => ({ ...x, name: v })); }} />
               )}
               <Select label={t("Where is it?")} description={placesFor.find((pl) => pl.value === openSource.place)?.text} allowDeselect={false}
                 data={placesFor.map((pl) => ({ value: pl.value, label: pl.title }))} value={openSource.place} leftSection={placeIcon(openSource.place)}

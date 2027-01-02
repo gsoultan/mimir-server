@@ -1,10 +1,11 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { ActionIcon, Alert, Badge, Button, Card, Group, List, Progress, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, Title, Tooltip } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, Group, List, Progress, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, Title, Tooltip } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconAlertTriangle, IconPin, IconPinFilled, IconRoute, IconSchool, IconSparkles, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { z } from "zod";
 
 import { message } from "../../../../api/client";
 import { SolutionService, type TrySolutionResponse } from "../../../../api/gen/mimir/v1/solution_pb";
@@ -16,7 +17,7 @@ import { ForecastProof } from "../../../../components/ForecastProof";
 import { ForecastQueries } from "../../../../components/ForecastQueries";
 import { HowItWorks } from "../../../../components/HowItWorks";
 import { AnchorLink, ButtonLink } from "../../../../components/links";
-import { Pane } from "../../../../components/kit";
+import { Acts, Pane, Pills } from "../../../../components/kit";
 import { Page } from "../../../../components/Page";
 import { UsedBy } from "../../../../components/UsedBy";
 import { StatTile, StatusPill } from "../../../../components/ui";
@@ -28,7 +29,13 @@ import { usePins } from "../../../../lib/solutions";
 import { historyChoices } from "../../../../lib/visits";
 import { locale, t } from "../../../../i18n";
 
+// ?view= is the part of the page shown: what it found, how well it works,
+// where and when it learns, and what uses it.
+const views = ["found", "check", "source", "used"] as const;
+type View = (typeof views)[number];
+
 export const Route = createFileRoute("/_app/visits/forecasts/$id")({
+  validateSearch: z.object({ view: z.enum(views).optional() }),
   loader: ({ context, params }) => context.queryClient.ensureQueryData(getVisitForecast(params.id)),
   errorComponent: ({ error }) => (
     <Alert color="red" icon={<IconAlertCircle />} className="mx-auto max-w-5xl">
@@ -73,6 +80,20 @@ function ForecastPage() {
   const one = fromOrders(f);
   // A model from a history is taught from any raw records, as its spec says.
   const general = fromHistory(f);
+  const goTo = Route.useNavigate();
+  const checks = (general && f.ready && canChange) || (f.ready && !one);
+  const shown = views.filter((v) => v !== "check" || checks);
+  const asked = Route.useSearch().view ?? "found";
+  const view: View = shown.includes(asked) ? asked : "found";
+  const viewNames: Record<View, string> = { found: t("What it found"), check: t("How well it works"), source: t("Where and when it learns"), used: t("What uses it") };
+  const teachButton = canChange && (
+    <Button variant={f.ready ? "default" : "filled"} leftSection={<IconSchool size={18} />} disabled={busy || !!found.problem} loading={teach.isPending}
+      onClick={() => teach.mutate({ id })}>{f.teaches > 0 ? t("Teach again") : t("Teach it")}</Button>
+  );
+  const main = canChange && f.ready
+    ? (one ? <ButtonLink to="/solutions/build" leftSection={<IconSparkles size={18} />}>{t("Use it in a solution")}</ButtonLink>
+      : <ButtonLink to="/visits/new" search={{ forecast: f.id }} leftSection={<IconRoute size={18} />}>{t("Plan visits with it")}</ButtonLink>)
+    : teachButton;
 
   return (
     <Page
@@ -80,34 +101,34 @@ function ForecastPage() {
       crumbs={one ? [{ label: t("Models"), to: "/models" }, { label: f.name }] : [{ label: t("Solutions"), to: "/solutions" }, { label: f.name }]}
       badge={<StatusPill tone={forecastTone(f)}>{f.ready && !busy ? t("Ready") : busy ? t("Learning") : t("Not taught")}</StatusPill>}
       intro={<>{general ? t("A model taught from a history in {source}", { source: fromDB ? f.sourceDetail : t("uploaded files") }) : one ? t("A model taught from orders in {source}", { source: fromDB ? f.sourceDetail : t("uploaded files") }) : t("Order forecast from {source}", { source: fromDB ? f.sourceDetail : t("uploaded files") })}{found.from ? (general ? t(" · rows from {from} to {to}", { from: found.from, to: found.to }) : t(" · orders from {from} to {to}", { from: found.from, to: found.to })) : ""}</>}
-      actions={(
-        <Group gap="xs">
-          {!one && <>
+      actions={main || undefined}
+    >
+      <Acts>
+        {!one && <>
           <Tooltip label={pinned ? t("Unpin from the menu") : t("Pin to the menu")}>
             <ActionIcon size={36} variant={pinned ? "light" : "default"} aria-pressed={pinned} loading={pins.busy}
               aria-label={pinned ? t("Unpin {name} from the menu", { name: f.name }) : t("Pin {name} to the menu", { name: f.name })}
               onClick={() => pins.toggle("forecast", f.id)}>{pinned ? <IconPinFilled size={18} /> : <IconPin size={18} />}</ActionIcon>
           </Tooltip>
           <HowItWorks kind="forecast" />
-          </>}
-          {canChange && <>
-          {f.ready && !one && <ButtonLink to="/visits/new" search={{ forecast: f.id }} leftSection={<IconRoute size={18} />}>{t("Plan visits with it")}</ButtonLink>}
-          {f.ready && one && <ButtonLink to="/solutions/build" leftSection={<IconSparkles size={18} />}>{t("Use it in a solution")}</ButtonLink>}
-          <Button variant={f.ready ? "default" : "filled"} leftSection={<IconSchool size={18} />} disabled={busy || !!found.problem} loading={teach.isPending}
-            onClick={() => teach.mutate({ id })}>{f.teaches > 0 ? t("Teach again") : t("Teach it")}</Button>
-          <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} loading={remove.isPending}
-            onClick={() => window.confirm(one ? t("Delete {name}? Solutions that ask it will stop answering it until you pick another.", { name: f.name }) : t("Delete {name}? Plans ranked by it will stop until you pick another.", { name: f.name })) && remove.mutate({ id })}>{t("Delete")}</Button>
-          </>}
-        </Group>
-      )}
-    >
+        </>}
+        {f.ready && teachButton}
+        {canChange && <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} loading={remove.isPending}
+          onClick={() => window.confirm(one ? t("Delete {name}? Solutions that ask it will stop answering it until you pick another.", { name: f.name }) : t("Delete {name}? Plans ranked by it will stop until you pick another.", { name: f.name })) && remove.mutate({ id })}>{t("Delete")}</Button>}
+      </Acts>
       {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
-      {general ? <HistoryFound f={f} /> : <Found f={f} />}
-      <Teaching f={f} busy={busy} />
-      <ForecastQueries f={f} canWrite={canChange} />
-      {general && f.ready && canChange && <TryIt f={f} />}
-      {f.ready && !one && <ForecastProof key={f.chanceModelId} id={f.id} />}
-      {canChange && (
+      <Pills label={t("Parts of this page")} value={view} onChange={(v) => void goTo({ search: (cur) => ({ ...cur, view: v === "found" ? undefined : v }), replace: true })}
+        data={shown.map((v) => ({ value: v, label: viewNames[v] }))} />
+      {view === "found" && <>
+        {general ? <HistoryFound f={f} /> : <Found f={f} />}
+        <Teaching f={f} busy={busy} />
+      </>}
+      {view === "check" && <>
+        {general && f.ready && canChange && <TryIt f={f} />}
+        {f.ready && !one && <ForecastProof key={f.chanceModelId} id={f.id} />}
+      </>}
+      {view === "source" && <ForecastQueries f={f} canWrite={canChange} />}
+      {view === "source" && canChange && (
         <Pane title={t("How far back, and when")}>
           <Stack gap="lg">
             <Select label={t("Learn from")} data={historyChoices} value={String(f.historyMonths)} allowDeselect={false} disabled={history.isPending || busy} className="max-w-xs"
@@ -121,8 +142,8 @@ function ForecastPage() {
           </Stack>
         </Pane>
       )}
-      {canChange && !general && (!fromDB || !f.promosQuery || !f.daysOffQuery) && <NewerOrders f={f} busy={busy} files={!fromDB} onDone={refresh} />}
-      <UsedBy uses={usedBy.get(forecastKey(f.id)) ?? []} />
+      {view === "source" && canChange && !general && (!fromDB || !f.promosQuery || !f.daysOffQuery) && <NewerOrders f={f} busy={busy} files={!fromDB} onDone={refresh} />}
+      {view === "used" && <UsedBy uses={usedBy.get(forecastKey(f.id)) ?? []} />}
     </Page>
   );
 }
@@ -149,9 +170,7 @@ function NewerOrders({ f, busy, files, onDone }: { f: VisitForecast; busy: boole
     },
   });
   return (
-    <Card withBorder padding="lg">
-      <Stack gap="sm">
-        <Title order={2}>{files ? t("Newer orders") : promoFile && daysOffFile ? t("Promo list and days off") : promoFile ? t("Promo list") : t("Days off")}</Title>
+    <Pane title={files ? t("Newer orders") : promoFile && daysOffFile ? t("Promo list and days off") : promoFile ? t("Promo list") : t("Days off")}>
         <Text size="sm" c="dimmed">{files
           ? t("This forecast learned from files you uploaded. When you have newer ones, upload them here: it reads them, learns again, and its plans keep using it. To learn every week on its own, read the orders from a database instead.")
           : promoFile ? t("Upload a promo list to learn who joins promos and to offer the next one. Each new list replaces the last.")
@@ -189,8 +208,7 @@ function NewerOrders({ f, busy, files, onDone }: { f: VisitForecast; busy: boole
           <Button leftSection={<IconUpload size={18} />} disabled={(!orders && !promos && !daysOff) || busy} loading={renew.isPending}
             onClick={() => renew.mutate({ id: f.id, ordersCsv: orders?.csv, visitsCsv: visits?.csv, promosCsv: promos?.csv, daysOffCsv: daysOff?.csv, teach })}>{files ? t("Upload newer files") : promoFile && daysOffFile ? t("Upload them") : promoFile ? t("Upload the promo list") : t("Upload the days off")}</Button>
         </Group>
-      </Stack>
-    </Card>
+    </Pane>
   );
 }
 
@@ -198,9 +216,7 @@ function NewerOrders({ f, busy, files, onDone }: { f: VisitForecast; busy: boole
 function Found({ f }: { f: VisitForecast }) {
   const found = f.findings!;
   return (
-    <Card withBorder padding="lg">
-      <Stack gap="md">
-        <Title order={2}>{t("What we found")}</Title>
+    <Pane title={t("What we found")}>
         {found.problem && <Alert color="orange" icon={<IconAlertCircle />}>{found.problem}</Alert>}
         <SimpleGrid cols={{ base: 2, sm: 4 }} spacing={{ base: "xs", sm: "md" }}>
           <StatTile value={found.customers.toLocaleString()} label={t("customers")} hint={t("{orders} orders, {visits} visits", { orders: found.orders.toLocaleString(), visits: found.visits.toLocaleString() })} />
@@ -234,8 +250,7 @@ function Found({ f }: { f: VisitForecast }) {
           {!f.daysOff && <List.Item>{t("Add days off, such as holidays and leave, and the forecast learns what the days around them do; plans leave them out.")}</List.Item>}
         </List>
         {f.daysOff && <DaysOffFound found={found} />}
-      </Stack>
-    </Card>
+    </Pane>
   );
 }
 
@@ -269,12 +284,7 @@ function DaysOffFound({ found }: { found: NonNullable<VisitForecast["findings"]>
 function Teaching({ f, busy }: { f: VisitForecast; busy: boolean }) {
   const found = f.findings!;
   return (
-    <Card withBorder padding="lg">
-      <Stack gap="md">
-        <Group justify="space-between">
-          <Title order={2}>{t("What it learns")}</Title>
-          <StatusPill tone={forecastTone(f)}>{forecastState(f)}</StatusPill>
-        </Group>
+    <Pane title={t("What it learns")} actions={<StatusPill tone={forecastTone(f)}>{forecastState(f)}</StatusPill>}>
         {f.history ? (
           <Text size="sm" c="dimmed">{t("It answers one question: {question} It learned from every {who} on past dates, a week apart. A solution asks it by {who}, and it answers with why.", { who: joined(whoOf(f.history)), question: questionWords(f.history) })}</Text>
         ) : <Text size="sm" c="dimmed">{f.question === "chance"
@@ -301,8 +311,7 @@ function Teaching({ f, busy }: { f: VisitForecast; busy: boolean }) {
             {f.taughtTime && <Text size="sm" c="dimmed">{t("Taught {when}", { when: ago(f.taughtTime) })}</Text>}
           </Group>
         )}
-      </Stack>
-    </Card>
+    </Pane>
   );
 }
 
@@ -314,9 +323,7 @@ function HistoryFound({ f }: { f: VisitForecast }) {
   const who = whoOf(spec);
   if (!h) return null;
   return (
-    <Card withBorder padding="lg">
-      <Stack gap="md">
-        <Title order={2}>{t("What it read")}</Title>
+    <Pane title={t("What it read")}>
         <SimpleGrid cols={{ base: 2, md: 4 }} spacing={{ base: "xs", sm: "md" }}>
           <StatTile value={h.entities.toLocaleString()} label={t("ids, each with its own examples")} />
           <StatTile value={days(h.days)} label={t("of history")} hint={h.from ? t("{from} to {to}", { from: h.from, to: h.to }) : undefined} />
@@ -343,8 +350,7 @@ function HistoryFound({ f }: { f: VisitForecast }) {
             ))}
           </Group>
         </div>
-      </Stack>
-    </Card>
+    </Pane>
   );
 }
 
@@ -367,9 +373,7 @@ function TryIt({ f }: { f: VisitForecast }) {
   const answer = row[cols.indexOf("answer")];
   const why = row[cols.indexOf("answer why")];
   return (
-    <Card withBorder padding="lg">
-      <Stack gap="sm">
-        <Title order={2}>{t("Try it")}</Title>
+    <Pane title={t("Try it")}>
         <Text size="sm" c="dimmed">{t("Type a {who} to see what the model answers today, and why.", { who: joined(who) })}</Text>
         <Group gap="xs" align="flex-end">
           {who.map((w, i) => (
@@ -387,7 +391,6 @@ function TryIt({ f }: { f: VisitForecast }) {
             </Table.Tbody>
           </Table>
         )}
-      </Stack>
-    </Card>
+    </Pane>
   );
 }

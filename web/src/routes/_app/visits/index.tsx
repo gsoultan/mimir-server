@@ -1,4 +1,4 @@
-import { Badge, Button, Card, Group, Progress, Text, ThemeIcon } from "@mantine/core";
+import { Badge, Button, Group, Progress, Text } from "@mantine/core";
 import { IconArrowRight, IconDownload, IconInfoCircle, IconPlus, IconRoute } from "@tabler/icons-react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -9,6 +9,7 @@ import { listVisitPlans, whoAmI } from "../../../api/queries";
 import { AnchorLink, ButtonLink } from "../../../components/links";
 import { HowItWorks } from "../../../components/HowItWorks";
 import { Page } from "../../../components/Page";
+import { Acts, Line, Pane } from "../../../components/kit";
 import { Row, RowList } from "../../../components/ui";
 import { ago } from "../../../lib/format";
 import { planDays, planProgress, planStatus, planWaiting, repeatText, visitsURL } from "../../../lib/visits";
@@ -34,12 +35,9 @@ function VisitPlans() {
       actions={<Group gap="xs"><HowItWorks kind="visits" />{data.plans.length > 0 && make}</Group>}
     >
       {data.plans.length === 0 ? (
-        <Card withBorder padding="xl" className="text-center">
-          <ThemeIcon size={44} radius="xl" variant="light" mx="auto" mb="sm"><IconRoute size={22} /></ThemeIcon>
-          <Text fw={650}>{t("No visit plans yet")}</Text>
-          <Text c="dimmed" mb="md">{t("Bring your customers with their places and salespeople, and try a plan before you make it.")}</Text>
-          {make && <Group justify="center">{make}</Group>}
-        </Card>
+        <Pane>
+          <Line icon={<IconRoute size={18} />} title={t("No visit plans yet")} text={t("Bring your customers with their places and salespeople, and try a plan before you make it.")}>{make}</Line>
+        </Pane>
       ) : (
         <RowList>
           {data.plans.map((p) => (
@@ -82,18 +80,13 @@ function RankedBy({ plan: p }: { plan: VisitPlan }) {
 // and the models, order forecasts too, are taught in Models.
 function UsesModel({ canMake }: { canMake: boolean }) {
   return (
-    <Card withBorder radius="lg" padding="lg">
-      <Group wrap="wrap" align="center" gap="md">
-        <ThemeIcon variant="light" size={38} radius="md" color="gray"><IconInfoCircle size={22} /></ThemeIcon>
-        <div className="min-w-0 flex-1 basis-[260px]">
-          <Text fw={700}>{t("Plans don't learn, they use a model")}</Text>
-          <Text size="sm" c="dimmed">{t("Each plan asks a model which customers will likely order, then turns the answers into routes. To rank better, teach the model: order forecasts are in Models, with their training, checks and keep-learning settings.")}</Text>
-        </div>
-        <Group gap="xs">
+    <Pane>
+      <Line icon={<IconInfoCircle size={18} />} title={t("Plans don't learn, they use a model")} text={t("Each plan asks a model which customers will likely order, then turns the answers into routes. To rank better, teach the model: order forecasts are in Models, with their training, checks and keep-learning settings.")}>
+        <Acts>
           <ButtonLink variant="default" to="/models" rightSection={<IconArrowRight size={16} />}>{t("Go to Models")}</ButtonLink>
           {canMake && <ButtonLink variant="subtle" to="/visits/forecasts/new" leftSection={<IconPlus size={16} />}>{t("New order forecast")}</ButtonLink>}
-        </Group>
-      </Group>
-    </Card>
+        </Acts>
+      </Line>
+    </Pane>
   );
 }
