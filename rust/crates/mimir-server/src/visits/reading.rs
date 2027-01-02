@@ -689,12 +689,10 @@ fn one_way(spec: &Spec, csvs: &[Vec<u8>], details: &[u8]) -> Result<()> {
             ));
         }
     }
-    if spec.details.is_some() {
-        if places::read_of(spec, -1) != Read::Upload && !details.is_empty() {
-            return Err(invalid(
-                "Give the details one way: a file or a database query.",
-            ));
-        }
+    if spec.details.is_some() && places::read_of(spec, -1) != Read::Upload && !details.is_empty() {
+        return Err(invalid(
+            "Give the details one way: a file or a database query.",
+        ));
     }
     Ok(())
 }
@@ -1097,7 +1095,7 @@ mod tests {
         let mut logs = Vec::new();
         let mut csvs = Vec::new();
         for i in 0..6 {
-            let (name, when, b) = if i % 2 == 0 {
+            let (name, when, b) = if i.is_multiple_of(2) {
                 ("invoices", "date", &invoices)
             } else {
                 ("visits", "visit_date", &visits)
