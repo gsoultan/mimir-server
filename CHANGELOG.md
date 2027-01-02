@@ -29,8 +29,9 @@
   | --- | ---: | ---: | ---: |
   | 110 of people in a street | 47 | 81 | 85 |
   | 292 of blood cells | 52 | 88 | 88 |
-  | 600 of safety gear | 6 | 15 | 15 |
+  | 600 of safety gear | 6 | 15 | 21 |
   | 30 of people in a street | | 41 | 80 |
+  | 50 of blood cells | | 85 | 86 |
 
   Boxes sit closer to the things, too: averaged over overlaps from half to
   nearly whole, people went from 13 to 35 and 40, blood cells from 24 to 54
