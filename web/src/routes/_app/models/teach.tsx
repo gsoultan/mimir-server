@@ -1,5 +1,5 @@
 import { useMutation, useQuery as useRPC } from "@connectrpc/connect-query";
-import { Alert, Button, Checkbox, Modal, MultiSelect, NumberInput, SegmentedControl, Select, Stack, Switch, Table, Text, Textarea, TextInput } from "@mantine/core";
+import { Alert, Button, Checkbox, Title, Modal, MultiSelect, NumberInput, SegmentedControl, Select, Stack, Switch, Table, Text, Textarea, TextInput } from "@mantine/core";
 import { Dropzone, type FileWithPath } from "@mantine/dropzone";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
@@ -43,6 +43,7 @@ import { bytes } from "../../../lib/format";
 import { categoryLabel, count, dataTypeOf, dataTypeOfKind, dataTypes, datasetKindOf, kindLabel, type DataType } from "../../../lib/templates";
 import { layersOf, type Size, type Step } from "../../../lib/shape";
 import { steps, type StepId } from "../../../lib/steps";
+import { keepPlace } from "../../../lib/unfinished";
 import { repeatChoices, repeatChoicesFor, timesOver } from "../../../lib/training";
 import { discard } from "../../../lib/upload";
 import { MaxZip, pathOf, zip } from "../../../lib/zip";
@@ -130,7 +131,7 @@ function PickData() {
               {dataTypes.map((kind) => (
                 <Pick key={kind.id} on={picked === kind.id} onPick={() => setPicked(kind.id)} title={kind.title}
                   text={<>{kind.hint}{" "}{t("For example:")}{" "}{kind.examples}</>}>
-                  <pre aria-hidden="true" className="k-pic m-0 mt-2 overflow-hidden whitespace-pre-wrap break-words rounded-lg p-2.5 font-mono text-xs leading-relaxed">{kind.pic}</pre>
+                  <pre aria-hidden="true" className="m-0 bg-[var(--mimir-sunken)] mt-2 overflow-hidden whitespace-pre-wrap break-words rounded-lg p-2.5 font-mono text-xs leading-relaxed">{kind.pic}</pre>
                 </Pick>
               ))}
             </Grid>
@@ -296,6 +297,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const createJob = useMutation(TrainingService.method.createJob, {
     onSuccess: async (res) => {
       await queryClient.invalidateQueries({ queryKey: allTrainingQueries });
+      keepPlace();
       notifications.show({ color: "teal", icon: <IconCheck size={18} />, message: t("Teaching has started. You can watch it learn.") });
       await navigate({ to: "/training/$id", params: { id: res.job!.id } });
     },
@@ -588,6 +590,10 @@ function Wizard({ data: dataType }: { data: DataType }) {
       workers: expert && chosenArch?.splits && !runOn ? runWorkers : 0,
     },
   });
+  // Home offers to go on where someone stopped, once the examples are saved.
+  useEffect(() => {
+    if (dataset && now !== "collect") keepPlace({ name: name.trim() || dataset.name, step: now, href: `${window.location.pathname}${window.location.search}` });
+  }, [dataset?.id, now]); // eslint-disable-line react-hooks/exhaustive-deps
   // Only a table of its own can be fixed here: not a version, nor rows mimir
   // builds from a history.
   const fixable = !!dataset && dataset.kind === DatasetKind.TABLE && !dataset.versionOf && dataset.origin !== "history";
@@ -841,11 +847,13 @@ function Wizard({ data: dataType }: { data: DataType }) {
           </Pane>
         )}
         {isTable && dataset && (
-          <Pane title={t("Look inside your table")} intro={t("The data profile. mimir read every row for you.")}>
+          <section aria-label={t("Look inside your table")} className="flex flex-col gap-3">
+            <Title order={2}>{t("Look inside your table")}</Title>
+            <Says>{t("The data profile. mimir read every row for you.")}</Says>
             {profiled.error ? <Alert color="red" icon={<IconAlertCircle />}>{message(profiled.error)}</Alert>
               : !profiled.data ? <Says>{t("Reading every row…")}</Says>
               : <ProfileView p={profiled.data.profile} tools={tools} />}
-          </Pane>
+          </section>
         )}
         {isTable && dataset && (
           <Fold title={t("More ways to fix your table")} names={t("Make up rows of the rarer answers")}>

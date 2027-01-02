@@ -1,15 +1,15 @@
 import { Badge, Button, Group, Stack, Stepper, Table, Text, Title } from "@mantine/core";
-import { IconArrowLeft, IconArrowRight, IconDownload, IconHistory, IconTable } from "@tabler/icons-react";
+import { IconArrowRight, IconDownload, IconHistory, IconTable } from "@tabler/icons-react";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, Link, notFound } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { createFileRoute, Link, notFound, useNavigate } from "@tanstack/react-router";
+import type { CSSProperties, ReactNode } from "react";
 import { z } from "zod";
 
 import { listTemplates } from "../../../../api/queries";
 import { PathOption, Stat } from "../../../../components/Goals";
 import { AnchorLink, ButtonLink } from "../../../../components/links";
-import { Box, Grid, Note, Page, Pane, Pills, Side, Small, Switcher, Wide } from "../../../../components/kit";
-import { csv, goalOf, isTemplateKind, needs, ownData, shapes, type Goal } from "../../../../lib/goals";
+import { Box, Entry, Grid, Lines, Note, Page, PageTitle, Pane, Pills, Side, Small, Switcher, Wide } from "../../../../components/kit";
+import { csv, goalOf, isTemplateKind, needs, ownData, shapes, type Goal, type GoalId } from "../../../../lib/goals";
 import { download, type DataType } from "../../../../lib/templates";
 import { t } from "../../../../i18n";
 
@@ -25,28 +25,47 @@ export const Route = createFileRoute("/_app/models/build/$goal")({
   component: GoalGuide,
 });
 
-function Back() {
-  return (
-    <div className="mx-auto w-full max-w-5xl">
-      <AnchorLink to="/models/build" size="sm" c="teal.8" className="inline-flex items-center gap-1"><IconArrowLeft size={16} />{" "}{t("Build a model")}</AnchorLink>
-    </div>
-  );
-}
+// The kinds of question, each a part of the list on the left.
+const groups: { id: string; label: string; goals: GoalId[] }[] = [
+  { id: "guess", label: t("Guess an answer"), goals: ["yes_no", "group", "number", "several_numbers", "put_in_order"] },
+  { id: "patterns", label: t("Find patterns"), goals: ["segments", "map_rows", "odd_one", "unusual_days"] },
+  { id: "next", label: t("What to do next"), goals: ["best_action", "next_step", "who_to_target", "recommend"] },
+  { id: "days", label: t("The coming days"), goals: ["forecast"] },
+  { id: "text", label: t("Text"), goals: ["text_topics", "pull_details", "write"] },
+  { id: "photos", label: t("Photos"), goals: ["find_in_photo", "outline_photo", "odd_photo"] },
+];
 
+// GoalGuide is every question mimir can answer on the left, and the one
+// picked on the right, with its way to start.
 function GoalGuide() {
   const { goal: id } = Route.useParams();
   const goal = goalOf(id)!;
+  const navigate = useNavigate();
+  const group = groups.find((g) => g.goals.includes(goal.id)) ?? groups[0]!;
+  const open = (g: GoalId) => void navigate({ to: "/models/build/$goal", params: { goal: g } });
   return (
-    <Stack gap="xs">
-      <Back />
-      {isTemplateKind(goal.id) ? <NoCode goal={goal} kind={goal.id} /> : goal.learn ? <Learn goal={goal} /> : goal.ready === "file" ? <Write goal={goal} /> : <Code goal={goal} />}
-    </Stack>
+    <Page title={t("What do you want to know?")} intro={t("Pick what comes closest. mimir then starts the 8 steps for you.")} crumbs={[{ label: t("New model"), to: "/models/build" }, { label: goal.title }]}>
+      <Pills label={t("Kinds of question")} value={group.id} onChange={(v) => open(groups.find((g) => g.id === v)!.goals[0]!)} data={groups.map((g) => ({ value: g.id, label: g.label }))} />
+      <Side min={300}>
+        <Pane grow={1} title={group.label}>
+          <Lines label={group.label}>
+            {group.goals.map(goalOf).filter((g): g is Goal => !!g).map((g) => (
+              <Entry key={g.id} on={g.id === goal.id} onPick={() => open(g.id)} title={g.title} text={g.example} />
+            ))}
+          </Lines>
+        </Pane>
+        <div className="flex flex-col gap-[var(--k-gap)]" style={{ "--k-grow": 2 } as CSSProperties}>
+          <PageTitle title={goal.title} intro={goal.intro} />
+          {isTemplateKind(goal.id) ? <NoCode goal={goal} kind={goal.id} /> : goal.learn ? <Learn goal={goal} /> : goal.ready === "file" ? <Write /> : <Code goal={goal} />}
+        </div>
+      </Side>
+    </Page>
   );
 }
 
 // NoCode asks what one example looks like and whether past ones have
 // answers, then ranks the ways to build it.
-function NoCode({ goal, kind }: { goal: Goal; kind: "yes_no" | "group" | "number" }) {
+function NoCode({ kind }: { goal: Goal; kind: "yes_no" | "group" | "number" }) {
   const { data } = useSuspenseQuery(listTemplates);
   const s = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -122,7 +141,7 @@ function NoCode({ goal, kind }: { goal: Goal; kind: "yes_no" | "group" | "number
   );
 
   return (
-    <Page title={goal.title} crumbs={[{ label: t("Build a model"), to: "/models/build" }, { label: goal.title }]} intro={goal.intro}>
+    <>
       <Pane title={anyTable ? t("One quick question so we can point you the right way") : t("Two quick questions so we can point you the right way")}>
         <Side min={280}>
           <Stack gap={6}>
@@ -152,7 +171,7 @@ function NoCode({ goal, kind }: { goal: Goal; kind: "yes_no" | "group" | "number
         hint={t("Trained it in PyTorch or elsewhere? Export it to ONNX and upload it.")}
         action={<ButtonLink variant="default" to="/models/new" search={{ kind: "mim" }}>{t("Upload")}</ButtonLink>}
       />
-    </Page>
+    </>
   );
 }
 
@@ -172,7 +191,7 @@ function Learn({ goal }: { goal: Goal }) {
   const boxes = data === "boxes";
   const photos = boxes || data === "photos";
   return (
-    <Page title={goal.title} crumbs={[{ label: t("Build a model"), to: "/models/build" }, { label: goal.title }]} intro={goal.intro}>
+    <>
       <PathOption
         best
         title={photos ? t("Start from your own photos") : t("Start from your own table")}
@@ -212,14 +231,14 @@ function Learn({ goal }: { goal: Goal }) {
         hint={t("Need something this doesn't do? A developer can write the model in Rust and connect it as a worker.")}
         action={<ButtonLink variant="default" to="/models/build/code" search={{ goal: goal.id }}>{t("See how")}</ButtonLink>}
       />
-    </Page>
+    </>
   );
 }
 
 // Write is the guide for language models, which are brought, not taught.
-function Write({ goal }: { goal: Goal }) {
+function Write() {
   return (
-    <Page title={goal.title} crumbs={[{ label: t("Build a model"), to: "/models/build" }, { label: goal.title }]} intro={goal.intro}>
+    <>
       <PathOption
         best
         title={t("Bring a language model")}
@@ -237,7 +256,7 @@ function Write({ goal }: { goal: Goal }) {
       </Pane>
       <Pane title={t("Already using OpenAI in an app?")} intro={t("Point it here instead. Same requests, a model that runs on your own server.")}
         actions={<ButtonLink variant="default" to="/apps" rightSection={<IconArrowRight size={16} />}>{t("Connect your apps")}</ButtonLink>} />
-    </Page>
+    </>
   );
 }
 
@@ -245,7 +264,7 @@ function Write({ goal }: { goal: Goal }) {
 function Code({ goal }: { goal: Goal }) {
   const sample = goal.sample!;
   return (
-    <Page title={goal.title} crumbs={[{ label: t("Build a model"), to: "/models/build" }, { label: goal.title }]} intro={goal.intro}>
+    <>
       <Note tone="info" title={t("mimir can't teach this one by itself yet")}>{t("You can still run it here. A developer writes the model in Rust and connects it as a worker. mimir then handles the rest: keys, limits, the Try page, usage and retraining on new data.")}</Note>
       <Side min={300}>
         <Pane grow={2} title={<>{t("What it takes")}</>}>
@@ -269,6 +288,6 @@ function Code({ goal }: { goal: Goal }) {
           <Text size="xs" c="dimmed">{t("Not a developer? Send this page to one. Everything they need is on the next screen.")}</Text>
         </Stack>
       </Side>
-    </Page>
+    </>
   );
 }

@@ -127,9 +127,7 @@ function FromData() {
         </>}
         back={{ onClick: () => setStep(1) }}
         next={{ label: way === "history" ? t("Next: what it's about") : t("Next: the answer"), onClick: next, why: t("You can change this later.") }}>
-        <Pane title={t("Look inside your table")} intro={t("The data profile. mimir read every row for you.")}>
-          <ProfileView p={profile} />
-        </Pane>
+        <ProfileView p={profile} />
       </StepPage>
     );
   }

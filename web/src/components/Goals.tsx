@@ -85,7 +85,7 @@ export function WayCard({ icon: Icon, title, hint, who }: { icon: Icon; title: s
 // PathOption is one way to build a goal, ranked on its guide.
 export function PathOption({ best, title, hint, action, children }: { best?: boolean; title: string; hint: string; action?: ReactNode; children?: ReactNode }) {
   return (
-    <Pane title={<span className="inline-flex flex-wrap items-center gap-2">{title}{best && <Tag tone="good">{t("Best for you")}</Tag>}</span>} label={title} intro={hint} actions={action} className={best ? "k-best" : undefined}>
+    <Pane title={<span className="inline-flex flex-wrap items-center gap-2">{title}{best && <Tag tone="good">{t("Best for you")}</Tag>}</span>} label={title} intro={hint} actions={action}>
       {children}
     </Pane>
   );
