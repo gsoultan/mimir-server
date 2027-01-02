@@ -1,9 +1,10 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Group, Modal, NumberInput, Select, Stack, Text, TextInput, Textarea, ThemeIcon } from "@mantine/core";
+import { Alert, Button, Group, Modal, NumberInput, Select, Stack, Text, TextInput, Textarea } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconPlus, IconTrophy, IconUpload } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { z } from "zod";
 import { useState } from "react";
 
 import { message } from "../../../api/client";
@@ -11,7 +12,7 @@ import { BenchmarkService } from "../../../api/gen/mimir/v1/benchmark_pb";
 import { DatasetKind } from "../../../api/gen/mimir/v1/training_pb";
 import { allBenchmarkQueries, listBenchmarks, listDatasets } from "../../../api/queries";
 import { AnchorLink, ButtonLink } from "../../../components/links";
-import { Row, RowList } from "../../../components/ui";
+import { Entry, Lines, Note, Pane, Says, Side, Tag } from "../../../components/kit";
 import { Page } from "../../../components/Page";
 import { headlineText } from "../../../lib/benchmark";
 import { ago } from "../../../lib/format";
@@ -19,6 +20,7 @@ import { count } from "../../../lib/templates";
 import { t } from "../../../i18n";
 
 export const Route = createFileRoute("/_app/benchmarks/")({
+  validateSearch: z.object({ pick: z.string().optional() }),
   loader: ({ context }) => Promise.all([
     context.queryClient.ensureQueryData(listBenchmarks),
     context.queryClient.ensureQueryData(listDatasets),
@@ -31,46 +33,48 @@ function Benchmarks() {
   const { data: datasets } = useSuspenseQuery(listDatasets);
   const tables = datasets.datasets.filter((d) => d.kind === DatasetKind.TABLE);
   const [adding, setAdding] = useState(false);
+  const search = Route.useSearch();
+  const navigate = useNavigate();
+
+  const picked = data.benchmarks.find((b) => b.id === search.pick) ?? data.benchmarks[0];
+  const go = (pick: string) => void navigate({ to: "/benchmarks", search: { pick }, replace: true });
 
   return (
     <Page
-      title={t("Benchmarks")}
-      crumbs={[{ label: t("Models"), to: "/models" }, { label: t("Benchmarks") }]}
-      intro={t("A fixed test every model takes the same way, so you can see which is really better. Its rows are kept out of training from then on, and a model that saw some of them before gets no place until you teach it again.")}
-      actions={data.benchmarks.length > 0 && <Button leftSection={<IconPlus size={18} />} disabled={tables.length === 0} onClick={() => setAdding(true)}>{t("New benchmark")}</Button>}
+      title={t("Who is best?")}
+      crumbs={[{ label: t("Your models"), to: "/models" }, { label: t("Who is best?") }]}
+      intro={t("Give several models the same test. The best one is on top. Its rows are kept out of training from then on, and a model that saw some of them before gets no place until you teach it again.")}
     >
       {data.benchmarks.length === 0 ? (
-        <Card withBorder padding="xl" className="text-center">
-          <ThemeIcon size={44} radius="xl" variant="light" mx="auto" mb="sm"><IconTrophy size={22} /></ThemeIcon>
-          <Text fw={650}>{t("No benchmarks yet")}</Text>
-          <Text c="dimmed" mb="md">
-            {tables.length === 0
-              ? t("Upload a table of examples first; a benchmark keeps some of its rows aside as the test.")
-              : t("Pick a table of examples and keep a fifth of its rows aside. Every model taught from it is then scored on those same rows.")}
-          </Text>
-          {tables.length > 0 && <Group justify="center"><Button leftSection={<IconPlus size={18} />} onClick={() => setAdding(true)}>{t("New benchmark")}</Button></Group>}
-        </Card>
+        <Pane title={t("No benchmarks yet")}
+          intro={tables.length === 0
+            ? t("Upload a table of examples first; a benchmark keeps some of its rows aside as the test.")
+            : t("Pick a table of examples and keep a fifth of its rows aside. Every model taught from it is then scored on those same rows.")}
+          end={tables.length > 0 && <Button leftSection={<IconPlus size={18} />} onClick={() => setAdding(true)}>{t("New benchmark")}</Button>} />
       ) : (
-        <RowList>
-          {data.benchmarks.map((b) => (
-            <Row
-              key={b.id}
-              tone={b.leaderName !== "" ? "ok" : b.scored > 0 ? "warn" : "idle"}
-              icon={<IconTrophy size={20} />}
-              title={<Group gap="xs" wrap="nowrap"><AnchorLink fw={650} truncate to="/benchmarks/$id" params={{ id: b.id }} c="inherit">{b.name}</AnchorLink><Badge variant="light" color="gray">{b.kind === "number" ? t("Numbers") : t("Labels")}</Badge></Group>}
-              detail={<>
-                {b.scored === 0
-                  ? t("No model scored yet")
-                  : b.leaderName === ""
-                  ? noBest(b.scored)
-                  : <>{t("Best so far:")}{" "}<Text span fw={600} c="var(--mantine-color-text)">{b.leaderName}</Text>, {headlineText(b, b.leaderHeadline)} · {count(b.scored, "model")}{" "}{t("scored")}</>}
-                <br />{b.rows.toLocaleString()}{" "}{t("rows from")}{" "}{b.datasetName || t("deleted examples")}{" "}{t("· answers")}{" "}{b.target}{" "}{t("· made")}{" "}{ago(b.createTime)}
-              </>}
-            >
-              <ButtonLink size="xs" variant="default" to="/benchmarks/$id" params={{ id: b.id }}>{t("Open")}</ButtonLink>
-            </Row>
-          ))}
-        </RowList>
+        <Side min={320}>
+          <Pane title={t("Your tests")} end={<ButtonLink variant="default" to="/training" search={{ part: "side" }}>{t("Put two trainings side by side")}</ButtonLink>}>
+            <Lines label={t("Your tests")}>
+              {data.benchmarks.map((b) => (
+                <Entry key={b.id} on={b.id === picked?.id} onPick={() => go(b.id)} icon={<IconTrophy size={20} />} title={b.name}
+                  text={t("{models}, {rows} rows", { models: count(b.scored, "model"), rows: b.rows.toLocaleString() })} />
+              ))}
+              <Entry on={false} onPick={() => setAdding(true)} icon={<IconPlus size={20} />} title={t("Make a new test")}
+                text={tables.length === 0 ? t("Upload a table of examples first; a benchmark keeps some of its rows aside as the test.") : t("Pick rows with the right answers")} />
+            </Lines>
+            <Note tone="tip">{t("A fair test uses rows that no model has learned from.")}</Note>
+          </Pane>
+          {picked && (
+            <Pane grow={1.4} title={<AnchorLink c="inherit" fz="inherit" fw="inherit" to="/benchmarks/$id" params={{ id: picked.id }} className="break-words">{picked.name}</AnchorLink>}
+              intro={<>{picked.rows.toLocaleString()}{" "}{t("rows from")}{" "}{picked.datasetName || t("deleted examples")}{" "}{t("· answers")}{" "}{picked.target}{" "}{t("· made")}{" "}{ago(picked.createTime)}</>}
+              actions={<Tag>{picked.kind === "number" ? t("Numbers") : t("Labels")}</Tag>}
+              end={<ButtonLink to="/benchmarks/$id" params={{ id: picked.id }}>{t("Open")}</ButtonLink>}>
+              {picked.scored === 0 ? <Says>{t("No model scored yet")}</Says>
+                : picked.leaderName === "" ? <Note tone="look">{noBest(picked.scored)}</Note>
+                : <Note tone="good" title={t("Best so far:")}>{picked.leaderName}, {headlineText(picked, picked.leaderHeadline)} · {count(picked.scored, "model")}{" "}{t("scored")}</Note>}
+            </Pane>
+          )}
+        </Side>
       )}
       <NewBenchmark open={adding} onClose={() => setAdding(false)} tables={tables.map((d) => ({ value: d.id, label: t("{name} ({n2} rows)", { name: d.name, n2: d.rows.toLocaleString() }) }))} />
     </Page>
@@ -131,7 +135,7 @@ function NewBenchmark({ open, onClose, tables }: { open: boolean; onClose: () =>
             </Button>
           </>
         )}
-        <Group justify="flex-end">
+        <Group justify="flex-end" wrap="wrap">
           <Button variant="default" onClick={close}>{t("Cancel")}</Button>
           <Button loading={create.isPending} disabled={!datasetId || name.trim() === ""}
             onClick={() => create.mutate({ name: name.trim(), description: description.trim(), datasetId: datasetId!, share: csv ? 0 : percent / 100, csv })}>{t("Make the benchmark")}</Button>

@@ -57,7 +57,7 @@ export function VisitPlansAPI() {
       <Pane title={t("Visit plans from your apps")} intro={t("A salesperson's app can show today's visits, and your own systems can make plans. Every call is an HTTP POST with JSON, or gRPC, with a key in the Authorization header. The key's role decides which calls it may make.")}>
         <Lines>
           {calls.map(([name, what, role]) => (
-            <Line key={name} title={<span className="font-mono text-[15px] break-words">{name}</span>} text={what}><Tag tone={role === t("Viewer") ? "plain" : "good"}>{role}</Tag></Line>
+            <Line key={name} title={<span className="font-mono text-[15px]">{name.split("/").map((bit, i) => <span key={i}>{i > 0 && <>/<wbr /></>}{bit}</span>)}</span>} text={what}><Tag tone={role === t("Viewer") ? "plain" : "good"}>{role}</Tag></Line>
           ))}
         </Lines>
       </Pane>

@@ -1,39 +1,46 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Button, Card, Checkbox, Group, List, Modal, Popover, ScrollArea, SegmentedControl, Stack, Text, TextInput, ThemeIcon, UnstyledButton } from "@mantine/core";
+import { Alert, Button, Checkbox, Group, List, Modal, ScrollArea, Stack, Table, Text, TextInput } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconCircleDashed, IconPlus, IconSearch, IconTable, IconTrash } from "@tabler/icons-react";
+import { IconAlertCircle, IconPlus, IconSearch, IconTrash } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { z } from "zod";
 
 import { message } from "../../../api/client";
-import { DatasetService, type Dataset, type DatasetDeleteFailure, type DatasetUse } from "../../../api/gen/mimir/v1/training_pb";
+import { DatasetKind, DatasetService, type Dataset, type DatasetDeleteFailure, type DatasetUse } from "../../../api/gen/mimir/v1/training_pb";
 import { allDatasetQueries, listDatasets } from "../../../api/queries";
-import { fromSource, kindIcon, kindText, madeByMimir, OriginBadge, origins, refreshHow, refreshedText, rowsText, UseLink, useKinds } from "../../../components/Datasets";
-import { AnchorLink, ButtonLink } from "../../../components/links";
-import { Page } from "../../../components/Page";
-import { RowList } from "../../../components/ui";
+import { fromSource, kindIcon, kindText, madeByMimir, OriginBadge, refreshHow, refreshedText, rowsText, UseLink, useKinds } from "../../../components/Datasets";
+import { Acts, Entry, Facts, Lines, Note, Page, Pane, Pills, Side, Small, Tag, Wide } from "../../../components/kit";
+import { ButtonLink } from "../../../components/links";
 import { bytes } from "../../../lib/format";
+import { columnKinds } from "../../../lib/templates";
 import { t } from "../../../i18n";
 
 export const Route = createFileRoute("/_app/datasets/")({
+  validateSearch: z.object({ show: z.enum(["yours", "mimir"]).optional(), open: z.string().optional() }),
   loader: ({ context }) => context.queryClient.ensureQueryData(listDatasets),
   component: Datasets,
 });
 
 type Show = "yours" | "mimir";
 
+// Datasets: every dataset on the left, the one picked on the right with
+// what it holds and what to do with it. Its whole page has the rest.
 function Datasets() {
   const { data } = useSuspenseQuery(listDatasets);
+  const navigate = useNavigate();
+  const search = Route.useSearch();
   const usesOf = new Map<string, DatasetUse[]>();
   for (const u of data.uses) usesOf.set(u.datasetId, [...(usesOf.get(u.datasetId) ?? []), u]);
   const yours = data.datasets.filter((d) => !madeByMimir(d));
   const mimirs = data.datasets.filter(madeByMimir);
-  const [show, setShow] = useState<Show>("yours");
+  const show: Show = search.show ?? (yours.length === 0 && mimirs.length > 0 ? "mimir" : "yours");
   const [q, setQ] = useState("");
   const list = (show === "yours" ? yours : mimirs).filter((d) => d.name.toLowerCase().includes(q.trim().toLowerCase()));
   // Only datasets shown can be picked, so a search never deletes one out
   // of sight. One a run is learning from right now can't be picked.
+  const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const busy = (d: Dataset) => (usesOf.get(d.id) ?? []).some((u) => u.busy);
@@ -45,36 +52,23 @@ function Datasets() {
     return next;
   });
   const pickAll = (on: boolean) => setPicked(on ? new Set(pickable.map((d) => d.id)) : new Set());
+  const open = list.find((d) => d.id === search.open) ?? list[0];
+  const go = (p: { show?: Show; open?: string }) => navigate({ to: "/datasets", search: { ...search, ...p }, replace: true });
 
   return (
     <Page
       title={t("Datasets")}
-      intro={t("Rows you can teach models with and run solutions on. One dataset can feed many models and solutions. Ones read from a database or built from your history can be refreshed, and the rows each run learned from are kept.")}
+      intro={t("All the data you have in mimir. Look at it, refresh it, or teach with it.")}
+      actions={<ButtonLink to="/models/build" leftSection={<IconPlus size={18} />}>{t("Add data")}</ButtonLink>}
     >
       {data.datasets.length === 0 ? (
-        <Card withBorder padding="xl" className="text-center">
-          <ThemeIcon size={44} radius="xl" variant="light" mx="auto" mb="sm"><IconTable size={22} /></ThemeIcon>
-          <Text fw={650}>{t("No datasets yet")}</Text>
-          <Text c="dimmed" mb="md">{t("When you teach a model, the examples you give it are saved here, so other models can learn from them too.")}</Text>
-          <Group justify="center"><ButtonLink to="/models/build">{t("Build a model")}</ButtonLink></Group>
-        </Card>
+        <Pane title={t("No datasets yet")} intro={t("When you teach a model, the examples you give it are saved here, so other models can learn from them too.")}
+          end={<ButtonLink to="/models/build">{t("Build a model")}</ButtonLink>} />
       ) : (
-        <>
-          <Group gap="sm" wrap="wrap">
-            <SegmentedControl value={show} onChange={(v) => setShow(v as Show)} data={[
-              { value: "yours", label: t("Yours ({n})", { n: yours.length }) },
-              { value: "mimir", label: t("Made by mimir ({n})", { n: mimirs.length }) },
-            ]} />
-            <TextInput className="min-w-[200px] flex-1" leftSection={<IconSearch size={16} />} placeholder={t("Find by name")} value={q} onChange={(e) => setQ(e.currentTarget.value)} aria-label={t("Find by name")} />
-          </Group>
-          {show === "mimir" && (
-            <Text size="sm" c="dimmed">{t("mimir makes these itself. An order forecast saves two tables each time it learns, and a model keeps its own copy of examples it shared when it learns again. Old ones can go once nothing needs them.")}</Text>
-          )}
-          {list.length === 0 ? (
-            <Card withBorder padding="lg"><Text c="dimmed" size="sm">{q.trim() ? t("No dataset here has that in its name.") : show === "yours" ? t("Everything here was made by mimir.") : t("mimir hasn't made any tables of its own.")}</Text></Card>
-          ) : (
-            <>
-              <Group gap="sm" justify="space-between" wrap="wrap" mih={36}>
+        <Side min={340}>
+          <Pane grow={1} label={t("Datasets")}
+            end={list.length > 0 && (picking ? (
+              <Stack gap="xs">
                 <Checkbox
                   disabled={pickable.length === 0}
                   checked={pickable.length > 0 && chosen.length === pickable.length}
@@ -82,24 +76,43 @@ function Datasets() {
                   onChange={(e) => pickAll(e.currentTarget.checked)}
                   label={chosen.length === 0 ? t("Select all shown") : chosen.length === 1 ? t("1 dataset selected") : t("{n} datasets selected", { n: chosen.length })}
                 />
-                {chosen.length > 0 && (
-                  <Group gap="xs">
-                    <Button size="xs" variant="subtle" color="gray" onClick={() => pickAll(false)}>{t("Clear")}</Button>
-                    <Button size="xs" color="red" variant="light" leftSection={<IconTrash size={16} />} onClick={() => setDeleting(true)}>
-                      {chosen.length === 1 ? t("Delete 1 dataset…") : t("Delete {n} datasets…", { n: chosen.length })}
-                    </Button>
-                  </Group>
-                )}
-              </Group>
-              <RowList>
-                <ListHead />
-                {list.map((d) => (
-                  <DatasetRow key={d.id} d={d} uses={usesOf.get(d.id) ?? []} picked={picked.has(d.id)} onPick={busy(d) ? undefined : (on) => pick(d.id, on)} />
-                ))}
-              </RowList>
-            </>
-          )}
-        </>
+                <Acts>
+                  <Button color="red" variant="light" disabled={chosen.length === 0} leftSection={<IconTrash size={16} />} onClick={() => setDeleting(true)}>
+                    {chosen.length <= 1 ? t("Delete 1 dataset…") : t("Delete {n} datasets…", { n: chosen.length })}
+                  </Button>
+                  <Button variant="default" onClick={() => { pickAll(false); setPicking(false); }}>{t("Cancel")}</Button>
+                </Acts>
+              </Stack>
+            ) : <Acts><Button variant="default" onClick={() => setPicking(true)}>{t("Pick several")}</Button></Acts>)}>
+            <TextInput label={t("Find data")} leftSection={<IconSearch size={16} />} placeholder={t("Find by name")} value={q} onChange={(e) => setQ(e.currentTarget.value)} />
+            <Pills label={t("Whose data")} value={show} onChange={(v) => { setPicked(new Set()); go({ show: v, open: undefined }); }} data={[
+              { value: "yours", label: t("Yours ({n})", { n: yours.length }) },
+              { value: "mimir", label: t("Made by mimir ({n})", { n: mimirs.length }) },
+            ]} />
+            {show === "mimir" && <Note>{t("mimir makes these itself. An order forecast saves two tables each time it learns, and a model keeps its own copy of examples it shared when it learns again. Old ones can go once nothing needs them.")}</Note>}
+            {list.length === 0 ? (
+              <Text c="dimmed" size="sm">{q.trim() ? t("No dataset here has that in its name.") : show === "yours" ? t("Everything here was made by mimir.") : t("mimir hasn't made any tables of its own.")}</Text>
+            ) : (
+              <Lines label={t("Datasets")}>
+                {list.map((d) => {
+                  const Icon = kindIcon(d);
+                  const entry = <Entry key={d.id} on={!picking && d.id === open?.id} onPick={() => picking ? (busy(d) ? undefined : pick(d.id, !picked.has(d.id))) : go({ open: d.id })}
+                    icon={<Icon size={20} />} title={d.name} text={`${rowsText(d)}, ${refreshedText(d).toLowerCase()}`}
+                    right={busy(d) ? <Tag tone="busy">{t("In use")}</Tag> : undefined} />;
+                  if (!picking) return entry;
+                  return (
+                    <div key={d.id} className="flex items-center gap-3">
+                      <Checkbox checked={picked.has(d.id) && !busy(d)} disabled={busy(d)} onChange={(e) => pick(d.id, e.currentTarget.checked)}
+                        aria-label={!busy(d) ? t("Select {name}", { name: d.name }) : t("{name} is in use right now, so it can't be deleted yet", { name: d.name })} />
+                      <div className="min-w-0 flex-1">{entry}</div>
+                    </div>
+                  );
+                })}
+              </Lines>
+            )}
+          </Pane>
+          {open ? <Summary d={open} uses={usesOf.get(open.id) ?? []} /> : <div />}
+        </Side>
       )}
       {deleting && chosen.length > 0 && (
         <DeleteDatasets
@@ -113,92 +126,55 @@ function Datasets() {
   );
 }
 
-// The list's columns from a tablet up: tick, icon, dataset, what uses it,
-// when its rows were read, and Open. On a phone each row stacks.
-const cols = "md:grid-cols-[20px_40px_minmax(0,1fr)_220px_170px_auto] md:items-center md:gap-4";
-
-function ListHead() {
-  return (
-    <div className={`hidden px-5 py-2.5 md:grid ${cols}`}>
-      <span /><span />
-      {[t("Dataset"), t("Used by"), t("Rows read")].map((h) => <Text key={h} size="xs" fw={650} c="dimmed" tt="uppercase">{h}</Text>)}
-      <span />
-    </div>
-  );
-}
-
-function DatasetRow({ d, uses, picked, onPick }: { d: Dataset; uses: DatasetUse[]; picked: boolean; onPick?: (on: boolean) => void }) {
-  const Icon = kindIcon(d);
-  const facts = [kindText[d.kind], rowsText(d), d.sizeBytes > 0n ? bytes(d.sizeBytes) : ""].filter(Boolean).join(" · ");
-  const color = origins[d.origin]?.color ?? "gray";
-  return (
-    <div className={`grid grid-cols-[20px_40px_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1.5 px-4 py-3.5 md:px-5 ${cols}`}>
-      <Checkbox
-        className="mt-2.5 md:mt-0"
-        checked={picked && Boolean(onPick)}
-        disabled={!onPick}
-        onChange={(e) => onPick?.(e.currentTarget.checked)}
-        aria-label={onPick ? t("Select {name}", { name: d.name }) : t("{name} is in use right now, so it can't be deleted yet", { name: d.name })}
-        title={onPick ? undefined : t("In use right now")}
-      />
-      <ThemeIcon size={40} radius="md" variant="light" color={color === "gray" ? "gray" : color}><Icon size={20} /></ThemeIcon>
-      <div className="min-w-0">
-        <Group gap={8} wrap="wrap" className="min-w-0" style={{ rowGap: 4 }}>
-          <AnchorLink fw={650} to="/datasets/$id" params={{ id: d.id }} c="inherit" className="min-w-0 max-w-full truncate max-md:whitespace-normal max-md:line-clamp-2">{d.name}</AnchorLink>
-          <OriginBadge d={d} />
-        </Group>
-        <Text size="sm" c="dimmed" className="md:truncate">
-          {facts}
-          {d.versions > 0 && <Text span size="xs" c="dimmed">{" · "}{d.versions === 1 ? t("1 earlier version") : t("{n} earlier versions", { n: d.versions })}</Text>}
-        </Text>
-      </div>
-      <ButtonLink size="xs" variant="default" to="/datasets/$id" params={{ id: d.id }} className="md:hidden">{t("Open")}</ButtonLink>
-      <div className="col-span-2 col-start-3 min-w-0 md:col-span-1 md:col-start-auto"><UsesCell uses={uses} /></div>
-      <div className="col-span-2 col-start-3 min-w-0 md:col-span-1 md:col-start-auto">
-        <Text size="sm">{refreshedText(d)}</Text>
-        {refreshHow(d) && <Text size="xs" c="dimmed">{refreshHow(d)}</Text>}
-      </div>
-      <ButtonLink size="xs" variant="default" to="/datasets/$id" params={{ id: d.id }} className="hidden md:inline-flex">{t("Open")}</ButtonLink>
-    </div>
-  );
-}
-
-// UsesCell names what uses a dataset: two at most, or the first and a
-// count that opens them all, so every row stays two lines tall.
-function UsesCell({ uses }: { uses: DatasetUse[] }) {
-  // Runs show on the dataset's own page; the list names what people use.
+// Summary is the dataset picked in the list: what it holds, where from,
+// what uses it, and what to do with it.
+function Summary({ d, uses }: { d: Dataset; uses: DatasetUse[] }) {
   const named = uses.filter((u) => u.kind !== "training_run");
-  if (named.length === 0) {
-    const runs = uses.length;
-    return <Group gap={6} wrap="nowrap" c="dimmed"><IconCircleDashed size={15} /><Text size="sm" c="dimmed" truncate>{runs > 0 ? (runs === 1 ? t("1 training run") : t("{n} training runs", { n: runs })) : t("Nothing uses it yet")}</Text></Group>;
-  }
-  const shown = named.length > 2 ? named.slice(0, 1) : named;
+  const runs = uses.length - named.length;
+  const table = d.kind === DatasetKind.TABLE && !d.versionOf;
+  const text = d.kind === DatasetKind.TEXT && !d.versionOf;
+  const teach = d.versionOf || d.rows === 0n ? undefined : d.kind === DatasetKind.PHOTOS ? "photos" : d.kind === DatasetKind.SOUNDS ? "sounds" : undefined;
+  const cols = d.columns.slice(0, 8);
   return (
-    <Stack gap={3} className="min-w-0">
-      {shown.map((u) => <UseLine key={u.kind + u.id} u={u} />)}
-      {named.length > 2 && (
-        <Popover width={300} position="bottom-start" shadow="lg" radius="lg" withinPortal>
-          <Popover.Target>
-            <UnstyledButton className="flex items-center gap-1.5 text-left" c="var(--mantine-primary-color-filled)">
-              <IconPlus size={15} /><Text size="sm" fw={650} c="inherit">{t("{n} more", { n: named.length - 1 })}</Text>
-            </UnstyledButton>
-          </Popover.Target>
-          <Popover.Dropdown>
-            <Text fw={700} mb={4}>{t("Used by {n} things", { n: named.length })}</Text>
-            <ScrollArea.Autosize mah={320} type="auto">
-              <Stack gap={10}>
-                {Object.entries(useKinds).filter(([k]) => named.some((u) => u.kind === k)).map(([k, kind]) => (
-                  <div key={k}>
-                    <Text size="xs" fw={650} c="dimmed" tt="uppercase" mb={4}>{groupNames[k] ?? kind.label}</Text>
-                    <Stack gap={4}>{named.filter((u) => u.kind === k).map((u) => <UseLine key={u.id} u={u} link />)}</Stack>
-                  </div>
-                ))}
-              </Stack>
-            </ScrollArea.Autosize>
-          </Popover.Dropdown>
-        </Popover>
+    <Pane grow={1.3} title={d.name} intro={[kindText[d.kind], rowsText(d), d.sizeBytes > 0n ? bytes(d.sizeBytes) : ""].filter(Boolean).join(" · ")}
+      actions={<Group gap={6}><OriginBadge d={d} />{uses.length > 0 && <Tag>{uses.length === 1 ? t("1 thing uses it") : t("{n} things use it", { n: uses.length })}</Tag>}</Group>}
+      end={<Acts>
+        {table && <ButtonLink to="/models/teach" search={{ data: "table", dataset: d.id }}>{t("Teach a model with it")}</ButtonLink>}
+        {text && <ButtonLink to="/models/finetune" search={{ dataset: d.id }}>{t("Teach a language model with it")}</ButtonLink>}
+        {teach && <ButtonLink to="/models/teach" search={{ data: teach, dataset: d.id }}>{t("Teach a new model with it")}</ButtonLink>}
+        {table && <ButtonLink variant="default" to="/solutions/build" search={{ dataset: d.id }}>{t("Build a solution on it")}</ButtonLink>}
+        {table && <ButtonLink variant="default" to="/scoring" search={{ dataset: d.id }}>{t("Score it with a model")}</ButtonLink>}
+        <ButtonLink variant="default" to="/datasets/$id" params={{ id: d.id }}>{t("Open it")}</ButtonLink>
+      </Acts>}>
+      <Facts items={[
+        [t("Rows read"), refreshedText(d)],
+        refreshHow(d) ? [t("Read again"), refreshHow(d)] : null,
+        d.target ? [t("Answer column"), d.target] : null,
+        d.versions > 0 ? [t("Versions"), d.versions === 1 ? t("1 earlier version") : t("{n} earlier versions", { n: d.versions })] : null,
+      ]} />
+      {cols.length > 0 && (
+        <Wide label={t("Columns")}>
+          <Table verticalSpacing={8} fz="sm">
+            <Table.Thead><Table.Tr><Table.Th>{t("Column")}</Table.Th><Table.Th>{t("Kind")}</Table.Th></Table.Tr></Table.Thead>
+            <Table.Tbody>
+              {cols.map((c) => <Table.Tr key={c.name}><Table.Td className="break-all">{c.name}{c.name === d.target && <> · <b>{t("Answer")}</b></>}</Table.Td><Table.Td>{columnKinds[c.kind]?.label ?? c.kind}</Table.Td></Table.Tr>)}
+            </Table.Tbody>
+          </Table>
+          {d.columns.length > cols.length && <Text size="sm" c="dimmed" mt={6}>{t("And {n} more columns on its own page.", { n: d.columns.length - cols.length })}</Text>}
+        </Wide>
       )}
-    </Stack>
+      <Small>{t("Used by")}</Small>
+      {named.length === 0 ? <Text size="sm" c="dimmed">{runs > 0 ? (runs === 1 ? t("1 training run") : t("{n} training runs", { n: runs })) : t("Nothing uses it yet")}</Text> : (
+        <Stack gap={6}>
+          {Object.entries(useKinds).filter(([k]) => named.some((u) => u.kind === k)).map(([k, kind]) => (
+            <div key={k}>
+              <Text size="xs" fw={650} c="dimmed" mb={2}>{groupNames[k] ?? kind.label}</Text>
+              <Stack gap={2}>{named.filter((u) => u.kind === k).map((u) => <div key={u.id} className="min-w-0 break-words"><UseLink u={u} /></div>)}</Stack>
+            </div>
+          ))}
+        </Stack>
+      )}
+    </Pane>
   );
 }
 
@@ -210,16 +186,6 @@ const groupNames: Record<string, string> = {
   visit_forecast: t("Order forecasts"),
   benchmark: t("Benchmarks"),
 };
-
-function UseLine({ u, link }: { u: DatasetUse; link?: boolean }) {
-  const K = (useKinds[u.kind] ?? useKinds.model!).icon;
-  return (
-    <Group gap={6} wrap="nowrap" className="min-w-0" title={u.name}>
-      <K size={15} className="shrink-0 opacity-60" />
-      {link ? <div className="min-w-0 truncate"><UseLink u={u} /></div> : <Text size="sm" fw={600} truncate>{u.name}</Text>}
-    </Group>
-  );
-}
 
 // DeleteDatasets says, in plain words, what deleting the picked datasets
 // changes, then deletes them. Any that can't go yet stay, with the reason.

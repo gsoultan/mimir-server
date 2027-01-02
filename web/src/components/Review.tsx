@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Button, Card, Group, NumberInput, Select, Stack, Switch, Text } from "@mantine/core";
+import { Alert, Button, Card, Group, NumberInput, Select, Stack, Switch, Text, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconCheck, IconSchool } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -55,7 +55,7 @@ function ReviewSetting({ model: m, canWrite }: { model: Model; canWrite: boolean
   const want = on ? percent : 0;
   return (
     <Card withBorder padding="lg">
-      <Text fw={700} mb={4}>{t("Check unsure answers")}</Text>
+      <Title order={2} mb={4}>{t("Check unsure answers")}</Title>
       <Text size="sm" c="dimmed" mb="sm">{t("Answers it is unsure of wait here, for up to 30 days, for someone to say whether they were right. Each one checked tells you how well it does in use, and becomes a row it can learn from.")}</Text>
       <Stack gap="sm" maw={420}>
         <Switch label={t("Send unsure answers here")} checked={on} onChange={(e) => setOn(e.currentTarget.checked)} disabled={!canWrite} />
@@ -118,7 +118,7 @@ function TeachChecked({ model: m, checked }: { model: Model; checked: number }) 
   });
   return (
     <Card withBorder padding="lg">
-      <Text fw={700} mb={4}>{t("Teach it what was checked")}</Text>
+      <Title order={2} mb={4}>{t("Teach it what was checked")}</Title>
       <Text size="sm" c="dimmed" mb="sm">
         {checked === 0
           ? t("No answers from the last 30 days have been checked yet, here or by your apps.")

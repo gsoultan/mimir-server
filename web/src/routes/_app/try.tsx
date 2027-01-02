@@ -4,7 +4,7 @@ import { Anchor, NativeSelect } from "@mantine/core";
 import { IconCode, IconFileText, IconListCheck, IconMessageCircle, IconPhoto, IconRoute, IconTable } from "@tabler/icons-react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { z } from "zod";
 
 import { ModelService, PredictService, type Architecture, type Model } from "../../api/gen/mimir/v1/model_pb";
@@ -12,7 +12,7 @@ import { getModel, listArchitectures, listModels, listVisitForecasts, whoAmI } f
 import { forecastModels } from "../../lib/forecasts";
 import { Ask, askIntro, type Answer, type Question } from "../../components/Ask";
 import { Chat } from "../../components/Chat";
-import { Facts, GoCard, Grid, Entry, Lines, More, Note, Page, Pane, Pills, Side, Switcher } from "../../components/kit";
+import { Facts, GoCard, Grid, Entry, Lines, Note, Page, Pane, Pills, Side, Switcher } from "../../components/kit";
 import { Listen } from "../../components/Listen";
 import { ButtonLink } from "../../components/links";
 import { PhotoSearch } from "../../components/PhotoSearch";
@@ -76,8 +76,6 @@ function Try() {
   return <TryModel id={model.id} models={data.models} />;
 }
 
-// How many models the list shows before "Show all".
-const shownAtFirst = 8;
 
 // TryModel asks one model. The list doesn't say what a model reads, so the
 // model comes from its own query.
@@ -91,7 +89,6 @@ function TryModel({ id, models }: { id: string; models: Model[] }) {
   const { data: forecasts } = useQuery(listVisitForecasts);
   const predict = useMutation(PredictService.method.predict);
   const getExample = useMutation(ModelService.method.getModelExample);
-  const [all, setAll] = useState(false);
 
   const model = data.model!;
   const archOf = (m: Model) => archs.architectures.find((a) => a.name === m.architecture);
@@ -102,7 +99,6 @@ function TryModel({ id, models }: { id: string; models: Model[] }) {
   const kinds = (["tables", "photos", "words"] as const).filter((k) => models.some((m) => kindOf(archOf(m)) === k));
   const kind = kindAsked && kinds.includes(kindAsked) ? kindAsked : kindOf(arch);
   const ofKind = models.filter((m) => kindOf(archOf(m)) === kind);
-  const shown = all ? ofKind : ofKind.slice(0, shownAtFirst);
   const kindName = { tables: t("Tables"), photos: t("Photos"), words: t("Words") };
 
   // A model someone let run on devices can answer here, in the browser.
@@ -115,14 +111,13 @@ function TryModel({ id, models }: { id: string; models: Model[] }) {
         data={[{ value: "server", label: t("On the server, so it is counted") }, { value: "device", label: t("On this device, also without internet") }]}
         onChange={(e) => void navigate({ search: { model: model.id, where: e.currentTarget.value === "device" ? "device" : undefined } })} />
     )}>
-      {kinds.length > 1 && <Pills label={t("Kind of model")} value={kind} onChange={(k) => { setAll(false); void navigate({ search: { model: model.id, where, kind: k } }); }} data={kinds.map((k) => ({ value: k, label: kindName[k] }))} />}
+      {kinds.length > 1 && <Pills label={t("Kind of model")} value={kind} onChange={(k) => { void navigate({ search: { model: model.id, where, kind: k } }); }} data={kinds.map((k) => ({ value: k, label: kindName[k] }))} />}
       <Lines label={t("Models to ask")}>
-        {shown.map((m) => (
+        {ofKind.map((m) => (
           <Entry key={m.id} on={m.id === model.id} icon={kindIcon[kindOf(archOf(m))]} title={m.name} text={m.description || archOf(m)?.title || m.architecture}
             onPick={() => void navigate({ search: { model: m.id, kind } })} />
         ))}
       </Lines>
-      {!all && ofKind.length > shownAtFirst && <More onClick={() => setAll(true)}>{t("Show all {n}", { n: ofKind.length })}</More>}
       {!ofKind.some((m) => m.id === model.id) && <Note>{t("The model you are asking, {name}, is under another tab.", { name: model.name })}</Note>}
       <Facts items={[
         model.accuracy > 0 && [t("How good"), t("{n} of 100", { n: Math.round(model.accuracy * 100) })],

@@ -1,5 +1,5 @@
 import "./build.css";
-import { Badge, Group, Text, ThemeIcon, Tooltip, UnstyledButton } from "@mantine/core";
+import { Badge, Text, Title, Tooltip, UnstyledButton } from "@mantine/core";
 import { IconCheck, IconChevronDown, IconChevronUp, type Icon } from "@tabler/icons-react";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
@@ -54,17 +54,12 @@ export function openSection(id: string) {
 export const Two = ({ children }: { children: ReactNode }) => <div className="two">{children}</div>;
 
 // StepHead is what a step is and what it is for.
-export function StepHead({ icon: I, small, title, hint }: { icon: Icon; small: string; title: string; hint: string }) {
+export function StepHead({ small, title, hint }: { icon?: Icon; small: string; title: string; hint: string }) {
   return (
-    <div className="p-5 pb-4">
-      <Group gap="sm" wrap="nowrap">
-        <ThemeIcon size={40} radius="md" variant="light" className="shrink-0"><I size={22} /></ThemeIcon>
-        <div className="min-w-0">
-          <Text size="xs" c="dimmed" lh={1.3}>{small}</Text>
-          <Text fw={650} fz={17} lh={1.3} component="h2">{title}</Text>
-        </div>
-      </Group>
-      <Text size="sm" mt="md" c="dimmed" lh={1.55}>{hint}</Text>
+    <div className="step-head">
+      <span className="k-says">{small}</span>
+      <Title order={2}>{title}</Title>
+      <p className="k-says">{hint}</p>
     </div>
   );
 }
@@ -76,41 +71,31 @@ export function Sentence({ children }: { children: string }) {
   return <>{children.split(/(\u0001[^\u0002]*\u0002)/).map((p, i) => p.startsWith("\u0001") ? <b key={i} className="font-semibold text-[var(--mantine-color-text)]">{p.slice(1, -1)}</b> : p)}</>;
 }
 
-// StepTrack is the row of steps across the top: done ones ticked, the open
-// one filled, joined by lines. On a phone it is one thin bar.
+// StepTrack is the row of steps across the top, one box each: done ones
+// ticked, the open one marked, two by two where there is no room.
 // needs says what each step still misses, or "": an earlier step that
-// misses something turns orange and says what on hover.
-export function StepTrack({ steps, at, needs, canJump, onPick }: { steps: string[]; at: number; needs: string[]; canJump: boolean; onPick: (i: number) => void }) {
+// misses something turns orange and says what.
+export function StepTrack({ steps, at, needs, canJump, onPick, says }: { steps: string[]; at: number; needs: string[]; canJump: boolean; onPick: (i: number) => void; says?: string[] }) {
   return (
-    <div className="@container">
-      <ol className="m-0 hidden list-none items-center gap-2 p-0 md:flex @3xl:gap-3" aria-label={t("Steps")}>
-        {steps.map((name, i) => {
-          const current = i === at, past = i < at, warn = past && !!needs[i];
-          // A later step opens only once every step before it is done.
-          const reach = i <= at || (canJump && needs.slice(0, i).every((n) => !n));
-          return (
-            <li key={name} className={`flex min-w-0 items-center gap-2 @3xl:gap-3 ${i < steps.length - 1 ? "flex-auto" : ""}`}>
-              <Tooltip label={needs[i]} disabled={!warn} multiline w={260} withArrow>
-                <UnstyledButton onClick={() => reach && onPick(i)} disabled={!reach} aria-current={current ? "step" : undefined} aria-description={warn ? needs[i] : undefined}
-                  className="flex shrink-0 items-center gap-2 disabled:cursor-default">
-                  <span className={`grid h-7 w-7 place-items-center rounded-full text-xs font-bold transition-colors ${
-                    current ? "bg-[var(--mantine-primary-color-filled)] text-[var(--mantine-primary-color-contrast)]"
-                    : warn ? "bg-[var(--mantine-color-orange-light)] text-[var(--mantine-color-orange-light-color)]"
-                    : past ? "bg-[var(--mantine-primary-color-light)] text-[var(--mantine-primary-color-light-color)]"
-                    : "bg-[var(--mimir-sunken)] text-[var(--mantine-color-dimmed)]"}`}>
-                    {warn ? "!" : past ? <IconCheck size={15} stroke={2.5} /> : i + 1}
-                  </span>
-                  <Text size="sm" fw={current ? 650 : 500} c={current ? undefined : "dimmed"} component="span" className={current ? "" : "@max-[620px]:sr-only"}>{name}</Text>
-                </UnstyledButton>
-              </Tooltip>
-              {i < steps.length - 1 && <span aria-hidden className="h-px min-w-4 flex-1 bg-[var(--mantine-color-default-border)]" />}
-            </li>
-          );
-        })}
-      </ol>
-      <div className="grid gap-1.5 md:hidden" style={{ gridTemplateColumns: `repeat(${steps.length}, 1fr)` }} role="img" aria-label={t("Step {n} of {m}", { n: at + 1, m: steps.length })}>
-        {steps.map((name, i) => <span key={name} className="h-1 rounded-full" style={{ background: i <= at ? "var(--mantine-primary-color-filled)" : "var(--mantine-color-default-border)" }} />)}
-      </div>
-    </div>
+    <ol className="step-track" aria-label={t("Steps")}>
+      {steps.map((name, i) => {
+        const current = i === at, past = i < at, warn = past && !!needs[i];
+        // A later step opens only once every step before it is done.
+        const reach = i <= at || (canJump && needs.slice(0, i).every((n) => !n));
+        return (
+          <li key={name}>
+            <Tooltip label={needs[i]} disabled={!warn} multiline w={260} withArrow>
+              <UnstyledButton className="k-pick" onClick={() => reach && onPick(i)} disabled={!reach} aria-current={current ? "step" : undefined} aria-description={warn ? needs[i] : undefined} data-warn={warn || undefined} data-on={current || undefined}>
+                <span className="step-dot" aria-hidden>{warn ? "!" : past ? <IconCheck size={15} stroke={3} /> : i + 1}</span>
+                <span className="min-w-0 flex-1">
+                  <b className="k-name">{name}</b>
+                  {(warn ? needs[i] : says?.[i]) && <span className="k-says">{warn ? needs[i] : says?.[i]}</span>}
+                </span>
+              </UnstyledButton>
+            </Tooltip>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
