@@ -119,6 +119,9 @@ export const data: Record<string, string> = {
   "People in your team": "Orang di tim Anda",
   "You are": "Anda adalah",
   "How it looks": "Tampilannya",
+  "Saved here": "Tersimpan di sini",
+  "About this template": "Tentang template ini",
+  "Parts of the starting project": "Bagian proyek awal",
   "A new password signs you out on your other devices.":
     "Kata sandi baru membuat Anda keluar di perangkat lain.",
 };

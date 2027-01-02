@@ -1,5 +1,6 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import { ActionIcon, Alert, Button, Card, Checkbox, FileButton, Group, NumberInput, SegmentedControl, Select, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { ActionIcon, Alert, Button, Checkbox, FileButton, Group, NumberInput, SegmentedControl, Select, Stack, Table, Text, Textarea, TextInput } from "@mantine/core";
+import { Grid, Pane } from "./kit";
 import { IconAlertCircle, IconArrowDown, IconArrowUp, IconPlus, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useState } from "react";
 
@@ -113,8 +114,7 @@ export function TemplateForm({ initial, saving, error, onSave, onCancel, saveLab
   const ready = d.name.trim() !== "" && d.question.trim() !== "" && d.columns.length >= 2 && d.columns.every((c) => c.name.trim() !== "");
   return (
     <Stack gap="lg">
-      <Card withBorder radius="lg" padding="lg">
-        <Title order={2} fz="lg" mb="sm">{t("The question")}</Title>
+      <Pane title={t("The question")}>
         <Stack gap="sm">
           <TextInput label={t("Name")} placeholder={t("For example: Late delivery risk")} maxLength={100} value={d.name} onChange={(e) => set({ name: e.currentTarget.value })} required />
           <TextInput label={t("What it answers, in one sentence")} placeholder={t("Will this delivery arrive after the promised day?")} maxLength={300} value={d.question} onChange={(e) => set({ question: e.currentTarget.value })} required />
@@ -126,25 +126,19 @@ export function TemplateForm({ initial, saving, error, onSave, onCancel, saveLab
               data={[{ value: "yes_no", label: t("Yes or no") }, { value: "group", label: t("A group") }, { value: "number", label: t("A number") }]}
             />
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <Grid min={220} gap={12}>
             <TextInput label={t("One row is")} placeholder={t("One delivery")} maxLength={300} value={d.rowMeans} onChange={(e) => set({ rowMeans: e.currentTarget.value })} />
             <TextInput label={t("Data usually comes from")} placeholder={t("The delivery app")} maxLength={300} value={d.source} onChange={(e) => set({ source: e.currentTarget.value })} />
-          </div>
+          </Grid>
         </Stack>
-      </Card>
+      </Pane>
 
-      <Card withBorder radius="lg" padding="lg">
-        <Group justify="space-between" align="flex-start" gap="sm">
-          <div className="max-w-2xl">
-            <Title order={2} fz="lg">{t("The data it needs")}</Title>
-            <Text size="sm" c="dimmed">{t("One line per column. The last column is the answer the model learns to give. Use the arrows to change the order.")}</Text>
-          </div>
+      <Pane title={t("The data it needs")} intro={t("One line per column. The last column is the answer the model learns to give. Use the arrows to change the order.")} actions={
           <FileButton onChange={(f) => void fromFile(f)} accept=".csv,text/csv">
             {(props) => <Button {...props} variant="default" leftSection={<IconUpload size={16} />}>{t("Fill in from a file")}</Button>}
-          </FileButton>
-        </Group>
-        {fileNote && <Text size="sm" c="dimmed" mt="xs">{fileNote}</Text>}
-        <Table.ScrollContainer minWidth={760} mt="sm">
+          </FileButton>}>
+        {fileNote && <Text size="sm" c="dimmed">{fileNote}</Text>}
+        <Table.ScrollContainer minWidth={760}>
           <Table verticalSpacing="xs">
             <Table.Thead>
               <Table.Tr>
@@ -190,12 +184,11 @@ export function TemplateForm({ initial, saving, error, onSave, onCancel, saveLab
           <Button variant="subtle" leftSection={<IconPlus size={16} />} disabled={d.columns.length >= 100}
             onClick={() => set({ columns: [...d.columns.slice(0, last), col(), d.columns[last]!] })}>{t("Add a column")}</Button>
         </Group>
-      </Card>
+      </Pane>
 
-      <Card withBorder radius="lg" padding="lg">
-        <Title order={2} fz="lg" mb="sm">{t("How much data, and tips")}</Title>
+      <Pane title={t("How much data, and tips")}>
         <Stack gap="sm">
-          <div className="grid gap-3 sm:grid-cols-2">
+          <Grid min={220} gap={12}>
             <NumberInput
               label={t("Rows to start")} min={10} max={10_000_000} thousandSeparator="," value={d.rowsMin}
               onChange={(v) => set({ rowsMin: Number(v) || 0 })}
@@ -206,10 +199,10 @@ export function TemplateForm({ initial, saving, error, onSave, onCancel, saveLab
               <SegmentedControl value={d.private ? "me" : "team"} onChange={(v) => set({ private: v === "me" })}
                 data={[{ value: "team", label: t("Everyone in my team") }, { value: "me", label: t("Only me") }]} />
             </div>
-          </div>
+          </Grid>
           <Textarea label={t("Tips for people using it")} description={t("One tip per line. Optional.")} autosize minRows={2} maxRows={8} value={d.tips} onChange={(e) => set({ tips: e.currentTarget.value })} />
         </Stack>
-      </Card>
+      </Pane>
 
       {error && <Alert color="red" icon={<IconAlertCircle />}>{error}</Alert>}
       <Group justify="flex-end">
