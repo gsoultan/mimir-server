@@ -151,27 +151,34 @@ pub fn connect(url: &str) -> Result<PgDb, String> {
 }
 
 /// Brings the schema up to this server's.
+///
+/// The version before an update can't start with a changed database, so a
+/// version on trial is kept for good first, and not after: a stop between the
+/// two could bring back the one before.
 fn bring_up(
     db: &PgDb,
     log: bool,
     plan: &Plan<'_>,
     opened: &mut Opened,
 ) -> stormbreaker::Result<()> {
-    let steps = schema::bring_up(db, log)?.changes.len();
-    if steps > 0 {
-        keep(plan.data);
+    let trial = launch::on_trial(plan.data, crate::VERSION);
+    let keep = trial && !schema::steps(db, log)?.is_empty();
+    if keep {
+        told(launch::settle(plan.data, crate::VERSION));
     }
-    opened.steps += steps;
+    let changed = schema::bring_up(db, log);
+    if keep && changed.is_err() {
+        // It is all or nothing, so the database is as it was.
+        told(launch::unsettle(plan.data, crate::VERSION));
+    }
+    opened.steps += changed?.changes.len();
     Ok(())
 }
 
-/// Keeps the version an update brought, now that the one before can't start
-/// with the database. This comes right after the change, before the rest of
-/// the start: whatever stops the server then, it starts again as itself.
-fn keep(data: &str) {
-    if let Err(e) = launch::settle(data, crate::VERSION) {
+fn told(noted: Result<(), String>) {
+    if let Err(e) = noted {
         log::warn(
-            "update: couldn't record that this version changed the database",
+            "update: couldn't note whether this version is kept",
             &[("error", e.into())],
         );
     }
