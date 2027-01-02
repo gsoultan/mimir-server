@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### A gigabyte of photos works
+
+- **Pick a folder or a ZIP of photos of any size up to 30,000 of them.** When
+  they come to more than 200 MB, your browser makes them smaller before it
+  sends them, and shows how far it is. 550 phone photos of 1,047 MB became 72 MB
+  in 48 seconds. Before, mimir said no to them.
+- **The model learns about as well.** Two kinds learned from 2,900 photos of
+  flowers, as they were and made smaller, and were then shown 770 others.
+  `photo-pretrained` got 92.2% of them right after the photos as they were and
+  90.9% after the smaller ones; `photo-cnn` got 63.5% and 64.3%. Luck alone
+  makes differences of this size.
+- The longer side of each photo becomes 1,024 dots, which is still more than
+  any model looks at. Photos that come to less than 200 MB are sent as they are,
+  so for tiny defects, pick fewer of them.
+- It works on the teach page and for **Add photos**. Photos with boxes are sent
+  as they are, since the boxes are in dots of the photo.
+
 ### The ResNet that starts from nothing learns much better
 
 - **More photos come out right.** `photo-resnet` now takes steps a tenth the
