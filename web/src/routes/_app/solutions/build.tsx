@@ -415,7 +415,8 @@ function Build() {
   const small = t("Step {n} of {m}", { n: at + 1, m: stepNames.length });
   return (
     <Page wide
-      title={editing ? t("Change {name}", { name: editing.name }) : t("Build your own")}
+      title={editing ? t("Change {name}", { name: editing.name }) : t("Put together a solution")}
+      intro={editing ? undefined : t("Four small steps. You can try it at any time, and nothing runs until you save.")}
       crumbs={editing
         ? [{ label: t("Solutions"), to: "/solutions" }, { label: editing.name, to: `/solutions/${editing.id}` }, { label: t("Change") }]
         : [{ label: t("Solutions"), to: "/solutions" }, { label: t("New solution"), to: "/solutions/new" }, { label: t("Build your own") }]}
@@ -428,7 +429,7 @@ function Build() {
             <section className="half half-form" aria-label={stepNames[at]}>
               {at === 0 && <>
                 <StepHead icon={IconListDetails} small={small} title={t("Your list")} hint={t("Bring the rows you want answers about, one row for each.")} />
-                <Stack gap="md" className="sized px-5 pb-5">
+                <Stack gap="md" className="sized px-[var(--k-pad)] pb-[var(--k-pad)]">
                   <Two>
                     <TextInput {...below} withAsterisk label={t("Each row is")} error={showProblems && !about.trim() ? t("Fill in Each row is to go on.") : undefined} placeholder={t("a machine, an invoice, a student…")} value={about} onChange={(e) => setAbout(e.currentTarget.value)} maxLength={80} />
                     <TextInput {...below} withAsterisk label={t("Solution name")} error={showProblems && !name.trim() ? t("Give the solution a name to go on.") : undefined} placeholder={t("Machine health")} value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={100} />
@@ -536,7 +537,7 @@ function Build() {
               )}
 
               {footNote}
-              <Group justify="space-between" wrap="nowrap" gap="xs" className={`px-5 py-4 [&_button]:max-sm:!px-3.5 [&_[data-position=left]]:max-[400px]:hidden ${footNote ? "" : "border-t border-[var(--mimir-line)]"}`}>
+              <Group justify="space-between" wrap="nowrap" gap="xs" className={`px-[var(--k-pad)] py-4 [&_button]:max-sm:!px-3.5 [&_[data-position=left]]:max-[400px]:hidden ${footNote ? "" : "border-t border-[var(--mimir-line)]"}`}>
                 <Button variant="default" leftSection={<IconArrowLeft size={16} />} disabled={at === 0} onClick={() => go(at - 1)}>{t("Back")}</Button>
                 {at < last
                   ? <Button rightSection={<IconArrowRight size={16} />} onClick={() => needs ? ask() : go(at + 1)}>{t("Next")}</Button>
